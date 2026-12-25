@@ -5,7 +5,7 @@
 // console errors and the screenshot paths. Exit code 1 when a step fails, 2 on bad arguments.
 //
 // Where the UI comes from:
-//   - an engine built with the web UI (the Docker image, or `--features webui`) serves it at its
+//   - an engine built with the web UI (the Docker image, or PS5UPLOAD_WEBUI_DIR) serves it at its
 //     own root: `--url http://<engine>:19113`.
 //   - the desktop engine has no web UI (its `/` is a small status page). Then the script serves a
 //     built bundle (`npm run build:vite` in client/) itself on a free local port and passes the

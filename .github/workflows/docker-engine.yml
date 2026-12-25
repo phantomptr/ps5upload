@@ -1,18 +1,16 @@
 name: docker-engine
 
-# Builds and publishes two GHCR images from the engine crate:
-#   - ps5upload-engine        (engine/Dockerfile)       — minimal, no UI
-#   - ps5upload-engine-webui  (engine/Dockerfile.webui) — engine + the full
-#     React app served over HTTP, for browser/NAS/headless use (no Tauri
-#     client needed). Its build context is the REPO ROOT, not engine/, since
-#     it needs to `npm ci && npm run build:vite` in client/ before the Rust
-#     build embeds the output.
+# Builds and publishes two GHCR images from one engine/Dockerfile, whose context is the REPO ROOT:
+#   - ps5upload-engine        (target engine) — minimal, no UI
+#   - ps5upload-engine-webui  (target webui)  — the same engine with the full React app next to
+#     it, served over HTTP for browser/NAS/headless use (no Tauri client needed).
+# The engine is compiled once per architecture for both.
 #
 # Tag pushes (v*) publish multi-arch (amd64 + arm64) manifests for both
 # images, in lockstep — one release cuts both. The build-only smoke-check of
-# both Dockerfiles (verify, verify-webui; no push) runs on every push to main,
+# both images (verify; no push) runs on every push to main,
 # nightly, on a dispatch without a tag, and on a PR only when it changes the
-# Dockerfiles, their .dockerignore, the smoke script, this workflow or the
+# Dockerfile, its .dockerignore, the smoke script, this workflow or the
 # engine's Cargo manifests. Main's push run catches the rest the next commit.
 #
 # Image tags follow the release policy: every release is cut as a PRE-RELEASE
@@ -77,7 +75,7 @@ on:
 
 # Least privilege at the top: read-only by default. Only the jobs that actually
 # push to GHCR (build*, merge*, promote) opt into packages:write below — the PR
-# `verify`/`verify-webui` jobs inherit read-only and never get a write-capable
+# `verify` job inherits read-only and never gets a write-capable
 # token.
 permissions:
   contents: read
@@ -97,55 +95,7 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && github.event.inputs.tag == '')
     runs-on: ubuntu-24.04
-    # A full engine (and, for the web UI, client) build: ~7-10 min on a good
-    # runner, so 10 cancelled ordinary runs (PR #338).
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          submodules: true
-
-      - name: Stage the committed DPI daemon for the embed
-        # ps5upload.elf is not in the repo (it needs the payload SDK), so a
-        # PR build can only cover the DPI half. That is the half the web
-        # UI's patch install depends on, and staging it here means a broken
-        # embed fails the PR rather than the release.
-        run: |
-          set -euo pipefail
-          mkdir -p engine/crates/ps5upload-engine/payload
-          cp -v payload/installer/ps5upload-installer.elf engine/crates/ps5upload-engine/payload/
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: engine/Dockerfile
-          platforms: linux/amd64
-          push: false
-          # Load it so the smoke test below can run it.
-          load: true
-          tags: ps5upload-engine:smoke
-          cache-from: type=gha
-          # Written by a push to main only; a PR reads main's layers (RELEASING.md "CI caches").
-          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'type=gha,mode=min' || '' }}
-
-      # Building proved nothing about whether the image works: 5.40.0 built
-      # fine and refused every request, had no /tmp for uploads and no
-      # writable home. Run it and check those.
-      - name: Smoke-test the image
-        run: scripts/docker-smoke.sh ps5upload-engine:smoke
-
-  # ── Smoke-check of the webui image: same idea, root context + Dockerfile.webui ─
-  verify-webui:
-    if: >-
-      github.event_name == 'pull_request' || github.event_name == 'schedule' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.tag == '')
-    runs-on: ubuntu-24.04
-    # A full engine (and, for the web UI, client) build: ~7-10 min on a good
-    # runner, so 10 cancelled ordinary runs (PR #338).
+    # A full engine and client build: ~12 min on a good runner.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -165,26 +115,46 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      # Built exactly as the published image is (no build-args: root prefix).
-      # The engine reads its URL prefix at run time from PS5UPLOAD_BASE_URL, so
-      # its routes under a prefix are smoke-tested below on this same image,
-      # without a second build (which used to be a full engine rebuild). The web
-      # page takes its prefix at build time (REVERSE_PROXY.md).
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      # The web UI image is made from the engine's, so the second build only adds the app's files.
+      - name: Build the engine image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
-          file: engine/Dockerfile.webui
+          file: engine/Dockerfile
+          target: engine
+          platforms: linux/amd64
+          push: false
+          # Load it so the smoke test below can run it.
+          load: true
+          tags: ps5upload-engine:smoke
+          cache-from: type=gha
+
+      # Built exactly as the published image is (no build-args: root prefix).
+      - name: Build the web UI image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: engine/Dockerfile
+          target: webui
           platforms: linux/amd64
           push: false
           load: true
           tags: ps5upload-engine-webui:smoke
-          cache-from: type=gha,scope=webui
-          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'type=gha,mode=min,scope=webui' || '' }}
+          cache-from: type=gha
+          # Written by a push to main only; a PR reads main's layers (RELEASING.md "CI caches").
+          cache-to: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'type=gha,mode=min' || '' }}
 
-      - name: Smoke-test the image
+      # Building proved nothing about whether the image works: 5.40.0 built
+      # fine and refused every request, had no /tmp for uploads and no
+      # writable home. Run it and check those.
+      - name: Smoke-test the engine image
+        run: scripts/docker-smoke.sh ps5upload-engine:smoke
+
+      - name: Smoke-test the web UI image
         run: scripts/docker-smoke.sh ps5upload-engine-webui:smoke --webui
 
-      - name: Smoke-test the same image under a URL prefix
+      # The engine reads its URL prefix at run time, so the same image covers it.
+      - name: Smoke-test the web UI image under a URL prefix
         env:
           SMOKE_BASE_PATH: /ps5
         run: scripts/docker-smoke.sh ps5upload-engine-webui:smoke --webui
@@ -354,12 +324,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # ── Per-arch native build, push by digest (no tag yet) ─────────────────────
+  # ── Per-arch native build of both images, push by digest (no tag yet) ──────
   build:
     needs: [resolve, build-payload]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -371,6 +341,7 @@ jobs:
           - { os: ubuntu-24.04-arm, platform: linux/arm64 }
     env:
       IMAGE: ${{ needs.resolve.outputs.image }}
+      IMAGE_WEBUI: ${{ needs.resolve.outputs.image_webui }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -406,9 +377,7 @@ jobs:
           path: /tmp/payload-elves
 
       - name: Move them into the engine's embed directory
-        # `build.rs` looks here first — the same convention `webui/` uses for
-        # the React bundle, so the images ride along in the existing
-        # `COPY engine/` layer and no Dockerfile needs a second context path.
+        # `build.rs` looks here first, so the ELFs ride along in the existing `COPY engine` layer.
         run: |
           set -euo pipefail
           mkdir -p engine/crates/ps5upload-engine/payload
@@ -429,44 +398,85 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+      - name: Labels of the engine image
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         id: meta
         with:
           images: ${{ env.IMAGE }}
 
-      # Same build, loaded locally and run before anything is pushed: a
-      # release tag can't be moved, so a broken image would need a new release.
-      - name: Build for the smoke test
+      - name: Labels of the web UI image
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        id: meta-webui
+        with:
+          images: ${{ env.IMAGE_WEBUI }}
+
+      # Loaded locally and run before anything is pushed: a release tag can't be moved, so a broken
+      # image would need a new release. The pushes below reuse these layers, so what was tested is
+      # what goes out. No build-args: the engine reads its URL prefix at run time.
+      - name: Build the engine image for the smoke test
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: engine/Dockerfile
+          target: engine
           platforms: ${{ matrix.platform }}
           load: true
-          tags: ps5upload-smoke:local
+          tags: ps5upload-smoke:engine
           cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
 
-      - name: Smoke-test the image
-        run: scripts/docker-smoke.sh ps5upload-smoke:local
+      - name: Build the web UI image for the smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: engine/Dockerfile
+          target: webui
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ps5upload-smoke:webui
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
 
-      - name: Build and push by digest
+      - name: Smoke-test the engine image
+        run: scripts/docker-smoke.sh ps5upload-smoke:engine
+
+      - name: Smoke-test the web UI image
+        run: scripts/docker-smoke.sh ps5upload-smoke:webui --webui
+
+      - name: Smoke-test the web UI image under a URL prefix
+        env:
+          SMOKE_BASE_PATH: /ps5
+        run: scripts/docker-smoke.sh ps5upload-smoke:webui --webui
+
+      - name: Push the engine image by digest
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: engine/Dockerfile
+          target: engine
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
+
+      # Its cache holds every stage, so it is the one that is kept.
+      - name: Push the web UI image by digest
+        id: push-webui
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: engine/Dockerfile
+          target: webui
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta-webui.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE_WEBUI }},push-by-digest=true,name-canonical=true,push=true
           cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max
 
-      - name: Export digest
+      - name: Export digests
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST_WEBUI: ${{ steps.push-webui.outputs.digest }}
         run: |
-          mkdir -p /tmp/digests
-          touch "/tmp/digests/${DIGEST#sha256:}"
+          mkdir -p /tmp/digests /tmp/webui-digests
+          touch "/tmp/digests/${DIGEST#sha256:}" "/tmp/webui-digests/${DIGEST_WEBUI#sha256:}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -475,142 +485,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # ── Per-arch native build of the webui image, push by digest ───────────────
-  # Mirrors `build` above; only the context/file/image/artifact-name/cache-
-  # scope differ. Kept as a separate job (not a matrix dimension on `build`)
-  # so a webui-only failure doesn't need `fail-fast: false` gymnastics to
-  # keep the plain engine image publishing on time.
-  build-webui:
-    needs: [resolve, build-payload]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04,     platform: linux/amd64 }
-          - { os: ubuntu-24.04-arm, platform: linux/arm64 }
-    env:
-      IMAGE: ${{ needs.resolve.outputs.image_webui }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          submodules: true
-          ref: ${{ needs.resolve.outputs.tag }}
-
-      - name: Prepare environment
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: echo "PLATFORM_PAIR=$(printf '%s' "$PLATFORM" | tr '/' '-')" >> "$GITHUB_ENV"
-
-      # Both arm64 legs of v7.1.19 failed right here ("Artifact download failed
-      # after 5 retries", a 25 s blob-store flake), and the release's images
-      # waited hours for a hand re-run. One more attempt after a pause.
-      - name: Stage the PS5 ELF images for the engine embed
-        id: elves
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload-elves
-          path: /tmp/payload-elves
-
-      - name: Wait before retrying the artifact download
-        if: steps.elves.outcome == 'failure'
-        run: sleep 30
-
-      - name: Stage the PS5 ELF images for the engine embed (retry)
-        if: steps.elves.outcome == 'failure'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: ps5upload-payload-elves
-          path: /tmp/payload-elves
-
-      - name: Move them into the engine's embed directory
-        # `build.rs` looks here first — the same convention `webui/` uses for
-        # the React bundle, so the images ride along in the existing
-        # `COPY engine/` layer and no Dockerfile needs a second context path.
-        run: |
-          set -euo pipefail
-          mkdir -p engine/crates/ps5upload-engine/payload
-          cp -v /tmp/payload-elves/ps5upload.elf \
-                /tmp/payload-elves/installer/ps5upload-installer.elf \
-                engine/crates/ps5upload-engine/payload/
-          # PS5Upload Play's zip, when this tag has the app (build.rs looks for it here too).
-          for z in /tmp/payload-elves/play/PS5Upload-Play-FAKE99261-*.zip; do
-            [ -f "$z" ] && cp -v "$z" engine/crates/ps5upload-engine/payload/
-          done
-          ls -la engine/crates/ps5upload-engine/payload/
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
-        id: meta
-        with:
-          images: ${{ env.IMAGE }}
-
-      # Same build, loaded locally and run before anything is pushed: a
-      # release tag can't be moved, so a broken image would need a new release.
-      # No build-args, so this IS the image pushed below (the push step is a
-      # cache hit): it used to be built with PS5UPLOAD_BASE_URL=/ps5/, which
-      # tested a different image and rebuilt the whole engine for the push.
-      # The prefix is applied at run time, so the prefixed deployment is
-      # covered by running the same image with that variable set.
-      - name: Build for the smoke test
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: engine/Dockerfile.webui
-          platforms: ${{ matrix.platform }}
-          load: true
-          tags: ps5upload-smoke:local
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
-
-      - name: Smoke-test the image
-        run: scripts/docker-smoke.sh ps5upload-smoke:local --webui
-
-      - name: Smoke-test the same image under a URL prefix
-        env:
-          SMOKE_BASE_PATH: /ps5
-        run: scripts/docker-smoke.sh ps5upload-smoke:local --webui
-
-      - name: Build and push by digest
-        id: push
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: engine/Dockerfile.webui
-          platforms: ${{ matrix.platform }}
-          labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }}
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ env.PLATFORM_PAIR }},mode=max
-
-      - name: Export digest
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          mkdir -p /tmp/digests
-          touch "/tmp/digests/${DIGEST#sha256:}"
-
-      # Distinct "webui-digests-" prefix (not just a "webui-" infix) so the
-      # plain engine `merge` job's `pattern: digests-*` can't glob-match
-      # these artifacts and fold a webui digest into the minimal image's
-      # manifest.
+      # "webui-digests-", so that the engine image's `merge` (`pattern: digests-*`) can't take them.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: webui-digests-${{ env.PLATFORM_PAIR }}
-          path: /tmp/digests/*
+          path: /tmp/webui-digests/*
           if-no-files-found: error
           retention-days: 1
 
@@ -668,7 +547,7 @@ jobs:
 
   # ── Merge the webui image's per-arch digests ────────────────────────────────
   merge-webui:
-    needs: [resolve, build-webui]
+    needs: [resolve, build]
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

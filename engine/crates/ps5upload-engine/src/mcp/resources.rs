@@ -366,10 +366,7 @@ mod tests {
                 ignore.lines().any(|line| line == format!("!{file}")),
                 "{file} in .dockerignore"
             );
-            for dockerfile in [
-                include_str!("../../../../Dockerfile"),
-                include_str!("../../../../Dockerfile.webui"),
-            ] {
+            for dockerfile in [include_str!("../../../../Dockerfile")] {
                 assert!(
                     dockerfile
                         .lines()

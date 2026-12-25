@@ -206,7 +206,6 @@ pub(crate) mod usbnet_engine;
 mod vinput_api;
 mod wake_login_api;
 mod web_pages;
-#[cfg(feature = "webui")]
 mod webui;
 mod win_net;
 mod work_dir;
@@ -2779,21 +2778,17 @@ pub(crate) fn json_err(code: StatusCode, msg: impl Into<String>) -> impl IntoRes
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
-/// GET / — full React SPA when the `webui` feature is compiled in; otherwise
+/// GET / — the app, when there is a build of it to serve (webui.rs); otherwise
 /// the minimal transfer-and-jobs dashboard baked into `static/index.html`.
-async fn ui_handler() -> impl IntoResponse {
-    #[cfg(feature = "webui")]
-    {
-        webui::spa_response("index.html")
+async fn ui_handler() -> axum::response::Response {
+    if let Some(ui) = webui::served() {
+        return ui.index().await;
     }
-    #[cfg(not(feature = "webui"))]
-    {
-        (
-            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            include_str!("../static/index.html"),
-        )
-            .into_response()
-    }
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        include_str!("../static/index.html"),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -14514,6 +14509,8 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     // Play Together: the defaults a self-hosted engine takes from its environment, then "Invites
     // work" and the rest as they were last set.
     self_host::log_settings();
+    // Read now, so that a wrong folder is said at the start and not at the first page.
+    let _ = webui::served();
     join::load_invites();
     // "Play from another device": an expired code leaves the hub; remembered devices can knock.
     join::self_play::spawn_keeper();
@@ -16008,14 +16005,9 @@ fn build_app_and_mcp(
     );
     let app = app.merge(mcp::router(mcp_state.clone()));
 
-    // SPA fallback: serve the embedded React bundle for every path that doesn't
-    // match an explicit /api/* route above.  Only compiled when the `webui`
-    // feature is on (Docker / self-hosted image); the regular build keeps the
-    // simple `GET /` dashboard handler above. An unknown /api/* path is a JSON
-    // 404 in every build.
-    #[cfg(feature = "webui")]
-    let app = app.fallback(webui::spa_fallback);
-    #[cfg(not(feature = "webui"))]
+    // Every path without a route of its own: a file or page of the app when there is a build of it
+    // to serve (the Docker web UI image, webui.rs), else a 404. An unknown /api/* path is a JSON 404
+    // either way.
     let app = app.fallback(api_errors::fallback);
 
     let app = if base.is_empty() {

@@ -12,7 +12,7 @@
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)
 # `npm ci` — NOT `npm install`. The lockfile carries `libc` fields that select
 # musl vs glibc native binaries for the Alpine-based web UI image
-# (engine/Dockerfile.webui, node:26-alpine). npm 11 writes them; npm 10 does
+# (engine/Dockerfile, node:26-alpine). npm 11 writes them; npm 10 does
 # not know the field and DELETES it on every `npm install`. Since this target
 # runs on every build, an older npm silently stripped that metadata and it had
 # to be hand-reverted before each release. `npm ci` installs strictly FROM the

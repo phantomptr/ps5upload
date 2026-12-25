@@ -1,7 +1,12 @@
-# Minimal scratch image for ps5upload-engine. Build context is the REPO ROOT
-# (the build COPYs payload/ and third_party/), NOT engine/.
-# Official multi-arch image: docker pull ghcr.io/phantomptr/ps5upload-engine:latest
-#   docker build -f engine/Dockerfile -t ps5upload-engine .
+# PS5Upload's two images, from one build of the engine:
+#   engine  the engine alone, for the desktop app on another computer or for scripts
+#   webui   the engine with the app in it: open http://<server>:19113 in a browser (the default)
+# Build context is the REPO ROOT (the build COPYs payload/ and third_party/), NOT engine/:
+#   docker build -f engine/Dockerfile --target engine -t ps5upload-engine .
+#   docker build -f engine/Dockerfile --target webui -t ps5upload-engine-webui .
+# Official multi-arch images (.github/workflows/docker-engine.yml):
+#   docker pull ghcr.io/phantomptr/ps5upload-engine:latest
+#   docker pull ghcr.io/phantomptr/ps5upload-engine-webui:latest
 # On a Linux server, use engine/compose.yaml, or the equivalent:
 #   docker run -d --network host -v ps5upload-data:/data \
 #     -e PS5_ADDR=192.168.1.50 -e PS5UPLOAD_ALLOW_IP=192.168.1.0/24 \
@@ -47,6 +52,27 @@
 # to the LAN interface (e.g. `-p 192.168.1.10:19113:19113`), not 0.0.0.0 on a
 # public host.
 
+# ── The app (client/dist): the same files for every architecture ─────────────
+# Pinned to a release with the October 2026 Node security fixes (Brotli, TLS hostname checks).
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend
+
+# The client at its repo-relative place: the FAQ and Changelog screens bundle
+# ../FAQ.md and ../CHANGELOG.md from the repo root.
+WORKDIR /repo/client
+# Copy only the client package files first so npm ci is cached
+COPY client/package.json client/package-lock.json ./
+RUN npm ci --silent --no-audit --no-fund
+
+# Now copy the rest of the client source and build
+COPY client/ .
+COPY FAQ.md CHANGELOG.md ../
+# Left empty, the bundle's paths are relative and one image runs at any prefix: the engine writes
+# PS5UPLOAD_BASE_URL into the page when it serves it. A value here bakes that prefix in instead.
+ARG PS5UPLOAD_BASE_URL=
+ENV VITE_BASE_URL=$PS5UPLOAD_BASE_URL
+RUN npm run build:vite
+
+# ── The engine ───────────────────────────────────────────────────────────────
 FROM rust:1.100.1-alpine3.25@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS builder
 
 # g++ compiles unrar's bundled C++ (for the ps5upload-unrar helper) against
@@ -87,7 +113,11 @@ WORKDIR /build/engine
 # Cargo.toml (a stale lock after a squash merge fails here, not re-resolves).
 # ps5upload-unrar is the RAR helper the engine starts (UnRAR is never linked into
 # the engine; LICENSES/UnRAR-exception.md). It goes next to the engine below.
-RUN LD_PRELOAD=/usr/lib/libmimalloc.so.3 cargo build --locked --release -p ps5upload-engine -p ps5upload-unrar
+# The programs alone stay in the layer: the build's other files are gigabytes, too much for a
+# build cache.
+RUN LD_PRELOAD=/usr/lib/libmimalloc.so.3 cargo build --locked --release --target-dir /tmp/target -p ps5upload-engine -p ps5upload-unrar \
+ && mkdir /out && mv /tmp/target/release/ps5upload-engine /tmp/target/release/ps5upload-unrar /out/ \
+ && rm -r /tmp/target
 
 # The runtime image is `scratch`, which has no /tmp and no home: the engine
 # could not stage an uploaded package ("could not create upload dir:
@@ -125,11 +155,12 @@ RUN apt-get update \
  && mkdir -p /rootfs-glibc/usr/share/doc \
  && cp -r /usr/share/doc/libc6 /usr/share/doc/libgcc-s1 /rootfs-glibc/usr/share/doc/
 
-FROM scratch
+# ── The engine alone ─────────────────────────────────────────────────────────
+FROM scratch AS engine
 COPY LICENSE /LICENSE
-COPY --from=builder /build/engine/target/release/ps5upload-engine /ps5upload-engine
+COPY --from=builder /out/ps5upload-engine /ps5upload-engine
 # The engine looks for the RAR helper next to its own binary.
-COPY --from=builder /build/engine/target/release/ps5upload-unrar /ps5upload-unrar
+COPY --from=builder /out/ps5upload-unrar /ps5upload-unrar
 # /tmp: small scratch files. Uploaded packages and copies from a saved server
 # go to the data folder (PS5UPLOAD_STAGING_DIR moves them), since this layer is
 # no volume. It is copied as a child of /rootfs because copying a directory
@@ -160,3 +191,16 @@ USER 65532:65532
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/ps5upload-engine", "--healthcheck"]
 ENTRYPOINT ["/ps5upload-engine"]
+
+# ── The engine with the app in it ────────────────────────────────────────────
+FROM engine AS webui
+COPY --from=frontend /repo/client/dist/ /webui/
+ENV PS5UPLOAD_WEBUI_DIR=/webui
+# The same prefix as the one baked into the page above, when there is one.
+ARG PS5UPLOAD_BASE_URL=
+ENV PS5UPLOAD_BASE_URL=$PS5UPLOAD_BASE_URL
+# The web UI over HTTPS too, on the engine port + 1 (19114; PS5UPLOAD_HTTPS_PORT moves it), with a
+# self-signed certificate kept in /data/.ps5upload/https. A browser on another device needs it for
+# controllers, the microphone and video decoding. PS5UPLOAD_HTTPS=0 turns it off.
+ENV PS5UPLOAD_HTTPS=1
+EXPOSE 19114

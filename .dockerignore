@@ -1,8 +1,6 @@
-# Root-level .dockerignore. Applies to every image build — both
-# engine/Dockerfile (engine only) and engine/Dockerfile.webui (full-stack
-# web UI). Both use the repo root as their context, because the cargo
-# workspaces patch `unrar` to the vendored copy at third_party/unrar and a
-# narrower context would put that path outside it.
+# Root-level .dockerignore. Applies to every image build (engine/Dockerfile makes both images).
+# It uses the repo root as its context, because the cargo workspaces patch `unrar` to the vendored
+# copy at third_party/unrar and a narrower context would put that path outside it.
 #
 # (engine/.dockerignore is now dead for CI builds; it only applies if
 # someone runs `docker build engine/` by hand.)

@@ -1,53 +1,53 @@
-//! Embedded React SPA served when the `webui` Cargo feature is enabled.
+//! The app itself in a browser, served by the engine: the Docker web UI image (engine/Dockerfile).
 //!
-//! The `webui/` directory next to this crate's `Cargo.toml` must be
-//! populated with the Vite output from `client/dist` **before** the Rust
-//! build runs.  The Docker multi-stage build does this; for local dev copy
-//! manually:
+//! `PS5UPLOAD_WEBUI_DIR` names a folder with the client build (`client/dist`). The engine is the
+//! same program with and without it, so one build serves both images. By hand:
 //!
 //! ```sh
 //! npm --prefix client run build:vite
-//! cp -r client/dist/* engine/crates/ps5upload-engine/webui/
-//! cargo build -p ps5upload-engine --features webui
+//! PS5UPLOAD_WEBUI_DIR=client/dist cargo run -p ps5upload-engine
 //! ```
 //!
-//! In release builds every file is baked into the binary, so the final
-//! `FROM scratch` Docker stage only needs the binary itself.  In debug
-//! builds `rust-embed` reads from disk so the SPA can be hot-patched.
+//! The folder is listed once, when it is first needed: a request can only name a file of that list,
+//! never another place on the disk.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use axum::{
     extract::Request,
-    http::header,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
-use rust_embed::RustEmbed;
 
-/// All files under `webui/` embedded at compile time.
-/// The `#[folder]` path is relative to `CARGO_MANIFEST_DIR`.
-#[derive(RustEmbed)]
-#[folder = "webui/"]
-struct WebAssets;
+/// The folder with the client build.
+pub(crate) const DIR_ENV: &str = "PS5UPLOAD_WEBUI_DIR";
 
-/// Build a response for a single embedded asset, or fall back to a 404.
-/// Does NOT perform the SPA fallback to `index.html` — callers that want
-/// SPA fallback should use `spa_fallback` or `spa_response`.
-fn asset_response(path: &str) -> Option<Response> {
-    let file = WebAssets::get(path)?;
-    let mime = mime_guess::from_path(path)
-        .first_raw()
-        .unwrap_or("application/octet-stream");
-    // `Cow::Borrowed` in a release build: the file goes out with no copy made per request.
-    let body = axum::body::Body::from(file.data);
-    Some(
-        (
-            [
-                (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, cache_control_for(path)),
-            ],
-            body,
-        )
-            .into_response(),
-    )
+/// The files of a client build: the name in a URL (`assets/index-abc123.js`) and where it is.
+#[derive(Debug, Default)]
+pub(crate) struct WebUi {
+    files: HashMap<String, PathBuf>,
+}
+
+/// The build named by `PS5UPLOAD_WEBUI_DIR`; `None` when there is none, and then the engine answers
+/// `/` with its small dashboard. Read once.
+pub(crate) fn served() -> Option<&'static WebUi> {
+    static UI: OnceLock<Option<WebUi>> = OnceLock::new();
+    UI.get_or_init(|| {
+        let dir = PathBuf::from(std::env::var_os(DIR_ENV).filter(|d| !d.is_empty())?);
+        match WebUi::load(&dir) {
+            Ok(ui) => Some(ui),
+            Err(e) => {
+                crate::log_error!(
+                    "no web UI: {DIR_ENV}={} is not the app's build ({e})",
+                    dir.display()
+                );
+                None
+            }
+        }
+    })
+    .as_ref()
 }
 
 /// `assets/` names carry a hash of their content, so a copy never goes stale. Anything else
@@ -95,82 +95,117 @@ fn looks_like_a_file(path: &str) -> bool {
     mime_guess::from_path(path).first().is_some()
 }
 
-/// Return a response for `path` inside the embedded bundle.  If the path is
-/// not found, serve `index.html` instead (SPA client-side-routing fallback).
-pub fn spa_response(path: &str) -> Response {
-    let found = (path != "index.html")
-        .then(|| asset_response(path))
-        .flatten();
-    found.unwrap_or_else(|| {
-        // Serve index.html as the SPA shell for any path the router doesn't
-        // recognise.  The React app's client-side router takes over from here.
-        match WebAssets::get("index.html") {
+impl WebUi {
+    /// The build in `dir`. An error without an index.html: the folder is then not a build.
+    pub(crate) fn load(dir: &Path) -> std::io::Result<WebUi> {
+        let mut ui = WebUi::default();
+        ui.list(dir, "")?;
+        if ui.files.contains_key("index.html") {
+            Ok(ui)
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "no index.html in it",
+            ))
+        }
+    }
+
+    /// Real files and folders only: a link could lead out of the build.
+    fn list(&mut self, dir: &Path, below: &str) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let name = format!("{below}{name}");
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                self.list(&entry.path(), &format!("{name}/"))?;
+            } else if kind.is_file() {
+                self.files.insert(name, entry.path());
+            }
+        }
+        Ok(())
+    }
+
+    async fn read(&self, name: &str) -> Option<Vec<u8>> {
+        tokio::fs::read(self.files.get(name)?).await.ok()
+    }
+
+    async fn asset(&self, path: &str) -> Option<Response> {
+        let data = self.read(path).await?;
+        let mime = mime_guess::from_path(path)
+            .first_raw()
+            .unwrap_or("application/octet-stream");
+        Some(
+            (
+                [
+                    (header::CONTENT_TYPE, mime),
+                    (header::CACHE_CONTROL, cache_control_for(path)),
+                ],
+                data,
+            )
+                .into_response(),
+        )
+    }
+
+    /// The app's page, told its prefix; the app's own router takes over from there.
+    pub(crate) async fn index(&self) -> Response {
+        match self.read("index.html").await {
             Some(index) => (
                 [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
                     (header::CACHE_CONTROL, cache_control_for("index.html")),
                 ],
-                crate::web_pages::page_shell(&index.data, crate::host_guard::base_path()),
+                crate::web_pages::page_shell(&index, crate::host_guard::base_path()),
             )
                 .into_response(),
-            // index.html is embedded at build time when the webui feature is
-            // enabled. If we hit this path the binary was misbuilt (webui
-            // feature on but no client build output). Return a clear error
-            // instead of panicking so the engine stays up for API use.
+            // The folder went away while the engine runs: the API still works.
             None => (
+                StatusCode::NOT_FOUND,
                 [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                axum::body::Body::from(
-                    "webui index.html not found — rebuild with the client assets bundled.",
-                ),
+                "the web UI's files are gone: start the engine again",
             )
                 .into_response(),
         }
-    })
-}
-
-/// Axum fallback handler: maps the request path to an embedded asset; serves
-/// `index.html` for anything not found (SPA deep-link support).
-pub async fn spa_fallback(req: Request) -> Response {
-    let raw = req.uri().path();
-    // Strip the leading '/' — `RustEmbed` uses bare paths like "index.html"
-    // and "assets/foo-abc123.js".
-    let decoded = decode_path(raw);
-    let path = decoded.trim_start_matches('/');
-
-    if path.is_empty() || path == "index.html" {
-        return spa_response("index.html");
     }
 
-    // An API path no route serves is not a page: a client (or an older/newer one) asking for
-    // a route this engine lacks must see a 404, not the SPA shell with status 200.
-    if path.starts_with("api/") {
-        return crate::api_errors::no_such_route(raw);
-    }
+    /// The router's fallback: a file of the build, else the app's page (a deep link).
+    pub(crate) async fn fallback(&self, req: Request) -> Response {
+        let raw = req.uri().path();
+        let decoded = decode_path(raw);
+        let path = decoded.trim_start_matches('/');
 
-    // Try the exact path first (for assets, favicon, etc.).
-    if let Some(resp) = asset_response(path) {
-        return resp;
-    }
+        if path.is_empty() || path == "index.html" {
+            return self.index().await;
+        }
 
-    if looks_like_a_file(path) {
-        return (
-            axum::http::StatusCode::NOT_FOUND,
-            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-            format!("no such file: {path}"),
-        )
-            .into_response();
-    }
+        // An API path no route serves is not a page: a client (or an older/newer one) asking for
+        // a route this engine lacks must see a 404, not the page with status 200.
+        if crate::api_errors::is_api_path(&format!("/{path}")) {
+            return crate::api_errors::no_such_route(raw);
+        }
 
-    // Not found → SPA shell.  The React router will render a 404 page if the
-    // route is truly invalid, or the correct screen if the user navigated
-    // directly to e.g. `/library`.
-    spa_response("index.html")
+        if let Some(r) = self.asset(path).await {
+            return r;
+        }
+
+        if looks_like_a_file(path) {
+            return (
+                StatusCode::NOT_FOUND,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                format!("no such file: {path}"),
+            )
+                .into_response();
+        }
+
+        self.index().await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::StatusCode;
 
     #[test]
     fn hashed_assets_are_kept_for_good_and_the_shell_is_asked_for_each_time() {
@@ -195,28 +230,102 @@ mod tests {
         assert_eq!(decode_path("/a%ff.js"), "/a%ff.js");
     }
 
-    async fn status_of(path: &str) -> StatusCode {
+    /// A small build, and a file next to it that is not part of it.
+    fn build() -> (PathBuf, WebUi) {
+        let t = crate::test_tmp::temp_path(format!("ps5u-webui-{}", rand_name()));
+        let dist = t.join("dist");
+        std::fs::create_dir_all(dist.join("assets")).unwrap();
+        std::fs::write(
+            dist.join("index.html"),
+            "<html><head></head><script src=\"./assets/app-abc123.js\"></script></html>",
+        )
+        .unwrap();
+        std::fs::write(dist.join("assets/app-abc123.js"), "let a = 1;").unwrap();
+        std::fs::write(t.join("secret.txt"), "not yours").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(t.join("secret.txt"), dist.join("link.txt")).unwrap();
+        let ui = WebUi::load(&dist).unwrap();
+        (t, ui)
+    }
+
+    fn rand_name() -> String {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        format!(
+            "{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    async fn get(ui: &WebUi, path: &str) -> (StatusCode, String, String) {
         let req = Request::builder()
             .uri(path)
             .body(axum::body::Body::empty())
             .unwrap();
-        spa_fallback(req).await.status()
+        let r = ui.fallback(req).await;
+        let kind = r.headers()[header::CONTENT_TYPE].to_str().unwrap().into();
+        let status = r.status();
+        let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+        (status, kind, String::from_utf8(body.to_vec()).unwrap())
     }
 
-    /// A missing font or script must not come back as the shell with a 200, and a page of the
-    /// app must still get the shell.
     #[tokio::test]
-    async fn a_missing_file_is_a_404_and_a_page_is_the_shell() {
-        assert_eq!(
-            status_of("/assets/gone-abc123.js").await,
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(
-            status_of("/assets/my%20gone.woff2").await,
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(status_of("/library").await, StatusCode::OK);
-        assert_eq!(status_of("/games/PPSA01234").await, StatusCode::OK);
-        assert_eq!(status_of("/api/nope").await, StatusCode::NOT_FOUND);
+    async fn the_build_is_served_and_every_page_is_the_index() {
+        let (t, ui) = build();
+        let (code, kind, body) = get(&ui, "/assets/app-abc123.js").await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(kind.contains("javascript"), "{kind}");
+        assert_eq!(body, "let a = 1;");
+        for page in ["/", "/index.html", "/library", "/games/PPSA01234"] {
+            let (code, kind, body) = get(&ui, page).await;
+            assert_eq!(code, StatusCode::OK, "{page}");
+            assert!(kind.starts_with("text/html"), "{page}: {kind}");
+            assert!(
+                body.contains("src=\"/assets/app-abc123.js\""),
+                "{page}: {body}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    /// A missing font or script must not come back as the page with a 200.
+    #[tokio::test]
+    async fn a_missing_file_or_route_is_a_404() {
+        let (t, ui) = build();
+        for path in [
+            "/assets/gone-abc123.js",
+            "/assets/my%20gone.woff2",
+            "/api/nope",
+        ] {
+            assert_eq!(get(&ui, path).await.0, StatusCode::NOT_FOUND, "{path}");
+        }
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[tokio::test]
+    async fn nothing_outside_the_build_is_served() {
+        let (t, ui) = build();
+        for path in [
+            "/../secret.txt",
+            "/%2e%2e/secret.txt",
+            "/assets/../../secret.txt",
+            "/..%2fsecret.txt",
+            "/link.txt",
+        ] {
+            let (code, _, body) = get(&ui, path).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+            assert!(!body.contains("not yours"), "{path}");
+        }
+        let _ = std::fs::remove_dir_all(t);
+    }
+
+    #[test]
+    fn a_folder_without_the_page_is_no_build() {
+        let t = crate::test_tmp::temp_path(format!("ps5u-webui-{}", rand_name()));
+        std::fs::create_dir_all(&t).unwrap();
+        assert!(WebUi::load(&t).is_err());
+        assert!(WebUi::load(&t.join("gone")).is_err());
+        let _ = std::fs::remove_dir_all(t);
     }
 }

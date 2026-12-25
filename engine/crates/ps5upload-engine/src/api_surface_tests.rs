@@ -161,7 +161,6 @@ async fn unknown_routes_and_wrong_methods_answer_json() {
     assert_shaped(r, StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed").await;
 }
 
-#[cfg(not(feature = "webui"))]
 #[tokio::test]
 async fn outside_the_api_a_404_stays_a_plain_404() {
     let r = get(&app(), "/not-api").await;

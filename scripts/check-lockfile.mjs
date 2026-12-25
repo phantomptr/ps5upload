@@ -3,7 +3,7 @@
  * Guard the client lockfile against a silent downgrade.
  *
  * `client/package-lock.json` carries `libc` fields on the platform-specific
- * optional dependencies. They are not decoration: `engine/Dockerfile.webui`
+ * optional dependencies. They are not decoration: `engine/Dockerfile`
  * builds the web UI on `node:26-alpine` — musl, not glibc — and npm uses
  * `libc` to pick the matching native binaries. npm 11 writes and honours the
  * field; npm 10 does not know it and DELETES it from the lockfile on any
@@ -53,7 +53,7 @@ function main() {
     console.error(
       "[check-lockfile] client/package-lock.json has lost its `libc` fields.\n" +
         "  These select musl vs glibc native binaries for the Alpine-based\n" +
-        "  web UI Docker build (engine/Dockerfile.webui, node:26-alpine).\n" +
+        "  web UI Docker build (engine/Dockerfile, node:26-alpine).\n" +
         "  An npm older than 11 deletes them on `npm install`.\n" +
         `  Local npm: ${process.env.npm_config_user_agent ?? "unknown"}\n` +
         "  Restore with:  git checkout -- client/package-lock.json\n" +

@@ -398,7 +398,8 @@ fn the_docker_images_carry_what_the_linux_builds_load() {
         // x86_64 only
         "libmvec.so.1",
     ];
-    for file in ["Dockerfile", "Dockerfile.webui"] {
+    // One stage carries them for both images (the web UI image is made from the engine's).
+    for file in ["Dockerfile"] {
         let s = std::fs::read_to_string(engine.join(file)).unwrap();
         assert!(s.contains("COPY --from=glibc /rootfs-glibc/ /"), "{file}");
         for arch in ["x86_64", "aarch64"] {

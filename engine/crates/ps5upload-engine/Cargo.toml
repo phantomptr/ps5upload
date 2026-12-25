@@ -17,11 +17,6 @@ path = "src/main.rs"
 ## `#[ignore]`d and needs a real console, disk image or network, so without this feature they are
 ## not built or listed at all. Run them with `cargo test -p ps5upload-engine --features live -- --ignored`.
 live = []
-## Embed the Vite-built React bundle so the engine serves the full web UI
-## when accessed from a browser. Build requires a pre-populated `webui/`
-## directory next to this Cargo.toml (populated from `client/dist` by the
-## Docker multi-stage build or manually with `cp -r client/dist/* engine/crates/ps5upload-engine/webui/`).
-webui = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -38,7 +33,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Cache keys and ETags for the on-disk artwork cache (icon_cache.rs).
 # Already a workspace dependency via ps5upload-core; not a new build cost.
 blake3.workspace = true
-mime_guess = { version = "2", optional = true }
+mime_guess = "2"
 smb2 = "0.44"
 ps5upload-core = { path = "../ps5upload-core" }
 ps5upload-tailnet = { path = "../ps5upload-tailnet" }
@@ -57,7 +52,6 @@ ps5-dump-forge-patch = { path = "../ps5-dump-forge-patch" }
 ps5-dump-forge-exfat = { path = "../ps5-dump-forge-exfat" }
 # Unpacks .lz4 links on their way to the console (link_lz4); same version and features as ps5upload-fpkg.
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
-rust-embed = { version = "8", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # "process": Go live runs ffmpeg (rp_golive.rs).

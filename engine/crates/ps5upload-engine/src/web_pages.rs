@@ -145,7 +145,6 @@ async fn gzipped(print: u64, body: &Bytes) -> Option<Bytes> {
 /// relative paths, and only gets the tag. The Home Screen icons and manifest are this engine's own
 /// routes, not files of the bundle (`/app-icon/`, app_icon.rs): they get the prefix too, or a
 /// phone behind a reverse proxy asks the proxy's root for them.
-#[cfg(any(feature = "webui", test))]
 pub(crate) fn page_shell(html: &[u8], prefix: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(html);
     let text = text

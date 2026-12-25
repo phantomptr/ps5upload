@@ -87,9 +87,11 @@ pub(crate) fn no_such_route(path: &str) -> Response {
         .into_response()
 }
 
-/// The router's fallback when the web UI is not compiled in (with it, `webui::spa_fallback`).
-#[cfg(not(feature = "webui"))]
+/// The router's fallback: the web UI's when there is one to serve, else a 404.
 pub(crate) async fn fallback(req: Request) -> Response {
+    if let Some(ui) = crate::webui::served() {
+        return ui.fallback(req).await;
+    }
     let path = req.uri().path();
     if is_api_path(path) {
         no_such_route(path)

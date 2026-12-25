@@ -16,7 +16,7 @@
 //!
 //! Two search locations, in order:
 //!   1. `crates/ps5upload-engine/payload/` — the staging directory the
-//!      Docker build populates, exactly like `webui/` for the React bundle.
+//!      Docker build populates.
 //!      This keeps the images inside the `COPY engine/` layer so no
 //!      Dockerfile needs a second context path.
 //!   2. `<repo root>/payload/` — where `make payload` writes them, so a
