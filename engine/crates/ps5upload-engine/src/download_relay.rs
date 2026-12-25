@@ -789,6 +789,9 @@ mod tests {
         let (first, later) = (MemFs::new(&[]), Arc::new(MemFs::new(&[])));
         let again = || Ok(Arc::clone(&later) as Arc<dyn RemoteFs>);
         let rt = tokio::runtime::Runtime::new().unwrap();
+        // One server in truth: the folders the first session made are there for the next.
+        rt.block_on(make_dirs(later.as_ref(), "/b/game/sce_sys"))
+            .unwrap();
         for (idle, on_first) in [(Duration::from_secs(3600), true), (Duration::ZERO, false)] {
             relay(
                 rt.handle(),
