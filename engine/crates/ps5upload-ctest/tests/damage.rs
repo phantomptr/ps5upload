@@ -184,28 +184,42 @@ fn a_block_that_is_damaged_every_time_ends_the_upload_with_its_own_reason() {
 }
 
 /// The end of the file is written to while its beginning is on its way: the upload is done, and
-/// says which file may be a mix. (Bigger than the 96 MiB the sender reads ahead.)
+/// says which file may be a mix. (Bigger than the 96 MiB the sender reads ahead.) The sender is held
+/// at the file's first bytes until the write is done, so a slow disk can't let it finish first.
 #[test]
 fn a_file_written_to_while_it_is_sent_is_named() {
     let rig = Rig::new("dmg-changed");
     let src = rig.big(160 * MIB);
-    let sent = Arc::new(AtomicU64::new(0));
-    let mut c = TransferConfig::new("127.0.0.1:9120");
-    c.progress_bytes = Some(sent.clone());
-    c.bandwidth_cap_bps = Some(64 << 20);
+    let c = TransferConfig::new("127.0.0.1:9120");
     let file = src.join("big.bin");
-    let writer = std::thread::spawn(move || {
-        let t = Instant::now();
-        while sent.load(Ordering::Acquire) < MIB as u64 {
-            assert!(t.elapsed() < Duration::from_secs(30), "nothing was sent");
-            std::thread::sleep(Duration::from_millis(5));
+    let writes = Arc::new(AtomicU64::new(0));
+    let done = writes.clone();
+    ava1::damage::test::set(Some(Box::new(move |_, off, _: &mut [u8]| {
+        if off != 0 || done.load(Ordering::SeqCst) != 0 {
+            return;
         }
-        let mut f = std::fs::OpenOptions::new().write(true).open(file).unwrap();
-        f.seek(SeekFrom::End(-4096)).unwrap();
-        f.write_all(&[9u8; 4096]).unwrap();
-    });
+        let modified = || std::fs::metadata(&file).unwrap().modified().unwrap();
+        let before = modified();
+        let t = Instant::now();
+        // Again until the file's time moves on: some disks count it in steps.
+        while modified() == before {
+            assert!(
+                t.elapsed() < Duration::from_secs(30),
+                "the time stands still"
+            );
+            let mut f = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+            f.seek(SeekFrom::End(-4096)).unwrap();
+            f.write_all(&[9u8; 4096]).unwrap();
+            f.sync_all().unwrap();
+        }
+        done.fetch_add(1, Ordering::SeqCst);
+    })));
     let r = rig.upload(&src, &c, 0x93).expect("the upload ends OK");
-    writer.join().unwrap();
+    assert_eq!(
+        writes.load(Ordering::SeqCst),
+        1,
+        "written to on the way, once"
+    );
     let ack: serde_json::Value = serde_json::from_str(&r.commit_ack_body).unwrap();
     assert_eq!(ack["changed_count"], 1, "{ack}");
     assert_eq!(ack["changed_files"], serde_json::json!(["big.bin"]));
