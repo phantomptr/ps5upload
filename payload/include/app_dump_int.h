@@ -23,6 +23,11 @@ int ad_write_all(int fd, const void *buf, size_t n);
 int ad_pwrite_all(int fd, const void *buf, size_t n, off_t off);
 /* 0 when all n bytes were read, -1 otherwise. */
 int ad_pread_all(int fd, void *buf, size_t n, off_t off);
+/* 1 when the data of the mounted file `path` is not on this console (see app_dump.h, "missing"). A
+ * pointer so that the host test can say which files are missing. */
+extern int (*app_dump_absent)(const char *path, uint64_t size);
+/* pread(2), swapped by the host test. */
+extern ssize_t (*ad_pread)(int fd, void *buf, size_t n, off_t off);
 /* `size` bytes of in_fd from `off` into a new `dst` (truncated). track: progress via h->add (bytes
  * only; the caller adds the file). 0, -1 an error (errno), -2 cancelled. */
 int ad_copy_range(int in_fd, uint64_t off, uint64_t size, const char *dst, const app_dump_hooks_t *h, int track);

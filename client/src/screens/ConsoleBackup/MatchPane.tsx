@@ -1,7 +1,7 @@
 // Backup & Restore › Match another PS5: what the connected PS5 has that another in the list does
 // not, and copying it across. Games go through the other console's upload queue (as Files › Send to
 // another console), saves one after another through the engine. Nothing there is replaced.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { GitCompareArrows, Send } from "lucide-react";
 
@@ -13,16 +13,17 @@ import {
   type ProfileUser,
   type SaveEntry,
 } from "../../api/ps5";
-import { copySaveToConsole } from "../../api/saveShare";
 import { Button, Card, Checkbox, ErrorCard, ProgressBar, Select, SuccessCard, WarningCard } from "../../components";
 import { consoleAddr, hostOf } from "../../lib/addr";
 import { likelyUser, missingGames, missingSaves, type MissingGame } from "../../lib/consoleMatch";
 import { formatBytes } from "../../lib/format";
 import { queueLinkFor } from "../../lib/gamePage";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { useOnChange } from "../../lib/useOnChange";
 import { queueConsoleSend } from "../../state/consoleSendQueue";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
+import { clearSaveCopy, copySaves, saveCopyKey, stopSaveCopy, useSaveCopyRuns, type SaveCopyRun } from "../../state/saveCopyRun";
 import { profileNameForHost, useRosterStore } from "../../state/roster";
 import { SendToConsoleDialog } from "../FileSystem/SendToConsoleDialog";
 
@@ -72,12 +73,13 @@ export function MatchPane({ host }: { host: string }) {
   const [result, setResult] = useState<Compared | null>(null);
   // Another console picked, or another connected, while one was read: that answer is dropped.
   const turn = useRef(0);
-  useEffect(() => {
+  useOnChange(`${host}|${target}`, () => {
     turn.current += 1;
     setResult(null);
     setError(null);
     setBusy(false);
-  }, [host, target]);
+  });
+  const copying = useSaveCopyRuns((s) => s.byPair[saveCopyKey(host, target)]);
 
   const nameOf = (h: string) => profileNameForHost(h, profiles) || h;
 
@@ -94,7 +96,9 @@ export function MatchPane({ host }: { host: string }) {
       });
     try {
       const [from, to] = await Promise.all([read(host), read(target)]);
-      if (turn.current === mine) setResult({ from, to, target });
+      if (turn.current !== mine) return;
+      clearSaveCopy(host, target);
+      setResult({ from, to, target });
     } catch (e) {
       if (turn.current === mine) setError(`${nameOf(failed)}: ${humanizeCaught(e)}`);
     } finally {
@@ -143,6 +147,13 @@ export function MatchPane({ host }: { host: string }) {
         </div>
       </Card>
       {error && <ErrorCard title={tr("match_failed", undefined, "Couldn't compare the two")} detail={error} />}
+      {/* Started here before, and this page was left since: it is still going, or done. */}
+      {!result && copying && (
+        <Card>
+          <h3 className="text-sm font-semibold">{tr("match_saves", undefined, "Saves")}</h3>
+          <CopyRun run={copying} targetName={nameOf(target)} onStop={() => stopSaveCopy(host, target)} />
+        </Card>
+      )}
       {result && (
         <>
           {(result.from.games.partial || result.to.games.partial) && (
@@ -287,14 +298,44 @@ function Games({ from, result, targetName }: { from: string; result: Compared; t
   );
 }
 
-interface CopyRun {
-  done: number;
-  total: number;
-  failed: { titleId: string; why: string }[];
-  over: boolean;
+/** How copying the saves goes, and how it went. */
+function CopyRun({ run, targetName, onStop }: { run: SaveCopyRun; targetName: string; onStop: () => void }) {
+  const tr = useTr();
+  return (
+    <>
+      {!run.over && (
+        <div className="mt-3 space-y-2">
+          <ProgressBar
+            value={run.total ? run.done / run.total : 0}
+            label={tr("match_saves", undefined, "Saves")}
+          />
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span>{tr("match_copying", { done: run.done, total: run.total }, "Saves copied: {done} of {total}")}</span>
+            <Button size="sm" variant="secondary" disabled={run.stopping} onClick={onStop}>
+              {tr("match_stop", undefined, "Stop after this one")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {run.over && run.copied.length > 0 && (
+        <p className="mt-3 text-sm" data-testid="match-saves-done">
+          {tr("match_saves_done", { n: run.copied.length, name: targetName }, "Saves copied to {name}: {n}")}
+        </p>
+      )}
+      {run.failed.length > 0 && (
+        <ul className="mt-2 space-y-1 text-xs text-[var(--color-bad)]" role="alert">
+          {run.failed.map((f) => (
+            <li key={f.titleId}>
+              {f.name}: {f.why}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
-function Saves({ from, result, targetName }: { from: string; result: Compared; targetName: string }) {
+export function Saves({ from, result, targetName }: { from: string; result: Compared; targetName: string }) {
   const tr = useTr();
   const [fromUser, setFromUser] = useState(() => {
     const has = (u: ProfileUser) => result.from.saves.some((s) => s.kind === "ps5" && s.user_id >>> 0 === u.uid >>> 0);
@@ -303,15 +344,17 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
   const guess = (uid: number) =>
     likelyUser(result.from.users.find((u) => u.uid === uid)?.username, result.to.users);
   const [toUser, setToUser] = useState(() => guess(fromUser));
-  const [copied, setCopied] = useState<ReadonlySet<string>>(new Set());
-  const [run, setRun] = useState<CopyRun | null>(null);
-  const stop = useRef(false);
-  useEffect(
-    () => () => {
-      stop.current = true;
-    },
-    [],
+  const run = useSaveCopyRuns((s) => s.byPair[saveCopyKey(from, result.target)]);
+  /** What went across since the two were compared, by user there. */
+  const [before, setBefore] = useState<ReadonlySet<string>>(new Set());
+  const copied = useMemo(
+    () => new Set([...before, ...(run?.copied ?? []).map((path) => `${run?.toUser}:${path}`)]),
+    [before, run],
   );
+  const forgetRun = () => {
+    setBefore(copied);
+    clearSaveCopy(from, result.target);
+  };
   const missing = useMemo(
     () =>
       toUser === 0
@@ -328,24 +371,15 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
   const nameOf = (id: string) => names.get(id.toUpperCase()) ?? id;
   const running = !!run && !run.over;
 
-  async function copyAll() {
-    stop.current = false;
-    const todo = missing;
-    const at: CopyRun = { done: 0, total: todo.length, failed: [], over: false };
-    setRun({ ...at });
-    for (const s of todo) {
-      if (stop.current) break;
-      try {
-        await copySaveToConsole({ from: hostOf(from), to: result.target, from_path: s.path, to_user: toUser });
-        setCopied((c) => new Set([...c, `${toUser}:${s.path}`]));
-      } catch (e) {
-        at.failed = [...at.failed, { titleId: s.title_id, why: humanizeCaught(e) }];
-      }
-      at.done += 1;
-      setRun({ ...at });
-    }
-    setRun({ ...at, over: true });
-  }
+  const copyAll = () => {
+    setBefore(copied);
+    void copySaves(
+      from,
+      result.target,
+      toUser,
+      missing.map((s) => ({ titleId: s.title_id, name: nameOf(s.title_id), path: s.path })),
+    );
+  };
 
   return (
     <Card>
@@ -370,7 +404,7 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
             const uid = Number(e.target.value);
             setFromUser(uid);
             setToUser(guess(uid));
-            setRun(null);
+            forgetRun();
           }}
         >
           {result.from.users.map((u) => (
@@ -386,7 +420,7 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
           disabled={running}
           onChange={(e) => {
             setToUser(Number(e.target.value));
-            setRun(null);
+            forgetRun();
           }}
           data-testid="match-to-user"
         >
@@ -410,39 +444,12 @@ function Saves({ from, result, targetName }: { from: string; result: Compared; t
               </li>
             ))}
           </ul>
-          <Button className="mt-3" onClick={() => void copyAll()} data-testid="match-copy-saves">
+          <Button className="mt-3" onClick={copyAll} data-testid="match-copy-saves">
             {tr("match_copy_saves", { n: missing.length }, "Copy saves ({n})")}
           </Button>
         </>
       )}
-      {run && running && (
-        <div className="mt-3 space-y-2">
-          <ProgressBar
-            value={run.total ? run.done / run.total : 0}
-            label={tr("match_saves", undefined, "Saves")}
-          />
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span>{tr("match_copying", { done: run.done, total: run.total }, "Saves copied: {done} of {total}")}</span>
-            <Button size="sm" variant="secondary" onClick={() => (stop.current = true)}>
-              {tr("match_stop", undefined, "Stop after this one")}
-            </Button>
-          </div>
-        </div>
-      )}
-      {run?.over && run.done > run.failed.length && (
-        <p className="mt-3 text-sm" data-testid="match-saves-done">
-          {tr("match_saves_done", { n: run.done - run.failed.length, name: targetName }, "Saves copied to {name}: {n}")}
-        </p>
-      )}
-      {!!run?.failed.length && (
-        <ul className="mt-2 space-y-1 text-xs text-[var(--color-bad)]" role="alert">
-          {run.failed.map((f) => (
-            <li key={f.titleId}>
-              {nameOf(f.titleId)}: {f.why}
-            </li>
-          ))}
-        </ul>
-      )}
+      {run && <CopyRun run={run} targetName={targetName} onStop={() => stopSaveCopy(from, result.target)} />}
     </Card>
   );
 }

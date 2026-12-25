@@ -155,10 +155,12 @@ int ad_pwrite_all(int fd, const void *buf, size_t n, off_t off) {
     return 0;
 }
 
+ssize_t (*ad_pread)(int fd, void *buf, size_t n, off_t off) = pread;
+
 int ad_pread_all(int fd, void *buf, size_t n, off_t off) {
     uint8_t *p = buf;
     while (n) {
-        ssize_t r = pread(fd, p, n, off);
+        ssize_t r = ad_pread(fd, p, n, off);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) {
             if (r == 0) errno = EIO; /* the file ended early */
@@ -212,6 +214,31 @@ int ad_safe_relpath(const char *name) {
     }
     return 1;
 }
+
+/* What reading a part of a package that is not installed fails with (Sony's ENOBLK; the SDK's
+ * errno.h has no name for it). */
+#define AD_ENOBLK 0x5f
+/* A file can lie across several parts of a package: one byte is read this often, and the last one. */
+#define AD_PROBE_STEP (64ull * 1024 * 1024)
+
+static int absent_on_console(const char *path, uint64_t size) {
+    uint64_t at = 0;
+    int fd, gone = 0;
+    if (size == 0) return 0;
+    if ((fd = open(path, O_RDONLY)) < 0) return errno == AD_ENOBLK;
+    for (;;) {
+        char b;
+        if (pread(fd, &b, 1, (off_t)at) < 0 && errno == AD_ENOBLK) {
+            gone = 1;
+            break;
+        }
+        if (at == size - 1) break;
+        at = size - 1 - at > AD_PROBE_STEP ? at + AD_PROBE_STEP : size - 1;
+    }
+    close(fd);
+    return gone;
+}
+int (*app_dump_absent)(const char *path, uint64_t size) = absent_on_console;
 
 /* A console path under app_dump_root. 0, or -1 when it does not fit. */
 static int cpath(char *out, size_t cap, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -327,6 +354,9 @@ int app_dump_result_json(const app_dump_result_t *r, const char *title_id, long 
     if (put_raw(out, cap, &at, "],\"fw\":") != 0 || put_str(out, cap, &at, r->fw) != 0) return -1;
     if (r->source_bytes && put_raw(out, cap, &at, ",\"source_bytes\":%llu", (unsigned long long)r->source_bytes) != 0)
         return -1;
+    if (r->missing && put_raw(out, cap, &at, ",\"missing\":%llu,\"missing_bytes\":%llu", (unsigned long long)r->missing,
+                              (unsigned long long)r->missing_bytes) != 0)
+        return -1;
     if (info && put_raw(out, cap, &at, ",\"finished\":%lld", finished) != 0) return -1;
     if (put_raw(out, cap, &at, "}") != 0) return -1;
     return (int)at;
@@ -364,6 +394,7 @@ typedef struct {
     int decrypt_on; /* decrypt asked and this firmware can */
     int fself_on;
     const char *root_out; /* the folder decrypted/ goes under */
+    const char *list_out; /* the folder of the title or DLC being copied: dump-missing.txt is in it */
 } dump_t;
 
 /* snprintf that may cut its output short on purpose (a message, a name already bounded). */
@@ -390,6 +421,7 @@ static int is_self_name(const char *name) {
 
 typedef struct {
     uint64_t files, bytes, self_files, self_bytes;
+    uint64_t missing, missing_bytes; /* not in the numbers above */
 } sizes_t;
 
 /* Files and bytes under `dir` (and the SELF candidates among them). 0, -1 too deep/unreadable
@@ -411,6 +443,11 @@ static int size_tree(const app_dump_hooks_t *h, const char *dir, int depth, size
         if (S_ISDIR(st.st_mode)) {
             if ((rc = size_tree(h, path, depth + 1, s)) != 0) break;
         } else if (S_ISREG(st.st_mode)) {
+            if (app_dump_absent(path, (uint64_t)st.st_size)) {
+                s->missing++;
+                s->missing_bytes += (uint64_t)st.st_size;
+                continue;
+            }
             s->files++;
             s->bytes += (uint64_t)st.st_size;
             if (is_self_name(e->d_name)) {
@@ -421,6 +458,90 @@ static int size_tree(const app_dump_hooks_t *h, const char *dir, int depth, size
     }
     closedir(dp);
     return rc;
+}
+
+/* Whether this file is left out. Asked only when the count found one at all. */
+static int left_out(const dump_t *d, const char *path, const struct stat *st) {
+    return d->r->missing && app_dump_absent(path, (uint64_t)st->st_size);
+}
+
+/* The left-out files under `dir`, `rel` its path in the title ("" for the root), a line each. */
+static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *rel, int depth, FILE *f, unsigned *n) {
+    char path[APP_DUMP_PATH_MAX], sub[APP_DUMP_PATH_MAX];
+    DIR *dp;
+    struct dirent *e;
+    struct stat st;
+    int rc = 0;
+    if (depth > AD_MAX_DEPTH || !(dp = opendir(dir))) return 0;
+    while (rc == 0 && (e = readdir(dp)) != NULL) {
+        if (ad_cancelled(h)) {
+            rc = -2;
+            break;
+        }
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (join(path, sizeof path, dir, e->d_name) != 0 || stat(path, &st) != 0) continue;
+        if (snprintf(sub, sizeof sub, "%s%s%s", rel, *rel ? "/" : "", e->d_name) >= (int)sizeof sub) continue;
+        if (S_ISDIR(st.st_mode)) {
+            rc = list_missing(h, path, sub, depth + 1, f, n);
+        } else if (S_ISREG(st.st_mode) && app_dump_absent(path, (uint64_t)st.st_size)) {
+            (*n)++;
+            if (fprintf(f, "%s\n", sub) < 0) rc = -1;
+        }
+    }
+    closedir(dp);
+    return rc;
+}
+
+/* <out>/dump-missing.txt for the title or DLC mounted at `src`; none when nothing is missing. It is
+ * added to: a PS4 game and its update go to one folder. The engine copies around the files it names,
+ * so a list that cannot be written is an error. */
+static int write_missing(dump_t *d, const char *src, const char *out) {
+    char path[APP_DUMP_PATH_MAX];
+    unsigned n = 0;
+    struct stat st;
+    FILE *f;
+    int fd, rc, empty;
+    d->list_out = out;
+    if (!d->r->missing) return 0;
+    if (join(path, sizeof path, out, "dump-missing.txt") != 0) return fail_io(d, "path", out);
+    if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
+    if (!(f = fdopen(fd, "a"))) {
+        close(fd);
+        return fail_io(d, "open", path);
+    }
+    rc = list_missing(d->h, src, "", 0, f, &n);
+    empty = fflush(f) == 0 && fstat(fd, &st) == 0 && st.st_size == 0;
+    if (fclose(f) != 0 && rc == 0) rc = -1;
+    if (rc == -1) return fail_io(d, "write", path);
+    if (rc == 0 && empty) (void)unlink(path);
+    return rc;
+}
+
+/* A file whose copy met a part that is not on the PS5 (absent_on_console only looks every so often):
+ * the piece goes, and it is listed with the others. 0, or -1 (cause set). */
+static int left_out_late(dump_t *d, const char *src, const char *dst, uint64_t size) {
+    char path[APP_DUMP_PATH_MAX];
+    size_t n = strlen(d->list_out);
+    FILE *f;
+    int fd, bad;
+    (void)unlink(dst);
+    if (join(path, sizeof path, d->list_out, "dump-missing.txt") != 0) return fail_io(d, "path", dst);
+    if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
+    if (!(f = fdopen(fd, "a"))) {
+        close(fd);
+        return fail_io(d, "open", path);
+    }
+    bad = fprintf(f, "%s\n", dst + n + 1) < 0;
+    if (fclose(f) != 0 || bad) return fail_io(d, "write", path);
+    fprintf(stderr, "app_dump: %s: a part is not on this PS5; left out\n", src);
+    d->r->missing++;
+    d->r->missing_bytes += size;
+    return 0;
+}
+
+static int under(const char *path, const char *dir) {
+    size_t n = strlen(dir);
+    return !strncmp(path, dir, n) && path[n] == '/' && path[n + 1];
 }
 
 /* One file. 0, -1 (cause set), -2 cancelled. */
@@ -438,6 +559,11 @@ static int copy_file(dump_t *d, const char *src, const char *dst, int track) {
         return fail_io(d, "stat", src);
     }
     rc = ad_copy_range(fd, 0, (uint64_t)st.st_size, dst, d->h, track);
+    if (rc == -1 && errno == AD_ENOBLK && track && d->list_out && under(dst, d->list_out)) {
+        close(fd);
+        ad_add(d->h, 1, 0);
+        return left_out_late(d, src, dst, (uint64_t)st.st_size);
+    }
     close(fd);
     if (rc == -1) return fail_io(d, "copy", dst);
     if (rc == 0) {
@@ -476,7 +602,7 @@ static int copy_tree(dump_t *d, const char *src, const char *dst, int depth, int
             break;
         }
         if (S_ISDIR(st.st_mode)) rc = copy_tree(d, sp, dp_, depth + 1, track);
-        else if (S_ISREG(st.st_mode)) rc = copy_file(d, sp, dp_, track);
+        else if (S_ISREG(st.st_mode) && !left_out(d, sp, &st)) rc = copy_file(d, sp, dp_, track);
         if (rc != 0) break;
     }
     closedir(dp);
@@ -597,7 +723,7 @@ static int decrypt_tree(dump_t *d, const char *src, const char *dst, int depth) 
         if (stat(sp, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
             rc = decrypt_tree(d, sp, dp_, depth + 1);
-        } else if (S_ISREG(st.st_mode) && is_self_name(e->d_name)) {
+        } else if (S_ISREG(st.st_mode) && is_self_name(e->d_name) && !left_out(d, sp, &st)) {
             rc = decrypt_file(d, sp, dp_);
             if (rc == 1) {
                 d->decrypt_on = 0;
@@ -689,7 +815,7 @@ static void prune_shadowed(const char *staged, const char *mounted, int depth) {
         if (S_ISDIR(st.st_mode)) {
             prune_shadowed(sp, mp, depth + 1);
             (void)rmdir(sp); /* only when empty */
-        } else if (is_file(mp)) {
+        } else if (stat(mp, &st) == 0 && S_ISREG(st.st_mode) && !app_dump_absent(mp, (uint64_t)st.st_size)) {
             (void)unlink(sp);
         }
     }
@@ -705,6 +831,7 @@ static int ps5_dump(dump_t *d, const char *out) {
         if (app_dump_unpkg_ps5(pkg, out, d->h) == -2) return -2;
     }
     if (cpath(src, sizeof src, "/mnt/sandbox/pfsmnt/%s-app0", id) != 0) return fail_io(d, "path", id);
+    if ((rc = write_missing(d, src, out)) != 0) return rc;
     if (d->a->lite) {
         /* The engine copies the mounted title; what it has wins over the package's entries. */
         prune_shadowed(out, src, 0);
@@ -814,6 +941,7 @@ static int ps4_block(dump_t *d, const char *out, const char *const *pkgs, const 
         d->r->files += f;
         d->r->bytes += b;
     } else if (is_dir(mnt)) {
+        if ((rc = write_missing(d, mnt, out)) != 0) return rc;
         if ((rc = copy_tree(d, mnt, out, 0, 1)) != 0) return rc;
     }
     if (d->decrypt_on && is_dir(mnt)) return decrypt_tree(d, mnt, out, 0);
@@ -849,9 +977,9 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
     const char *id = d->a->title_id, *label = strstr(name, "_00-");
     int label_len, i, rc;
     if (cpath(src, sizeof src, "/mnt/sandbox/pfsmnt/%s", name) != 0) return fail_io(d, "path", name);
-    if (d->a->lite) {
-        if (ad_mkdirs(out) != 0) return fail_io(d, "mkdir", out);
-    } else {
+    if (ad_mkdirs(out) != 0) return fail_io(d, "mkdir", out);
+    if ((rc = write_missing(d, src, out)) != 0) return rc;
+    if (!d->a->lite) {
         note(d->h, "copying DLC %s", name);
         if ((rc = copy_tree(d, src, out, 0, 1)) != 0) return rc;
     }
@@ -975,6 +1103,8 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
                 rc = size_tree(h, mnt, 0, &ss);
                 sz.files += ss.files;
                 sz.bytes += ss.bytes;
+                sz.missing += ss.missing;
+                sz.missing_bytes += ss.missing_bytes;
             }
             sz.self_files += ss.self_files;
             sz.self_bytes += ss.self_bytes;
@@ -988,11 +1118,18 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         if (cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s", dlcs[i]) == 0) rc = size_tree(h, path, 0, &ss);
         sz.files += ss.files;
         sz.bytes += ss.bytes;
+        sz.missing += ss.missing;
+        sz.missing_bytes += ss.missing_bytes;
     }
     if (rc == -2) {
         snprintf(r->cause, sizeof r->cause, "dump_cancelled");
         return APP_DUMP_E_CANCELLED;
     }
+    r->missing = sz.missing;
+    r->missing_bytes = sz.missing_bytes;
+    if (r->missing)
+        fprintf(stderr, "app_dump: %s: %llu files (%llu MiB) are not on this console and are left out\n", a->title_id,
+                (unsigned long long)r->missing, (unsigned long long)(r->missing_bytes >> 20));
     if (!d.decrypt_on) sz.self_files = sz.self_bytes = 0;
     if (a->lite) {
         /* Only what is made here is written here: the decrypted executables (twice with fself), and

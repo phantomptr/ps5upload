@@ -42,8 +42,9 @@ export function firstLocalRoot(roots: string[]): string {
   return roots.find((r) => r && !r.includes("://")) ?? "";
 }
 
-/** The last firmware the helper decrypts on; above it a dump is a plain copy. */
-const LAST_DECRYPT_FW = [13, 60];
+/** The last firmware the helper decrypts on (pagertab_offset in payload/src/app_dump_self.c); above it a
+ *  dump is a plain copy. */
+const LAST_DECRYPT_FW = [14, 23];
 
 /** Drives a dump can go to: USB and extended storage first, the internal drive last. */
 export function dumpDrives(vols: Volume[]): Volume[] {
@@ -212,6 +213,15 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
                 ))}
         </p>
       )}
+      {job.state === "done" && !!job.result?.missing && (
+        <p className="break-words text-xs text-[var(--color-warn)]" data-testid="dump-missing">
+          {tr(
+            "dump_missing_line",
+            { n: job.result.missing },
+            `Files left out: ${job.result.missing}. Their data isn't on this PS5: parts for the other PS5 model or another language, or a download that hasn't finished. dump-missing.txt names them.`,
+          )}
+        </p>
+      )}
       {err && (
         <p className="break-words text-xs text-[var(--color-bad)]">
           {tr(err.key, undefined, err.fallback)}
@@ -331,7 +341,7 @@ export function DumpOptions({
         label={tr("dump_drive", undefined, "Drive")}
         value={drive}
         onChange={(e) => setDrive(e.target.value)}
-        disabled={drives.length === 0}
+        disabled={drives.length === 0 && !computerOk}
         hint={
           freeOn
             ? tr(
@@ -467,7 +477,7 @@ export function DumpOptions({
             {tr(
               "dump_decrypt_risk_body",
               undefined,
-              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 13.60 only; on newer firmware the dump is a plain copy.",
+              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 14.23 only; on newer firmware the dump is a plain copy.",
             )}
             {aboveDecryptLimit(fw) && (
               <p className="mt-1 font-medium">

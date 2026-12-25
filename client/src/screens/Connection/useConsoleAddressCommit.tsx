@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 
 import { Button, Modal } from "../../components";
-import { addConsoleByAddress, addressChoiceNeeded, selectConsoleByAddress } from "../../state/roster";
+import { moveActiveConsole } from "../../state/movedConsole";
+import { addConsoleByAddress, addressChoiceNeeded } from "../../state/roster";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 
@@ -77,7 +78,7 @@ export function useConsoleAddressCommit(): {
     if (choice === "cancel") return false;
     beforeChange?.();
     if (choice === "add") addConsoleByAddress(value);
-    else selectConsoleByAddress(value);
+    else moveActiveConsole(value);
     return true;
   }, []);
   const current = useConnectionStore((s) => s.host);

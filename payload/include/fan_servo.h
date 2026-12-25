@@ -106,6 +106,13 @@ int fan_threshold_body_parse(const char *body, size_t len, int lo, int hi, int *
  * value back as v3, so the move to `def` happens once. */
 int fan_reapply_parse(const char *text, int def, int lo, int hi);
 
+/* fan_stock.conf: "v1 91" is the console's own target. "ours 60" says that it was never seen and that
+ * the controller still holds a value of ours, given up until the console sets its own again. Returns
+ * the console's own target (0 = not known) and stores ours in *ours (0 = none). */
+#define FAN_TARGET_SANE_MIN 30 /* below this the fans would never rest, */
+#define FAN_TARGET_SANE_MAX 110 /* above it the console is at its limit */
+int fan_stock_parse(const char *text, int *ours);
+
 /* Filtered temperature from an 8F09 reply, in tenths of a C; -1 outside 20..110 C. */
 int fan_ext_filtered_tenths(const uint8_t ext[FAN_EXT_LEN]);
 /* Q10 duty (1024 = 100 %) as a whole percentage, clamped to 0..100. */

@@ -664,6 +664,8 @@ test("the host stopping keeps the friend's place until they play again", async (
       if (typeof m !== "string" || !m.includes("hello")) return;
       const hello = (JSON.parse(m) as { hello: Record<string, unknown> }).hello;
       hellos.push(hello);
+      // On the connection of this hello: the page closes the one before when the host stops.
+      bye = () => ws.send(JSON.stringify({ bye: "host_stopped" }));
       if (hello.resume === "T") {
         // The host's engine holds a resume until they play again.
         ws.send(JSON.stringify({ stage: "waiting", why: "host_stopped" }));
@@ -671,7 +673,6 @@ test("the host stopping keeps the friend's place until they play again", async (
         return;
       }
       ws.send(JSON.stringify({ stage: "joined", player: 2, token: "T", hevc: false }));
-      bye = () => ws.send(JSON.stringify({ bye: "host_stopped" }));
     });
   });
   await page.goto(`/join#i=${INVITE}&n=Ann`, { waitUntil: "domcontentloaded" });

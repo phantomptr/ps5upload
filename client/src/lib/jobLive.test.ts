@@ -168,3 +168,17 @@ describe("job live notes › USB Ethernet adapter link", () => {
     expect([live?.route, live?.link, live?.linkMbps]).toEqual(["direct", "usb", 10000]);
   });
 });
+
+describe("damaged data and changed files", () => {
+  it("reads them from a running job and from a finished one", () => {
+    expect(jobLiveFromSnapshot({ damaged_blocks: 2 })).toMatchObject({ damagedBlocks: 2 });
+    expect(
+      jobLiveFromSnapshot({
+        commit_ack: { damaged_blocks: 4, files_restarted: 1, changed_count: 30, changed_files: ["a", 5, "b"] },
+      }),
+    ).toMatchObject({ damagedBlocks: 4, filesRestarted: 1, changedCount: 30, changedFiles: ["a", "b"] });
+  });
+  it("says nothing for a job that went well", () => {
+    expect(jobLiveFromSnapshot({ commit_ack: { damaged_blocks: 0, files_restarted: 0 } })).toBeUndefined();
+  });
+});

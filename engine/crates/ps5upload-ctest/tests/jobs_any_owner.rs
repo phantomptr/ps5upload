@@ -140,6 +140,7 @@ async fn cancel_any_cancels_other_owners_copy() {
         gen::STATUS_OK
     );
     assert!(list_all(&CONSOLE).iter().any(|e| e.job_id == job));
+    assert_eq!(c_fsj_jobs_running(), 1, "a running copy is work");
     // B over the RPC still cannot touch it ...
     assert_eq!(
         code(&t.b, gen::METHOD_JOB_CANCEL, job).await,

@@ -135,7 +135,24 @@ fi
 # when it ends. The name is the same at every start, so starting PS5Upload a second time (to bring
 # its window back) deleted the files the running copy still needed. Each start gets a folder of
 # its own; the app puts TMPDIR back for itself (PS5UPLOAD_TMPDIR, empty when it was not set).
+# Nothing is left to remove that folder once the app runs in this process, and a session that was
+# killed leaves a whole unpacked app in it, so each start removes the ones nobody uses any more: ours,
+# its process gone (.pid; without one, older than 10 minutes), and no program running from it.
+for old in "${TMPDIR:-/tmp}"/ps5upload-run.*; do
+    # shellcheck disable=SC3067 # dash, bash and busybox all have -O
+    if [ ! -d "$old" ] || [ -L "$old" ] || [ ! -O "$old" ]; then continue; fi
+    old_pid=$(cat "$old/.pid" 2>/dev/null || true)
+    if [ -n "$old_pid" ]; then
+        if kill -0 "$old_pid" 2>/dev/null; then continue; fi
+    elif [ -z "$(find "$old" -maxdepth 0 -mmin +10 2>/dev/null)" ]; then
+        continue
+    fi
+    # shellcheck disable=SC2010 # the targets of the links are what is looked for
+    if ls -l /proc/[0-9]*/exe 2>/dev/null | grep -qF "$old/"; then continue; fi
+    rm -rf "$old" 2>/dev/null || true
+done
 if run_dir=$(mktemp -d "${TMPDIR:-/tmp}/ps5upload-run.XXXXXX" 2>/dev/null); then
+    echo $$ > "$run_dir/.pid" 2>/dev/null || true
     PS5UPLOAD_TMPDIR="${TMPDIR:-}"
     TMPDIR="$run_dir"
     export PS5UPLOAD_TMPDIR TMPDIR

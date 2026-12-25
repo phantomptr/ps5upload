@@ -84,6 +84,7 @@ fn from_inspection(g: &GameInspection) -> PkgInfo {
         kind_reason: reason,
         complete: true,
         min_fw: g.specs.min_fw.clone().unwrap_or_default(),
+        launch_risk: g.launch_risk.clone(),
         error: None,
     }
 }
@@ -269,6 +270,7 @@ fn package_from(
                 kind_reason: p.kind_reason,
                 complete: p.complete,
                 min_fw: String::new(),
+                launch_risk: None,
                 error: None,
             },
             Err(e) => failed(e),
@@ -349,6 +351,10 @@ fn package_from(
         } else {
             head.title_id.clone()
         };
+    }
+    if short.is_none() && info.platform == "PS4" {
+        // Not in the container header: read from the image (cached with the rest).
+        info.launch_risk = crate::inspect::ps4_launch_risk(path);
     }
     if let Some(why) = short {
         info.complete = false;
@@ -453,6 +459,48 @@ mod tests {
     use crate::inspect::test_fixtures::{scratch, sfo};
 
     const GAME: &str = "EP0700-CUSA12345_00-GAME000000000000";
+
+    /// A whole PS4 game package whose `dlcldr.prx` holds `module` after its SELF magic.
+    fn ps4_game_with(dir: &Path, name: &str, module: &[u8]) -> PathBuf {
+        use ps5upload_fpkg::ps4_app_pkg::{build, param_sfo, Ps4App};
+        use ps5upload_fpkg::source::magic::SELF_PS4;
+        let app = dir.join(format!("{name}-app"));
+        std::fs::create_dir_all(app.join("sce_sys")).unwrap();
+        let param = param_sfo(&Ps4App {
+            content_id: "IV0000-FAKE99262_00-PS5UPLOADPLAYPS4",
+            title: "Test",
+            version: "00.01",
+        })
+        .unwrap();
+        std::fs::write(app.join("sce_sys/param.sfo"), param).unwrap();
+        std::fs::write(app.join("sce_sys/icon0.png"), [7u8; 4000]).unwrap();
+        for (file, body) in [("eboot.bin", &b"eboot"[..]), ("dlcldr.prx", module)] {
+            let mut bytes = SELF_PS4.to_vec();
+            bytes.resize(0x800, 0);
+            bytes.extend_from_slice(body);
+            bytes.resize(9000, 0);
+            std::fs::write(app.join(file), bytes).unwrap();
+        }
+        let out = dir.join(format!("{name}.pkg"));
+        build(&app, &out, None).unwrap();
+        out
+    }
+
+    /// #1336: a PS4 package with the module that crashes a PS5 is marked, in the scan and in
+    /// what the package page reads; the same package with another build of it is not.
+    #[test]
+    fn a_ps4_package_with_the_crashing_module_is_marked() {
+        let dir = scratch();
+        let bad = ps4_game_with(&dir, "bad", b"OPENORBIS-HOMEBREW");
+        let good = ps4_game_with(&dir, "good", b"another build");
+        let risk = |p: &Path| identify(p, "pkg").expect("a package").launch_risk;
+        let why = risk(&bad).expect("marked");
+        assert!(why.contains("dlcldr.prx"), "{why}");
+        assert_eq!(risk(&good), None);
+        let cache = crate::inspect::InspectCache::new(4);
+        assert!(cache.inspect(&bad).unwrap().1.warnings.contains(&why));
+        assert!(!cache.inspect(&good).unwrap().1.warnings.contains(&why));
+    }
 
     /// A PS4 `\x7FCNT` package: its header's content ID, `content_type` and `content_flags`,
     /// and a PARAM.SFO with `category` unless that is `None`.

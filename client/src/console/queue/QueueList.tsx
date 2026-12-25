@@ -95,7 +95,7 @@ export function failText(error: string, kind: QueueItem["kind"] = "copy"): strin
     const by = /^pkg_install_busy_by:\s*(.+)$/.exec(error);
     if (by) return installCauseText("pkg_install_busy_by", by[1]) ?? error;
     if (error === "pkg_install_stream_failed") return t("cw_queue_err_stream_failed");
-    if (error === "share_busy_installing") return t("cw_lib_scan_busy_installing");
+    if (error === "share_busy_installing") return t("cw_cleanup_err_install_running");
     const own = installCauseText(error);
     if (own) return own;
   }

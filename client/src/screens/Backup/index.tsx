@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Navigate } from "react-router";
 import {
+  Badge,
   Button,
   ErrorCard,
   EmptyState,
@@ -32,7 +33,7 @@ import {
 } from "../../api/ps5";
 import { trackTask } from "../../state/trackTask";
 import { humanizePs5Error } from "../../lib/humanizeError";
-import { SNAPSHOT_MAX_DEPTH, SNAPSHOTS_KEPT_PER_NAME } from "./snapshotLimits";
+import { isIncompleteSnapshot, SNAPSHOT_MAX_DEPTH, SNAPSHOTS_KEPT_PER_NAME } from "./snapshotLimits";
 import { formatDate } from "../../lib/formatDate";
 import { filesViewLink } from "../FileSystem/filesViews";
 
@@ -122,12 +123,13 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
     };
   }, []);
 
-  const refresh = useCallback(async () => {
+  /** `keepError`: after an action whose own error stays on the screen. */
+  const refresh = useCallback(async (o: { keepError?: boolean } = {}) => {
     if (!addr) return;
     if (payloadStatus !== "up") return;
     const myId = ++reqIdRef.current;
     setLoading(true);
-    setError(null);
+    if (!o.keepError) setError(null);
     try {
       const list = await backupList(addr);
       if (myId !== reqIdRef.current) return;
@@ -171,23 +173,30 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
     let files = 0;
     let bytes = 0;
     let done = 0;
+    // The ones already made drop off the list, so a retry makes only the rest.
+    let left = batch;
     try {
       for (const p of batch) {
         const t = defaultTagFor(p);
-        const result = await trackTask(
-          { kind: "backup-snapshot", origin: "backup", label: tr("backup_task_snapshot", { tag: t }, "Backup {tag}"), consoleId: addr },
-          () => backupSnapshot(t, p, addr),
-        );
-        files += result.files;
-        bytes += result.bytes;
-        done += 1;
+        try {
+          const result = await trackTask(
+            { kind: "backup-snapshot", origin: "backup", label: tr("backup_task_snapshot", { tag: t }, "Backup {tag}"), consoleId: addr },
+            () => backupSnapshot(t, p, addr),
+          );
+          files += result.files;
+          bytes += result.bytes;
+          done += 1;
+          left = left.filter((x) => x !== p);
+        } catch (e) {
+          // One folder that can't be copied whole doesn't hold up the others.
+          if (!isIncompleteSnapshot(e)) throw e;
+          setError(`${t}: ${humanizePs5Error(String(e))}`);
+        }
       }
-      setBatch([]);
     } catch (e) {
-      // The ones already made drop off the list, so a retry makes only the rest.
-      setBatch(batch.slice(done));
       setError(humanizePs5Error(String(e)));
     } finally {
+      setBatch(left);
       if (done > 0)
         setActionMsg({
           text: tr(
@@ -197,7 +206,7 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
           ),
         });
       setBusy(false);
-      if (done > 0) refresh();
+      void refresh({ keepError: true });
     }
   }, [addr, batch, tr, refresh]);
 
@@ -222,6 +231,8 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
       setPath("");
       refresh();
     } catch (e) {
+      // An incomplete one is kept on the PS5 and belongs in the list.
+      if (isIncompleteSnapshot(e)) void refresh({ keepError: true });
       setError(humanizePs5Error(String(e)));
     } finally {
       setBusy(false);
@@ -438,7 +449,7 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
           <Button
             variant="ghost"
             size="sm"
-            onClick={refresh}
+            onClick={() => void refresh()}
             disabled={loading || busy}
             className="ms-auto"
             aria-label={tr("refresh", undefined, "Refresh")}
@@ -473,6 +484,7 @@ export function SnapshotsPanel({ prefill }: { prefill?: SnapshotPrefill | null }
                     <span className="text-xs text-[var(--color-muted)]">
                       {formatTimestamp(entry.timestamp)}
                     </span>
+                    {entry.partial && <Badge tone="warn">{tr("dump_incomplete", undefined, "Incomplete")}</Badge>}
                   </div>
                   <div className="mt-1 flex items-center gap-3 text-xs text-[var(--color-muted)]">
                     <span className="flex items-center gap-1">

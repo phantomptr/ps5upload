@@ -104,7 +104,7 @@ test("Add a PS5 with one saved PS5 away and no proof: it asks, and a move keeps 
 
 for (const [name, status, heading, badge, button] of [
   ["in rest mode", { error: "x", reason: "console_rest_mode", power: "rest" }, "Your PS5 is in rest mode", "In rest mode", "console-next-wake"],
-  ["no loader", { error: "x", reason: "helper_not_ava1", power: "awake", loader: "down" }, "No loader is running on the PS5", "Helper not running", "send-helper"],
+  ["no loader", { error: "x", reason: "helper_not_ava1", power: "awake", loader: "down" }, "This device can't reach a loader on the PS5", "Helper not running", "send-helper"],
   ["not paired", { error: "not_paired: x", reason: "not_paired" }, "This PS5 hasn't let this device in yet", "Needs pairing", "console-next-pair"],
 ] as const) {
   test(`Home for a PS5 ${name}: its own state and one button, and nothing is sent`, async ({ page }) => {

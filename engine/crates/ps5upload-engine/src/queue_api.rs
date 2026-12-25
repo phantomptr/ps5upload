@@ -240,6 +240,9 @@ pub(crate) struct Item {
     /// because an earlier `stop_on_failure` item failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    /// With code `destructive_guard`: what the install would replace, "game", "update" or "unknown".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaces: Option<String>,
     /// How an install ended: installed, may_not_launch, unverified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<String>,
@@ -1128,6 +1131,7 @@ impl QueueState {
         item.job_id = None;
         item.error = None;
         item.code = None;
+        item.replaces = None;
         item.verdict = None;
         item.hint = None;
         item.progress = None;
@@ -1203,6 +1207,7 @@ impl QueueState {
                 item.finished_at_ms = Some(crate::now_ms());
                 item.error = end.error;
                 item.code = end.code;
+                item.replaces = end.replaces;
                 item.verdict = end.verdict;
                 item.hint = end.hint;
                 let holds = item.stop_on_failure
@@ -1304,6 +1309,7 @@ impl QueueState {
                     status: Status::Interrupted,
                     error: Some(format!("Job {job} can no longer be found.")),
                     code: Some("job_lost".to_string()),
+                    replaces: None,
                     verdict: None,
                     hint: None,
                 };
@@ -1400,6 +1406,7 @@ struct End {
     status: Status,
     error: Option<String>,
     code: Option<String>,
+    replaces: Option<String>,
     verdict: Option<String>,
     hint: Option<String>,
 }
@@ -1410,6 +1417,7 @@ impl End {
             status,
             error: None,
             code: None,
+            replaces: None,
             verdict: None,
             hint: None,
         }
@@ -1498,6 +1506,7 @@ fn install_end(state: &Value) -> Option<End> {
                         .unwrap_or_else(|| "the install failed".to_string()),
                 ),
                 code: Some(reason.to_string()),
+                replaces: field("replaces").map(str::to_string),
                 verdict,
                 hint,
                 ..End::with_status(Status::Failed)
@@ -1683,6 +1692,7 @@ async fn add_handler(State(queue): State<QueueState>, Json(body): Json<AddBody>)
         runs: 0,
         error: None,
         code: None,
+        replaces: None,
         verdict: None,
         hint: None,
         progress: None,
@@ -2217,6 +2227,7 @@ mod tests {
             runs: 0,
             error: None,
             code: None,
+            replaces: None,
             verdict: None,
             hint: None,
             progress: None,

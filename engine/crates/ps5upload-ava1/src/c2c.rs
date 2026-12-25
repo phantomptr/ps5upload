@@ -690,6 +690,8 @@ async fn follow(
                     max_lanes: LANES,
                     bottleneck: 0,
                     sequential: false,
+                    damaged_blocks: 0,
+                    files_restarted: 0,
                 });
             }
             Some(0) | None => {}

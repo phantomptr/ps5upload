@@ -1019,6 +1019,22 @@ int serve_busy_on(const char *tag) {
     return busy;
 }
 
+int serve_being_read(void) {
+    int r = 0;
+    pthread_mutex_lock(&g_mu);
+    if (g_live) {
+        session_t *s = g_live;
+        double idle;
+        pthread_mutex_lock(&s->mu);
+        idle = mono_s() - s->last_req;
+        r = !s->failed && s->t_first && idle < s->opts.stall_s &&
+            !inst_job_released(inst_coverage_bytes(&s->cov), s->size, idle);
+        pthread_mutex_unlock(&s->mu);
+    }
+    pthread_mutex_unlock(&g_mu);
+    return r;
+}
+
 int serve_list(sj_buf_t *b) {
     int any = 0;
     pthread_mutex_lock(&g_mu);

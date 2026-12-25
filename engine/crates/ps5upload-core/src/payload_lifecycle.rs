@@ -1275,7 +1275,8 @@ fn running_helper_kept(why: &str, on_ps5: Option<crate::diagnostics::LoaderPort>
     format!(
         "The PS5's payload loader (port 9021) is closed, so the helper that runs now was kept and \
          nothing was sent: replacing it through Payload Manager has crashed a PS5. Start elfldr in \
-         Payload Manager on the PS5, then send the helper again. {seen}({why})"
+         Payload Manager on the PS5, then send the helper again. If it doesn't start there, put \
+         elfldr at the end of Payload Manager's autoload list and restart the PS5. {seen}({why})"
     )
 }
 

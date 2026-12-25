@@ -22,3 +22,4 @@ serde_json.workspace = true
 ava1-chaos.workspace = true
 tokio = { workspace = true, features = ["net", "time", "io-util", "macros", "rt-multi-thread"] }
 sevenz-rust2 = { version = "0.23", default-features = false, features = ["compress"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }

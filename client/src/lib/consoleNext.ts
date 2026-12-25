@@ -231,11 +231,11 @@ export function consoleNext(i: ConsoleNextInput, tr: Translator): ConsoleNext {
       );
     case "no-loader":
       return say(
-        tr("console_next_no_loader_title", undefined, "No loader is running on the PS5"),
+        tr("console_next_no_loader_title_v2", undefined, "This device can't reach a loader on the PS5"),
         tr(
-          "console_next_no_loader",
+          "console_next_no_loader_v2",
           undefined,
-          "The helper goes in through your jailbreak's loader. Start it on the PS5 (elfldr, port 9021), then send the helper. This notices the loader by itself.",
+          "Start the standard elfldr on the PS5, for example in Payload Manager, then send the helper. This notices the loader by itself.",
         ),
       );
     case "helper-starting":

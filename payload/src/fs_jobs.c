@@ -1198,6 +1198,25 @@ static int op_crc32(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) 
     return AVA1_STATUS_OK;
 }
 
+int fsj_jobs_running(void) {
+    enum { OUT_MAX = 64 * 1024 };
+    static const uint8_t me[32];
+    uint8_t *out = malloc(OUT_MAX);
+    size_t len = 0;
+    ava1_job_list_result_t r;
+    ava1_job_entry_t e;
+    ava1_r_t it;
+    int n = 0;
+    if (out && ava1_jobs_list_all(me, out, OUT_MAX, &len) == AVA1_STATUS_OK &&
+        ava1_job_list_result_decode(out, len, &r) == 0) {
+        ava1_r_init(&it, r.jobs, r.jobs_len);
+        while (ava1_job_entry_next(&it, &e) == 1)
+            if (e.state == 0 && (e.kind == AVA1_JOB_COPY || e.kind == AVA1_JOB_OPKIND)) n++;
+    }
+    free(out);
+    return n;
+}
+
 static fsj_delete_done_fn g_delete_done;
 void fsj_set_delete_done(fsj_delete_done_fn fn) { __atomic_store_n(&g_delete_done, fn, __ATOMIC_RELEASE); }
 

@@ -319,12 +319,9 @@ async fn a_cancelled_send_resumes_with_the_same_job() {
         .await
         .unwrap();
     assert_eq!(r.status, gen::STATUS_OK);
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    // Again, the same job: B picks up what it already holds.
-    let token = allow(&p.b, job, &dest).await;
-    let (st, why) = send(&p.a, job, p.peer.port, b_key(), token, &src, &dest).await;
-    assert_eq!(st, gen::STATUS_OK, "{why}");
-    let end = wait_end(&p.a, job).await;
+    // Again, the same job: B picks up what it already holds. On a slow machine B may still be closing
+    // the cancelled half for a while.
+    let end = send_to_end(&p.a, &p.b, job, p.peer.port, &src, &dest).await;
     assert_eq!(end.state, Some(1), "{:?}", end.current);
     assert!(same_tree(&src, &dest));
 }

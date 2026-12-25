@@ -14,9 +14,11 @@ test("a page that is not the build its origin serves now reloads once", async ({
   let asked = 0;
   // What the origin serves now: the same page, started by another build's scripts (the dev
   // server's page starts with two).
+  // Read once, here: a request still open when the page reloads or closes failed the test.
+  const fresh = await (await page.request.get("/index.html")).text();
+  expect(fresh).toContain('<script type="module"');
   await page.route("**/index.html", async (route) => {
     asked++;
-    const fresh = await (await route.fetch()).text();
     let n = 0;
     await route.fulfill({
       status: 200,

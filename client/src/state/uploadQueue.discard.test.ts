@@ -48,11 +48,11 @@ beforeEach(() => {
 });
 
 describe("a console found at a new address", () => {
-  it("takes its rows along, but not the one being sent nor another console's", () => {
+  it("takes its rows along, but not an install in progress nor another console's", () => {
     useUploadQueueStore.setState({
       items: [
         row("waiting", { status: "pending", txIdHex: "b".repeat(32) }),
-        row("sending", { status: "running" }),
+        row("installing", { status: "running", sourceKind: "install" }),
         row("other", { addr: "192.168.1.101:9113" }),
       ],
     });

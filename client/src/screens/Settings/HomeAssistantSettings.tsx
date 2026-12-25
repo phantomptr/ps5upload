@@ -68,14 +68,17 @@ export function HomeAssistantSettings() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Why the state could not be read; gone with the next read that works. */
+  const [unread, setUnread] = useState<string | null>(null);
 
   const read = useCallback(async () => {
     try {
       const v = await homeAssistant();
       setView(v);
       setDraft((d) => d ?? draftOf(v));
+      setUnread(null);
     } catch (e) {
-      setError(humanizeCaught(e));
+      setUnread(humanizeCaught(e));
     }
   }, []);
   useEffect(() => {
@@ -102,7 +105,8 @@ export function HomeAssistantSettings() {
     }
   };
 
-  if (!view || !draft) return error ? <p className="text-sm text-[var(--color-bad)]">{error}</p> : null;
+  const problem = error ?? unread;
+  if (!view || !draft) return problem ? <p className="text-sm text-[var(--color-bad)]">{problem}</p> : null;
   const edit = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
   const changed =
     draft.host.trim() !== view.host ||
@@ -191,9 +195,9 @@ export function HomeAssistantSettings() {
           "Adds two buttons there. A PS5 with a game open, friends playing or something installing is never put in rest mode. Waking needs Remote Play set up with that PS5 here.",
         )}
       />
-      {error && (
+      {problem && (
         <p className="text-sm text-[var(--color-bad)]" role="alert">
-          {error}
+          {problem}
         </p>
       )}
     </div>

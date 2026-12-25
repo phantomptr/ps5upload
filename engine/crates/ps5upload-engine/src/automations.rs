@@ -247,6 +247,8 @@ pub struct Input {
     console: Option<String>,
     when: Option<When>,
     steps: Option<Vec<Step>>,
+    /// With `console`: the same PS5 at a new address, not another one.
+    same_ps5: Option<bool>,
 }
 
 fn check_steps(steps: &[Step]) -> Result<(), Refused> {
@@ -318,6 +320,21 @@ impl Store {
         Ok(r)
     }
 
+    /// Changes what is remembered about automation `id`. It holds while the engine runs even when it
+    /// can't be saved (a full drive): forgotten, a run that is over would come due again at once.
+    fn remember(&self, id: &str, f: impl FnOnce(&mut Automation)) {
+        let mut list = self.lock();
+        let before = list.clone();
+        if let Some(a) = list.iter_mut().find(|a| a.id == id) {
+            f(a);
+        }
+        if *list != before {
+            if let Err(e) = self.save(&list) {
+                crate::log_warn!("automations: what happened could not be saved: {e}");
+            }
+        }
+    }
+
     fn put(&self, id: Option<&str>, inp: Input, now: i64) -> Result<Automation, Refused> {
         if let Some(w) = &inp.when {
             w.check()?;
@@ -356,7 +373,7 @@ impl Store {
             }
             if let Some(c) = &inp.console {
                 let c = ps5upload_core::events::console_host(c);
-                if c != a.console {
+                if c != a.console && inp.same_ps5 != Some(true) {
                     // What is installed is on the PS5 it was for.
                     a.installed.clear();
                 }
@@ -450,29 +467,20 @@ impl Store {
 
     /// Puts `run` in the list of what happened.
     fn note(&self, id: &str, run: Run, installed: BTreeSet<String>) {
-        let r = self.edit(|list| {
-            if let Some(a) = list.iter_mut().find(|a| a.id == id) {
-                a.installed.extend(installed);
-                a.runs.insert(0, run);
-                a.runs.truncate(RUNS_KEPT);
-            }
-            Ok(())
+        self.remember(id, |a| {
+            a.installed.extend(installed);
+            a.runs.insert(0, run);
+            a.runs.truncate(RUNS_KEPT);
         });
-        if let Err((_, e)) = r {
-            crate::log_warn!("automations: the run was not recorded: {e}");
-        }
     }
 
     /// Marks the due time `t` dealt with; a one-day automation is over.
     fn handled(&self, id: &str, t: i64) {
-        let _ = self.edit(|list| {
-            if let Some(a) = list.iter_mut().find(|a| a.id == id) {
-                a.handled_unix = a.handled_unix.max(t);
-                if a.when.date.is_some() {
-                    a.enabled = false;
-                }
+        self.remember(id, |a| {
+            a.handled_unix = a.handled_unix.max(t);
+            if a.when.date.is_some() {
+                a.enabled = false;
             }
-            Ok(())
         });
     }
 }
@@ -487,6 +495,8 @@ struct Row {
     label: String,
     error: String,
     code: String,
+    /// With `destructive_guard`: what the install would replace.
+    replaces: String,
 }
 
 impl Row {
@@ -495,9 +505,10 @@ impl Row {
     }
 
     /// Trying again tomorrow would end the same way: the game is there already, and putting it
-    /// on again could take something away. For the person to do by hand.
+    /// on again could take something away. For the person to do by hand. Not when the PS5 could only
+    /// not say whether the game is there: it may tomorrow.
     fn needs_a_person(&self) -> bool {
-        self.code == "destructive_guard"
+        self.code == "destructive_guard" && self.replaces != "unknown"
     }
 }
 
@@ -855,6 +866,7 @@ impl World for Live {
                 label: v_str(i, "label"),
                 error: v_str(i, "error"),
                 code: v_str(i, "code"),
+                replaces: v_str(i, "replaces"),
             })
             .collect())
     }

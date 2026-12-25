@@ -176,10 +176,14 @@ if has '^client/'; then
   # Rebuilds the pages; when they were stale the rebuilt ones are committed below and checked again.
   timeout 900 node scripts/check-embedded-pages.mjs >/dev/null 2>&1 || true
 fi
-if [ -n "$(git status --porcelain -- engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms)" ]; then
-  git add engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms
-  git commit -q -m "Rebuild the embedded guest and pad pages"
-  check embedded-pages-again node scripts/check-embedded-pages.mjs
+pages=(engine/crates/ps5upload-engine/src/join_page.html engine/crates/ps5upload-engine/src/join_lang
+  engine/crates/ps5upload-engine/src/pad_page.html site/join site/pad site/rooms site/play)
+if [ -n "$(git status --porcelain -- "${pages[@]}")" ]; then
+  git add -- "${pages[@]}"
+  git commit -q -m "Rebuild the embedded pages"
+fi
+if has '^client/'; then
+  check embedded-pages timeout 900 node scripts/check-embedded-pages.mjs
 fi
 if has '^payload/.*\.[ch]$'; then
   check rename-audit bash -c "cd engine && cargo test -q -p ps5upload-ctest --test payload_cutover"
@@ -226,6 +230,16 @@ if [ -z "$PR" ]; then
   rm -f "$BODY"
   PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')"
 fi
+# GitHub can show the pull request at its old commit for a while after a push: the gate would then
+# be waited for on a commit that is no longer the one to merge (14.0.3).
+HEAD_SHA="$(git rev-parse HEAD)"
+PR_SHA=
+for _ in $(seq 1 30); do
+  PR_SHA="$(gh pr view "$PR" --json headRefOid --jq .headRefOid || true)"
+  [ "$PR_SHA" = "$HEAD_SHA" ] && break
+  sleep 5
+done
+[ "$PR_SHA" = "$HEAD_SHA" ] || fail "PR #$PR is still at ${PR_SHA:-an unknown commit}, not at $HEAD_SHA: nothing was merged"
 if [ "$GATE" = 1 ]; then
   # Waits for the gate and merges only on a pass; its exit status is the verdict (no pipe here).
   scripts/release/merge-when-green.sh "$PR" || fail "PR #$PR was not merged: nothing was tagged"

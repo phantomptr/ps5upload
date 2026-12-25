@@ -32,6 +32,9 @@ pub struct BackupEntry {
     pub timestamp: i64,
     pub files: i32,
     pub bytes: u64,
+    /// Some of what it was made from could not be copied. An older helper does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,7 +123,12 @@ pub fn backup_snapshot(addr: &str, tag: &str, path: &str) -> Result<BackupSnapsh
             deadline: BACKUP_DEADLINE,
         },
     )?;
-    let parsed: BackupSnapshotResult = serde_json::from_slice(&resp)?;
+    snapshot_verdict(serde_json::from_slice(&resp)?)
+}
+
+/// The snapshot's verdict: only a complete one is a success. An incomplete one stays on the console
+/// (`partial` in the list) and its error says how much is missing.
+fn snapshot_verdict(parsed: BackupSnapshotResult) -> Result<BackupSnapshotResult> {
     if !parsed.ok {
         bail!(
             "snapshot failed: {}",
@@ -299,5 +307,25 @@ mod tests {
             (r.restored, r.skipped, r.failed, r.partial),
             (3, 0, 0, false)
         );
+    }
+
+    /// An incomplete snapshot is no success, and its error says how much is missing.
+    #[test]
+    fn an_incomplete_snapshot_is_an_error_with_the_count() {
+        let r: BackupSnapshotResult = serde_json::from_str(
+            r#"{"ok":false,"tag":"t","timestamp":5,"files":37,"bytes":9,"failed":3,"partial":true,
+                "err":"incomplete: 3 file(s) or folder(s) could not be copied, 37 file(s) were"}"#,
+        )
+        .unwrap();
+        let e = snapshot_verdict(r).unwrap_err().to_string();
+        assert!(e.contains("incomplete: 3 file(s)"), "{e}");
+        let list: BackupList = serde_json::from_str(
+            r#"{"snapshots":[{"tag":"t","timestamp":5,"files":37,"bytes":9,"partial":true},
+                {"tag":"t","timestamp":4,"files":40,"bytes":9}]}"#,
+        )
+        .unwrap();
+        assert!(list.snapshots[0].partial && !list.snapshots[1].partial);
+        let out = serde_json::to_string(&list).unwrap();
+        assert_eq!(out.matches("partial").count(), 1, "{out}");
     }
 }

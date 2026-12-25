@@ -85,9 +85,9 @@ export function closedPortText(
   const detail = check.error ? `${base} — ${check.error}` : base;
   if (check.kind === "no-loader") {
     return tr(
-      "connection_loader_down",
+      "connection_loader_down_v2",
       { error: detail },
-      "The PS5's loader (port 9021) isn't running. Load elfldr on the PS5 (your jailbreak or autoloader does it), then send the helper again. ({error})",
+      "The PS5's loader (port 9021) can't be reached from this device. It isn't running, or it takes payloads only from the PS5 itself, as some autoloaders set it up. Start the standard elfldr on the PS5, for example in Payload Manager, then send the helper again. ({error})",
     );
   }
   if (localNetworkBlocked()) {

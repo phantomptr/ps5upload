@@ -18,6 +18,7 @@ extern unsigned int smbd_elf_len;
  *   smb_loader_unavailable  nothing answered on :9021 to start the daemon
  *   smb_daemon_unavailable  started, but it never answered (or the port belongs to something else)
  *   smb_daemon_timeout      it took longer than `timeout_ms` to answer
+ *   share_busy_installing   a daemon of another build still serves an install Sony is reading
  *   out_of_memory
  * The request buffer is wiped before it is freed (it may carry a password). */
 int smbc_request(const char *fields, size_t len, int timeout_ms, int may_start, char **reply, char *err, size_t err_cap);

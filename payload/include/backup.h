@@ -10,14 +10,31 @@
 /* Validate tag name: [a-zA-Z0-9_-], max 32 chars. Returns 0 if valid. */
 int backup_validate_tag(const char *tag);
 
+/* backup_snapshot_ex returns this when some of the source could not be copied: the snapshot is
+ * kept, marked incomplete, and no complete one is deleted for it. */
+#define BACKUP_INCOMPLETE (-3)
+
 /* Snapshot a file or directory tree under /data/ps5upload/backups/<tag>/<ts>/.
- * Returns 0 on success, -1 on error. On success, fills out_timestamp,
- * out_files, out_bytes. */
+ * Returns 0 when everything was copied, BACKUP_INCOMPLETE, BACKUP_CANCELLED, or -1 (nothing was
+ * kept). Fills out_timestamp, out_files, out_bytes, and out_failed (may be NULL) with how many
+ * files or folders could not be copied. */
+int backup_snapshot_ex(const char *tag, const char *src_path,
+                       int64_t *out_timestamp, int *out_files,
+                       uint64_t *out_bytes, int *out_failed);
+
+/* backup_snapshot_ex without the count. */
 int backup_snapshot(const char *tag, const char *src_path,
                     int64_t *out_timestamp, int *out_files,
                     uint64_t *out_bytes);
 
-/* List snapshots as JSON: {"snapshots":[{tag,timestamp,files,bytes},...]}.
+/* The BACKUP_SNAPSHOT reply for a snapshot that returned `rc`; `tag_json` is the tag already
+ * JSON-escaped. ok is true only for a complete one; an incomplete one is ok:false, "partial":true
+ * with the counts in "err" too, which every app shows. Returns the length written (snprintf). */
+int backup_snapshot_reply(char *out, size_t cap, const char *tag_json, int rc, int64_t timestamp,
+                          int files, uint64_t bytes, int failed);
+
+/* List snapshots as JSON: {"snapshots":[{tag,timestamp,files,bytes[,"partial":true]},...]}
+ * ("partial": the snapshot is incomplete).
  * tag_filter="" or NULL lists all tags. Writes into buf, returns 0. */
 int backup_list(const char *tag_filter, char *buf, size_t cap,
                 size_t *written);

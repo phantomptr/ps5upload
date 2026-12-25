@@ -1491,9 +1491,6 @@ static int hw_fan_write_locked(uint8_t c, const char **why) {
  * way back (#400). */
 
 #define FAN_STOCK_PERSIST_PATH PS5UPLOAD2_RUNTIME_ROOT "/fan_stock.conf"
-/* A sane reading: below this the fans would never rest, above it the console is at its limit. */
-#define FAN_TARGET_SANE_MIN 30
-#define FAN_TARGET_SANE_MAX 110
 
 static atomic_int g_fan_stock_c = 0;
 
@@ -1503,17 +1500,30 @@ int hw_fan_read_target(void) {
     return (int)st[FAN_SERVO_TARGET];
 }
 
-int hw_fan_stock_target(void) {
-    int v = atomic_load(&g_fan_stock_c);
-    if (v) return v;
+static int hw_fan_stock_file(int *ours) {
+    char text[32];
     FILE *fp = fopen(FAN_STOCK_PERSIST_PATH, "r");
-    if (!fp) return 0;
-    int val = 0;
-    int matched = fscanf(fp, "v1 %d", &val);
-    fclose(fp);
-    if (matched != 1 || val < FAN_TARGET_SANE_MIN || val > FAN_TARGET_SANE_MAX) return 0;
-    atomic_store(&g_fan_stock_c, val);
-    return val;
+    size_t n = fp ? fread(text, 1, sizeof text - 1, fp) : 0;
+    if (fp) fclose(fp);
+    text[n] = 0;
+    return fan_stock_parse(text, ours);
+}
+
+/* The value of ours the controller may hold: the pin, the one saved, or one given up without a
+ * restart since (hw_fan_restore_stock). 0 = none. */
+static int hw_fan_ours(void) {
+    int ours = atomic_load(&g_pinned_threshold_c);
+    if (!ours) ours = hw_fan_load_persisted();
+    if (!ours) (void)hw_fan_stock_file(&ours);
+    return ours;
+}
+
+int hw_fan_stock_target(void) {
+    int v = atomic_load(&g_fan_stock_c), ours;
+    if (v) return v;
+    v = hw_fan_stock_file(&ours);
+    if (v) atomic_store(&g_fan_stock_c, v);
+    return v;
 }
 
 int hw_fan_is_stock_reading(int current_c, int ours_c) {
@@ -1633,11 +1643,7 @@ int hw_fan_set_threshold(uint8_t threshold_c, const char **err_reason_out) {
 
     /* Before the first write of this helper's life: what is in the controller now is the
      * console's own value unless it is the one we have on file from an earlier run. */
-    {
-        int ours = atomic_load(&g_pinned_threshold_c);
-        if (!ours) ours = hw_fan_load_persisted();
-        hw_fan_note_stock(ours);
-    }
+    hw_fan_note_stock(hw_fan_ours());
     /* Never quieter than the console's own setting (a board whose own target is 69 must not get
      * 85 from us). */
     const char *refusal = fan_target_refusal(threshold_c, hw_fan_stock_target());
@@ -1680,8 +1686,7 @@ int hw_fan_restore_stock(const char **err_reason_out) {
     if (!stock) {
         /* Nothing of ours is in force and nothing was ever recorded: the controller already
          * holds the console's own value. */
-        int ours = atomic_load(&g_pinned_threshold_c);
-        if (!ours) ours = hw_fan_load_persisted();
+        int ours = hw_fan_ours();
         if (!ours) {
             pthread_mutex_unlock(&g_fan_set_mtx);
             return 0;
@@ -1692,6 +1697,11 @@ int hw_fan_restore_stock(const char **err_reason_out) {
          * closing), which is the honest answer. */
         atomic_store(&g_pinned_threshold_c, 0);
         (void)unlink(FAN_PERSIST_PATH);
+        FILE *fp = state_file_fopen(FAN_STOCK_PERSIST_PATH, "w", STATE_FILE_MODE);
+        if (fp) {
+            fprintf(fp, "ours %d\n", ours);
+            fclose(fp);
+        }
         pthread_mutex_unlock(&g_fan_set_mtx);
         if (err_reason_out) *err_reason_out = "fan_restore_needs_restart";
         return -1;

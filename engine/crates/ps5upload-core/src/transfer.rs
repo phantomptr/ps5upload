@@ -252,6 +252,10 @@ pub struct LiveNotes {
     /// with `LIVE_LINK_USB` only). Written each time the job gets a session.
     pub link: std::sync::atomic::AtomicU8,
     pub link_mbps: std::sync::atomic::AtomicU32,
+    /// Blocks of 1 MiB that arrived damaged and were sent again, and files that arrived different
+    /// from what was read and were sent again from the start (AVA1 1.0.28).
+    pub damaged_blocks: std::sync::atomic::AtomicU64,
+    pub files_restarted: std::sync::atomic::AtomicU64,
     /// The job's telemetry (where its time went, the console's own end-of-job line), as the
     /// transport last reported it. The engine writes it into the per-job record when the job
     /// ends (review 009 #4).

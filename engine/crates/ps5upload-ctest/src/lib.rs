@@ -337,6 +337,7 @@ pub mod ffi {
         pub fn ava1_test_data_clamp(start: u8, min: u8, max: u8, out: *mut c_int);
         pub fn ava1_test_set_same_device(v: c_int);
         pub fn ava1_test_fsj_delay_us(us: u32);
+        pub fn fsj_jobs_running() -> i32;
         pub fn ava1_test_fsj_cross_name(name: *const c_char);
         pub fn fsj_json_str(
             json: *const c_char,
@@ -1478,6 +1479,11 @@ pub fn c_reap_far() {
 /// Every file a job.run operation visits waits this long (0 = off; reset at each data start).
 pub fn c_set_fsj_delay_us(us: u32) {
     unsafe { ffi::ava1_test_fsj_delay_us(us) }
+}
+
+/// `fsj_jobs_running()`: the copies, moves and operations a shutdown that asks for idle waits for.
+pub fn c_fsj_jobs_running() -> i32 {
+    unsafe { ffi::fsj_jobs_running() }
 }
 
 /// What the data layer's same_device hook answers for the next apply job begun on this

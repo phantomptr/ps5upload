@@ -47,9 +47,9 @@ export function redeployWhyText(tr: Translator, why: RedeployWhy | undefined, no
       );
     case "loader-closed":
       return tr(
-        "reconnect_why_loader_closed",
+        "reconnect_why_loader_closed_v2",
         undefined,
-        "Not sent by itself: the PS5's payload loader (port 9021) isn't answering, so nothing can take the helper. Load elfldr on the PS5 (your jailbreak or autoloader does it) and the helper follows by itself.",
+        "This device can't reach the PS5's loader (port 9021). Start the standard elfldr there, and the helper follows by itself.",
       );
     case "settling":
       return tr(

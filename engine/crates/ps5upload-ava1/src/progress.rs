@@ -546,6 +546,10 @@ impl Counters {
             );
             l.settling
                 .store(p.settling.load(Ordering::Relaxed), Ordering::Relaxed);
+            l.damaged_blocks
+                .store(p.damaged_blocks.load(Ordering::Relaxed), Ordering::Relaxed);
+            l.files_restarted
+                .store(p.files_restarted.load(Ordering::Relaxed), Ordering::Relaxed);
             let verifying_now = !last && verifying(p, self.readback.load(Ordering::Relaxed));
             l.verifying.store(verifying_now, Ordering::Relaxed);
             let (left, total) = verify_counts(

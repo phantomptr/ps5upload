@@ -1798,6 +1798,17 @@ pub(crate) fn merge_live_notes(
     if resumed > 0 {
         o.insert("resumed_bytes".into(), resumed.into());
     }
+    // Data damaged on the way: said while the upload runs, since checking the network or the
+    // computer's memory helps the rest of it.
+    for (key, count) in [
+        ("damaged_blocks", &n.damaged_blocks),
+        ("files_restarted", &n.files_restarted),
+    ] {
+        let count = count.load(Relaxed);
+        if count > 0 {
+            o.insert(key.into(), count.into());
+        }
+    }
     let bn = n.bottleneck.load(Relaxed);
     if bn != 0 {
         o.insert(
@@ -4815,8 +4826,9 @@ struct ElfldrHealthQuery {
 /// `not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own
 /// server or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5
 /// itself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process
-/// list says), `console_only` (open to the PS5 itself only), `open` (something between here and the
-/// PS5 blocks it), or null when no helper told.
+/// list says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old
+/// connection of a payload with no loader left), `open` (something between here and the PS5 blocks
+/// it), or null when no helper told.
 async fn ps5_elfldr_health(Query(q): Query<ElfldrHealthQuery>) -> impl IntoResponse {
     let health = tokio::task::spawn_blocking(move || {
         if q.detail {
@@ -17669,6 +17681,10 @@ mod helpers_tests {
         let running = serde_json::json!({"status": "running", "bytes_sent": 1});
         // Nothing reported: the snapshot is unchanged (the client shows nothing).
         assert_eq!(merge_live_notes(Some(&n), running.clone()), running);
+        n.damaged_blocks.store(3, Relaxed);
+        let v = merge_live_notes(Some(&n), running.clone());
+        assert_eq!(v["damaged_blocks"], 3);
+        assert!(v.get("files_restarted").is_none());
         n.bottleneck.store(ps5upload_ava1::gen::BN_DISK, Relaxed);
         n.phase.store(LIVE_PHASE_SKIPPING, Relaxed);
         n.skip_done_bytes.store(5, Relaxed);

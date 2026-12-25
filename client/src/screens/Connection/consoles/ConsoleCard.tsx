@@ -30,6 +30,7 @@ import { useRosterStore, type PS5Profile } from "../../../state/roster";
 import type { HelperSendState } from "../../../state/helperSend";
 import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
 import { useHelperStopped } from "../../../state/helperStopped";
+import { moveSavedConsole } from "../../../state/movedConsole";
 import { sendHelperTo } from "../../../state/helperSendRuntime";
 import { useHelperAutoUpdateStore, type AutoUpdateView } from "../../../state/helperAutoUpdate";
 import { redeployWhyText, useRedeployWhy } from "../../../state/redeployStatus";
@@ -155,9 +156,9 @@ export function autoUpdateNote(tr: Translator, view: AutoUpdateView | undefined)
       );
     case "loader-closed":
       return tr(
-        "helper_auto_wait_loader",
+        "helper_auto_wait_loader_v2",
         undefined,
-        "Can't update the helper by itself: the PS5's payload loader (port 9021) isn't answering. Start the helper from your payload loader on the PS5, or load elfldr and it updates by itself.",
+        "This device can't reach the PS5's loader (port 9021). Start the standard elfldr there, and the helper follows by itself.",
       );
     case "retry-later":
       return tr("helper_auto_retry", undefined, "The last automatic update didn't work. It tries again in a few minutes.");
@@ -668,7 +669,6 @@ export function ConsoleCard({
   const runtime = useHostRuntime(host);
   const rename = useRosterStore((s) => s.rename);
   const setNotes = useRosterStore((s) => s.setNotes);
-  const updateHost = useRosterStore((s) => s.updateHost);
   const stopped = useHelperStopped(host);
   const send = useHelperSend(host);
   const autoUpdate = useHelperAutoUpdateStore((st) => st.byHost[hostOf(host)]);
@@ -809,7 +809,7 @@ export function ConsoleCard({
           if (notes !== null) setNotes(profile.id, notes);
         }}
         onRemove={() => void askRemove(profile)}
-        onSaveHome={(v) => updateHost(profile.id, v)}
+        onSaveHome={(v) => moveSavedConsole(profile.id, v)}
         onTsSwitch={(on) => void ts(() => tailnetOp(host, on ? "enable" : "disable"))}
         onTsTest={() => {
           // The panel runs it (its own answer is this device's Tailscale, never the console's).

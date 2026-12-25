@@ -52,6 +52,9 @@ export interface CollectionPkg {
   complete?: boolean;
   /** The firmware the copy asks for ("7.00"). A PS4 copy names a PS4 firmware. */
   min_fw?: string;
+  /** Why starting this copy may crash the console (it has a module known to do it), in
+   *  the engine's words. Absent when nothing is known against it. */
+  launch_risk?: string;
   error?: string;
 }
 

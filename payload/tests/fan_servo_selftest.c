@@ -207,6 +207,16 @@ static void test_decoding(void) {
     CHECK(fan_duty_q10_pct(5000) == 100);
 }
 
+static void test_stock_file(void) {
+    int ours = -1;
+    CHECK(fan_stock_parse("v1 91\n", &ours) == 91 && ours == 0);
+    CHECK(fan_stock_parse("ours 60\n", &ours) == 0 && ours == 60);
+    CHECK(fan_stock_parse("", &ours) == 0 && ours == 0);
+    CHECK(fan_stock_parse(NULL, &ours) == 0 && ours == 0);
+    CHECK(fan_stock_parse("v1 5\n", &ours) == 0 && ours == 0);
+    CHECK(fan_stock_parse("ours 200\n", &ours) == 0 && ours == 0);
+}
+
 int main(void) {
     test_set_keeps_the_profile();
     test_failed_get_writes_nothing();
@@ -217,6 +227,7 @@ int main(void) {
     test_threshold_body();
     test_range();
     test_decoding();
+    test_stock_file();
     if (fails) {
         printf("fan_servo_selftest: %d failure(s)\n", fails);
         return 1;

@@ -120,6 +120,11 @@ int serve_active(void);
 /* 1 when a live session reads from `tag` and Sony has not read all of it yet. */
 int serve_busy_on(const char *tag);
 
+/* 1 while Sony is still reading the live session: it has asked for something, has not read every byte,
+ * and stopped asking less than INST_JOB_STALLED_S (or the session's stall_s) ago. A new session would
+ * end that install, so the daemon starts none then. */
+int serve_being_read(void);
+
 /* The live session as one element of the daemon's job list (no comma), or nothing. 1 written. */
 int serve_list(sj_buf_t *b);
 

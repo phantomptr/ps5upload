@@ -618,12 +618,22 @@ static int tw_entry_header(tarw_t *w, const struct stat *st, int is_dir, uint64_
     return tw_put(w, w->head, hl) == 0 ? 0 : -1;
 }
 
+/* An entry that could not be opened (errno). Gone, or a link by now: the folder changed while it was
+ * sent, and it is left out. Anything else ends the download here, as a read error does: without it
+ * the archive looked whole. */
+static int tw_unopened(const tarw_t *w) {
+    int e = errno;
+    if (e == ENOENT || e == ENOTDIR || e == ELOOP || e == EMLINK) return 0;
+    fprintf(stderr, "webui: folder download stopped: %s could not be opened: %s\n", w->path, strerror(e));
+    return -1;
+}
+
 /* One regular file: header, its bytes (zero padded to the header's size), padding to 512. */
 static int tw_file(tarw_t *w, const struct stat *lst) {
     struct stat st;
     uint64_t size, done = 0;
     int in = open(w->path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW), rc;
-    if (in < 0) return 0;
+    if (in < 0) return tw_unopened(w);
     if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode) || st.st_dev != lst->st_dev) {
         close(in);
         return 0;
@@ -673,7 +683,7 @@ static int tw_dir(tarw_t *w, int depth) {
     size_t base = strlen(w->path);
     if (depth > WF_TAR_MAX_DEPTH) return 0;
     d = opendir(w->path);
-    if (!d) return 0;
+    if (!d) return tw_unopened(w);
     while ((e = readdir(d)) != NULL) {
         struct stat st;
         size_t nl = strlen(e->d_name);

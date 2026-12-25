@@ -42,9 +42,14 @@ export interface BatchReviewProps {
   canInstall?: boolean;
   /** Install; `start` false is Add to queue, which only adds the rows. */
   onInstall?: (start: boolean) => void;
+  /** Whether packages install by themselves once copied to the PS5 (the switch): what the other way
+   *  is called while it is off. */
+  installsAfterUpload?: boolean;
   /** Stream & install, whatever `way` says. */
   onStream?: () => void;
   canStream?: boolean;
+  /** The list is being sent: a second press would send it again. */
+  busy?: boolean;
   onRemove: (id: string) => void;
   onInclude: (id: string, include: boolean) => void;
   onPassword: (id: string, password: string) => void;
@@ -310,7 +315,8 @@ export function BatchReview(p: BatchReviewProps) {
           <>
             <Button
               variant="primary"
-              disabled={!p.canInstall}
+              loading={p.busy}
+              disabled={p.busy || !p.canInstall}
               onClick={() => p.onInstall!(true)}
               data-testid="batch-install"
             >
@@ -322,7 +328,7 @@ export function BatchReview(p: BatchReviewProps) {
                   )
                 : tr("batch_install_now", { count: p.installCount ?? 0 }, "Install {count}")}
             </Button>
-            <Button disabled={!p.canInstall} onClick={() => p.onInstall!(false)} data-testid="batch-add-install">
+            <Button disabled={p.busy || !p.canInstall} onClick={() => p.onInstall!(false)} data-testid="batch-add-install">
               {tr("batch_add", { count: (p.installCount ?? 0) + rest }, "Add {count} to queue")}
             </Button>
             <OverflowMenu
@@ -334,7 +340,7 @@ export function BatchReview(p: BatchReviewProps) {
                   ? {
                       label: tr("pkglib.streamInstall", undefined, "Stream & install"),
                       onSelect: () => p.onStream?.(),
-                      disabled: !p.canStream,
+                      disabled: p.busy || !p.canStream,
                       description: tr(
                         "upload_other_way_stream",
                         undefined,
@@ -343,14 +349,14 @@ export function BatchReview(p: BatchReviewProps) {
                       testId: "batch-other-way",
                     }
                   : {
-                      label: tr("install.uploadInstall", undefined, "Upload & install"),
+                      label: p.installsAfterUpload
+                        ? tr("install.uploadInstall", undefined, "Upload & install")
+                        : tr("batch_upload_now", { count: p.addCount }, "Upload {count} now"),
                       onSelect: () => p.onAdd(true),
-                      disabled: !p.canAdd,
-                      description: tr(
-                        "upload_phone_upload_first",
-                        undefined,
-                        "Copies it to the PS5 first, then installs it.",
-                      ),
+                      disabled: p.busy || !p.canAdd,
+                      description: p.installsAfterUpload
+                        ? tr("upload_phone_upload_first", undefined, "Copies it to the PS5 first, then installs it.")
+                        : undefined,
                       testId: "batch-other-way",
                     },
               ]}
@@ -358,10 +364,10 @@ export function BatchReview(p: BatchReviewProps) {
           </>
         ) : (
           <>
-            <Button variant="primary" disabled={!p.canAdd} onClick={() => p.onAdd(true)}>
+            <Button variant="primary" loading={p.busy} disabled={p.busy || !p.canAdd} onClick={() => p.onAdd(true)}>
               {tr("batch_upload_now", { count: p.addCount }, "Upload {count} now")}
             </Button>
-            <Button disabled={!p.canAdd} onClick={() => p.onAdd(false)}>
+            <Button disabled={p.busy || !p.canAdd} onClick={() => p.onAdd(false)}>
               {tr("batch_add", { count: p.addCount }, "Add {count} to queue")}
             </Button>
           </>

@@ -815,6 +815,12 @@ pub struct AppDumpResult {
     /// `lite`: the size of the mounted files the engine copies itself.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub source_bytes: u64,
+    /// Files the game lists whose data is not on this console (parts for the other PS5 model or
+    /// another language, or still downloading). Left out; `dump-missing.txt` in the dump names them.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub missing_bytes: u64,
 }
 
 fn is_zero(n: &u64) -> bool {

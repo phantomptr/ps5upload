@@ -502,6 +502,15 @@
           "fw": {
             "type": "string"
           },
+          "missing": {
+            "description": "Files the game lists whose data is not on this console (parts for the other PS5 model or\nanother language, or still downloading). Left out; `dump-missing.txt` in the dump names them.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "missing_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "path": {
             "type": "string"
           },
@@ -1345,6 +1354,10 @@
           },
           "files": {
             "type": "integer"
+          },
+          "partial": {
+            "description": "Some of what it was made from could not be copied. An older helper does not say.",
+            "type": "boolean"
           },
           "tag": {
             "type": "string"
@@ -6565,6 +6578,13 @@
               "$ref": "#/components/schemas/ImageInfo"
             },
             "type": "array"
+          },
+          "launch_risk": {
+            "description": "Why starting this game may crash the console (also in `warnings`): a module known\nto do it, see `ps5upload_fpkg::dlc_unlocker`. Set for folders and images; a PS4 package\nis checked by [`ps4_launch_risk`].",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "params": {
             "description": "The full PARAM (SFO or param.json), in source order.",
@@ -12885,6 +12905,13 @@
           },
           "kind_reason": {
             "type": "string"
+          },
+          "launch_risk": {
+            "description": "Why starting this copy may crash the console: a module known to do it\n(`ps5upload_fpkg::dlc_unlocker`). Set from [`IDENTIFY_VERSION`] 9 on.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "min_fw": {
             "description": "The firmware the item asks for (`7.00`), from its param.json or PARAM.SFO. A PS4 item\nnames a PS4 firmware, which says nothing about a PS5's.",
@@ -20918,6 +20945,13 @@
           "name": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "same_ps5": {
+            "description": "With `console`: the same PS5 at a new address, not another one.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -46566,7 +46600,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (open to the PS5 itself only), `open` (something between here and the\nPS5 blocks it), or null when no helper told.",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old\nconnection of a payload with no loader left), `open` (something between here and the PS5 blocks\nit), or null when no helper told.",
         "parameters": [
           {
             "in": "query",

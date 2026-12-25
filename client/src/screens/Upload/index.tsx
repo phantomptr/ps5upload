@@ -155,7 +155,7 @@ import { QueuePanel } from "./QueuePanel";
 import { UnfinishedUploads } from "./UnfinishedUploads";
 import { addAllToQueue, showQueueRow } from "./queueAdds";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
-import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
+import { BottleneckLine, JobLiveNotes, ChangedFilesLine, DamagedLine, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
 import { SlowTransferHint } from "./SlowTransferHint";
 import { ElfSourceHint } from "./ElfSourceHint";
@@ -1000,6 +1000,7 @@ export default function UploadScreen({
         .flatMap((q) => [q.sourcePath, q.resolvedDest]),
     ),
   );
+  const autoInstall = useInstallSettingsStore((s) => s.autoInstallAfterUpload);
   const hasBatchPkg = batchRows.some((r) => r.source?.kind === "pkg");
   // The preview uses fixed name parts; the add below makes real ones.
   // Each archive in the list is unpacked or sent as it is by its own row's choice (#645).
@@ -1059,6 +1060,22 @@ export default function UploadScreen({
     !batchCheck.blocked &&
     !batchUndecided &&
     included.every((r) => r.status !== "inspecting");
+  // Asking the PS5 first can take seconds: one press sends the list once (the ref: a double click
+  // lands before the re-render), and what was dropped on it meanwhile stays.
+  const batchSending = useRef(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const sendBatch = async (send: () => Promise<unknown>) => {
+    if (batchSending.current) return;
+    batchSending.current = true;
+    setBatchBusy(true);
+    try {
+      await send();
+    } finally {
+      batchSending.current = false;
+      setBatchBusy(false);
+    }
+  };
+  const clearSentRows = () => batchRows.forEach((r) => batch.remove(r.id));
   /** `install`: by Install, so the packages install whatever the switch below the list says. */
   const addBatch = async (startNow: boolean, install = false) => {
     const [, now] = freshStamp();
@@ -1101,7 +1118,7 @@ export default function UploadScreen({
     const ids = addAllToQueue(queueAdd, items);
     // Not added (another tab runs the queue): the list stays, to send from that tab or later.
     if (!ids) return notQueued();
-    batch.clear();
+    clearSentRows();
     // Start: the console's queue runs as every add does (#536). "Add to queue" only adds.
     if (startNow && host) queueStartAdded(hostOf(host), ids);
   };
@@ -1132,12 +1149,13 @@ export default function UploadScreen({
       .filter((it): it is NonNullable<typeof it> => !!it);
     const ids = addAllToQueue(queueAdd, restItems);
     if (!ids) return notQueued();
-    batch.clear();
+    clearSentRows();
     if (start && ids.length) queueStartAdded(hostOf(host), ids);
     // Games, then updates, then DLC (as Install Package's picker did before 8.7.0), each in the
     // list's order.
+    // Not waited for: each resolves when its install is over.
     const lib = pkgLibraryStore(host).getState();
-    await Promise.all(
+    void Promise.all(
       streamPackages(
         lib.installStream,
         host,
@@ -1285,9 +1303,7 @@ export default function UploadScreen({
               )}
               {hasBatchPkg && (
                 <Toggle
-                  checked={
-                    useInstallSettingsStore.getState().autoInstallAfterUpload
-                  }
+                  checked={autoInstall}
                   onChange={(v) =>
                     useInstallSettingsStore
                       .getState()
@@ -1304,13 +1320,15 @@ export default function UploadScreen({
           }
           addCount={toAdd.length}
           canAdd={batchReady}
-          onAdd={(startNow) => void addBatch(startNow)}
+          onAdd={(startNow) => void sendBatch(() => addBatch(startNow))}
           installCount={batchPkgs.length}
           restCount={batchRest.length}
           way={installWay(reach.reach)}
           canInstall={installWay(reach.reach) === "upload" ? batchReady : canStreamBatch}
-          onInstall={(start) => void installBatch(start)}
-          onStream={() => void streamBatch()}
+          onInstall={(start) => void sendBatch(() => installBatch(start))}
+          onStream={() => void sendBatch(() => streamBatch())}
+          busy={batchBusy}
+          installsAfterUpload={autoInstall}
           canStream={canStreamBatch}
           onRemove={(id) => batch.remove(id)}
           onInclude={(id, v) => batch.setInclude(id, v)}
@@ -1911,18 +1929,24 @@ function Step2Options(props: {
   const mainDisabled = isPkg
     ? detecting || inFlight || asking || preflightBusy || !!detectError
     : uploadDisabled;
-  // The way Install does not take, for whoever wants it anyway.
+  // The way Install does not take, for whoever wants it anyway. With "Install automatically once the
+  // upload finishes" off, copying it first only copies it, so that is what it is called.
+  const autoInstall = useInstallSettingsStore((s) => s.autoInstallAfterUpload);
   const otherWay = streamPkg && {
     label:
       way === "stream"
-        ? tr("install.uploadInstall", "Upload & install")
+        ? autoInstall
+          ? tr("install.uploadInstall", "Upload & install")
+          : tr("upload_now", "Upload")
         : tr("pkglib.streamInstall", undefined, "Stream & install"),
     onSelect: way === "stream" ? () => onUpload() : () => void streamPkg(true),
     disabled: way === "stream" ? uploadDisabled : mainDisabled,
     description: splitPkg
       ? splitPkgHint
       : way === "stream"
-        ? tr("upload_phone_upload_first", undefined, "Copies it to the PS5 first, then installs it.")
+        ? autoInstall
+          ? tr("upload_phone_upload_first", undefined, "Copies it to the PS5 first, then installs it.")
+          : undefined
         : tr("upload_other_way_stream", undefined, "The PS5 fetches it from this computer, without a copy first."),
     testId: "upload-other-way",
   };
@@ -3242,6 +3266,8 @@ function TransferStatus({ onRetry }: { onRetry: () => void }) {
           <BottleneckLine cause={phase.live?.bottleneck ?? null} />
         </div>
         <UnsettledLine live={phase.live} />
+        <DamagedLine live={phase.live} />
+        <ChangedFilesLine live={phase.live} />
         <WhySlowPanel jobId={phase.jobId} />
         {phase.mountWarnings && phase.mountWarnings.length > 0 && (
           <ul className="mt-2 space-y-1 rounded-[var(--radius-card)] border border-[color-mix(in_srgb,var(--color-warn)_40%,transparent)] bg-[var(--color-surface)] p-2 text-xs text-[var(--color-warn)]">

@@ -46,6 +46,7 @@ int fsj_copy_atomic(const char *src, const char *dst, const fsj_hooks_t *h) {
     int a, b, ok = 1;
     ssize_t n;
     (void)h;
+    if (strstr(src, "/refuses")) return -1; /* a file the drive does not give back */
     a = open(src, O_RDONLY);
     if (a < 0) return -1;
     b = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -140,6 +141,18 @@ static int json_ok(const char *s, size_t n) {
         }
     }
     return depth == 0 && !in;
+}
+
+/* <src>/n/n/... `levels` deep, with a file at the bottom. */
+static void at_depth(const char *src, int levels) {
+    char p[1024];
+    size_t at = (size_t)snprintf(p, sizeof p, "%s", src);
+    for (int i = 0; i < levels; i++) {
+        at += (size_t)snprintf(p + at, sizeof p - at, "/n");
+        mkdir(p, 0777);
+    }
+    snprintf(p + at, sizeof p - at, "/deep");
+    put(p, "deep");
 }
 
 /* ---- the tests ---- */
@@ -290,6 +303,58 @@ static void two_in_one_second_do_not_share_a_folder(void) {
     CHECK(same_text(b, "changed"));
     CHECK(backup_restore("t5", ts2, &restored) == 0 && restored == 1);
     CHECK(same_text(b, "the second one"));
+}
+
+/* Some of the source can't be copied: what was is kept and listed as incomplete, no complete snapshot goes
+ * for it, and the answer is no success. A complete one after it clears incomplete ones first. */
+static void incomplete_is_said_and_deletes_nothing(void) {
+    char src[512], p[600], buf[4096], reply[640], want[200];
+    int64_t ts = 0, full = 0;
+    int files = 0, failed = 7, rc;
+    uint64_t bytes = 0;
+    size_t w = 0;
+    long long base = 1000000;
+
+    snprintf(src, sizeof src, "%s/half", g_root);
+    mkdir(src, 0777);
+    snprintf(p, sizeof p, "%s/fine", src);
+    put(p, "fine");
+    snprintf(p, sizeof p, "%s/refuses", src);
+    put(p, "bad");
+    for (int i = 0; i < 5; i++) plant_snapshot("t9", base + i);
+
+    for (int i = 0; i < 2; i++) CHECK(backup_snapshot("t9", src, &ts, &files, &bytes) != 0);
+    CHECK(count_snapshots("t9") == 7);
+    for (int i = 0; i < 5; i++) CHECK(snapshot_exists("t9", base + i));
+
+    rc = backup_snapshot_ex("t9", src, &ts, &files, &bytes, &failed);
+    CHECK(rc == BACKUP_INCOMPLETE && files == 1 && failed == 1);
+    backup_snapshot_reply(reply, sizeof reply, "t9", rc, ts, files, bytes, failed);
+    CHECK(json_ok(reply, strlen(reply)));
+    CHECK(strstr(reply, "\"ok\":false") && strstr(reply, "\"failed\":1,\"partial\":true") &&
+          strstr(reply, "incomplete: 1 file(s)"));
+    CHECK(backup_list("t9", buf, sizeof buf, &w) == 0 && json_ok(buf, w));
+    snprintf(want, sizeof want, "\"timestamp\":%lld,\"files\":1,\"bytes\":4,\"partial\":true}", (long long)ts);
+    CHECK(strstr(buf, want) != NULL);
+    CHECK(strstr(buf, "\"timestamp\":1000000,\"files\":1,\"bytes\":5}") != NULL);
+
+    unlink(p);
+    rc = backup_snapshot_ex("t9", src, &full, &files, &bytes, &failed);
+    CHECK(rc == 0 && files == 1 && failed == 0);
+    backup_snapshot_reply(reply, sizeof reply, "t9", rc, full, files, bytes, failed);
+    CHECK(strstr(reply, "{\"ok\":true,") == reply && strstr(reply, "\"partial\":false,\"err\":\"\"}"));
+    CHECK(count_snapshots("t9") == 5 && snapshot_exists("t9", full));
+    for (int i = 1; i < 5; i++) CHECK(snapshot_exists("t9", base + i));
+    CHECK(backup_list("t9", buf, sizeof buf, &w) == 0 && !strstr(buf, "partial"));
+
+    /* A folder too deep to go into is counted, not left out without a word. */
+    at_depth(src, 12);
+    CHECK(backup_snapshot_ex("t9", src, &ts, &files, &bytes, &failed) == BACKUP_INCOMPLETE && failed == 1);
+
+    /* Such a folder never copies whole: its snapshots don't pile up, and the five complete ones stay. */
+    for (int i = 0; i < 8; i++) CHECK(backup_snapshot("t9", src, &ts, &files, &bytes) == BACKUP_INCOMPLETE);
+    CHECK(count_snapshots("t9") == 10 && snapshot_exists("t9", full) && snapshot_exists("t9", ts));
+    for (int i = 1; i < 5; i++) CHECK(snapshot_exists("t9", base + i));
 }
 
 /* Any folder can lie under the backups folder: none of it may break the reply. */
@@ -608,6 +673,7 @@ int main(void) {
     keeps_the_newest_five();
     keeps_the_new_one_whatever_the_clock_says();
     two_in_one_second_do_not_share_a_folder();
+    incomplete_is_said_and_deletes_nothing();
     list_survives_strange_folders();
     list_stays_inside_its_buffer();
     damaged_manifest();

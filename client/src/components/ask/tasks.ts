@@ -171,10 +171,7 @@ export function taskFor(kind: AskKind, a: AskAbout): AskTask | null {
         go: pause ? tr("ask_go_pause", undefined, "Pause") : tr("ask_go_resume", undefined, "Resume"),
         run: async () => {
           const q = useUploadQueueStore.getState();
-          // An install can't be paused; the rows after it wait anyway.
-          const items = pause ? rows(host, "running").filter((i) => i.sourceKind !== "install") : rows(host, "paused");
-          if (!items.length) return tr("ask_nothing_to_do", undefined, "There is nothing to do.");
-          for (const i of items) (pause ? q.pauseItem : q.resumeItem)(i.id);
+          if (!(pause ? q.pauseHost : q.resumeHost)(host)) return tr("ask_nothing_to_do", undefined, "There is nothing to do.");
           return tr("ask_done", undefined, "Done.");
         },
       };
@@ -238,7 +235,7 @@ export async function answerTo(
       return { title: tr("ask_running", { name }, "On {name} now"), text: open ? gameName(open) : tr("ask_nothing_open", undefined, "No game is open.") };
     }
     default: {
-      const n = { running: rows(host, "running").length, waiting: rows(host, "pending", "paused").length, failed: rows(host, "failed").length };
+      const n = { running: rows(host, "running").length, waiting: rows(host, "pending").length, failed: rows(host, "failed").length };
       return {
         title: tr("ask_progress", { name }, "Uploads and installs on {name}"),
         text:

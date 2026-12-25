@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { discoverPs5, sameConsole, moveEngineQueue } = vi.hoisted(() => ({
+const { discoverPs5, sameConsole, moveEngineQueue, moveAutomations } = vi.hoisted(() => ({
+  moveAutomations: vi.fn(async () => 0),
   discoverPs5: vi.fn(),
   sameConsole: vi.fn(),
   moveEngineQueue: vi.fn(async () => 0),
@@ -12,9 +13,14 @@ vi.mock("../api/engineQueue", async (importOriginal) => ({
   moveEngineQueue,
 }));
 
+vi.mock("../api/automations", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/automations")>()),
+  moveAutomations,
+}));
+
 import { installWindowStub } from "../test-utils/storage";
 import { useConnectionStore } from "./connection";
-import { lookForConsole, moveSavedConsole, useMovedConsoleStore } from "./movedConsole";
+import { lookForConsole, moveActiveConsole, moveSavedConsole, useMovedConsoleStore } from "./movedConsole";
 import { useRosterStore } from "./roster";
 
 const H = "192.168.1.20";
@@ -22,7 +28,7 @@ const at = (ip: string, more: object = {}) => ({ ip, all_ips: [ip], services: []
 
 beforeEach(() => {
   installWindowStub();
-  [discoverPs5, sameConsole, moveEngineQueue].forEach((m) => m.mockClear());
+  [discoverPs5, sameConsole, moveEngineQueue, moveAutomations].forEach((m) => m.mockClear());
   useMovedConsoleStore.setState({ offer: null, looking: false, lastLookAt: {} });
   useRosterStore.setState({
     profiles: [{ id: "a", name: "Living Room PS5", host: H, wake_credential: "123", settings: { auto_bring_up: true } }],
@@ -66,5 +72,14 @@ describe("a saved PS5 at a new address", () => {
     expect(rest).toHaveLength(0);
     expect(p).toMatchObject({ id: "a", host: "192.168.1.99", name: "Living Room PS5", wake_credential: "123", settings: { auto_bring_up: true } });
     expect(moveEngineQueue).toHaveBeenCalledWith(H, "192.168.1.99");
+    expect(moveAutomations).toHaveBeenCalledWith(H, "192.168.1.99");
+  });
+
+  it("an address another saved PS5 has selects that one, and moves nothing", () => {
+    useRosterStore.setState((s) => ({ profiles: [...s.profiles, { id: "b", name: "Pro", host: "192.168.1.30" }] }));
+    moveActiveConsole("192.168.1.30");
+    expect(useRosterStore.getState().active_id).toBe("b");
+    expect(useRosterStore.getState().profiles.map((p) => p.host)).toEqual([H, "192.168.1.30"]);
+    expect(moveEngineQueue).not.toHaveBeenCalled();
   });
 });

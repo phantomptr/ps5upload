@@ -439,6 +439,11 @@ impl Source for RelaySource {
             turn: self.turn.clone(),
         }))
     }
+    /// The bytes come from the other console once and are not kept: a damaged block cannot be
+    /// read again here, so the file is asked for again whole, as before.
+    fn can_reread(&self) -> bool {
+        false
+    }
     /// The destination's job is over: wake every reader parked for the source's bytes or
     /// its turn, so the sender's teardown join returns now, not after the stall bound.
     fn close(&self) {
@@ -950,6 +955,8 @@ mod tests {
             max_lanes: 1,
             bottleneck: 0,
             sequential: false,
+            damaged_blocks: 0,
+            files_restarted: 0,
         };
         let dropped = || SendError::Disconnected("x".into());
         // A late source error after the destination committed is still Done.

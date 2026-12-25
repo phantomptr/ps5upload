@@ -30,6 +30,11 @@
  *   the same for each DLC. The engine copies the mounted title (<sandbox>/<ID>-app0, each DLC's
  *   mount) to the computer and lays <out> over it: the same files, by the same precedence, as a
  *   dump on a drive. The result adds "source_bytes", the size of what the engine copies itself.
+ *
+ *   A mounted title lists every file of its package, also those of parts that are not on this
+ *   console (PlayGo chunks for the other PS5 model or another language, or still downloading);
+ *   reading one fails (#1338). They are left out and named, one path a line, in
+ *   <out>/dump-missing.txt; the result adds "missing" and "missing_bytes" when there are any.
  */
 #ifndef PS5UPLOAD_APP_DUMP_H
 #define PS5UPLOAD_APP_DUMP_H
@@ -50,6 +55,7 @@ typedef struct {
     char path[APP_DUMP_PATH_MAX];
     uint64_t files, bytes, decrypted, decrypt_failed;
     uint64_t source_bytes; /* lite: the mounted files the engine copies itself (app0 and DLC) */
+    uint64_t missing, missing_bytes; /* files the title lists whose data is not on this console */
     char decrypt_skipped[48];
     char dlc[APP_DUMP_MAX_DLC][96];
     unsigned dlc_count;

@@ -6,6 +6,33 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A large upload no longer starts over at 100 % because of one damaged block.** If the network or the computer's memory damages data on the way, only the damaged part is sent again, and the app says how much and what to check. If it keeps happening at the same place, the upload stops and tells you why, instead of repeating without end. Both the app and the helper on the PS5 need this version. In a `.zip` that holds a compressed file over 2 GB, the damaged file is sent again as a whole.
+- **A file that is written to while it is being sent is named** when the upload is done, so you know which one to send again. This works for files on this computer, not yet for files on a network share or inside an archive.
+- **When Send helper can't reach port 9021 on the PS5,** the app now names the usual reason: some autoloaders start an elfldr that takes payloads only from the PS5 itself. Start the standard elfldr in Payload Manager, then send the helper again. Until now the app said that the loader wasn't running (#1333, #1335).
+- **A warning before a PS4 game that can crash the PS5:** some PS4 packages contain a version of the file `dlcldr.prx` that has crashed a PS5 on firmware 13.42 and 13.60 as the game started. The game's page now names such copies, and the Install list marks them "check package". Scan your folders again once to see it (#1336, thank you @r4yan2).
+- **Dump this game no longer stops at files your PS5 doesn't have.** Some games list files for the other PS5 model or another language that aren't installed, and reading one ended the whole dump. They are now left out, and `dump-missing.txt` in the dump names them. The list is also right for a PS4 game with an update. Needs the new helper; not tested on a real PS5 yet (#1338).
+- **Decrypting a dump on firmware 14.00 to 14.23:** the app said that the dump would be a plain copy, but the helper does decrypt there. The app now says the right thing. Not tested on these firmwares by us.
+- **Firmware 14.40 and 14.42:** decryption stays off. If you turn it on for a dump there, the helper now looks at the place in memory it would need, without changing anything, and writes the result to its log. A Bug Report with that line helps us add it (#1337).
+- **The helper starts even when it can't write its own small record file,** for example because the PS5's internal drive is full. Until now it stopped with "cannot write ownership record", so you couldn't use it to free up space either. Not tested on a real PS5 yet.
+- **Fan:** a fan temperature you had set could later be taken for the PS5's own one, and higher ones were then refused. Removing PS5Upload from the PS5 now also gives the fan its own setting back. Not tested on a real PS5 yet.
+- **Linux (.zip):** each start left a folder in the temporary files, and a big one if the app was killed. Old ones are now cleaned up at the next start.
+- **Installing a list of packages:** pressing Install twice no longer sends them twice. When packages are set not to install by themselves, the menu now says "Upload" instead of "Upload & install".
+- **When a PS5 gets a new address,** its waiting uploads and its automations go along, and an upload that was on its way carries on there. "Paste host from clipboard" asks before it changes a saved PS5's address.
+- **Typing "pause" or "resume" in the search bar** now pauses and resumes all uploads of that PS5. Resume did nothing before.
+- **Copying saves to another PS5** goes on when you open another page.
+- **Automations:** one no longer runs again and again when the computer's drive is full, and a package the PS5 could not check once is tried again at the next run.
+- **Dump this game to the computer** is much faster for games with many small files next to missing ones. It also works when the PS5's drives can't be read.
+- **Small things:** Home Assistant settings no longer keep showing an old error, and a slipped mouse press no longer changes the order of your PS5s.
+- **Snapshots on the PS5** (Files › Snapshots): when some files can't be copied, the app now says so and marks the snapshot "Incomplete". Before, it counted as a good one and could push out a complete older one.
+- **Unpacking on the PS5:** a failed unpack no longer deletes a folder that something else put there meanwhile, never replaces a file that arrived meanwhile, and gives its space back at once.
+- **Updating the helper while the PS5 is working:** automatic updates now also wait while files are copied, moved, deleted or restored, and an install from a network share or from a game in parts is no longer cut off.
+- **The PS5's own page:** downloading a folder now fails when a file in it can't be read, instead of leaving it out without a word.
+- **Switching pages on a slow or busy computer:** the page you came from could show for a moment under the new one's name, and the new page could forget what you had typed in it when you left. Fixed.
+- **Bug reports after a long upload:** they now still hold what went wrong hours ago. Lines about single requests had filled the log and pushed it out.
+- **About the new helper:** the fixes for dumps, snapshots, unpacking, installs from a share, the fan and the full drive are in the helper on the PS5, so they need the new one. We tested it on a simulated PS5, but not yet on a real one. If your PS5 works well, there is no hurry to replace the helper.
+
+## 14.0.2
+
 - **The app opens again on older Macs, iPhones and iPads.** Since 14.0.0 it showed only a black window on macOS 11, 12 and 13.0 to 13.2, and on iOS and iPadOS 15.0 to 16.3. A newer Safari did not help on a Mac, because apps use the one that belongs to macOS. The built-in update can't start there, so please download this version by hand. Tested with the engine of Safari 15.4, not on such a Mac or iPhone.
 - **If the app can't start, it says why at once** instead of leaving the window black.
 - **When port 9021 on the PS5 is closed,** a failed **Send helper** now also says what the PS5 itself sees: nothing listens there and elfldr has to be started again, the port is open to the PS5 only, or something on the way blocks it.

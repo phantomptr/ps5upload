@@ -79,6 +79,9 @@ void fsj_register_ops(void);
 typedef void (*fsj_delete_done_fn)(const char *path);
 void fsj_set_delete_done(fsj_delete_done_fn fn);
 
+/* How many copies, moves and job.run operations run on this console now, whoever started them. */
+int fsj_jobs_running(void);
+
 /* Asked instead of the data plane's may_write when a delete starts: `path` normalised, `asked` as the
  * request named it. NULL: may_write. */
 typedef int (*fsj_may_delete_fn)(const char *path, const char *asked);

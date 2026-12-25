@@ -123,7 +123,7 @@ export function installCauseText(code: string, message = ""): string | null {
   if (code === "title_busy") return t("cw_pkg_err_title_busy");
   // #1073: an install straight from a share lost the share part way.
   if (code === "pkg_install_stream_failed") return t("cw_queue_err_stream_failed");
-  if (code === "share_busy_installing") return t("cw_lib_scan_busy_installing");
+  if (code === "share_busy_installing") return t("cw_cleanup_err_install_running");
   // A conversion (or Convert reading an archive) holds the drive: not "another install".
   if (code === "convert_busy") return t("cw_convert_err_busy");
   if (code === "pkg_install_already_installed") return t("cw_pkg_err_installed");

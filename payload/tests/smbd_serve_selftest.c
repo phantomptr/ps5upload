@@ -464,6 +464,7 @@ int main(void) {
     CHECK(covered == 70000 + 65536); /* re-reads add nothing */
     CHECK(!strcmp(state, "serving"));
     CHECK(serve_busy_on("nas|445|games") && !serve_busy_on("nas|445|other"));
+    CHECK(serve_being_read()); /* asked for, not all of it yet: no other install may start */
     http(si.port, "GET", target, "bytes=1000000-3999999", &r); /* across several blocks and evictions */
     CHECK(r.status == 206 && same(&r, 1000000, 3000000));
     resp_free(&r);
@@ -498,6 +499,7 @@ int main(void) {
     status_of(si.id, &covered, state, sizeof state);
     CHECK(covered == FILE_SIZE);
     CHECK(!serve_busy_on("nas|445|games")); /* complete: a scan may go ahead */
+    CHECK(!serve_being_read());
     CHECK(serve_stop(si.id) == 0);
     CHECK(!serve_active());
     status_of(si.id, &covered, state, sizeof state); /* the last session is still reported */
@@ -520,10 +522,13 @@ int main(void) {
     o.done_idle_s = 0;
     o.stall_s = 1;
     CHECK(start(&si, &o) == 0);
+    CHECK(!serve_being_read()); /* nothing asked for yet */
     snprintf(target, sizeof target, "/%s/PPSA01234.pkg", si.id);
     http(si.port, "GET", target, "bytes=0-99", &r);
     resp_free(&r);
+    CHECK(serve_being_read());
     usleep(1300 * 1000);
+    CHECK(!serve_being_read()); /* it stopped asking: by itself, nobody has to end it */
     CHECK(!serve_active());
     status_of(si.id, &covered, state, sizeof state);
     CHECK(!strcmp(state, "failed") && covered == 100);

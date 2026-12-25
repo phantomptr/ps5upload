@@ -128,3 +128,13 @@ int fan_duty_q10_pct(unsigned duty_q10) {
     unsigned pct = (duty_q10 * 100u + 512u) / 1024u;
     return pct > 100u ? 100 : (int)pct;
 }
+
+int fan_stock_parse(const char *text, int *ours) {
+    int v = 0, own = text && sscanf(text, "v1 %d", &v) == 1;
+    *ours = 0;
+    if (!own && (!text || sscanf(text, "ours %d", &v) != 1)) return 0;
+    if (v < FAN_TARGET_SANE_MIN || v > FAN_TARGET_SANE_MAX) return 0;
+    if (own) return v;
+    *ours = v;
+    return 0;
+}

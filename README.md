@@ -20,7 +20,7 @@
   <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5upload?display_name=tag&sort=semver&color=blue" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
   <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
-  <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.22_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
+  <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.42_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
   <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2?logo=discord&logoColor=white" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
 </p>
@@ -494,8 +494,8 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).
-- **PS5 firmware:** 1.00 through 14.22 on every model; one payload binary for all. Tested on
-  5.10, 9.60 and 13.60 (14.00 to 14.22 are not tested yet). In practice the limit is your jailbreak's ELF loader on port 9021.
+- **PS5 firmware:** 1.00 through 14.42 on every model; one payload binary for all. Tested on
+  5.10, 9.60 and 13.60. On 14.42 a user confirmed uploads, a package install and the list of saves. In practice the limit is your jailbreak's ELF loader on port 9021.
 
 Fake package install needs live kernel patches (kstuff / fpkg-enable) on the console; where
 they are missing the app says so instead of reporting a false success.

@@ -816,6 +816,14 @@ static void op_pkg_name(const char *r, size_t n, sj_buf_t *b) {
     free(js);
 }
 
+/* Another install is being served: 1, answered with the token the helper waits on. */
+static int serve_refused(sj_buf_t *b) {
+    if (!serve_being_read()) return 0;
+    smbd_log("serve: refused, an install is still reading its package");
+    sj_raw(b, "{\"error\":\"share_busy_installing\"}");
+    return 1;
+}
+
 static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     rconn_t c;
     char path[SMBP_PATH_MAX], detail[160], name[SERVE_NAME_MAX], tag[SERVE_TAG_MAX], tid[10];
@@ -828,6 +836,7 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     serve_hdr_t h;
     xfs_t fs;
     int rc, renaming, rename_all = 0;
+    if (serve_refused(b)) return;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
         rconn_clear(&c);
         reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
@@ -941,6 +950,7 @@ static void op_serve_parts(const char *r, size_t n, sj_buf_t *b) {
     unsigned parts;
     xfs_t fs;
     int rc;
+    if (serve_refused(b)) return;
     if (sj_str(r, n, "path", path, sizeof path) == 1 && path[0] == '/') set = pkg_parts_find(path, &cause);
     if (set && pkg_parts_check(set, why, sizeof why) != 0) cause = why;
     else if (set && !(info = calloc(1, sizeof *info))) cause = "out_of_memory";

@@ -106,7 +106,39 @@ static intptr_t pagertab_offset(uint16_t fw) {
     }
 }
 
+/* Where the table probably is on a firmware nobody has checked: 14.40 and 14.42 share every address
+ * in the SDK with 14.23. It is only ever read, for the log (sp_look_at_candidate), and never handed to
+ * sp_init: a wrong address there would be written to. The SDK reads kernel data on both sides of it
+ * at every start, so the read itself is safe. */
+static intptr_t pagertab_candidate(uint16_t fw) {
+    return fw == 0x1440 || fw == 0x1442 ? 0xE13E00 : 0;
+}
+
 static int kaddr_ok(uint64_t v) { return (v >> 48) == 0xffff; }
+
+/* Reads the table's 8 entries. 1 when it looks like the pager table: every entry a kernel address (a
+ * wrong offset that happens to land on two kernel pointers is far less likely to pass this than the
+ * two entries alone), and the two we use different: a vnode slot that already holds the self pager (a
+ * swap left behind) would be "restored" to the self pager for good. */
+static int pagertab_read(intptr_t table, uint64_t *vnode_ops, uint64_t *self_ops) {
+    uint64_t v[8];
+    int all_kernel = 1;
+    pthread_mutex_lock(&kernel_rw_lock);
+    for (int k = 0; k < 8; k++) v[k] = (uint64_t)kernel_getlong(table + k * 8);
+    pthread_mutex_unlock(&kernel_rw_lock);
+    for (int k = 0; k < 8; k++) all_kernel &= kaddr_ok(v[k]);
+    *vnode_ops = v[pagertab_vnodepagerops_index];
+    *self_ops = v[pagertab_selfpagerops_index];
+    return all_kernel && *vnode_ops != *self_ops;
+}
+
+static void sp_look_at_candidate(uint16_t fw) {
+    intptr_t off = pagertab_candidate(fw);
+    uint64_t vnode_ops, self_ops;
+    if (!off || !KERNEL_ADDRESS_DATA_BASE) return;
+    fprintf(stderr, "app_dump: pager table check (fw %04x, read only): %s; decryption stays off on this firmware\n",
+            fw, pagertab_read(KERNEL_ADDRESS_DATA_BASE + off, &vnode_ops, &self_ops) ? "looks right" : "looks wrong");
+}
 
 static int sp_init(void) {
     intptr_t off;
@@ -120,22 +152,12 @@ static int sp_init(void) {
     off = g_fwver ? pagertab_offset(g_fwver) : 0;
     if (off && KERNEL_ADDRESS_DATA_BASE) {
         g_pagertab = KERNEL_ADDRESS_DATA_BASE + off;
-        pthread_mutex_lock(&kernel_rw_lock);
-        g_vnodepagerops = kernel_getlong(g_pagertab + pagertab_vnodepagerops_index * 8);
-        g_selfpagerops = kernel_getlong(g_pagertab + pagertab_selfpagerops_index * 8);
-        /* Every entry of the table a kernel address: a wrong offset that happens to land on two
-         * kernel pointers is far less likely to pass this than the two entries alone. */
-        int all_kernel = 1;
-        for (int k = 0; k < 8; k++)
-            if (!kaddr_ok((uint64_t)kernel_getlong(g_pagertab + k * 8))) all_kernel = 0;
-        pthread_mutex_unlock(&kernel_rw_lock);
-        /* Both pointers kernel addresses, and different: a vnode slot that already holds the self
-         * pager (a swap left behind) would be "restored" to the self pager for good. */
-        if (all_kernel && kaddr_ok(g_vnodepagerops) && kaddr_ok(g_selfpagerops) &&
-            g_vnodepagerops != g_selfpagerops)
+        if (pagertab_read(g_pagertab, &g_vnodepagerops, &g_selfpagerops))
             g_state = 1;
         else
             fprintf(stderr, "app_dump: pagertab entries look wrong (fw %04x); decryption is off\n", g_fwver);
+    } else {
+        sp_look_at_candidate(g_fwver);
     }
     pthread_mutex_unlock(&g_init_mtx);
     return g_state;

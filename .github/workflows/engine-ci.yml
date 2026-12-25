@@ -1699,13 +1699,24 @@ jobs:
   # can hold a test (ci-changes.mjs, new_tests); sets up only the toolchains the tests need; each
   # test set stops at 8 minutes (cut-off rounds are noted, not failed).
   # ─────────────────────────────────────────────────────────────────────
+  # Four machines share the work: a big release's tests, one set after another, did not fit in 45 min.
   stress-new-tests:
-    name: stress new and changed tests
+    name: stress new and changed tests (${{ matrix.part.name }})
     needs: changes
     if: needs.changes.outputs.new_tests == 'true'
-    # macOS when a payload self-test changed (make test-payload runs those there), else Linux.
-    runs-on: ${{ needs.changes.outputs.new_tests_os || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { name: C, args: "--kinds c" }
+          - { name: Rust 1/2, args: "--kinds rust --shard 1/2" }
+          - { name: Rust 2/2, args: "--kinds rust --shard 2/2" }
+          - { name: client, args: "--kinds vitest" }
+    # C on macOS when a payload self-test changed (make test-payload runs those there), else Linux.
+    runs-on: ${{ matrix.part.name == 'C' && needs.changes.outputs.new_tests_os || 'ubuntu-24.04' }}
     timeout-minutes: 45
+    env:
+      PART: ${{ matrix.part.args }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1721,7 +1732,7 @@ jobs:
 
       - name: Which tests changed
         id: plan
-        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ --list --github-output >> "$GITHUB_OUTPUT"
+        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ $PART --list --github-output >> "$GITHUB_OUTPUT"
 
       - name: Install clang + sanitizer runtimes
         if: runner.os == 'Linux' && (steps.plan.outputs.c == 'true' || steps.plan.outputs.rust == 'true')
@@ -1777,7 +1788,7 @@ jobs:
           CC: clang
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/engine/crates/ps5upload-ctest/lsan.supp:print_suppressions=0
           RUST_BACKTRACE: 1
-        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ --budget 480
+        run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ $PART --budget 480
 
   # ─────────────────────────────────────────────────────────────────────
   # Android APK (Tauri mobile). Verifies the whole mobile pipeline builds
