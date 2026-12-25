@@ -8571,7 +8571,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "dump_decrypt": "Ausführbare Dateien des Spiels entschlüsseln",
 "dump_decrypt_hint": "Nötig, um den Dump als Ordnerspiel zu starten oder zu backporten. Aus: eine einfache Kopie.",
 "dump_decrypt_risk": "Entschlüsseln kann die Konsole einfrieren",
-"dump_decrypt_risk_body": "Zum Entschlüsseln tauscht der Helfer für jede ausführbare Datei kurz einen Systemteil aus, den jedes Programm nutzt. Liest das Spiel genau dann eine Datei, kann die Konsole einfrieren und muss hart ausgeschaltet werden. Bleib währenddessen im Startbildschirm des Spiels. Nur Firmware bis 14.23; auf neuerer Firmware ist der Dump eine einfache Kopie.",
+"dump_decrypt_risk_body": "Zum Entschlüsseln tauscht der Helfer für jede ausführbare Datei kurz einen Systemteil aus, den jedes Programm nutzt. Liest das Spiel genau dann eine Datei, kann die Konsole einfrieren und muss hart ausgeschaltet werden. Bleib währenddessen im Startbildschirm des Spiels. Nur Firmware bis 13.60; auf neuerer Firmware ist der Dump eine einfache Kopie.",
 "dump_fself": "Zusätzlich fake-signierte Kopien erstellen (für Backporting)",
 "dump_start": "Dumpen",
 "dump_incomplete": "Unvollständig",

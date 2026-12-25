@@ -8540,7 +8540,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_decrypt": "Dekripsi file eksekusi game",
 "dump_decrypt_hint": "Diperlukan untuk menjalankan dump sebagai game folder atau untuk backport. Mati: salinan biasa.",
 "dump_decrypt_risk": "Dekripsi bisa membekukan konsol",
-"dump_decrypt_risk_body": "Untuk dekripsi, helper sebentar menukar bagian sistem yang dipakai semua program untuk tiap file eksekusi. Jika game membaca berkas saat itu, konsol bisa beku dan perlu dimatikan paksa. Tetap di layar awal game selama proses. Hanya firmware hingga 14.23; di firmware lebih baru dump berupa salinan biasa.",
+"dump_decrypt_risk_body": "Untuk dekripsi, helper sebentar menukar bagian sistem yang dipakai semua program untuk tiap file eksekusi. Jika game membaca berkas saat itu, konsol bisa beku dan perlu dimatikan paksa. Tetap di layar awal game selama proses. Hanya firmware hingga 13.60; di firmware lebih baru dump berupa salinan biasa.",
 "dump_fself": "Buat juga salinan bertanda tangan palsu (untuk backport)",
 "dump_start": "Mulai dump",
 "dump_incomplete": "Tidak lengkap",

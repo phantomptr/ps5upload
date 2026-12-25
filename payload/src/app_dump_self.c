@@ -79,7 +79,10 @@ static uint16_t g_fwver;
 static intptr_t g_pagertab;
 static uint64_t g_vnodepagerops, g_selfpagerops;
 
-/* ps5-self-pager's table: the kernel data offset of pagertab per firmware. 0 = unknown. */
+/* ps5-self-pager's table: the kernel data offset of pagertab per firmware. 0 = unknown, or not to be
+ * used. No 14.xx on purpose: its table is at 0xE13E00 and passes pagertab_read, but the console
+ * panicked as the first file was decrypted (14.10 with this same method and offset, and a 14.xx user
+ * on 2026-12-25). Don't add one before it has run on a real console of that firmware. */
 static intptr_t pagertab_offset(uint16_t fw) {
     switch (fw) {
     case 0x100: case 0x101: case 0x102: case 0x105: case 0x110: case 0x111: case 0x112: return 0xC27C40;
@@ -101,17 +104,8 @@ static intptr_t pagertab_offset(uint16_t fw) {
     case 0x1200: case 0x1202: case 0x1220: case 0x1240: case 0x1260: case 0x1270: return 0xDF2860;
     case 0x1300: case 0x1320: return 0xE038D0;
     case 0x1340: case 0x1342: case 0x1360: return 0xE03910;
-    case 0x1400: case 0x1410: case 0x1420: case 0x1422: case 0x1423: return 0xE13E00;
     default: return 0;
     }
-}
-
-/* Where the table probably is on a firmware nobody has checked: 14.40 and 14.42 share every address
- * in the SDK with 14.23. It is only ever read, for the log (sp_look_at_candidate), and never handed to
- * sp_init: a wrong address there would be written to. The SDK reads kernel data on both sides of it
- * at every start, so the read itself is safe. */
-static intptr_t pagertab_candidate(uint16_t fw) {
-    return fw == 0x1440 || fw == 0x1442 ? 0xE13E00 : 0;
 }
 
 static int kaddr_ok(uint64_t v) { return (v >> 48) == 0xffff; }
@@ -132,14 +126,6 @@ static int pagertab_read(intptr_t table, uint64_t *vnode_ops, uint64_t *self_ops
     return all_kernel && *vnode_ops != *self_ops;
 }
 
-static void sp_look_at_candidate(uint16_t fw) {
-    intptr_t off = pagertab_candidate(fw);
-    uint64_t vnode_ops, self_ops;
-    if (!off || !KERNEL_ADDRESS_DATA_BASE) return;
-    fprintf(stderr, "app_dump: pager table check (fw %04x, read only): %s; decryption stays off on this firmware\n",
-            fw, pagertab_read(KERNEL_ADDRESS_DATA_BASE + off, &vnode_ops, &self_ops) ? "looks right" : "looks wrong");
-}
-
 static int sp_init(void) {
     intptr_t off;
     pthread_mutex_lock(&g_init_mtx);
@@ -156,8 +142,6 @@ static int sp_init(void) {
             g_state = 1;
         else
             fprintf(stderr, "app_dump: pagertab entries look wrong (fw %04x); decryption is off\n", g_fwver);
-    } else {
-        sp_look_at_candidate(g_fwver);
     }
     pthread_mutex_unlock(&g_init_mtx);
     return g_state;

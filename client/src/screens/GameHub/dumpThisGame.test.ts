@@ -28,8 +28,8 @@ describe("dumping from the game page", () => {
   it("knows the firmware the helper no longer decrypts on", () => {
     expect(aboveDecryptLimit("13.60")).toBe(false);
     expect(aboveDecryptLimit("9.60")).toBe(false);
-    expect(aboveDecryptLimit("14.00")).toBe(false);
-    expect(aboveDecryptLimit("14.23")).toBe(false);
+    expect(aboveDecryptLimit("14.00")).toBe(true);
+    expect(aboveDecryptLimit("14.23")).toBe(true);
     expect(aboveDecryptLimit("14.40")).toBe(true);
     expect(aboveDecryptLimit("14.42")).toBe(true);
     expect(aboveDecryptLimit(null)).toBe(false);

@@ -581,10 +581,7 @@ pub fn ensure(host: &str, asked: bool) -> Result<Outcome, String> {
             pid: None,
         });
     }
-    let firmware = ps5upload_core::hw::hw_info(&mgmt)
-        .ok()
-        .and_then(|h| crate::game_doctor::firmware_from(h.kernel_fw_version, &h.os));
-    if !may_run_on(firmware) {
+    if !may_run_on(crate::game_doctor::console_firmware(&mgmt)) {
         crate::log_info!(
             "elfldr on {host}: left as it is, the patched build is not for this firmware"
         );

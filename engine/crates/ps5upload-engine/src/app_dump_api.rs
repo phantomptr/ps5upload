@@ -65,6 +65,40 @@ fn valid_title_id(id: &str) -> bool {
         && id[4..].bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Whether the helper may be asked to decrypt on this firmware. Never on 14.xx: consoles crashed as
+/// the first file was decrypted, and helpers up to 14.0.3 still try. Not on a firmware that can't be
+/// told either: a plain copy is better than a crash.
+fn may_decrypt_on(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool {
+    firmware.is_some_and(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
+}
+
+/// `want`, or `false` when the console's firmware rules decrypting out.
+fn decrypt_allowed(addr: &str, want: bool) -> bool {
+    if !want {
+        return false;
+    }
+    let firmware = crate::game_doctor::console_firmware(addr);
+    let may = may_decrypt_on(firmware);
+    if !may {
+        crate::log_warn!(
+            "app_dump: {addr}: not decrypting on firmware {}: the dump is a plain copy",
+            firmware.map_or_else(|| "unknown".to_string(), |f| f.to_string())
+        );
+    }
+    may
+}
+
+/// Says in the result that decrypting was asked for and left out here, as the helper says it.
+fn note_decrypt_left_out(
+    done: &mut ps5upload_core::fs_ops::AppDumpResult,
+    wanted: bool,
+    allowed: bool,
+) {
+    if wanted && !allowed && done.decrypt_skipped.is_empty() {
+        done.decrypt_skipped = "dump_decrypt_unsupported_fw".into();
+    }
+}
+
 fn mount_path(title_id: &str) -> String {
     format!("/mnt/sandbox/pfsmnt/{title_id}-app0")
 }
@@ -114,7 +148,7 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
         return json_err(StatusCode::BAD_REQUEST, "dump_bad_dest").into_response();
     }
     crate::folder_sizes::changed(&addr, &[&req.dest]);
-    let x = ps5upload_core::fs_ops::AppDumpRequest {
+    let mut x = ps5upload_core::fs_ops::AppDumpRequest {
         title_id: req.title_id.clone(),
         dest: req.dest,
         decrypt: req.decrypt,
@@ -136,16 +170,26 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
     match tokio::task::spawn_blocking(move || {
         // Marks the console busy for the job: a helper stop is refused meanwhile.
         let _busy = busy;
+        let wanted = x.decrypt;
+        x.decrypt = decrypt_allowed(&addr, wanted);
+        x.fself &= x.decrypt;
         ensure_running(&addr, &x.title_id)?;
         // It was mounted a moment ago: a refusal now means the game closed (some apps exit
         // on their own) rather than that it never started.
-        ps5upload_core::fs_ops::app_dump(&addr, &x, op_id, DUMP_DEADLINE).map_err(|e| {
-            if format!("{e:#}").contains("dump_not_running") {
-                anyhow::anyhow!("dump_game_closed: the game closed before its files were copied")
-            } else {
-                e
-            }
-        })
+        ps5upload_core::fs_ops::app_dump(&addr, &x, op_id, DUMP_DEADLINE)
+            .map_err(|e| {
+                if format!("{e:#}").contains("dump_not_running") {
+                    anyhow::anyhow!(
+                        "dump_game_closed: the game closed before its files were copied"
+                    )
+                } else {
+                    e
+                }
+            })
+            .map(|mut done| {
+                note_decrypt_left_out(&mut done, wanted, x.decrypt);
+                done
+            })
     })
     .await
     .map_err(anyhow::Error::from)
@@ -394,11 +438,12 @@ mod to_computer {
         req: &DumpReq,
         op: &ps5upload_ava1::copy::EngineOp,
     ) -> anyhow::Result<ps5upload_core::fs_ops::AppDumpResult> {
+        let decrypt = super::decrypt_allowed(addr, req.decrypt);
         let x = ps5upload_core::fs_ops::AppDumpRequest {
             title_id: req.title_id.clone(),
             dest: STAGE.into(),
-            decrypt: req.decrypt,
-            fself: req.fself && req.decrypt,
+            decrypt,
+            fself: req.fself && decrypt,
             dlc: req.dlc,
             lite: true,
         };
@@ -419,13 +464,14 @@ mod to_computer {
         let r = ps5upload_core::fs_ops::app_dump(addr, &x, helper, DUMP_DEADLINE);
         stop.store(true, Ordering::Relaxed);
         let _ = watcher.join();
-        let r = r.map_err(|e| {
+        let mut r = r.map_err(|e| {
             if format!("{e:#}").contains("dump_not_running") {
                 anyhow::anyhow!("dump_game_closed: the game closed before its files were copied")
             } else {
                 e
             }
         })?;
+        super::note_decrypt_left_out(&mut r, req.decrypt, decrypt);
         if r.source_bytes == 0 {
             // A helper from before the light dump copied the whole game into the staging folder.
             anyhow::bail!(
@@ -788,6 +834,42 @@ mod tests {
         assert!(d.join("m/G-app0/pack/core_bvh8").is_dir());
         assert_eq!(run(&[]), ["/m/G-app0 m true"]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn decrypting_is_left_out_on_14_and_on_unknown_firmware() {
+        use ps5upload_fpkg::package_limit::Firmware;
+        for (major, minor, may) in [
+            (5, 10, true),
+            (13, 60, true),
+            (14, 0, false),
+            (14, 10, false),
+            (14, 23, false),
+            (14, 42, false),
+            (15, 0, false),
+        ] {
+            assert_eq!(
+                may_decrypt_on(Some(Firmware::new(major, minor))),
+                may,
+                "{major}.{minor}"
+            );
+        }
+        assert!(!may_decrypt_on(None));
+
+        let result = |skipped: &str| ps5upload_core::fs_ops::AppDumpResult {
+            decrypt_skipped: skipped.into(),
+            ..Default::default()
+        };
+        for (skipped, wanted, allowed, says) in [
+            ("", true, false, "dump_decrypt_unsupported_fw"),
+            ("", true, true, ""),
+            ("", false, false, ""),
+            ("said by the helper", true, false, "said by the helper"),
+        ] {
+            let mut done = result(skipped);
+            note_decrypt_left_out(&mut done, wanted, allowed);
+            assert_eq!(done.decrypt_skipped, says);
+        }
     }
 
     #[test]

@@ -742,19 +742,22 @@ static void test_opening_limit_per_peer(void)
 /* An FTP control connection is not reset as idle while its peer's passive data connection is
  * moving a file (the control line is quiet until the transfer ends); once the data stops, both
  * time out as usual. all = 1: "All TCP ports" is on too, so the passive port is an extra port
- * of its own and still counts as the transfer's data connection. */
-static void test_ftp_control_kept_during_transfer(int all)
+ * of its own and still counts as the transfer's data connection.
+ *
+ * Real time, so a stalled machine (a busy CI Mac) can let the idle time pass between two of our own
+ * writes. 0 = that may have happened and nothing was checked: try again with a longer `idle`. */
+static int ftp_transfer(int all, int idle, int last_try)
 {
 	uint16_t port = 0, data_port = 0;
 	int lfd = listener(&port);
 	int dfd = listener(&data_port);
 	tn_ctx *c = node(1, 65535);
 	if (!c)
-		return;
+		return 1;
 	tn_extra_ports x;
 	memset(&x, 0, sizeof x);
 	x.ftp_port = port;
-	x.idle_ms = 300;
+	x.idle_ms = (uint32_t)idle;
 	x.all = (uint8_t)all;
 	CHECK(tn_set_extra_ports(c, &x) == TN_OK);
 	char got[64];
@@ -764,19 +767,30 @@ static void test_ftp_control_kept_during_transfer(int all)
 	snprintf(reply, sizeof reply, "227 Entering Passive Mode (127,0,0,1,%u,%u).\r\n", data_port >> 8, data_port & 255);
 	if (fd >= 0)
 		CHECK(write(fd, reply, strlen(reply)) == (ssize_t)strlen(reply));
+	int64_t wrote = tn_now_ms(), longest = 0;
 	pump(c, 50);
 	int dconn = open_and_send(c, dfd, PEER, 51001, data_port, "RETR", got, sizeof got);
-	CHECK(dconn >= 0);
-	/* the file goes for 900 ms (3x the idle timeout), a few bytes every 100 ms */
+	/* the file goes for 3x the idle time, a few bytes every third of it */
+	int sent = 0;
 	for (int i = 0; i < 9 && dconn >= 0; i++) {
-		CHECK(write(dconn, "data", 4) == 4);
-		pump(c, 100);
+		int64_t now = tn_now_ms();
+		longest = now - wrote > longest ? now - wrote : longest;
+		wrote = now;
+		sent += write(dconn, "data", 4) == 4;
+		pump(c, idle / 3);
 	}
-	CHECK(pcb_for(51000) != NULL); /* the control connection is still there */
-	CHECK(stats(c).active == 2);
-	pump(c, 700); /* nothing moves now */
-	CHECK(stats(c).active == 0);
-	CHECK(pcb_for(51000) == NULL);
+	longest = tn_now_ms() - wrote > longest ? tn_now_ms() - wrote : longest;
+	/* A byte is seen some time within its turn: two turns must fit in the idle time. */
+	int in_time = longest < idle / 2;
+	if (in_time || last_try) {
+		CHECK(dconn >= 0);
+		CHECK(sent == 9);
+		CHECK(pcb_for(51000) != NULL); /* the control connection is still there */
+		CHECK(stats(c).active == 2);
+		pump(c, 2 * idle + 100); /* nothing moves now */
+		CHECK(stats(c).active == 0);
+		CHECK(pcb_for(51000) == NULL);
+	}
 	if (dconn >= 0)
 		close(dconn);
 	if (fd >= 0)
@@ -784,6 +798,13 @@ static void test_ftp_control_kept_during_transfer(int all)
 	close(dfd);
 	close(lfd);
 	node_done(c);
+	return in_time || last_try;
+}
+
+static void test_ftp_control_kept_during_transfer(int all)
+{
+	if (!ftp_transfer(all, 300, 0) && !ftp_transfer(all, 1500, 0))
+		ftp_transfer(all, 6000, 1);
 }
 
 /* A client node (serves nothing, the engine) cannot take extra ports. */

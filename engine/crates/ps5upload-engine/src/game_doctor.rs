@@ -858,6 +858,28 @@ fn free_space(f: &Facts) -> DoctorCheck {
 
 // ─── Reading the facts ──────────────────────────────────────────────────────
 
+/// The firmware in the helper's status: the kernel's own version text (`.../releases/13.60 ...`).
+fn firmware_in_status(body: &[u8]) -> Option<Firmware> {
+    let json = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+    firmware_from(0, json.get("ps5_kernel")?.as_str()?)
+}
+
+/// The firmware of the console at `addr`, `None` when it can't be told. The hardware info alone is
+/// not enough: its kernel word is 0 unless the helper was told to read it, and its OS text names no
+/// firmware on newer consoles, so the helper's status is asked too.
+pub(crate) fn console_firmware(addr: &str) -> Option<Firmware> {
+    ps5upload_core::hw::hw_info(addr)
+        .ok()
+        .and_then(|h| firmware_from(h.kernel_fw_version, &h.os))
+        .or_else(|| {
+            let m = ps5upload_core::mgmt::m::NODE_STATUS;
+            let wait = Some(ps5upload_ava1::mgmt::STATUS_TIMEOUT);
+            ps5upload_core::mgmt::call_with(addr, m, m.label, b"", wait)
+                .ok()
+                .and_then(|body| firmware_in_status(&body))
+        })
+}
+
 /// The firmware from the helper's kernel word (BCD: `0x13000000` is 13.00), else from the kernel
 /// version text (`.../releases/13.00: ...`).
 pub fn firmware_from(kernel_word: u32, os: &str) -> Option<Firmware> {
@@ -1614,6 +1636,10 @@ mod tests {
         assert_eq!(firmware_from(0, "FreeBSD 0.0-prototype"), None);
         let fw = firmware_from(0, "r229358/releases/13.60 Jul 17 2026 02:16:29").unwrap();
         assert_eq!(fw, Firmware::new(13, 60));
+        let status = br#"{"ps5_kernel":"r231000/releases/14.23 Oct 1 2026"}"#;
+        assert_eq!(firmware_in_status(status), Some(Firmware::new(14, 23)));
+        assert_eq!(firmware_in_status(b"{}"), None);
+        assert_eq!(firmware_in_status(b"not json"), None);
     }
 
     #[test]

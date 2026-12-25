@@ -43,8 +43,8 @@ export function firstLocalRoot(roots: string[]): string {
 }
 
 /** The last firmware the helper decrypts on (pagertab_offset in payload/src/app_dump_self.c); above it a
- *  dump is a plain copy. */
-const LAST_DECRYPT_FW = [14, 23];
+ *  dump is a plain copy, because decrypting crashed consoles on 14.xx. */
+const LAST_DECRYPT_FW = [13, 60];
 
 /** Drives a dump can go to: USB and extended storage first, the internal drive last. */
 export function dumpDrives(vols: Volume[]): Volume[] {
@@ -324,11 +324,12 @@ export function DumpOptions({
 
   const start = () => {
     if (toComputer ? !localDir : !root) return;
+    const canDecrypt = decrypt && !aboveDecryptLimit(fw);
     add(host, name || titleId, {
       titleId,
       dest: root,
-      decrypt,
-      fself: decrypt && fself,
+      decrypt: canDecrypt,
+      fself: canDecrypt && fself,
       dlc,
       ...(toComputer ? { toComputer: localDir } : {}),
     });
@@ -477,7 +478,7 @@ export function DumpOptions({
             {tr(
               "dump_decrypt_risk_body",
               undefined,
-              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 14.23 only; on newer firmware the dump is a plain copy.",
+              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 13.60 only; on newer firmware the dump is a plain copy.",
             )}
             {aboveDecryptLimit(fw) && (
               <p className="mt-1 font-medium">

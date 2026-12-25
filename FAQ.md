@@ -2622,7 +2622,7 @@ Open a game for everything you can do with it:
 - **On <console>**: the installed game's upkeep: **Suspend** and **Resume** while it runs,
   **Uninstall**, **Hide from home screen** / **Show on home screen**, **Fix permissions**,
   **Backport**, **Copy to Collection** and **Dump this game** (copy it to a USB drive or the
-  console, a plain copy or with its executables decrypted; its progress shows on the page and in
+  console, a plain copy or, on firmware up to 13.60, with its executables decrypted; its progress shows on the page and in
   the progress bar). It warns when the game needs ShadowMount+ running.
 - **On the PS5's drives**: each folder and image the game is in, with **Play**, **Mount**,
   **Unmount**, **Edit files**, **Details**, and in **⋯**: **Add to home screen** (and **patch
