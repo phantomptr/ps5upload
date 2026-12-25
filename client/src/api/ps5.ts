@@ -442,6 +442,8 @@ export interface BackupEntry {
   timestamp: number;
   files: number;
   bytes: number;
+  /** Some of what it was made from could not be copied. */
+  partial?: boolean;
 }
 
 export interface BackupList {

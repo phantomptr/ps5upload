@@ -23,6 +23,10 @@ What's new in ps5upload, written for humans.
 - **Automations:** one no longer runs again and again when the computer's drive is full, and a package the PS5 could not check once is tried again at the next run.
 - **Dump this game to the computer** is much faster for games with many small files next to missing ones. It also works when the PS5's drives can't be read.
 - **Small things:** Home Assistant settings no longer keep showing an old error, and a slipped mouse press no longer changes the order of your PS5s.
+- **Snapshots on the PS5** (Files › Snapshots): when some files can't be copied, the app now says so and marks the snapshot "Incomplete". Before, it counted as a good one and could push out a complete older one.
+- **Unpacking on the PS5:** a failed unpack no longer deletes a folder that something else put there meanwhile, never replaces a file that arrived meanwhile, and gives its space back at once.
+- **Updating the helper while the PS5 is working:** automatic updates now also wait while files are copied, moved, deleted or restored, and an install from a network share or from a game in parts is no longer cut off.
+- **The PS5's own page:** downloading a folder now fails when a file in it can't be read, instead of leaving it out without a word.
 - **Switching pages on a slow or busy computer:** the page you came from could show for a moment under the new one's name, and the new page could forget what you had typed in it when you left. Fixed.
 - **Bug reports after a long upload:** they now still hold what went wrong hours ago. Lines about single requests had filled the log and pushed it out.
 
