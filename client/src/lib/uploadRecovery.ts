@@ -80,6 +80,8 @@ const AVA1_FATAL_REASON_PREFIXES = [
   // A file kept reading back from the PS5's drive different from what was sent (#783): the
   // console already sent it again twice; another run would only do the same.
   "ava1_verify_failed",
+  // Data kept being damaged on the way (AVA1 1.0.28): a person has to look at the network or memory.
+  "ava1_damaged",
   "ava1_cross_device",
   // Download/copy failures a retry cannot change (engine download.rs / copy.rs).
   "ava1_local_io",
@@ -242,6 +244,7 @@ export function recoveryResendsHelper(reason: string | null | undefined): boolea
     r === "source_read_failed" ||
     r === "ava1_stalled" ||
     r === "ava1_verify_failed" ||
+    r === "ava1_damaged" ||
     /^ava1_refused_\d+$/.test(r)
   );
 }

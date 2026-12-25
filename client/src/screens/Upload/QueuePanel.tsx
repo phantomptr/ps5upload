@@ -106,7 +106,7 @@ import {
   BottleneckLine,
   JobLiveNotes,
   RouteLine,
-  UnsettledLine,
+  ChangedFilesLine, DamagedLine, UnsettledLine,
 } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
 import { RarPasswordPrompt } from "./RarPasswordPrompt";
@@ -1937,7 +1937,11 @@ export function QueueRow({
         <BottleneckLine cause={item.live.bottleneck} />
       )}
       {item.status === "done" && !isInstall && (
-        <UnsettledLine live={item.live} />
+        <>
+          <UnsettledLine live={item.live} />
+          <DamagedLine live={item.live} />
+          <ChangedFilesLine live={item.live} />
+        </>
       )}
       {(item.status === "done" || item.status === "failed") && !isInstall && (
         <WhySlowPanel jobId={item.jobId} />

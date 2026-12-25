@@ -30,6 +30,11 @@
 //   route / route_reason          a console-to-console copy (#433): "direct" between the consoles,
 //                                 or "relay" through this computer and why (live while running, and
 //                                 in the finished job's commit_ack)
+//   damaged_blocks                1 MiB blocks that arrived damaged and were sent again; files_restarted:
+//                                 files sent again from the start because they arrived different (live,
+//                                 and in the finished job's commit_ack)
+//   commit_ack.changed_count      files that were written to while they were being sent, and the first
+//   commit_ack.changed_files      of them by name: the console may hold a mix of old and new
 //   link / link_mbps              which network a transfer to a console with a USB Ethernet adapter
 //                                 takes: "usb" (the adapter's own address, at link_mbps) or
 //                                 "console" (its own network). Only for a console that reported an
@@ -73,6 +78,13 @@ export interface JobLive {
    *  console's own network ("console"), and the adapter's link speed (Mbit/s) when known. */
   link?: "usb" | "console";
   linkMbps?: number;
+  /** 1 MiB blocks that arrived damaged and were sent again. */
+  damagedBlocks?: number;
+  /** Files sent again from the start because they arrived different from what was read. */
+  filesRestarted?: number;
+  /** Files written to while they were being sent, and the first of them by name. */
+  changedCount?: number;
+  changedFiles?: string[];
 }
 
 /** The snapshot fields this module reads (all optional). */
@@ -95,11 +107,17 @@ export interface JobLiveFields {
   route_reason?: string | null;
   link?: string | null;
   link_mbps?: number | null;
+  damaged_blocks?: number | null;
+  files_restarted?: number | null;
   commit_ack?: {
     bottleneck?: string | null;
     warning?: string | null;
     route?: string | null;
     route_reason?: string | null;
+    damaged_blocks?: number | null;
+    files_restarted?: number | null;
+    changed_count?: number | null;
+    changed_files?: unknown;
   } | null;
 }
 
@@ -156,7 +174,16 @@ export function jobLiveFromSnapshot(
   const linkMbps = link === "usb" && mbps > 0 ? mbps : undefined;
   const quietFor = Number(snap.console_quiet_ms) || 0;
   const quietMs = quietFor >= QUIET_AFTER_MS ? quietFor : undefined;
-  if (!skipping && !measuring && !listing && !bottleneck && !settling && !verifying && !unsettled && !route && !link && !quietMs) return undefined;
+  const damagedBlocks = Math.max(0, Number(snap.damaged_blocks ?? snap.commit_ack?.damaged_blocks) || 0);
+  const filesRestarted = Math.max(0, Number(snap.files_restarted ?? snap.commit_ack?.files_restarted) || 0);
+  const names = snap.commit_ack?.changed_files;
+  const changedFiles = Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+  const changedCount = Math.max(changedFiles.length, Number(snap.commit_ack?.changed_count) || 0);
+  if (
+    !skipping && !measuring && !listing && !bottleneck && !settling && !verifying && !unsettled && !route && !link &&
+    !quietMs && !damagedBlocks && !filesRestarted && !changedCount
+  )
+    return undefined;
   const counted =
     settling && typeof snap.settle_files_left === "number" && Number.isFinite(snap.settle_files_left);
   const settleLeft = counted ? Math.max(0, snap.settle_files_left as number) : 0;
@@ -187,5 +214,8 @@ export function jobLiveFromSnapshot(
     ...(routeReason ? { routeReason } : {}),
     ...(link ? { link } : {}),
     ...(linkMbps ? { linkMbps } : {}),
+    ...(damagedBlocks ? { damagedBlocks } : {}),
+    ...(filesRestarted ? { filesRestarted } : {}),
+    ...(changedCount ? { changedCount, changedFiles } : {}),
   };
 }

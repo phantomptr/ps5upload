@@ -155,7 +155,7 @@ import { QueuePanel } from "./QueuePanel";
 import { UnfinishedUploads } from "./UnfinishedUploads";
 import { addAllToQueue, showQueueRow } from "./queueAdds";
 import { RunningEngineJobs } from "../../components/RunningEngineJobs";
-import { BottleneckLine, JobLiveNotes, UnsettledLine } from "./Bottleneck";
+import { BottleneckLine, JobLiveNotes, ChangedFilesLine, DamagedLine, UnsettledLine } from "./Bottleneck";
 import { WhySlowPanel } from "./WhySlow";
 import { SlowTransferHint } from "./SlowTransferHint";
 import { ElfSourceHint } from "./ElfSourceHint";
@@ -3242,6 +3242,8 @@ function TransferStatus({ onRetry }: { onRetry: () => void }) {
           <BottleneckLine cause={phase.live?.bottleneck ?? null} />
         </div>
         <UnsettledLine live={phase.live} />
+        <DamagedLine live={phase.live} />
+        <ChangedFilesLine live={phase.live} />
         <WhySlowPanel jobId={phase.jobId} />
         {phase.mountWarnings && phase.mountWarnings.length > 0 && (
           <ul className="mt-2 space-y-1 rounded-[var(--radius-card)] border border-[color-mix(in_srgb,var(--color-warn)_40%,transparent)] bg-[var(--color-surface)] p-2 text-xs text-[var(--color-warn)]">

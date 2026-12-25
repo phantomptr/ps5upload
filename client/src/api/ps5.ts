@@ -5267,6 +5267,11 @@ export function humanizeJobErrorReason(
     ).replace("{code}", refused[1]);
   }
   switch (reason) {
+    case "ava1_damaged":
+      return trStatic(
+        "joberr.ava1_damaged",
+        "The data was damaged on the way between this computer and the PS5 again and again, so the transfer stopped. Try another network cable or port, turn off any VPN, and test this computer's memory. Then try again.",
+      );
     case "ava1_verify_failed":
       return trStatic(
         "joberr.ava1_verify_failed",

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-import { BottleneckLine, JobLiveNotes, LinkLine, UnsettledLine } from "./Bottleneck";
+import { BottleneckLine, JobLiveNotes, LinkLine, ChangedFilesLine, DamagedLine, UnsettledLine } from "./Bottleneck";
 import type { BottleneckCause, JobLive } from "../../lib/jobLive";
 
 const live = (over: Partial<JobLive>): JobLive => ({
@@ -111,6 +111,30 @@ describe("a finished upload the console did not confirm", () => {
   it("shows nothing for a clean finish or no notes", () => {
     expect(renderToStaticMarkup(<UnsettledLine live={live({})} />)).toBe("");
     expect(renderToStaticMarkup(<UnsettledLine live={undefined} />)).toBe("");
+  });
+});
+
+describe("data that was damaged on the way, and files that changed", () => {
+  it("says how much was sent again, while it runs and in the result", () => {
+    const html = renderToStaticMarkup(<JobLiveNotes live={live({ damagedBlocks: 3 })} />);
+    expect(html).toMatch(/sent again: 3(\.0+)? MiB/);
+    expect(html).toContain("memory");
+    expect(renderToStaticMarkup(<DamagedLine live={live({ damagedBlocks: 3 })} />)).toMatch(/3(\.0+)? MiB/);
+  });
+  it("says when a whole file had to go again", () => {
+    const html = renderToStaticMarkup(<DamagedLine live={live({ damagedBlocks: 1, filesRestarted: 1 })} />);
+    expect(html).toContain("sent again from the start");
+  });
+  it("names the first changed files and counts the rest", () => {
+    const html = renderToStaticMarkup(
+      <ChangedFilesLine live={live({ changedCount: 5, changedFiles: ["a.bin", "b.bin", "c.bin", "d.bin"] })} />,
+    );
+    expect(html).toContain("(5): a.bin, b.bin, c.bin +2.");
+    expect(html).toContain("mix of old and new");
+  });
+  it("shows nothing when all went well", () => {
+    expect(renderToStaticMarkup(<DamagedLine live={live({})} />)).toBe("");
+    expect(renderToStaticMarkup(<ChangedFilesLine live={undefined} />)).toBe("");
   });
 });
 

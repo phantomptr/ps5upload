@@ -198,6 +198,50 @@ export function UnsettledLine({ live }: { live: JobLive | undefined }) {
   );
 }
 
+/** Data that was damaged between this computer and the PS5, and sent again: how much, and what to
+ *  check. While the upload runs and in its result. */
+export function DamagedLine({ live }: { live: JobLive | undefined }) {
+  const tr = useTr();
+  if (!live?.damagedBlocks && !live?.filesRestarted) return null;
+  const size = formatBytes((live.damagedBlocks ?? 0) * 1024 * 1024);
+  return (
+    <div className="mt-1 text-xs text-[var(--color-warn)]" data-testid="damaged-line" role="status">
+      {live.filesRestarted
+        ? tr(
+            "upload_damaged_file",
+            undefined,
+            "A file arrived different from the one on this computer and was sent again from the start. Check the network cable or Wi-Fi, and this computer's memory.",
+          )
+        : tr(
+            "upload_damaged_blocks",
+            { size },
+            "Damaged on the way and sent again: {size}. If this keeps growing, check the network cable or Wi-Fi, and this computer's memory.",
+          )}
+    </div>
+  );
+}
+
+/** How many changed files are named; the rest are only counted. */
+const CHANGED_NAMES = 3;
+
+/** A finished upload some of whose files were written to while they were being sent. */
+export function ChangedFilesLine({ live }: { live: JobLive | undefined }) {
+  const tr = useTr();
+  const count = live?.changedCount ?? 0;
+  if (count === 0) return null;
+  const names = (live?.changedFiles ?? []).slice(0, CHANGED_NAMES);
+  const files = names.join(", ") + (count > names.length ? ` +${count - names.length}` : "");
+  return (
+    <div className="mt-1 text-xs break-words text-[var(--color-warn)]" data-testid="changed-files" role="alert">
+      {tr(
+        "transfer_changed_files",
+        { count, files },
+        "Changed while it was being sent ({count}): {files}. What is on the PS5 may be a mix of old and new. Send it again once nothing is writing to it.",
+      )}
+    </div>
+  );
+}
+
 /** Everything a running job's live notes can say, in one block. Renders nothing when the
  *  engine sent no live fields. */
 export function JobLiveNotes({ live }: { live: JobLive | undefined }) {
@@ -210,6 +254,7 @@ export function JobLiveNotes({ live }: { live: JobLive | undefined }) {
       <SettlingLine live={live} />
       <VerifyingLine live={live} />
       <QuietLine live={live} />
+      <DamagedLine live={live} />
     </div>
   );
 }

@@ -580,6 +580,10 @@ pub(crate) fn refusal(status: u16, message: String) -> UploadFailure {
         // every try (JF_READBACK, #783). Other ERR_VERIFY (a copy's source that changed) keep
         // the generic reason.
         "ava1_verify_failed".into()
+    } else if status == gen::ERR_VERIFY && message.contains("damaged on the way") {
+        // AVA1 1.0.28: a block (or a whole file) kept arriving different from what was read here,
+        // so it is this computer's memory or the network; trying again by itself changes nothing.
+        "ava1_damaged".into()
     } else {
         refusal_reason(status)
     };
@@ -621,6 +625,36 @@ impl PostCommitError {
             .unwrap_or_else(|| kind.as_str().to_string());
         Self { kind, detail }
     }
+}
+
+/// How many changed files a finished upload names; all of them are counted.
+const CHANGED_NAMES: usize = 20;
+
+/// Files that were written to while they were sent (AVA1 1.0.27): the console may hold a mix of
+/// old and new. The job is still done; its body says which (`changed_count`, `changed_files`).
+fn note_changed_files(body: &mut serde_json::Value, progress: &Progress, label: &str) {
+    let changed = progress
+        .changed_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if changed.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = changed
+        .iter()
+        .take(CHANGED_NAMES)
+        .map(String::as_str)
+        .collect();
+    ps5upload_core::clog!(
+        Warn,
+        "transfer",
+        "{label}: {} file(s) were written to while they were being sent, so the console may have a \
+         mix of old and new: {}",
+        changed.len(),
+        names[..names.len().min(5)].join(", ")
+    );
+    body["changed_count"] = changed.len().into();
+    body["changed_files"] = names.into();
 }
 
 /// Readers for a remote source (SMB/FTP/SFTP): per-file round-trip latency through a
@@ -1156,7 +1190,16 @@ pub fn upload_with_seq_in(
                         "readback": readback.word(),
                         // Bytes sent again because a file did not check out on the console.
                         "rechecked_bytes": rechecked,
+                        // 1 MiB blocks that arrived damaged and were sent again, and files sent
+                        // again from the start because they arrived different (AVA1 1.0.28).
+                        "damaged_blocks": r.damaged_blocks,
+                        "files_restarted": r.files_restarted,
                     });
+                    note_changed_files(
+                        &mut body,
+                        &progress,
+                        &format!("ava1 send {} to {console}:{dest}", hex(&job_id)),
+                    );
                     // The bytes are durable, but the console did not confirm its files settled in place
                     // (SPEC.md §15.7): the job's snapshot says so instead of a clean success.
                     if let Some(w) = &r.message {

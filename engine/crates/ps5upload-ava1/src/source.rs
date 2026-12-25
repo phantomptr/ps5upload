@@ -6,8 +6,39 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ava1::source::{ReadAt, SeekReader, Source, SourceMeta};
-use ps5upload_core::source_fs::SourceFs;
+use ava1::source::{FileStamp, ReadAt, SeekReader, Source, SourceMeta};
+use ps5upload_core::source_fs::{LocalFs, ReadSeek, SourceFs, StampFn};
+
+/// An open source file that can say whether it was written to since it was opened.
+struct StampedReader {
+    inner: SeekReader<Box<dyn ReadSeek>>,
+    stamp: Option<StampFn>,
+}
+
+impl StampedReader {
+    fn open(fs: &dyn SourceFs, p: &std::path::Path) -> io::Result<Box<dyn ReadAt>> {
+        let (file, stamp) = fs.open_stamped(p)?;
+        Ok(Box::new(Self {
+            inner: SeekReader::new(file),
+            stamp,
+        }))
+    }
+}
+
+impl ReadAt for StampedReader {
+    fn read_at(&mut self, off: u64, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read_at(off, buf)
+    }
+
+    fn stamp(&mut self) -> Option<FileStamp> {
+        let s = self.stamp.as_mut()?()?;
+        Some(FileStamp {
+            size: s.len,
+            mtime: s.secs,
+            nanos: s.nanos,
+        })
+    }
+}
 
 /// A source through the engine's `SourceFs`: local disk by default, a saved remote
 /// server when the config carries one.
@@ -32,7 +63,7 @@ impl FsSource {
 
 impl Source for FsSource {
     fn open(&self, rel: &str) -> io::Result<Box<dyn ReadAt>> {
-        Ok(Box::new(SeekReader::new(self.fs.open(&self.path(rel))?)))
+        StampedReader::open(&*self.fs, &self.path(rel))
     }
 
     fn list(&self, rel: &str) -> io::Result<Vec<(String, SourceMeta)>> {
@@ -103,7 +134,7 @@ impl Source for ListSource {
             .map
             .get(rel)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, rel.to_string()))?;
-        Ok(Box::new(SeekReader::new(std::fs::File::open(p)?)))
+        StampedReader::open(&LocalFs, p)
     }
 
     fn list(&self, _rel: &str) -> io::Result<Vec<(String, SourceMeta)>> {
@@ -190,6 +221,10 @@ impl Source for RenamedSource {
     fn close(&self) {
         self.inner.close()
     }
+
+    fn can_reread(&self) -> bool {
+        self.inner.can_reread()
+    }
 }
 
 /// A folder downloaded with `escape_names` (`download::to_local_with_in`), read under the
@@ -235,6 +270,10 @@ impl Source for KeptNamesSource {
 
     fn close(&self) {
         self.inner.close()
+    }
+
+    fn can_reread(&self) -> bool {
+        self.inner.can_reread()
     }
 }
 

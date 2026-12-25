@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A large upload no longer starts over at 100 % because of one damaged block.** If the network or the computer's memory damages data on the way, only the damaged part is sent again, and the app says how much and what to check. If it keeps happening at the same place, the upload stops and tells you why, instead of repeating without end. Both the app and the helper on the PS5 need this version.
+- **A file that is written to while it is being sent is named** when the upload is done, so you know which one to send again. This works for files on this computer, not yet for files on a network share or inside an archive.
 - **When Send helper can't reach port 9021 on the PS5,** the app now names the usual reason: some autoloaders start an elfldr that takes payloads only from the PS5 itself. Start the standard elfldr in Payload Manager, then send the helper again. Until now the app said that the loader wasn't running (#1333, #1335).
 - **A warning before a PS4 game that can crash the PS5:** some PS4 packages contain a version of the file `dlcldr.prx` that has crashed a PS5 on firmware 13.42 and 13.60 as the game started. The game's page now names such copies, and the Install list marks them "check package". Scan your folders again once to see it (#1336, thank you @r4yan2).
 - **Bug reports after a long upload:** they now still hold what went wrong hours ago. Lines about single requests had filled the log and pushed it out.
