@@ -1258,7 +1258,7 @@ There is no 32-bit x86 (i386 / i686) build for any desktop OS.
 
 **Q: Which PS5 firmware works?**
 The helper is built against PS5 Payload SDK v0.50 and the same binary runs on **1.00 to 14.42**.
-Tested on 5.10, 9.60 and 13.60. Users confirmed 12.20, and that the helper starts and connects on
+Tested on 5.10, 9.60 and 13.60. Users confirmed 12.20, and uploads, an install and the saves on
 14.42. In practice the limit is the
 **ELF loader** on port 9021, a third-party component, which depends on your jailbreak.
 
