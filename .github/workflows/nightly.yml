@@ -1,0 +1,43 @@
+# Main's full checks, at night and only when main has moved: every lane of `ci`, with the Mac checks a
+# pull request leaves out (the helper's self-tests and the repo scripts on macOS), and with the
+# saving of the caches that pull requests read. By day a push to main runs nothing a pull request's
+# run has tested already (engine-ci.yml, `changes`), so a release doesn't wait behind a repeat.
+#
+# A red night is for the next morning, before a release: release-tag.yml doesn't tag a commit whose
+# own run failed (release-ci-verdict.mjs).
+name: nightly
+
+on:
+  schedule:
+    # 00:17 PT in winter, 01:17 in summer: PS5Upload's hour among our projects.
+    - cron: "17 8 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: start main's full checks when main has moved
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start ci on main, unless a full run of this commit passed or is going
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Only runs started by hand or from here: a push may have run no lane at all.
+          full="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/engine-ci.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success" or .status != "completed")] | length')"
+          if [ "$full" != 0 ]; then
+            echo "main has not moved since its last full run" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run engine-ci.yml --repo "$GITHUB_REPOSITORY" --ref main

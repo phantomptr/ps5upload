@@ -205,14 +205,11 @@ export function classify(files) {
     for (const l of targets) on(l, rule ? file : `${file} (no rule: run everything)`);
   }
   const newTests = list.some(stressCandidate);
-  // The payload's host self-tests are made and checked on macOS (the payload-selftests job), so
-  // their stress runs there too; everything else on Linux.
-  const newCTests = list.some((f) => STRESS_CANDIDATE[0].test(f));
-  return { lanes, why, all: ALL.every((l) => lanes[l]), newTests, newCTests };
+  return { lanes, why, all: ALL.every((l) => lanes[l]), newTests };
 }
 
 /** The `$GITHUB_OUTPUT` lines for a result. */
-export function outputLines({ lanes, all, newTests = false, newCTests = false }) {
+export function outputLines({ lanes, all, newTests = false }) {
   const out = ALL.map((l) => `${l}=${lanes[l]}`);
   // The hub has its own short job only when the engine lane, which tests it too, is off.
   out.push(`hub_only=${lanes.hub && !lanes.engine}`);
@@ -221,11 +218,19 @@ export function outputLines({ lanes, all, newTests = false, newCTests = false })
   out.push(`all=${all}`);
   // The stress gate's job (stress-new-tests): a PR that adds or changes a test.
   out.push(`new_tests=${newTests}`);
-  out.push(`new_tests_os=${newCTests ? "macos-26" : "ubuntu-24.04"}`);
   return out;
 }
 
+/** Every lane off: main's push of files that a pull request's run has just tested. */
+export function noLanes() {
+  return { lanes: Object.fromEntries(ALL.map((l) => [l, false])), why: {}, all: false, newTests: false };
+}
+
 async function main() {
+  if (process.argv.includes("--none")) {
+    for (const line of outputLines(noLanes())) process.stdout.write(`${line}\n`);
+    return;
+  }
   let files = [];
   if (!process.argv.includes("--all")) {
     let input = "";

@@ -7,7 +7,10 @@ name: ci
 # Lanes: a PR (and a merge-queue entry) runs only the jobs its change can affect. The `changes`
 # job below lists the changed paths and .github/scripts/ci-changes.mjs maps them to lanes (a path
 # it has no rule for runs everything, and so does any change to a workflow, a lockfile, VERSION
-# or a submodule). Pushes to main and manual runs always run every lane. `PR gate` stays the one
+# or a submodule). A push to main runs every lane too, unless a merged PR's run has tested these very
+# files (release-ci-verdict.mjs): then it runs none, instead of all of them a second time while a
+# release waits for the machines. A manual run always runs every lane, and nightly.yml starts one when
+# main has moved: it also has the Mac checks a PR leaves out. `PR gate` stays the one
 # check to require: .github/scripts/pr-gate.mjs passes a skipped job only when its lane was off.
 
 on:
@@ -63,6 +66,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       engine: ${{ steps.lanes.outputs.engine }}
       hub: ${{ steps.lanes.outputs.hub }}
@@ -78,7 +85,6 @@ jobs:
       play: ${{ steps.lanes.outputs.play }}
       all: ${{ steps.lanes.outputs.all }}
       new_tests: ${{ steps.lanes.outputs.new_tests }}
-      new_tests_os: ${{ steps.lanes.outputs.new_tests_os }}
     steps:
       # A PR run checks out the PR's merge commit: its first parent is the base it merges into,
       # so HEAD^1..HEAD is exactly what the PR changes there.
@@ -93,6 +99,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           classify() { node .github/scripts/ci-changes.mjs "$@" >> "$GITHUB_OUTPUT"; }
@@ -107,6 +114,22 @@ jobs:
               if git fetch --no-tags --quiet --depth=1 origin "$QUEUE_BASE"; then
                 files="$(git diff --no-renames --name-only "$QUEUE_BASE" HEAD)" || files=""
               fi
+              ;;
+            push)
+              # The verdict compares trees and ancestry: commits and trees, no file contents.
+              said="lookup failed"
+              if git fetch --quiet --no-tags --unshallow --filter=blob:none origin "$GITHUB_SHA"; then
+                said="$(node .github/scripts/release-ci-verdict.mjs "$GITHUB_SHA")" || said="lookup failed"
+              fi
+              echo "$said"
+              if [ "$(jq -r .verdict <<< "$said" 2>/dev/null || true)" = pass ]; then
+                echo "- a pull request's run tested these very files: nothing is run again" >> "$GITHUB_STEP_SUMMARY"
+                classify --none
+                exit 0
+              fi
+              echo "push: every lane"
+              classify --all
+              exit 0
               ;;
             *)
               echo "$EVENT: every lane"
@@ -266,12 +289,12 @@ jobs:
         run: cargo check -p ps5upload-engine --features webui
 
       - name: Drop our own crates' build output before caching
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune engine/Cargo.lock engine/target
 
       - name: Save cargo cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -449,12 +472,12 @@ jobs:
       # restore (the download itself took 14 s). The tests recreate what they need. The prune
       # drops it, and our own crates' test binaries (most of the old 3.3 GB engine cache).
       - name: Drop test scratch files and our own crates' build output before caching
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune engine/Cargo.lock engine/target
 
       - name: Save cargo cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -666,12 +689,12 @@ jobs:
 
       # Shard 1 saves: both shards build the same set under the same key.
       - name: Drop our own crates' build output before caching
-        if: matrix.shard == 1 &&github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 &&github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune engine/Cargo.lock engine/target
 
       - name: Save cargo cache
-        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -780,12 +803,12 @@ jobs:
 
       # Shard 1 saves: both shards build the same set under the same key.
       - name: Drop our own crates' build output before caching
-        if: matrix.shard == 1 &&github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 &&github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune engine/Cargo.lock engine/target
 
       - name: Save cargo cache
-        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -819,13 +842,9 @@ jobs:
           - os: ubuntu-24.04-arm
             targets: aarch64-unknown-linux-gnu
             target_args: --target aarch64-unknown-linux-gnu
-          # Both macOS targets on one runner, checked by one cargo invocation: they share the
-          # host-side build scripts and proc macros, and one job instead of two takes one of the
-          # 5 concurrent macOS runners this ~30-job workflow queues for. Windows keeps one target
+          # The macOS targets are checked by rust-desktop's Mac: Macs are what every run waits for, so
+          # a pull request asks for one, not three to five. Windows keeps one target
           # per job: two targets in one run failed there with "can't find crate for `core`".
-          - os: macos-26
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            target_args: --target aarch64-apple-darwin --target x86_64-apple-darwin
           - os: windows-2025
             targets: x86_64-pc-windows-msvc
             target_args: --target x86_64-pc-windows-msvc
@@ -1057,13 +1076,28 @@ jobs:
           RUST_BACKTRACE: 1
         run: cargo test
 
+      # The engine for both kinds of Mac, on the one Mac this run has (see rust-engine-targets). One
+      # cargo invocation: they share the build scripts and proc macros.
+      - name: Check the engine for both Macs, and build the RAR helper
+        if: runner.os == 'macOS'
+        working-directory: engine
+        env:
+          TARGETS: --target aarch64-apple-darwin --target x86_64-apple-darwin
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          # shellcheck disable=SC2086 # two options in one variable
+          cargo check -p ps5upload-core -p ps5upload-engine $TARGETS
+          # shellcheck disable=SC2086
+          cargo build -p ps5upload-unrar $TARGETS
+
       - name: Drop our own crates' build output before caching
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune client/src-tauri/Cargo.lock client/src-tauri/target
 
       - name: Save cargo cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -1396,7 +1430,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.scripts == 'true' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","macos-26","windows-2025"]' || needs.changes.outputs.scripts == 'true' && '["ubuntu-24.04","windows-2025"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1579,11 +1613,11 @@ jobs:
         run: make console-convert
 
       - name: Write the converter's toolchain image for the cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.convert-image.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.convert-image.outputs.cache-hit != 'true'
         run: docker save -o "$RUNNER_TEMP/convert-toolchain.tar" "$(bash payload/convert/build.sh --image)"
 
       - name: Save the converter's toolchain image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.convert-image.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.convert-image.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/convert-toolchain.tar
@@ -1655,20 +1689,22 @@ jobs:
   # (-Wall -Wextra -Werror), the archive extractor's host tests,
   # check-per-console-isolation.sh and check-sony-api-lock.sh.
   #
-  # On macOS on purpose, the platform the gate is written for and run on:
-  # the self-tests compile payload sources that include <sys/sysctl.h>
-  # (activity.c and nine others), which glibc removed in 2.32, so they cannot
-  # build on an ubuntu runner; and GCC's -Wformat-truncation rejects three
-  # files clang accepts (payload/extractor/src/xsink.c:136,172,
-  # payload/tests/unregister_outcome_selftest.c:121-123). `-o payload` reuses
+  # On Linux with clang (the Makefile's SELFTEST_CC there; GCC's -Wformat-truncation rejects files
+  # clang accepts). It ran on macOS only until 14.0.4, whose release waited about an hour for three
+  # Macs that GitHub did not have; every test passes on both. `-o payload` reuses
   # the ELFs the payload job built instead of needing the PS5 SDK + LLVM here.
   # ─────────────────────────────────────────────────────────────────────
   payload-selftests:
-    name: payload host self-tests (make test-payload)
+    name: payload host self-tests (${{ matrix.os }})
     needs: [changes, payload]
     if: needs.changes.outputs.payload == 'true'
-    runs-on: macos-26
-    timeout-minutes: 20
+    # On Linux for a pull request; on a Mac too at night (nightly.yml).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-24.04","macos-26"]' || '["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1685,6 +1721,11 @@ jobs:
       # SDK itself lands in the runner's temp dir and is not used.
       - name: Fetch the pinned SQLite amalgamation
         run: PS5_SDK_INSTALL_DIR="$RUNNER_TEMP/ps5-payload-sdk" bash scripts/install-ps5-sdk.sh
+
+      - name: Install clang + sanitizer runtimes
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: bash scripts/ci-apt.sh clang libclang-rt-18-dev
 
       - name: make test-payload
         env:
@@ -1712,8 +1753,7 @@ jobs:
           - { name: Rust 1/2, args: "--kinds rust --shard 1/2" }
           - { name: Rust 2/2, args: "--kinds rust --shard 2/2" }
           - { name: client, args: "--kinds vitest" }
-    # C on macOS when a payload self-test changed (make test-payload runs those there), else Linux.
-    runs-on: ${{ matrix.part.name == 'C' && needs.changes.outputs.new_tests_os || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       PART: ${{ matrix.part.args }}
@@ -1735,7 +1775,7 @@ jobs:
         run: node scripts/stress-new-tests.mjs --base HEAD^1 --exclude client/src-tauri/ $PART --list --github-output >> "$GITHUB_OUTPUT"
 
       - name: Install clang + sanitizer runtimes
-        if: runner.os == 'Linux' && (steps.plan.outputs.c == 'true' || steps.plan.outputs.rust == 'true')
+        if: steps.plan.outputs.c == 'true' || steps.plan.outputs.rust == 'true'
         timeout-minutes: 20
         run: bash scripts/ci-apt.sh clang libclang-rt-18-dev
 
@@ -1959,12 +1999,12 @@ jobs:
           python3 scripts/release/verify-android-apk.py "${apks[@]}"
 
       - name: Drop our own crates' build output before caching
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: node .github/scripts/cargo-cache.mjs prune client/src-tauri/Cargo.lock client/src-tauri/target
 
       - name: Save cargo cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -1977,14 +2017,14 @@ jobs:
       # publish.yml only reads this cache: so the copy saved holds a release build's files too.
       # v13.1.24's APK failed on a file only a release build needs. Only when the cache is saved.
       - name: Fetch what a release build needs (for the Gradle cache)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         working-directory: client
         timeout-minutes: 40
         continue-on-error: true
         run: npx tauri android build --apk --target aarch64
 
       - name: Save Gradle dependencies
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -2073,11 +2113,11 @@ jobs:
           retention-days: 7
 
       - name: Write the app's toolchain image for the cache
-        if: steps.app.outputs.present == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.play-cache.outputs.cache-hit != 'true'
+        if: steps.app.outputs.present == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.play-cache.outputs.cache-hit != 'true'
         run: scripts/play-app-ci.sh save "$RUNNER_TEMP/images-before" "$RUNNER_TEMP/play-toolchain.tar"
 
       - name: Save the app's toolchain
-        if: steps.app.outputs.present == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.play-cache.outputs.cache-hit != 'true'
+        if: steps.app.outputs.present == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.play-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
