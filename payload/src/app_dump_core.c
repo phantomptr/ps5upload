@@ -500,7 +500,7 @@ static int write_missing(dump_t *d, const char *src, const char *out) {
     unsigned n = 0;
     struct stat st;
     FILE *f;
-    int fd, rc;
+    int fd, rc, empty;
     d->list_out = out;
     if (!d->r->missing) return 0;
     if (join(path, sizeof path, out, "dump-missing.txt") != 0) return fail_io(d, "path", out);
@@ -510,9 +510,10 @@ static int write_missing(dump_t *d, const char *src, const char *out) {
         return fail_io(d, "open", path);
     }
     rc = list_missing(d->h, src, "", 0, f, &n);
+    empty = fflush(f) == 0 && fstat(fd, &st) == 0 && st.st_size == 0;
     if (fclose(f) != 0 && rc == 0) rc = -1;
     if (rc == -1) return fail_io(d, "write", path);
-    if (rc == 0 && stat(path, &st) == 0 && st.st_size == 0) (void)unlink(path);
+    if (rc == 0 && empty) (void)unlink(path);
     return rc;
 }
 
