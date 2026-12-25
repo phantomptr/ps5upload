@@ -40,6 +40,10 @@ pub struct HwInfo {
     /// a family (e.g. 9.60 vs 9.6010).
     #[serde(default)]
     pub kernel_fw_version: u32,
+    /// Whether the helper can decrypt game SELFs on this firmware (the
+    /// pagertab offset is known and the read-only validation passed).
+    #[serde(default)]
+    pub decrypt_supported: bool,
 }
 
 /// Live sensor readings. Values of 0 mean "API not available on this
@@ -261,6 +265,7 @@ pub fn hw_info(addr: &str) -> Result<HwInfo> {
         kernel_fw_version: get("kernel_fw_version")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
+        decrypt_supported: get("decrypt_supported") == Some("1"),
     })
 }
 
