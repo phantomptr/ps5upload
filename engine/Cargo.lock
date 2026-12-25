@@ -2390,7 +2390,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2399,14 +2399,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.4",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-apidoc"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "libc",
  "ps5upload-archive",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "blake3",
  "flate2",
@@ -2515,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ctest"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2639,7 +2639,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "blake3",
@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-lab"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2696,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "blake3",
@@ -2708,14 +2708,14 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ps5upload-tests"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-unrar"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -4751,27 +4751,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.14.5"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
+checksum = "d25f36787002b70aac879a442581115c6e081666bcb8c3ed9e84ce39d7808e7f"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "8.4.0"
+version = "8.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
+checksum = "0f95732a2aa71ff534f91aeeab9563307c63f6cf74e84c6dac899e6bcdec8fcc"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
+version = "2.2.1+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
 dependencies = [
  "cc",
  "pkg-config",
