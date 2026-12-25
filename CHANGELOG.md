@@ -16,6 +16,13 @@ What's new in ps5upload, written for humans.
 - **Automations:** a package that is still waiting in the queue from an earlier run is no longer queued a second time, and a clock that was wrong for a while no longer makes a run be skipped.
 - **Edits in an open save** are kept in a separate file when the PS5 loses power, instead of being overwritten the next time you open that save. Needs the new helper; not tested on a real PS5.
 - **The trash on the PS5** can no longer be emptied by a wrong clock. Things stay there at least 7 days, longer when the PS5 is rarely on.
+- **Processes: Restart asks before it closes a game,** and always starts it again, even if you open another page meanwhile.
+- **Files, two panes:** Copy and Move always check first what is already in the destination, also while the folder is still loading. If it can't be read, nothing is copied.
+- **Several PS5s:** Upload, Add files and "Close and start" carry on for the PS5 you started them on when you switch to another PS5's tab, and a failed uninstall is no longer kept quiet.
+- **Setup:** if you leave the page while it sends, it now says "Stopped" and can be started again. It used to spin forever.
+- **Clean up** keeps your ticks and its list when you look at another page and come back.
+- **Bug report:** a capture taken on another page is now really added to the report.
+- **Smaller fixes in the app:** a first press on Delete package in Workshop is forgotten when you leave the page, a preview left open on Captures closes instead of coming back broken, and Extract keeps the password and choices you entered.
 - **Watching over the phone link:** the picture comes back by itself after the host stops and starts Remote Play.
 - **Smaller fixes on the PS5:** unpacking no longer stays "busy" after a power cut, `mv` in the Shell keeps the original when the copy wasn't fully written, a dump that runs out of space says that a file was not decrypted, and Clean Up leaves an update alone that has just started to install.
 - **Unpacking an archive** with two files whose names differ only in capital letters now says so on Windows and macOS, where one of them was lost before.

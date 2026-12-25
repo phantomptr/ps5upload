@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PayloadLocalEntry } from "../api/ps5";
 import { installWindowStub } from "../test-utils/storage";
-import { chainFileFor, createRunTokens, pickedFilesFor, rememberPickedFile, settleBusyRows } from "./firstRunPayloads";
+import { chainFileFor, createRunTokens, pickedFilesFor, rememberPickedFile, settleBusyRows, stopBusyRows } from "./firstRunPayloads";
 
 const entry = (payload_id: string, version: string) =>
   ({ payload_id, version, path: `/c/${payload_id}.elf`, size: 1, mtime: 1 }) as PayloadLocalEntry;
@@ -71,5 +71,17 @@ describe("the picked files are kept per console", () => {
     expect(pickedFilesFor("living")).toEqual({});
     window.localStorage.setItem("ps5upload.first_run_files.v1", '{"living":{"kstuff":5}}');
     expect(pickedFilesFor("living")).toEqual({});
+  });
+});
+
+describe("a run ended because its page was left", () => {
+  it("leaves no spinner and no \"sending\", and keeps what was done", () => {
+    expect(
+      stopBusyRows([
+        { state: "ok", note: "sent v2" },
+        { state: "busy", note: "sending to 192.168.0.5:9021…" },
+        { state: "idle" },
+      ]),
+    ).toEqual([{ state: "ok", note: "sent v2" }, { state: "idle", note: undefined }, { state: "idle" }]);
   });
 });

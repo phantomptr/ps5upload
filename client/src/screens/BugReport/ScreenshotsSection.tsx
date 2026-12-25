@@ -26,6 +26,15 @@ export interface Attached {
 const isImage = (f: File) => f.type.startsWith("image/");
 const thumb = "aspect-video w-full rounded-md object-cover";
 
+/** The report's captures after a look at other pages: one taken there joins them, one deleted
+ *  there leaves them. `before`: the names listed when the page was left. */
+export function shotsOnReturn(attached: SavedShot[], before: ReadonlySet<string>, now: SavedShot[]): SavedShot[] {
+  const names = new Set(now.map((s) => s.name));
+  const kept = attached.filter((s) => names.has(s.name) || !before.has(s.name));
+  const taken = now.filter((s) => !before.has(s.name) && !kept.some((k) => k.name === s.name));
+  return [...kept, ...taken.reverse()];
+}
+
 /**
  * Pick from the captures the desktop app's Capture button (status bar, bottom right) has taken,
  * and add any other image by picking, dropping or pasting it. A capture taken while the report is
@@ -47,11 +56,26 @@ export default function ScreenshotsSection({
   const { confirm, dialog } = useConfirm();
   const view = useCaptureViewer((s) => s.show);
 
+  // The captures listed when this page was last on show. While another page is, nothing here hears
+  // of a new one: the list read on the way back tells what was taken there (and deleted).
+  const known = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    known.current = known.current && new Set(captures.map((c) => c.name));
+  }, [captures]);
   useEffect(() => {
     if (!desktop) return;
+    let live = true;
     void invoke<SavedShot[]>("screenshot_list", {})
-      .then((list) => setCaptures(list ?? []))
-      .catch(() => setCaptures([]));
+      .then((read) => {
+        if (!live) return;
+        const list = read ?? [];
+        const before = known.current;
+        known.current = new Set(list.map((c) => c.name));
+        setCaptures(list);
+        if (before) setAttached((a) => ({ ...a, shots: shotsOnReturn(a.shots, before, list) }));
+      })
+      // Unread: what is shown stays, and the next look at this page tells what is new.
+      .catch(() => {});
     const onCapture = (e: Event) => {
       const shot = (e as CustomEvent<SavedShot>).detail;
       setCaptures((c) => [shot, ...c.filter((x) => x.name !== shot.name)]);
@@ -66,6 +90,7 @@ export default function ScreenshotsSection({
     window.addEventListener(SCREENSHOT_EVENT, onCapture);
     window.addEventListener(CAPTURES_DELETED_EVENT, onDeleted);
     return () => {
+      live = false;
       window.removeEventListener(SCREENSHOT_EVENT, onCapture);
       window.removeEventListener(CAPTURES_DELETED_EVENT, onDeleted);
     };

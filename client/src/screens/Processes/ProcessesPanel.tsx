@@ -93,16 +93,6 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
   // Last fetch-error string we logged, so a persistent failure logs once (on
   // the transition) rather than every poll — keeps the bug bundle clean.
   const lastLoggedErrRef = useRef<string | null>(null);
-  // Track mount so a relaunch scheduled by Restart doesn't touch state after
-  // the user navigated away.
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
   const refresh = useCallback(async () => {
     if (!online || inFlightRef.current === addr) return;
     inFlightRef.current = addr;
@@ -208,6 +198,18 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
   const doRestart = useCallback(
     async (p: ProcessInfo) => {
       if (!p.title_id) return;
+      // It closes the game first, so it asks as Kill does.
+      const ok = await confirmDialog({
+        title: tr("processes_kill_app_title", { name: p.comm || p.name }, 'Close "{name}"?'),
+        message: tr(
+          "installed_stop_confirm_body",
+          undefined,
+          "This closes the running game on the PS5. Any unsaved progress will be lost — the same as quitting from the console.",
+        ),
+        confirmLabel: tr("processes_restart", undefined, "Restart"),
+        destructive: true,
+      });
+      if (!ok) return;
       setBusyPid(p.pid);
       try {
         await killChecked(addr, p.pid);
@@ -216,18 +218,17 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
           `restart: killed ${p.comm || p.name} (pid ${p.pid}), relaunching ${p.title_id}`,
         );
         // Relaunch by title id after a short settle. Hold busyPid across the
-        // whole kill→settle→relaunch so the row can't be re-actioned mid-flight,
-        // and bail if the screen unmounted during the settle.
+        // whole kill→settle→relaunch so the row can't be re-actioned mid-flight. Leaving the page
+        // meanwhile changes nothing: the game is closed already, so it is started again.
         await new Promise((r) =>
           window.setTimeout(r, RESTART_RELAUNCH_DELAY_MS),
         );
-        if (!mountedRef.current) return;
         try {
           await appLaunch(transferAddr(host), p.title_id);
         } catch (e) {
           const msg = humanizeCaught(e);
           log.warn("process", `relaunch ${p.title_id} failed: ${msg}`);
-          if (mountedRef.current) setError(humanizePs5Error(msg));
+          setError(humanizePs5Error(msg));
         }
         await refresh();
       } catch (e) {
@@ -238,10 +239,10 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
           `restart pid ${p.pid} (${p.title_id}) failed at kill: ${msg}`,
         );
       } finally {
-        if (mountedRef.current) setBusyPid(null);
+        setBusyPid(null);
       }
     },
-    [addr, host, refresh],
+    [addr, host, refresh, confirmDialog, tr],
   );
 
   const visible = useMemo(() => {

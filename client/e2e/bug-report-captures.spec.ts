@@ -59,6 +59,55 @@ test("captures are listed to pick from, and a new capture joins the report", asy
   await expect(main.getByRole("button", { name: "screenshot-20261003-120000-000.png", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a capture taken on another page is in the report on the way back", async ({ page }) => {
+  await page.addInitScript(
+    ([a, saved]) => {
+      const w = window as unknown as Record<string, unknown>;
+      let id = 0;
+      const list = [a];
+      w.__TAURI_INTERNALS__ = {
+        invoke: async (cmd: string) => {
+          if (cmd === "screenshot_list") return [...list];
+          if (cmd === "screenshot_save") {
+            list.unshift(saved);
+            return saved;
+          }
+          return null;
+        },
+        transformCallback: () => ++id,
+        unregisterCallback: () => {},
+        convertFileSrc: (p: string) => p,
+        metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+        plugins: {},
+      };
+      w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    },
+    [shot(1), shot(3)],
+  );
+  await page.route(
+    (u) => u.pathname.startsWith("/api/"),
+    (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/bug-report", { waitUntil: "domcontentloaded" });
+  const main = page.getByRole("main");
+  const captures = main.getByTestId("br-captures").locator("button[aria-pressed]");
+  await expect(captures).toHaveCount(1, { timeout: 30_000 });
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Volumes", exact: true }).click();
+  await expect(page).toHaveURL(/\/volumes/);
+  await expect(page.getByRole("heading", { name: "Volumes", exact: true }).filter({ visible: true })).toBeVisible();
+  // Taken, and told to the app, while the other page is still on show.
+  const taken = page.evaluate(
+    () => new Promise<void>((r) => window.addEventListener("ps5upload:screenshot", () => r(), { once: true })),
+  );
+  await page.getByRole("button", { name: "Capture", exact: true }).click();
+  await taken;
+  await page.goBack();
+  await expect(captures).toHaveCount(2);
+  await expect(main.getByRole("button", { name: "screenshot-20261003-120000-000.png", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // The one that was there all along stays as it was: not picked.
+  await expect(main.getByRole("button", { name: "screenshot-20261001-120000-000.png", exact: true })).toHaveAttribute("aria-pressed", "false");
+});
+
 test("captures open large, page with the arrow keys, and delete from this computer", async ({ page }) => {
   await page.addInitScript(
     ([a, b, c]) => {

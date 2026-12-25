@@ -366,15 +366,19 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
     });
   }
 
-  // Clean the scratch dir if the user navigates away with the preview open.
+  // Leaving the page closes an open preview, as Close does: its file goes, so the clip could not be
+  // played on the way back. One still downloading stays, and is there when it is done.
+  const previewTempRef = useRef<string | null>(null);
+  useEffect(() => {
+    previewTempRef.current = preview?.tempDir ?? null;
+  }, [preview]);
   useEffect(
     () => () => {
-      // Unmount cleanup handled via closePreview on Esc/close; this catches
-      // navigate-away with a preview still open.
-      setPreview((p) => {
-        if (p?.tempDir) void saveArchiveCleanupTemp(p.tempDir).catch(() => {});
-        return p;
-      });
+      const dir = previewTempRef.current;
+      if (!dir) return;
+      previewTempRef.current = null;
+      void saveArchiveCleanupTemp(dir).catch(() => {});
+      setPreview(null);
     },
     [],
   );

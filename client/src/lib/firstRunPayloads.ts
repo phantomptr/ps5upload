@@ -30,6 +30,11 @@ export function settleBusyRows<R extends RunRow>(rows: readonly R[], to: RunRow[
   return rows.map((r) => (r.state === "busy" ? { ...r, state: to } : r));
 }
 
+/** A chain ended because its page was left: no row spins, or still says it is sending. */
+export function stopBusyRows<R extends RunRow & { note?: string }>(rows: readonly R[]): R[] {
+  return rows.map((r) => (r.state === "busy" ? { ...r, state: "idle", note: undefined } : r));
+}
+
 /** One run of a chain at a time. Cancel and a new run both end the one before, whose next check
  *  then says stop: one shared "cancelled" flag was reset by the new run, and the old one carried
  *  on beside it (kstuff sent twice, the stacking the wizard warns about). */

@@ -309,7 +309,6 @@ import {
   profileNameForAddr,
   withConsolePrefix,
 } from "../../state/roster";
-import { useStaleHostGuard } from "../../lib/staleHostGuard";
 import { rememberRoute } from "../../lib/consoleRoutes";
 import { labelEngineJob } from "../../lib/bgWork";
 import { canEjectUsb, useUsbEject } from "../../lib/useUsbEject";
@@ -500,7 +499,6 @@ const isRemovablePath = (p: string) => /^\/mnt\/(usb|ext)/i.test(p);
 export default function FileSystemScreen() {
   const tr = useTr();
   const host = useConnectionStore((s) => s.host);
-  const guard = useStaleHostGuard();
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const meshDrives = useMeshDriveShortcuts(host ?? "", payloadStatus === "up");
   const clipboard = useFsClipboardStore();
@@ -1891,9 +1889,8 @@ export default function FileSystemScreen() {
   ) => {
     if (picked.length === 0) return;
     setActionError(null);
-    // The console can change while this waits on the listing or on the user: the plan is
-    // then for another console's folder, so it is dropped (an open question answers Cancel).
-    const probe = guard.capture();
+    // Another PS5's tab can come to the front while this waits: it goes on for the console and
+    // folder it was started in, and a question waits there (an open one answers Cancel).
     const addr = consoleAddr(host);
     const destDir = path;
     const items = known ?? (await kindsOf(picked, pathKind, kind));
@@ -1903,19 +1900,17 @@ export default function FileSystemScreen() {
     } catch (e) {
       // Never plan against a stale or empty listing: a name missed here would be overwritten
       // without asking.
-      if (probe.isStale()) return;
       const raw = e instanceof Error ? e.message : String(e);
       setActionError(humanizePs5Error(raw) || raw);
       return;
     }
-    if (probe.isStale()) return;
     const taken = new Map<string, FsExistingEntry>(existing.map((e) => [nameKey(e.name), e]));
     for (const e of fsUploadReservations(host, destDir)) {
       if (!taken.has(nameKey(e.name))) taken.set(nameKey(e.name), e);
     }
     const plannedExisting = [...taken.values()];
     const plan = await planFsUpload(items, plannedExisting, askConflict, generateTxIdHex);
-    if (probe.isStale() || !plan || plan.steps.length === 0) return;
+    if (!plan || plan.steps.length === 0) return;
     enqueueFsUpload(
       { host, addr, destDir, srcPaths: [], steps: plan.steps },
       {
@@ -3921,7 +3916,6 @@ export default function FileSystemScreen() {
         isDir: e.kind === "dir",
         size: e.kind === "dir" ? 0 : e.size,
       })),
-    names: (entries ?? []).map((e) => e.name),
     downloadBusy: downloadOp.active,
     download: (item, into, server) =>
       runDownload({ name: item.name, kind: item.isDir ? "dir" : "file", size: item.size }, false, server, into),

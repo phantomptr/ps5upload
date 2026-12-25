@@ -626,8 +626,10 @@ export default function WorkshopScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Leaving the page takes the timer with it, so the first press goes too: the next press asks again.
   useEffect(() => () => {
     if (disarm.current) clearTimeout(disarm.current);
+    setDeleteArmed(false);
   }, []);
 
   /** Games picked under ①: one becomes the game checked there, several go into the queue. While

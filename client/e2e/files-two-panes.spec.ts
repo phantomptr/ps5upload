@@ -323,6 +323,36 @@ test.describe("transfers", () => {
     await expect(otherRow(page, "notes.txt")).toBeVisible();
   });
 
+  test("a copy into a folder still loading asks before it replaces, and one that can't be read stops it", async ({ page }) => {
+    const { main, engine } = await openFiles(page, { twoPanes: true });
+    engine.pc["/srv/games"].push({ name: "notes.txt", dir: false, size: 1 });
+    let reads = 0;
+    let broken = false;
+    await page.route(
+      (u) => u.pathname === "/api/local/list-dir" && u.searchParams.get("path") === "/srv/games",
+      async (route) => {
+        if (broken) return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ error: "drive gone" }) });
+        // The pane's own listing does not come; the one made for the copy does.
+        if (++reads > 1) await route.fallback();
+      },
+    );
+    await expect(otherRow(page, "patch.pkg")).toBeVisible();
+    await row(main, "notes.txt").getByRole("checkbox").check();
+    await otherRow(page, "games").getByRole("button", { name: "games" }).click();
+    await expect(other(page).getByTestId("two-panes-path")).toHaveText("/srv/games");
+    await page.getByTestId("two-panes-copy-other").click();
+    const ask = page.getByRole("alertdialog");
+    await expect(ask).toContainText("Replace what is already there?");
+    await expect(ask).toContainText("notes.txt");
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    expect(engine.log).toEqual([]);
+
+    broken = true;
+    await page.getByTestId("two-panes-copy-other").click();
+    await expect(page.getByText(/Copy failed.*\/srv\/games/).first()).toBeVisible();
+    expect(engine.log).toEqual([]);
+  });
+
   test("a failed copy in a move keeps the PS5 file", async ({ page }) => {
     const { main, engine } = await openFiles(page, { twoPanes: true });
     await expect(otherRow(page, "patch.pkg")).toBeVisible();

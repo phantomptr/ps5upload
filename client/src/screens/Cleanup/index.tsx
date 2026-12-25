@@ -49,6 +49,7 @@ import {
   selectionLine,
   type CleanupT,
 } from "../../lib/cleanupText";
+import { useOnChange } from "../../lib/useOnChange";
 import { formatBytes } from "../../lib/format";
 import { saveFsLastPath } from "../../lib/fsLastPath";
 import { parseSpacePlanQuery } from "../../lib/spacePlan";
@@ -328,18 +329,22 @@ export default function CleanupScreen() {
   const { applying, summary, freeBefore, error: runError, stopping } = useCleanupRuns((st) => cleanupRunOf(st, host));
   const [error, setError] = useState<string | null>(null);
   const live = useRef(0);
+  /** The id of the last scan that ran to its end, until another starts; null: nothing to keep. */
+  const finished = useRef<number | null>(null);
+  const shownFor = useRef("");
   // "Plan space" from a refused install opens the planner with its size and drive filled in.
   const location = useLocation();
   const planRequest = useMemo(() => parseSpacePlanQuery(location.search), [location.search]);
   const [planning, setPlanning] = useState(planRequest !== null);
-  useEffect(() => {
+  useOnChange(planRequest, () => {
     if (planRequest) setPlanning(true);
-  }, [planRequest]);
+  });
 
   const runScan = useCallback(
     async (keepSummary = false) => {
       if (!host) return;
       const run = ++live.current;
+      finished.current = null;
       setScanning(true);
       setError(null);
       if (!keepSummary && host) dismissCleanupResult(host);
@@ -364,6 +369,7 @@ export default function CleanupScreen() {
             setScan(s);
             if (s.state !== "running") {
               setSelected(initialSelection(s.items ?? []));
+              if (s.state === "done") finished.current = scan_id;
               break;
             }
             await new Promise((r) => setTimeout(r, SCAN_POLL_MS));
@@ -380,14 +386,32 @@ export default function CleanupScreen() {
   );
 
   useEffect(() => {
-    setScan(null);
-    setSelected(new Set());
+    // Back on this page with nothing changed: the list, its ticks and a plan made from it stay.
+    const key = `${host} ${payloadStatus}`;
+    const back = shownFor.current === key;
+    shownFor.current = key;
+    if (!back) {
+      finished.current = null;
+      setScan(null);
+      setSelected(new Set());
+    }
     if (host && payloadStatus === "up") {
-      // A Remove still running (this window left and came back, or another started it) is shown;
-      // a scan would only be refused until it ends. A result it left is kept for this visit.
-      void attachRunningApply(host).then((running) => {
-        if (!running) void runScan(true);
-      });
+      const at = live.current;
+      void (async () => {
+        // A Remove still running (this window left and came back, or another started it) is shown;
+        // a scan would only be refused until it ends. A result it left is kept for this visit.
+        if (await attachRunningApply(host)) return;
+        // The helper forgets a scan after a while, and with it what the ids on the list mean.
+        const id = finished.current;
+        const known =
+          id !== null &&
+          (await cleanupScanStatus(host, id).then(
+            (s) => s.state === "done",
+            () => false,
+          ));
+        // Another scan has begun meanwhile (a Remove ended while the page was away).
+        if (!known && live.current === at) void runScan(true);
+      })();
     }
     // Leaving the screen (or a console switch) drops a scan still being polled, and a result
     // that has been seen.

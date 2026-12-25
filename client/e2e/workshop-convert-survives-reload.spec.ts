@@ -157,3 +157,20 @@ test("a convert keeps going while the browser is closed and is followed from any
     .toEqual(["done"]);
   expect(builds).toEqual(["/games/Astro"]);
 });
+
+test("a first press on Delete package is forgotten when the page is left", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1400, height: 1200 });
+  const { builds, job } = await fakeEngine(context);
+  await startConvert(page, builds);
+  job.done = true;
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: "Delete package" }).click({ timeout: 20_000 });
+  await expect(main.getByRole("button", { name: "Confirm delete" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Volumes", exact: true }).click();
+  await expect(page).toHaveURL(/\/volumes/);
+  await expect(page.getByRole("heading", { name: "Volumes", exact: true }).filter({ visible: true })).toBeVisible();
+  await page.goBack();
+  // Longer than the first press lasts on the page (5 s): without its timer it would stay for good.
+  await page.waitForTimeout(6000);
+  await expect(main.getByRole("button", { name: "Delete package" })).toBeVisible();
+});

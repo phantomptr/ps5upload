@@ -83,3 +83,38 @@ test("the FAQ keeps the search typed over a linked one", async ({ page }) => {
   await leaveAndComeBack(page, /\/faq/);
   await expect(search).toHaveValue("snapshot");
 });
+
+test("Clean up keeps the ticks and its list, without scanning again", async ({ page }) => {
+  await mockConsole(page, new Set());
+  let scans = 0;
+  const item = (id: number, def: boolean) => ({
+    id, cat: "C", path: `/data/pkg/game${id}.pkg`, drive: "internal", state: "pkg_leftover", bytes: 5e9, alloc_bytes: 5e9,
+    files: 1, is_dir: false, mtime: 1, default: def, action: "delete",
+  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/ps5/cleanup/scan"),
+    async (route) => {
+      const start = new URL(route.request().url()).pathname.endsWith("/scan");
+      if (start) scans++;
+      const body = start
+        ? { scan_id: 7 }
+        : {
+            ok: true, scan_id: 7, state: "done", phase: "", age_ms: 0, appdb: true, can_remove_updates: true, install_running: false,
+            found: 2, truncated: false, reserve_bytes: 0, free_bytes: 1e9, total_bytes: 9e11, items: [item(1, true), item(2, true)],
+          };
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+    },
+  );
+  await page.goto("/cleanup", { waitUntil: "domcontentloaded" });
+  const box = (id: number) => page.getByRole("main").getByTestId(`cleanup-item-${id}`).getByRole("checkbox");
+  await expect(box(1)).toBeChecked({ timeout: 30_000 });
+  await box(1).uncheck();
+  expect(scans).toBe(1);
+  await leaveAndComeBack(page, /\/cleanup/);
+  await expect(box(2)).toBeChecked();
+  await expect(box(1)).not.toBeChecked();
+  // Time for a scan that should not come.
+  await page.waitForTimeout(500);
+  await expect(box(1)).not.toBeChecked();
+  expect(scans).toBe(1);
+});
