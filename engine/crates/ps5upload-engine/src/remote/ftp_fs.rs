@@ -36,6 +36,9 @@ const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_secs(45);
 const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// Longest wait for a server to answer `ABOR` and the `NOOP` after it.
 const RECLAIM: std::time::Duration = std::time::Duration::from_secs(10);
+/// A file read waits this long for one of the connection's sessions once the server has said that it
+/// takes no more.
+const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Longest wait for the control session while another command of this connection has it.
 /// Every command on it is bounded by [`STEP`], so a wait past this means it is stuck.
 const CONTROL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -282,6 +285,34 @@ pub(crate) fn host_port(h: &str, port: u16) -> String {
     }
 }
 
+/// The server takes no more connections from here (Pure-FTPd ships with 8 per address, some routers
+/// take 2 or 3): 421 as its greeting, or a refused login that names a maximum.
+fn too_many(e: &RemoteError) -> bool {
+    let (RemoteError::Unreachable(m) | RemoteError::Io(m) | RemoteError::Auth(m)) = e else {
+        return false;
+    };
+    let m = m.to_ascii_lowercase();
+    m.contains("[421]") || m.contains("too many") || m.contains("maximum number of")
+}
+
+/// Whether the message that ended an empty listing says the folder could not be opened. vsftpd lists
+/// a folder that may be entered but not read as an empty one, with "226 Transfer done (but failed to
+/// open directory).": an upload left that folder out and ended as done.
+fn listing_failed(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    [
+        "failed",
+        "denied",
+        "not permitted",
+        "unable to open",
+        "could not open",
+        "cannot open",
+        "can't open",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
+}
+
 fn map_err(host: &str, e: FtpError) -> RemoteError {
     match &e {
         FtpError::ConnectionError(_) => RemoteError::Unreachable(format!("{host}: {e}")),
@@ -524,6 +555,8 @@ pub struct FtpFs {
     no_abort: Arc<std::sync::atomic::AtomicBool>,
     /// The read sessions signed in now ([`Live`]).
     live: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many of them this server takes ([`Turns`]).
+    turns: Arc<Turns>,
     /// The server lists with MLSD (from FEAT). Asked once: on FTPS a command the server rejects
     /// leaves the data connection's TLS handshake waiting forever, so trying MLSD and falling
     /// back is not an option there.
@@ -641,6 +674,7 @@ impl FtpFs {
             readers: Arc::new(Mutex::new(Vec::new())),
             no_abort: Arc::default(),
             live: Arc::default(),
+            turns: Arc::default(),
             mlsd,
             session: Mutex::new(session),
             used: std::sync::Mutex::new(std::time::Instant::now()),
@@ -675,8 +709,27 @@ impl FtpFs {
         if idle < CONTROL_IDLE || matches!(tokio::time::timeout(STEP, s.noop()).await, Ok(Ok(()))) {
             return Ok(());
         }
-        *s = sign_in(&self.target).await?;
+        *s = self.sign_in_again().await?;
         Ok(())
+    }
+
+    /// Signs in once more. When the server takes no more connections, one that only waits for the
+    /// next read is closed to make room.
+    async fn sign_in_again(&self) -> Result<Ftp, RemoteError> {
+        loop {
+            self.counts
+                .0
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let refused = match sign_in(&self.target).await {
+                Err(e) if too_many(&e) => e,
+                other => return other,
+            };
+            let mut idle = self.readers.lock().await;
+            if idle.is_empty() {
+                return Err(refused);
+            }
+            drop(idle.remove(0));
+        }
     }
 
     /// SIZE, then MDTM, on one exact path.
@@ -709,7 +762,7 @@ impl FtpFs {
         // browsing the server) goes over a read session rather than wait for it.
         let Ok(mut s) = self.session.try_lock() else {
             let mut side = self.side_session().await?;
-            let listed = self.list_on(&mut side.ftp, dir).await;
+            let listed = self.list_checked(&mut side.ftp, dir).await;
             if listed.is_ok() {
                 let mut idle = self.readers.lock().await;
                 if idle.len() < READ_SESSIONS {
@@ -719,7 +772,30 @@ impl FtpFs {
             return listed;
         };
         self.awake(&mut s).await?;
-        self.list_on(&mut s, dir).await
+        self.list_checked(&mut s, dir).await
+    }
+
+    /// [`FtpFs::list_on`], and an empty answer to `LIST` looked at twice: an error when the server
+    /// could not open the folder ([`listing_failed`]).
+    async fn list_checked(&self, s: &mut Ftp, dir: &str) -> Result<Vec<Entry>, RemoteError> {
+        let entries = self.list_on(s, dir).await?;
+        if !entries.is_empty() || self.mlsd {
+            return Ok(entries);
+        }
+        match tokio::time::timeout(STEP, empty_for_real(s, dir)).await {
+            Ok(Emptiness::Empty) => return Ok(entries),
+            Ok(Emptiness::Unreadable(why)) => {
+                *s = self.sign_in_again().await?;
+                return Err(RemoteError::Unsupported(format!(
+                    "{}: the server can't read the folder {dir} ({why}). Check its permissions there",
+                    self.host
+                )));
+            }
+            // It doesn't say: empty, as listed.
+            Ok(Emptiness::Unsaid) | Err(_) => {}
+        }
+        *s = self.sign_in_again().await?;
+        Ok(entries)
     }
 
     /// Whether the server path `full` is a folder, asked by entering it. CWD names one exact
@@ -739,13 +815,10 @@ impl FtpFs {
                 return Ok(idle.swap_remove(i));
             }
         }
-        self.counts
-            .0
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Counted before the sign-in: reads that start together see each other's.
         let live = Live::new(&self.live);
         Ok(Session {
-            ftp: sign_in(&self.target).await?,
+            ftp: self.sign_in_again().await?,
             open: None,
             _live: live,
         })
@@ -808,6 +881,62 @@ impl FtpFs {
             }
         })
         .await
+    }
+}
+
+/// What a second look at a folder listed as empty found.
+enum Emptiness {
+    /// It is empty; the session goes on.
+    Empty,
+    /// The server could not open it, in its words. The session is not usable any more.
+    Unreadable(String),
+    /// Neither. The session is not usable any more.
+    Unsaid,
+}
+
+/// Lists the folder `dir` once more over `s`, with the entries every folder has (`.` and `..`): a
+/// server that shows one could open it. When there is still nothing, the server's message at the end
+/// tells; the library hands that out only by leaving the session out of step.
+async fn empty_for_real(s: &mut Ftp, dir: &str) -> Emptiness {
+    use suppaftp::Status;
+    let ends = [Status::ClosingDataConnection, Status::RequestedFileActionOk];
+    // Into it again: naming it next to an option is not something every server reads right.
+    if cwd_says(s, dir).await != Some(true) {
+        return Emptiness::Unsaid;
+    }
+    let opened = s
+        .custom_data_command("LIST -a", &[Status::AboutToSend, Status::AlreadyOpen])
+        .await;
+    let Ok((_, mut stream)) = opened else {
+        return Emptiness::Unsaid;
+    };
+    let mut shown = Vec::new();
+    // A folder with something hidden in it may be long: its first lines are enough.
+    if (&mut stream)
+        .take(64 * 1024)
+        .read_to_end(&mut shown)
+        .await
+        .is_err()
+    {
+        return Emptiness::Unsaid;
+    }
+    if shown.iter().any(|b| !b.is_ascii_whitespace()) {
+        return match stream.finish().await {
+            Ok(()) => Emptiness::Empty,
+            Err(_) => Emptiness::Unsaid,
+        };
+    }
+    let _ = tokio::io::AsyncWriteExt::shutdown(&mut stream).await;
+    match s.read_response_in(&ends).await {
+        Ok(r) => {
+            let said = String::from_utf8_lossy(&r.body).trim().to_string();
+            if listing_failed(&said) {
+                Emptiness::Unreadable(said)
+            } else {
+                Emptiness::Unsaid
+            }
+        }
+        Err(_) => Emptiness::Unsaid,
     }
 }
 
@@ -902,6 +1031,23 @@ impl Drop for Live {
     }
 }
 
+/// How many reads of one connection go on at once: [`READ_SESSIONS`], and fewer once the server has
+/// refused a session ([`too_many`]). Files read side by side each signed in when no session was
+/// idle, up to 18 at once.
+struct Turns {
+    reads: tokio::sync::Semaphore,
+    sessions: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            reads: tokio::sync::Semaphore::new(READ_SESSIONS),
+            sessions: READ_SESSIONS.into(),
+        }
+    }
+}
+
 /// The read sessions of one connection, shared by every file opened on it: a packed folder
 /// upload opens thousands of small files, and one sign-in each would be slow and trip a NAS's
 /// per-address connection limit.
@@ -922,6 +1068,7 @@ struct FtpFile {
     no_abort: Arc<std::sync::atomic::AtomicBool>,
     /// The connection's read sessions signed in now.
     live: Arc<std::sync::atomic::AtomicUsize>,
+    turns: Arc<Turns>,
 }
 
 /// Ends the transfer `s` has parked and gives the session back ready for the next command, or
@@ -944,7 +1091,7 @@ async fn take_back(mut s: Session) -> Option<Session> {
 impl FtpFile {
     /// A session to read at `offset`: one whose open transfer is exactly there (reading front
     /// to back keeps one transfer going), else an idle one, else a new sign-in while there are
-    /// fewer than [`READ_SESSIONS`] signed in. With that many signed in and none where this
+    /// fewer than [`Turns::sessions`] signed in. With that many signed in and none where this
     /// read starts (a streamed install reads its ranges out of order, several at once), the
     /// oldest idle one is taken back with `ABOR`
     /// ([`take_back`]) instead of being closed and signed in to again: that was a sign-in for
@@ -966,7 +1113,11 @@ impl FtpFile {
             }
             // As many sessions as a file keeps are signed in (reading or idle): the oldest
             // idle one, parked elsewhere, is taken back rather than one more signed in to.
-            let full = self.live.load(std::sync::atomic::Ordering::SeqCst) >= READ_SESSIONS;
+            let full = self.live.load(std::sync::atomic::Ordering::SeqCst)
+                >= self
+                    .turns
+                    .sessions
+                    .load(std::sync::atomic::Ordering::SeqCst);
             (full && !idle.is_empty()).then(|| idle.remove(0))
         };
         if let Some(parked) = parked {
@@ -996,6 +1147,33 @@ impl FtpFile {
             _live: live,
         })
     }
+
+    /// [`FtpFile::session_at`], for a server that takes fewer sessions than a file keeps: from the
+    /// first refusal on, the connection makes do with those it has, and this read waits for one.
+    async fn session(&self, offset: u64) -> Result<Session, RemoteError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let since = std::time::Instant::now();
+        loop {
+            let refused = match self.session_at(offset).await {
+                Err(e) if too_many(&e) => e,
+                other => return other,
+            };
+            let live = self.live.load(SeqCst);
+            let kept = self.turns.sessions.fetch_min(live.max(1), SeqCst);
+            if live.max(1) < kept {
+                crate::log_info!(
+                    "remote ftp: {} takes no more connections; reading with {} at once",
+                    self.host,
+                    live.max(1)
+                );
+            }
+            // None of ours is there to wait for: the server is full of somebody else's.
+            if live == 0 || since.elapsed() >= SESSION_WAIT {
+                return Err(refused);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -1009,7 +1187,13 @@ impl RemoteFile for FtpFile {
             return Ok(Vec::new());
         }
         let len = len.min(self.size - offset);
-        let mut s = self.session_at(offset).await?;
+        let _turn = self
+            .turns
+            .reads
+            .acquire()
+            .await
+            .map_err(|_| RemoteError::Io(format!("{}: closed", self.host)))?;
+        let mut s = self.session(offset).await?;
         let mut stream = match s.open.take() {
             Some((stream, _, _)) => stream,
             None => {
@@ -1140,6 +1324,7 @@ impl RemoteFs for FtpFs {
             idle: Arc::clone(&self.readers),
             no_abort: Arc::clone(&self.no_abort),
             live: Arc::clone(&self.live),
+            turns: Arc::clone(&self.turns),
         }))
     }
 
@@ -2274,14 +2459,40 @@ mod tests {
     /// client that expects the usual pair out of step). Returns the port and the number of
     /// `ABOR`s it has seen.
     async fn ranged_server(odd_abort: bool) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        let (port, abors, _) = limited_server(odd_abort, usize::MAX).await;
+        (port, abors)
+    }
+
+    /// [`ranged_server`] that takes `limit` connections at once and answers one more with 421, as
+    /// Pure-FTPd does. The third number is how many it refused.
+    async fn limited_server(
+        odd_abort: bool,
+        limit: usize,
+    ) -> (
+        u16,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = ctl.local_addr().unwrap().port();
         let abors = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&abors);
+        let refused = Arc::new(AtomicUsize::new(0));
+        let turned_away = Arc::clone(&refused);
+        let here = Arc::new(AtomicUsize::new(0));
         tokio::spawn(async move {
-            while let Ok((sock, _)) = ctl.accept().await {
+            while let Ok((mut sock, _)) = ctl.accept().await {
+                if here.load(Ordering::SeqCst) >= limit {
+                    turned_away.fetch_add(1, Ordering::SeqCst);
+                    sock.write_all(b"421 Too many connections from this IP\r\n")
+                        .await
+                        .ok();
+                    continue;
+                }
+                here.fetch_add(1, Ordering::SeqCst);
+                let here = Arc::clone(&here);
                 let abors = Arc::clone(&seen);
                 tokio::spawn(async move {
                     let (rd, wr) = sock.into_split();
@@ -2386,10 +2597,165 @@ mod tests {
                     if let Some((task, _)) = sending {
                         task.abort();
                     }
+                    here.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
-        (port, abors)
+        (port, abors, refused)
+    }
+
+    /// Ten files read side by side on a server that takes only a few connections: each signed in on
+    /// its own (up to 18 at once) and the upload failed with the server's 421.
+    #[tokio::test]
+    async fn files_read_side_by_side_stay_within_what_the_server_takes() {
+        for limit in [8, 3, 2] {
+            let (port, _, refused) = limited_server(false, limit).await;
+            let fs = ranged_fs(port).await;
+            let mut files = Vec::new();
+            for n in 0..10 {
+                files.push(fs.open(&format!("/{n}.bin")).await.unwrap());
+            }
+            let reads = files.iter().enumerate().map(|(n, file)| async move {
+                let at = n as u64 * (3 << 20);
+                for part in 0..3u64 {
+                    let at = at + part * (5 << 20);
+                    let got = file.read_at(at, 1 << 18).await.unwrap();
+                    assert!(got
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &b)| b == ranged_byte(at + i as u64)));
+                }
+            });
+            futures_util::future::join_all(reads).await;
+            let refused = refused.load(std::sync::atomic::Ordering::SeqCst);
+            if limit > READ_SESSIONS {
+                assert_eq!(refused, 0, "with {limit}");
+            } else {
+                assert!(
+                    refused <= 40,
+                    "asked {refused} times too often with {limit}"
+                );
+            }
+            // The control session still works, and so does a second one next to the reads.
+            assert!(matches!(fs.probe("/0.bin").await, Probe::Present(Some(_))));
+            assert!(fs.side_session().await.is_ok(), "with {limit}");
+        }
+    }
+
+    #[test]
+    fn a_full_server_is_told_from_other_errors() {
+        for full in [
+            RemoteError::Unreachable("h:21: Invalid response: [421] Too many connections (8) from this IP".into()),
+            RemoteError::Auth("530 Sorry, the maximum number of connections (3) for your host are already connected.".into()),
+            RemoteError::Io("There are too many connected users, please try later.".into()),
+        ] {
+            assert!(too_many(&full), "{full}");
+        }
+        assert!(!too_many(&RemoteError::Auth("530 Login incorrect.".into())));
+        assert!(!too_many(&RemoteError::NotFound("too many".into())));
+    }
+
+    /// vsftpd's way with folders: `/full` holds a file, `/empty` nothing, and `/locked` may be
+    /// entered but not read: an empty listing too, and only the message at its end tells. With
+    /// `dots`, `LIST -a` shows `.` and `..` in a folder that could be opened.
+    async fn listing_server(dots: bool) -> u16 {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = ctl.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = ctl.accept().await {
+                tokio::spawn(async move {
+                    let (rd, mut wr) = sock.into_split();
+                    let mut lines = BufReader::new(rd).lines();
+                    let mut data: Option<tokio::net::TcpListener> = None;
+                    let mut dir = "/".to_string();
+                    wr.write_all(b"220 ready\r\n").await.ok();
+                    while let Ok(Some(l)) = lines.next_line().await {
+                        let (cmd, arg) = l.split_once(' ').unwrap_or((l.as_str(), ""));
+                        let reply = match cmd {
+                            "USER" => "331 Password required".to_string(),
+                            "PASS" => "230 OK".into(),
+                            "TYPE" | "NOOP" => "200 OK".into(),
+                            "PWD" => "257 \"/\" is the current folder".into(),
+                            "CWD" => {
+                                dir = arg.to_string();
+                                "250 Directory successfully changed.".into()
+                            }
+                            "PASV" => {
+                                let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                                let p = l.local_addr().unwrap().port();
+                                data = Some(l);
+                                format!(
+                                    "227 Entering Passive Mode (127,0,0,1,{},{})",
+                                    p / 256,
+                                    p % 256
+                                )
+                            }
+                            "LIST" => {
+                                wr.write_all(b"150 Here comes the directory listing.\r\n")
+                                    .await
+                                    .ok();
+                                let (mut d, _) = data.take().unwrap().accept().await.unwrap();
+                                let row = |mode: &str, name: &str| {
+                                    format!("{mode}    1 0        0               5 Nov 06 12:00 {name}\r\n")
+                                };
+                                let mut out = String::new();
+                                if arg == "-a" && dots && dir != "/locked" {
+                                    out += &row("drwxr-xr-x", ".");
+                                    out += &row("drwxr-xr-x", "..");
+                                }
+                                match dir.as_str() {
+                                    "/" => {
+                                        for name in ["empty", "full", "locked"] {
+                                            out += &row("drwxr-xr-x", name);
+                                        }
+                                    }
+                                    "/full" => out += &row("-rw-r--r--", "a.bin"),
+                                    _ => {}
+                                }
+                                d.write_all(out.as_bytes()).await.ok();
+                                drop(d);
+                                if dir == "/locked" {
+                                    "226 Transfer done (but failed to open directory).".into()
+                                } else {
+                                    "226 Directory send OK.".into()
+                                }
+                            }
+                            _ => "500 Unknown command.".into(),
+                        };
+                        wr.write_all(format!("{reply}\r\n").as_bytes()).await.ok();
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    /// 30 of 31 files were left out of an upload that ended as done.
+    #[tokio::test]
+    async fn a_folder_the_server_cannot_read_is_an_error_and_not_empty() {
+        for dots in [true, false] {
+            let fs = ranged_fs(listing_server(dots).await).await;
+            let signed_in = fs.counters().0;
+            assert_eq!(fs.entries("/full").await.unwrap().len(), 1);
+            assert!(fs.entries("/empty").await.unwrap().is_empty(), "{dots}");
+            assert_eq!(
+                fs.counters().0 == signed_in,
+                dots,
+                "an empty folder signs in again"
+            );
+            let e = fs.entries("/locked").await.unwrap_err();
+            assert!(
+                e.to_string().contains("can't read the folder /locked"),
+                "{e}"
+            );
+            assert!(!super::super::pool::is_transient(&e));
+            // The connection goes on after each of them.
+            assert_eq!(fs.entries("/full").await.unwrap().len(), 1);
+            let go = std::sync::atomic::AtomicBool::new(false);
+            let all = fs.walk_until("/", 100, &go).await.unwrap_err();
+            assert!(all.to_string().contains("/locked"), "{all}");
+        }
     }
 
     /// The ranges a streamed install asks for: `lanes` at a time, one after another through
