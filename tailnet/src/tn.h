@@ -393,6 +393,7 @@ struct tn_derpc {
 	uint8_t in[4096];
 	size_t in_len;
 	uint32_t skip;
+	uint32_t closes; /* times tn_derpc_close ran: a frame's handler may close (and reopen) this one */
 	uint8_t out[65536];    /* a burst of a 10 Mbit/s stream while TLS catches up */
 	size_t out_len;
 };

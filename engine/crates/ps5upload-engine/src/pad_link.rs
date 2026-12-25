@@ -1124,6 +1124,34 @@ fn input_pacer<T>() -> crate::join::PadPacer<T> {
     crate::join::PadPacer::with_rate(INPUT_RATE, INPUT_BURST, std::time::Instant::now())
 }
 
+/// A session's stream for one watcher: over the LAN one queue, over the internet the pictures in one
+/// of their own. `None` while nothing streams.
+type Feed = (
+    Option<mpsc::Receiver<Message>>,
+    Option<mpsc::Receiver<Message>>,
+);
+
+fn watch_feed(id: u64, internet: bool) -> Option<Feed> {
+    if internet {
+        crate::rp_stream_api::live_host()
+            .and_then(|host| {
+                crate::rp_stream_api::add_player(
+                    id,
+                    &host,
+                    NET_WATCH_QUEUE,
+                    std::sync::Arc::new(AtomicU64::new(0)),
+                    true,
+                    false,
+                    // A watch-party device keeps its own keyframe rules (WATCH_KEY_GAP).
+                    std::sync::Arc::default(),
+                )
+            })
+            .map(|f| (Some(f.other), Some(f.video)))
+    } else {
+        crate::rp_stream_api::add_spectator(id).map(|r| (Some(r), None))
+    }
+}
+
 /// A phone's session, on the LAN socket or an internet phone's data channel (whose key
 /// `rtc_session` checked already).
 async fn pad_session<S: crate::join::GuestSocket>(
@@ -1230,25 +1258,7 @@ async fn pad_session<S: crate::join::GuestSocket>(
     // the internet as a Play Together guest gets it: pictures through a short queue of their own
     // (`video`) that skips to the next keyframe when the connection can't keep up.
     let (mut frames, mut video) = if watch {
-        let feed = if net.is_some() {
-            crate::rp_stream_api::live_host()
-                .and_then(|host| {
-                    crate::rp_stream_api::add_player(
-                        id,
-                        &host,
-                        NET_WATCH_QUEUE,
-                        std::sync::Arc::new(AtomicU64::new(0)),
-                        true,
-                        false,
-                        // A watch-party device keeps its own keyframe rules (WATCH_KEY_GAP).
-                        std::sync::Arc::default(),
-                    )
-                })
-                .map(|f| (Some(f.other), Some(f.video)))
-        } else {
-            crate::rp_stream_api::add_spectator(id).map(|r| (Some(r), None))
-        };
-        match feed {
+        match watch_feed(id, net.is_some()) {
             Some(f) => f,
             None => {
                 send_limited(&mut socket, refuse("no_stream")).await;
@@ -1370,6 +1380,7 @@ async fn pad_session<S: crate::join::GuestSocket>(
                 }
                 let s = crate::rp_stream_api::live_state();
                 let host = crate::rp_stream_api::live_host();
+                let host_live = host.is_some();
                 let again = !caps_usable.load(Ordering::Relaxed)
                     && caps_asked.elapsed() >= CAPS_AGAIN;
                 if host.is_some() && (host != caps_host || again) {
@@ -1381,6 +1392,13 @@ async fn pad_session<S: crate::join::GuestSocket>(
                         caps_tx.clone(),
                         caps_usable.clone(),
                     );
+                }
+                // The host stopped the stream and started it again (another quality): its new session
+                // knows nothing of this watcher, who kept the last picture for good.
+                if watch && frames.is_none() && video.is_none() && host_live {
+                    if let Some(f) = watch_feed(id, net.is_some()) {
+                        (frames, video) = f;
+                    }
                 }
                 if !send_limited(&mut socket, say(serde_json::json!({"stage": "joined", "session": s}))).await
                     // Eight bytes: an internet phone's channel carries only those (join_net/chunk.rs).

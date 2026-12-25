@@ -12,8 +12,10 @@
  *   ops->same_dev says source and trash folder are on one device (cross_device.h: a rename across
  *   devices panics this kernel); otherwise the move is refused ("cross_device"), never copied.
  *   The scan skips dot folders, so trashed games leave the Library at once. Entries older than
- *   LC_TRASH_KEEP_S are removed by lc_trash_purge (the helper runs it at start and on every list);
- *   an entry dated in the future (the clock was wrong when it was trashed) is kept.
+ *   LC_TRASH_KEEP_S are removed by lc_trash_purge (the helper runs it at start and on every list),
+ *   once it has also seen them there on LC_TRASH_KEEP_DAYS different days ("seen\t<days>\t<last day>"
+ *   in .info): a console whose clock was wrong can make an entry look a year old in a moment, but
+ *   each look adds one day at most. An entry dated in the future is kept.
  *   Restore puts the item back where it was, and refuses when something now lives there.
  *
  * ORGANIZE: the page plans the moves (the app's layout rules, client/src/console/library/organize.ts);
@@ -38,6 +40,7 @@
 #define LC_TRASH_DIR ".ps5upload-trash"
 #define LC_TRASH_INFO ".info"
 #define LC_TRASH_KEEP_S (7 * 24 * 3600)
+#define LC_TRASH_KEEP_DAYS 7
 #define LC_ORG_MAX 256u
 #define LC_ORG_JOURNAL "/data/ps5upload/organize-last.txt"
 
@@ -97,7 +100,8 @@ int lc_trash_restore(const lc_ops_t *ops, const char *drive, const char *id, cha
 /* Removes entry `id` (or every entry when id is NULL or "") of `drive`'s trash; how many, -1 bad id. */
 int lc_trash_empty(const lc_ops_t *ops, const char *drive, const char *id);
 
-/* Removes the entries of `drive`'s trash trashed LC_TRASH_KEEP_S or more before `now`; how many. */
+/* Counts today for every entry of `drive`'s trash, and removes those trashed LC_TRASH_KEEP_S or more
+ * before `now` and seen on LC_TRASH_KEEP_DAYS days; how many went. */
 int lc_trash_purge(const lc_ops_t *ops, const char *drive, int64_t now);
 
 /* ---- organize ---- */

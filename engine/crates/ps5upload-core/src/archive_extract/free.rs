@@ -1083,6 +1083,7 @@ pub fn consume(
         total,
         on_bytes,
         cancel,
+        made: Default::default(),
     };
     sink.check_cancel().map_err(whole)?;
     for d in &plan.dirs {

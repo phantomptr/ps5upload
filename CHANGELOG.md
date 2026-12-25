@@ -8,6 +8,17 @@ What's new in ps5upload, written for humans.
 
 - **Important for firmware 14.00 to 14.42: Dump this game no longer decrypts there.** Decrypting has crashed PS5s on 14.xx, so a dump is now always a plain copy on these versions. The app makes sure of that even when the PS5 still has an older helper. If you use 14.0.3 or older, leave **Decrypt the game's executables** off. Firmware up to 13.60 is not changed.
 - **The PS5's own loader stays in place on firmware 14.xx.** The button that puts our elfldr on the PS5 should have left it alone there, but it often couldn't tell the firmware. Now it can, and it also leaves the loader alone when the firmware can't be read. Not tested on a real PS5.
+- **A crash through Tailscale is fixed.** When a relay connection closed while data from it was being handled, the app, the helper on the PS5 or PS5Upload Play could crash. Needs the new helper.
+- **Starting the helper again no longer deletes a package the PS5 is still installing.** Clean Up no longer ticks a package that has just arrived either. Needs the new helper; not tested on a real PS5.
+- **Registering a game that is running** no longer takes its files away. Play on a suspended game still goes on. Needs the new helper; not tested on a real PS5.
+- **Copying or moving a big file from the PS5 to a server over SFTP or FTP** no longer fails at the end because the server had closed the waiting connection. What a copy left on this computer after a crash is now cleaned up.
+- **Backup & Restore** no longer says "complete" when the PS5's folders couldn't be read. It now stops and says so.
+- **Automations:** a package that is still waiting in the queue from an earlier run is no longer queued a second time, and a clock that was wrong for a while no longer makes a run be skipped.
+- **Edits in an open save** are kept in a separate file when the PS5 loses power, instead of being overwritten the next time you open that save. Needs the new helper; not tested on a real PS5.
+- **The trash on the PS5** can no longer be emptied by a wrong clock. Things stay there at least 7 days, longer when the PS5 is rarely on.
+- **Watching over the phone link:** the picture comes back by itself after the host stops and starts Remote Play.
+- **Smaller fixes on the PS5:** unpacking no longer stays "busy" after a power cut, `mv` in the Shell keeps the original when the copy wasn't fully written, a dump that runs out of space says that a file was not decrypted, and Clean Up leaves an update alone that has just started to install.
+- **Unpacking an archive** with two files whose names differ only in capital letters now says so on Windows and macOS, where one of them was lost before.
 - **Save backups are no longer counted as games.** Folders exported by a save tool showed up as copies of a PS4 game and marked it "Duplicate" (#1165).
 - **Testing an NFS share without an export** now says when the server lets this device into none of its folders. It said "Connected" until now (#1165).
 - **On phones, the "Duplicate" mark** no longer lies over the PS5 and Cheats marks on a game's picture (#1165).

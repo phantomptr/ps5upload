@@ -368,6 +368,8 @@ typedef struct {
     int64_t when;
     uint64_t size;
     int is_dir;
+    int seen;         /* on how many days the purge found it here */
+    int64_t seen_day; /* the last of them (days since 1970) */
 } lc_info_t;
 
 static int read_info(const lc_ops_t *ops, const char *entry, lc_info_t *inf) {
@@ -387,9 +389,30 @@ static int read_info(const lc_ops_t *ops, const char *entry, lc_info_t *inf) {
         else if (!strcmp(line, "title")) snprintf(inf->title, sizeof inf->title, "%s", tab);
         else if (!strcmp(line, "size")) inf->size = strtoull(tab, NULL, 10);
         else if (!strcmp(line, "dir")) inf->is_dir = atoi(tab) != 0;
+        else if (!strcmp(line, "seen")) {
+            char *day = strchr(tab, '\t');
+            inf->seen = atoi(tab);
+            inf->seen_day = day ? strtoll(day + 1, NULL, 10) : 0;
+        }
     }
     free(txt);
     return clean_path(inf->origin) ? 0 : -1;
+}
+
+/* Counts `day` for the entry, once, and keeps it in its .info. 0 when the count is on the drive. */
+static int count_day(const lc_ops_t *ops, const char *entry, lc_info_t *inf, int64_t day) {
+    char p[LC_PATH_MAX], *text;
+    int k, rc = -1;
+    if (inf->seen > 0 && inf->seen_day == day) return 0;
+    if (join(p, sizeof p, entry, LC_TRASH_INFO) != 0 || !(text = malloc(LC_PATH_MAX + 512))) return -1;
+    inf->seen = inf->seen > 0 ? inf->seen + 1 : 1;
+    inf->seen_day = day;
+    k = snprintf(text, LC_PATH_MAX + 512, "origin\t%s\nwhen\t%lld\nby\t%s\ntitle\t%s\nsize\t%llu\ndir\t%d\nseen\t%d\t%lld\n",
+                 inf->origin, (long long)inf->when, inf->by, inf->title, (unsigned long long)inf->size, inf->is_dir,
+                 inf->seen, (long long)inf->seen_day);
+    if (k > 0 && k < (int)LC_PATH_MAX + 512) rc = ops->write_file(ops->ctx, p, text, (size_t)k);
+    free(text);
+    return rc;
 }
 
 /* The trash folder is a real folder on its drive (never a link: everything below it is listed and
@@ -658,8 +681,12 @@ int lc_trash_purge(const lc_ops_t *ops, const char *drive, int64_t now) {
             int64_t when;
             if (!id_ok(names[i]) || join(entry, sizeof entry, trash, names[i]) != 0) continue;
             /* the id starts with the time it was trashed: a lost .info still ages out */
-            when = read_info(ops, entry, inf) == 0 ? inf->when : strtoll(names[i], NULL, 10);
+            if (read_info(ops, entry, inf) != 0) inf->when = strtoll(names[i], NULL, 10);
+            when = inf->when;
             if (when <= 0 || when > now) continue; /* dated in the future: the clock was wrong; kept */
+            /* the clock alone never empties the trash: one that was wrong and is set right makes all
+             * of it look old at once */
+            if (count_day(ops, entry, inf, now / 86400) != 0 || inf->seen < LC_TRASH_KEEP_DAYS) continue;
             if (now - when < LC_TRASH_KEEP_S) continue;
             removed += lc_trash_empty(ops, drive, names[i]) > 0;
         }

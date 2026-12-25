@@ -8609,6 +8609,15 @@ fn speed_test_dir() -> std::path::PathBuf {
         .join("speedtest")
 }
 
+/// Where a copy from a PS5 to a saved server stages each file (download_relay.rs).
+fn relay_dir() -> std::path::PathBuf {
+    ps5upload_core::state_dir::state_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("relay")
+}
+
+const RELAY_KEEP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// Removes every file and folder in `dir` last changed before `cutoff`; how many went. For the
 /// engine's own scratch folders at its start, by age: what this engine or another on the same
 /// data folder made lately stays.
@@ -13115,9 +13124,7 @@ fn start_ava1_download(
                     *remove_source,
                     &counters,
                     cancel,
-                    &ps5upload_core::state_dir::state_dir()
-                        .unwrap_or_else(std::env::temp_dir)
-                        .join("relay"),
+                    &relay_dir(),
                 ),
             },
         );
@@ -14603,6 +14610,11 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
         share::sweep_left_shares();
         if let Some(cutoff) = std::time::SystemTime::now().checked_sub(SPEED_TEST_KEEP) {
             sweep_older_than(&speed_test_dir(), cutoff);
+        }
+        // What a copy from a PS5 to a server had staged when the engine was cut off: a whole game
+        // file at most. A day, because the folder is as old as its last new file.
+        if let Some(cutoff) = std::time::SystemTime::now().checked_sub(RELAY_KEEP) {
+            sweep_older_than(&relay_dir(), cutoff);
         }
     });
     tokio::task::spawn_blocking(settings_backup::seal_old_backups);

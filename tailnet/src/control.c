@@ -516,6 +516,15 @@ static int map_poll(tn_ctx *c)
 		/* Between frames, also listen to the data plane: new endpoints or home DERP
 		 * mean a lite update; a clock jump means a fresh session (spec 3.9, 13). */
 		if (!ctl_buffered(c)) {
+			/* Before the wait, not after it: news that came while the last update was still
+			 * unanswered has no wake left of its own. */
+			if (lite < 0 && tn_atomic_xchg(&c->report_dirty, 0)) {
+				map_request(c, &w, 0);
+				lite = post_json(c, "/machine/map", &w, c->litebuf, sizeof c->litebuf);
+				if (lite < 0)
+					return lite;
+				tn_logf(c, 2, "lite map update sent (endpoints/home DERP)");
+			}
 			struct pollfd pf[3] = {{.fd = c->tr.fd, .events = POLLIN},
 					       {.fd = c->wake_r, .events = POLLIN},
 					       {.fd = c->kick_r, .events = POLLIN}};
@@ -531,13 +540,6 @@ static int map_poll(tn_ctx *c)
 					tn_logf(c, 1, "control: reconnecting (wake)");
 					return TN_E_IO;
 				}
-			}
-			if (lite < 0 && tn_atomic_xchg(&c->report_dirty, 0)) {
-				map_request(c, &w, 0);
-				lite = post_json(c, "/machine/map", &w, c->litebuf, sizeof c->litebuf);
-				if (lite < 0)
-					return lite;
-				tn_logf(c, 2, "lite map update sent (endpoints/home DERP)");
 			}
 			if (tn_map_poll_keep_waiting(pr, pf[0].revents, left))
 				continue;

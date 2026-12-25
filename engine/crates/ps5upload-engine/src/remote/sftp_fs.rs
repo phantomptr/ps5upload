@@ -138,6 +138,9 @@ impl SftpFs {
         };
         let config = Arc::new(client::Config {
             inactivity_timeout: Some(Duration::from_secs(300)),
+            // A session waits while a big file comes off the console: without these it ended after
+            // the five minutes above, and the file was then written to nothing.
+            keepalive_interval: Some(Duration::from_secs(60)),
             ..Default::default()
         });
         let connected = tokio::time::timeout(STEP, client::connect(config, addr.as_str(), handler))

@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "klog_relay.h"
 #include "file_compare.h"
+#include "last_change.h"
 #include "app_dump.h"
 #include <stdlib.h>
 #include <stdarg.h>
@@ -798,7 +799,9 @@ int runtime_ensure_directories(void) {
 
 /* Sweep stale Tier-1 staging files. Called once on payload init,
  * after runtime_ensure_directories. Removes any *.pkg in
- * PS5UPLOAD2_PKG_TEMP_DIR whose mtime is older than 24h — these are
+ * PS5UPLOAD2_PKG_TEMP_DIR that arrived more than 24h ago (last_change.h:
+ * a staged copy keeps its source's mtime, so that alone deleted packages
+ * the console was still installing from) — these are
  * orphans from a desktop-side crash mid-install that the engine
  * couldn't clean up. The 24h cutoff avoids racing a legitimate
  * in-flight install from another desktop session.
@@ -820,7 +823,7 @@ void runtime_sweep_stale_pkg_temp(void) {
         struct stat st;
         if (stat(path, &st) != 0) continue;
         if (!S_ISREG(st.st_mode)) continue;
-        if (st.st_mtime > cutoff) continue;
+        if (last_change(&st) > cutoff) continue;
         if (unlink(path) == 0) swept += 1;
     }
     closedir(d);
@@ -8665,6 +8668,20 @@ static int save_do_mount(const char *image, int read_only, char *err, size_t err
     mkdir(SAVE_MOUNT_POINT, 0777);
     char copy[1024], copy_key[1024] = {0};
     snprintf(copy, sizeof copy, SAVE_COPY_DIR "/%s", bname);
+    /* A copy still here was never closed (a power cut, or a write-back that failed before a restart):
+     * it may hold edits, and the copy below would write over them. Kept under a name of its own. */
+    {
+        struct stat left;
+        char kept[1024 + 16];
+        if (lstat(copy, &left) == 0 && S_ISREG(left.st_mode)) {
+            if (keep_aside(copy, kept, sizeof kept) != 0) {
+                snprintf(err, err_sz, "save_copy_failed: an earlier copy with edits is in the way: %s", copy);
+                return -1;
+            }
+            sync();
+            fprintf(stderr, "[payload2] save: a copy left from before was kept as %s\n", kept);
+        }
+    }
     if (save_copy_file(image, copy) != 0) {
         snprintf(err, err_sz, "save_copy_failed: %s", strerror(errno));
         unlink(copy); /* a part of an image, left on a drive that is likely full */

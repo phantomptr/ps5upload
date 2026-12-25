@@ -29,6 +29,11 @@ const READ_SESSIONS: usize = 4;
 /// Longest wait for any one server step (connect, sign-in, a listing, a read). A server that
 /// goes quiet must fail the job, not freeze it.
 const STEP: std::time::Duration = std::time::Duration::from_secs(30);
+/// An unused control session is asked whether it is still there after this long.
+#[cfg(not(test))]
+const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_secs(45);
+#[cfg(test)]
+const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// Longest wait for a server to answer `ABOR` and the `NOOP` after it.
 const RECLAIM: std::time::Duration = std::time::Duration::from_secs(10);
 /// Longest wait for the control session while another command of this connection has it.
@@ -527,6 +532,8 @@ pub struct FtpFs {
     /// writes over a session of its own (FTP has one transfer per session), so another job on
     /// the same server is not left waiting for the whole file.
     session: Mutex<Ftp>,
+    /// When the control session was last used ([`FtpFs::awake`]).
+    used: std::sync::Mutex<std::time::Instant>,
     pages: super::Pages,
 }
 
@@ -636,6 +643,7 @@ impl FtpFs {
             live: Arc::default(),
             mlsd,
             session: Mutex::new(session),
+            used: std::sync::Mutex::new(std::time::Instant::now()),
             pages: Default::default(),
         })
     }
@@ -643,7 +651,7 @@ impl FtpFs {
     /// The control session, waited for no longer than [`CONTROL_WAIT`]: a job never sits at
     /// "running" behind another one's stuck command.
     async fn control(&self, what: &str) -> Result<tokio::sync::MutexGuard<'_, Ftp>, RemoteError> {
-        tokio::time::timeout(CONTROL_WAIT, self.session.lock())
+        let mut s = tokio::time::timeout(CONTROL_WAIT, self.session.lock())
             .await
             .map_err(|_| {
                 RemoteError::Io(format!(
@@ -651,7 +659,24 @@ impl FtpFs {
                     self.host,
                     CONTROL_WAIT.as_secs()
                 ))
-            })
+            })?;
+        self.awake(&mut s).await?;
+        Ok(s)
+    }
+
+    /// Signs in again when the control session was unused for a while and the server has closed it
+    /// meanwhile, as most do after some minutes: it sits idle while a big file goes over a session
+    /// of its own, and the rename that puts the file in place then failed.
+    async fn awake(&self, s: &mut Ftp) -> Result<(), RemoteError> {
+        let idle = {
+            let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *used, std::time::Instant::now()).elapsed()
+        };
+        if idle < CONTROL_IDLE || matches!(tokio::time::timeout(STEP, s.noop()).await, Ok(Ok(()))) {
+            return Ok(());
+        }
+        *s = sign_in(&self.target).await?;
+        Ok(())
     }
 
     /// SIZE, then MDTM, on one exact path.
@@ -693,6 +718,7 @@ impl FtpFs {
             }
             return listed;
         };
+        self.awake(&mut s).await?;
         self.list_on(&mut s, dir).await
     }
 
@@ -2183,6 +2209,59 @@ mod tests {
     }
 
     /// The byte at `at` of the file [`ranged_server`] serves.
+    /// A server that hangs up on a client which says nothing for 100 ms, as real ones do after some
+    /// minutes. Returns the port and how often it was signed in to.
+    async fn impatient_server() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = ctl.local_addr().unwrap().port();
+        let logins = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = Arc::clone(&logins);
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = ctl.accept().await {
+                let logins = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let (rd, mut wr) = sock.into_split();
+                    let mut lines = BufReader::new(rd).lines();
+                    wr.write_all(b"220 ready\r\n").await.ok();
+                    while let Ok(Ok(Some(l))) = tokio::time::timeout(
+                        std::time::Duration::from_millis(100),
+                        lines.next_line(),
+                    )
+                    .await
+                    {
+                        let reply = match l.split(' ').next().unwrap_or("") {
+                            "USER" => "331 Password required",
+                            "PASS" => {
+                                logins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                "230 OK"
+                            }
+                            "TYPE" | "NOOP" => "200 OK",
+                            "PWD" => "257 \"/\" is the current folder",
+                            "SIZE" => "213 5",
+                            _ => "500 Unknown command",
+                        };
+                        wr.write_all(format!("{reply}\r\n").as_bytes()).await.ok();
+                    }
+                });
+            }
+        });
+        (port, logins)
+    }
+
+    /// The control session sits idle while a big file is uploaded over another one; the server had
+    /// closed it by then, and the rename into place failed after the whole file was sent.
+    #[tokio::test]
+    async fn a_control_session_the_server_closed_is_signed_in_to_again() {
+        let (port, logins) = impatient_server().await;
+        let fs = ranged_fs(port).await;
+        assert!(matches!(fs.probe("/a").await, Probe::Present(Some(5))));
+        let before = logins.load(std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(CONTROL_IDLE + std::time::Duration::from_millis(100)).await;
+        assert!(matches!(fs.probe("/a").await, Probe::Present(Some(5))));
+        assert_eq!(logins.load(std::sync::atomic::Ordering::SeqCst), before + 1);
+    }
+
     fn ranged_byte(at: u64) -> u8 {
         (at % 251) as u8 ^ (at >> 16) as u8
     }

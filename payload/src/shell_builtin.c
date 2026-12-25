@@ -1583,7 +1583,10 @@ int handle_shell_builtin(const char *cmd_in, char **out_text,
                 free(buf);
             }
             close(sfd);
-            close(dfd);
+            /* The source goes next, so the copy must be on the drive: a full or pulled one can say so
+             * only now. A target that has nothing to flush (a device) answers EINVAL. */
+            if (!copy_err && fsync(dfd) != 0 && errno != EINVAL && errno != ENOTSUP) copy_err = 1;
+            if (close(dfd) != 0) copy_err = 1;
             if (copy_err || r < 0) {
                 len = shell_appendf(&out, &cap, len,
                                      "mv: %s -> %s: copy failed\n",

@@ -232,12 +232,26 @@ static void test_trash(void) {
 
     /* the 7-day purge: not before, at 7 days; one dated in the future is kept */
     CHECK(lc_trash_move(&W, "/data/homebrew/GameA", "Minion", "A", 10000, id, sizeof id, why, sizeof why, NULL, 0) == 0);
+    for (int day = 0; day < 7; day++) {
+        CHECK(lc_trash_purge(&W, "/data", 10000 + day * 86400) == 0);
+        CHECK(lc_trash_purge(&W, "/data", 10001 + day * 86400) == 0); /* a second look the same day */
+    }
     CHECK(lc_trash_purge(&W, "/data", 10000 + LC_TRASH_KEEP_S - 1) == 0);
     CHECK(count_trash() == 1);
     CHECK(lc_trash_purge(&W, "/data", 5000) == 0); /* the clock went back: kept */
     CHECK(lc_trash_purge(&W, "/data", 10000 + LC_TRASH_KEEP_S) == 1);
     CHECK(count_trash() == 0);
     CHECK(!there("/data/homebrew/GameA"));
+
+    /* the clock was a year behind and is set right, or jumps ahead: nothing goes for that alone, and
+     * what was counted meanwhile leaves the entry restorable */
+    put("/data/homebrew/c.pkg", "c");
+    CHECK(lc_trash_move(&W, "/data/homebrew/c.pkg", "M", "C", 10000, id, sizeof id, why, sizeof why, NULL, 0) == 0);
+    for (int look = 0; look < 20; look++) CHECK(lc_trash_purge(&W, "/data", 10000 + 365 * 86400 + look) == 0);
+    CHECK(lc_trash_purge(&W, "/data", 10000 + 900 * 86400) == 0);
+    CHECK(count_trash() == 1);
+    CHECK(lc_trash_restore(&W, "/data", id, why, sizeof why) == 0);
+    CHECK(there("/data/homebrew/c.pkg") && count_trash() == 0);
 
     /* emptied by hand */
     put("/data/homebrew/a.pkg", "a");

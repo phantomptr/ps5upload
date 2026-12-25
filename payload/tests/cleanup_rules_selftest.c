@@ -2,7 +2,11 @@
  * leftover-package walk's skip list, version ordering, content ids, and package headers read from
  * synthetic PS4 (\x7FCNT) and PS5 (\x7FFIH) containers. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include "last_change.h"
 #include "../src/cleanup_rules.c"
 
 static int fails;
@@ -377,6 +381,18 @@ int main(void) {
         CHECK(scr_tid_of_name("PPSA01234", tid));
         CHECK(!scr_tid_of_name("PPSA012345", tid));
         CHECK(!scr_tid_of_name("My game", tid) && !scr_tid_of_name(NULL, tid));
+    }
+
+    /* A staged copy with its source's old date is as old as its arrival here. */
+    {
+        char path[] = "/tmp/ps5u-last-change-XXXXXX";
+        struct timeval old[2] = {{1000000000, 0}, {1000000000, 0}};
+        struct stat st;
+        int fd = mkstemp(path);
+        CHECK(fd >= 0 && futimes(fd, old) == 0 && fstat(fd, &st) == 0);
+        CHECK(st.st_mtime == 1000000000 && time(NULL) - last_change(&st) < 3600);
+        close(fd);
+        unlink(path);
     }
 
     if (fails) return 1;

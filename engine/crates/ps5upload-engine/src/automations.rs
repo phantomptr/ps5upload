@@ -474,6 +474,12 @@ impl Store {
         });
     }
 
+    /// A clock that was ahead for a while (another system on the same computer) marked a time to come
+    /// as dealt with, and the run at that time was then skipped. Nothing after `now` is.
+    fn clock_set_back(&self, id: &str, now: i64) {
+        self.remember(id, |a| a.handled_unix = a.handled_unix.min(now));
+    }
+
     /// Marks the due time `t` dealt with; a one-day automation is over.
     fn handled(&self, id: &str, t: i64) {
         self.remember(id, |a| {
@@ -497,6 +503,8 @@ struct Row {
     code: String,
     /// With `destructive_guard`: what the install would replace.
     replaces: String,
+    /// The package on this computer, for an install of one.
+    file: String,
 }
 
 impl Row {
@@ -603,7 +611,21 @@ impl Job<'_> {
                 }
                 let mut ids = HashMap::new();
                 let mut refused = None;
+                // What a run that ended early left on the queue is still to be installed: it is
+                // followed now, not put there a second time.
+                let waiting: HashMap<String, String> = self
+                    .w
+                    .queue(self.console)
+                    .map_err(|e| ("lost", e))?
+                    .into_iter()
+                    .filter(|r| r.going() && !r.file.is_empty())
+                    .map(|r| (r.file, r.id))
+                    .collect();
                 for (file, key) in files {
+                    if let Some(id) = waiting.get(&*file.to_string_lossy()) {
+                        ids.insert(id.clone(), key);
+                        continue;
+                    }
                     match self.w.queue_install(self.console, &file) {
                         Ok(id) => {
                             ids.insert(id, key);
@@ -867,6 +889,7 @@ impl World for Live {
                 error: v_str(i, "error"),
                 code: v_str(i, "code"),
                 replaces: v_str(i, "replaces"),
+                file: v_str(&i["request"]["source"], "host_file"),
             })
             .collect())
     }
@@ -1009,7 +1032,11 @@ pub(crate) fn spawn() {
                 let now = now_unix();
                 let list = store().lock().clone();
                 waiting.retain(|id, _| list.iter().any(|a| a.id == *id));
-                for a in list {
+                for mut a in list {
+                    if a.handled_unix > now {
+                        store().clock_set_back(&a.id, now);
+                        a.handled_unix = now;
+                    }
                     match store().turn(&a, now, &waiting) {
                         Turn::No => {}
                         Turn::Covered(t) => store().handled(&a.id, t),

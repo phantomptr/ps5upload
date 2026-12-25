@@ -32,6 +32,7 @@
 #include "authid.h"
 #include "config.h"
 #include "register.h"
+#include "register_running.h"
 #include "plog.h"
 #include "unregister_outcome.h"
 #include "folder_rebind.h"
@@ -1366,6 +1367,21 @@ static void ops_leave(int *counted) {
     int ops_in_flight_scope_ __attribute__((cleanup(ops_leave), unused)) =                  \
         (int)__atomic_add_fetch(&g_ops_in_flight, 1, __ATOMIC_SEQ_CST)
 
+static int read_link_text(const char *path, char *out, size_t cap);
+
+/* What title `title_id` running now means for registering `src` (register_running.h). */
+static register_run_t running_verdict(const char *title_id, const char *src, int writes_source) {
+    char dst[REG_MAX_PATH], lnk[REG_MAX_PATH], tracked[REG_MAX_PATH] = "";
+    struct statfs on;
+    int n = snprintf(dst, sizeof dst, "%s/%s", REG_SYSTEM_EX_APP, title_id);
+    if (n < 0 || (size_t)n >= sizeof dst || statfs(dst, &on) != 0 || strcmp(on.f_mntonname, dst) != 0)
+        return REGISTER_RUN_GO;
+    snprintf(lnk, sizeof lnk, "%s/%s/mount.lnk", REG_APP_BASE, title_id);
+    if (!read_link_text(lnk, tracked, sizeof tracked)) tracked[0] = '\0';
+    return register_running_verdict(proc_find_pid_by_title_id(title_id) > 0, on.f_mntfromname, tracked, src,
+                                    writes_source);
+}
+
 int register_title_from_path(const char *src_path,
                              int patch_drm_type,
                              char *out_title_id,
@@ -1417,6 +1433,22 @@ int register_title_from_path(const char *src_path,
             if (err_reason_out) *err_reason_out = install_guard_register_reason(hit.where);
             return -1;
         }
+    }
+
+    /* 0a' -- never from under a running game: step 4 forces its bind off, and the game loses its files.
+     * Before ANY write. Running from this same folder is registered already (Play registers first). */
+    switch (running_verdict(title_id, src_path, patch_drm_type != 0)) {
+    case REGISTER_RUN_GO: break;
+    case REGISTER_RUN_ALREADY:
+        fprintf(stderr, "[register] %s runs from %s: already registered, left as it is\n", title_id, src_path);
+        memcpy(out_title_id, title_id, strlen(title_id) + 1);
+        memcpy(out_title_name, title_name, strlen(title_name) + 1);
+        if (out_used_nullfs) *out_used_nullfs = 1;
+        return 0;
+    case REGISTER_RUN_REFUSE:
+        fprintf(stderr, "[register] %s refused: it is running from another folder\n", title_id);
+        if (err_reason_out) *err_reason_out = "game_running";
+        return -1;
     }
 
     /* 0b -- pre-validate the source has what Sony's launcher needs.
