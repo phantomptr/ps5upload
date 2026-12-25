@@ -1,6 +1,7 @@
 /* file_contents_differ: the save write-back's last check (#770). */
 #include "file_compare.h"
 
+#include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,24 @@ int main(void) {
     CHECK(file_contents_differ(a, b) == 0);
     unlink(a);
     unlink(b);
+
+    /* An open save's copy with the size and date it was made with: unedited only when its bytes are
+     * still the image's. Edited or saved over by the game meanwhile, it is kept, not deleted. */
+    {
+        struct stat st;
+        put(a, (const unsigned char *)"save", 4);
+        put(b, (const unsigned char *)"save", 4);
+        CHECK(stat(a, &st) == 0);
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime, st.st_size) == 0);
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime - 1, st.st_size) == 1);
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime, st.st_size + 1) == 1);
+        put(b, (const unsigned char *)"game", 4); /* the game saved */
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime, st.st_size) == 1);
+        unlink(b);
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime, st.st_size) == 1);
+        unlink(a);
+        CHECK(save_copy_may_be_edited(a, b, st.st_mtime, st.st_size) == 1);
+    }
 
     /* keep_aside: two saves' edits kept under the same image name both stay. */
     char copy[256], kept[300], first[300];
