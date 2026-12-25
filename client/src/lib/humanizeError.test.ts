@@ -644,10 +644,20 @@ describe("a package whose inner header isn't where it should be", () => {
   it("is called damaged or incomplete, not a magic mismatch", () => {
     for (const raw of [
       "bad PKG header: PS5 FIH embedded CNT magic mismatch",
-      "Couldn't read the .pkg header: PS5 FIH embedded CNT offset out of range",
       "format error: embedded CNT magic mismatch",
     ]) {
       expect(humanizePs5Error(raw)).toBe("This package is damaged or incomplete. Download or copy it again, then retry.");
+    }
+  });
+});
+
+describe("a package that is still being downloaded", () => {
+  it("is called not complete yet", () => {
+    for (const raw of [
+      "Couldn't read the .pkg header: PS5 FIH embedded CNT offset out of range",
+      "split parse failed: header parse: PS5 FIH embedded CNT is still empty",
+    ]) {
+      expect(humanizePs5Error(raw)).toBe(en.err_pkg_unfinished);
     }
   });
 });
