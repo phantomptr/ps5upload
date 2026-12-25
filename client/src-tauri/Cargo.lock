@@ -4688,7 +4688,7 @@ dependencies = [
  "tokio",
  "webkit2gtk",
  "webkit2gtk-sys",
- "windows-version",
+ "windows-version 0.101.0",
  "zbus 6.7.0",
  "zip",
 ]
@@ -6241,7 +6241,7 @@ dependencies = [
  "url",
  "windows 0.62.2",
  "windows-core 0.62.2",
- "windows-version",
+ "windows-version 0.1.7",
  "x11-dl",
 ]
 
@@ -6647,7 +6647,7 @@ checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
 dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
- "windows-version",
+ "windows-version 0.1.7",
 ]
 
 [[package]]
@@ -7558,7 +7558,7 @@ dependencies = [
  "objc2-quartz-core",
  "raw-window-handle",
  "windows-sys 0.61.2",
- "windows-version",
+ "windows-version 0.1.7",
 ]
 
 [[package]]
@@ -7868,6 +7868,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-version"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c8d861d7568bdca5d67bd1ab90c74ab2ebd8165a0353e25608b2b0b05e180762"
+dependencies = [
+ "windows-link 0.101.0",
+]
+
+[[package]]
 name = "windows_aarch64_gnullvm"
 version = "0.42.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8039,7 +8048,7 @@ dependencies = [
  "webview2-com",
  "windows 0.62.2",
  "windows-core 0.62.2",
- "windows-version",
+ "windows-version 0.1.7",
  "x11-dl",
 ]
 
