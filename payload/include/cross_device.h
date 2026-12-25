@@ -31,7 +31,7 @@
  *   src/activity.c        1  dir    play-time file: tmp -> final
  *   src/cheats.c          1  dir    cheat state: tmp -> final
  *   src/cheats_guard.c    1  dir    engine switch, paused game, apply marker: <path>.tmp -> <path>
- *   src/app_dump_core.c   2  dir    a dump's decrypted file and its fself: <name>.part -> <name> (same folder)
+ *   src/app_dump_core.c   3  dir    a dump's decrypted file, its fself, or the plain copy when that fails: <name>.part -> <name> (same folder)
  *   src/main.c            1  dir    stderr.log -> stderr.log.old
  *   src/power_phase.c     2  dir    power.log -> power.log.old, stderr.log -> stderr.log.old (same folder)
  *   src/start_trace.c     1  dir    startup.log -> startup.log.old (same folder)
