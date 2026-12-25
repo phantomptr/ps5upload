@@ -463,7 +463,7 @@ static int left_out(const dump_t *d, const char *path, const struct stat *st) {
 }
 
 /* The left-out files under `dir`, `rel` its path in the title ("" for the root), a line each. */
-static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *rel, int depth, FILE *f) {
+static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *rel, int depth, FILE *f, unsigned *n) {
     char path[APP_DUMP_PATH_MAX], sub[APP_DUMP_PATH_MAX];
     DIR *dp;
     struct dirent *e;
@@ -478,8 +478,12 @@ static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         if (join(path, sizeof path, dir, e->d_name) != 0 || stat(path, &st) != 0) continue;
         if (snprintf(sub, sizeof sub, "%s%s%s", rel, *rel ? "/" : "", e->d_name) >= (int)sizeof sub) continue;
-        if (S_ISDIR(st.st_mode)) rc = list_missing(h, path, sub, depth + 1, f);
-        else if (S_ISREG(st.st_mode) && app_dump_absent(path, (uint64_t)st.st_size) && fprintf(f, "%s\n", sub) < 0) rc = -1;
+        if (S_ISDIR(st.st_mode)) {
+            rc = list_missing(h, path, sub, depth + 1, f, n);
+        } else if (S_ISREG(st.st_mode) && app_dump_absent(path, (uint64_t)st.st_size)) {
+            (*n)++;
+            if (fprintf(f, "%s\n", sub) < 0) rc = -1;
+        }
     }
     closedir(dp);
     return rc;
@@ -489,16 +493,20 @@ static int list_missing(const app_dump_hooks_t *h, const char *dir, const char *
  * The engine copies around the files it names, so a list that cannot be written is an error. */
 static int write_missing(dump_t *d, const char *src, const char *out) {
     char path[APP_DUMP_PATH_MAX];
-    struct stat st;
+    unsigned n = 0;
     FILE *f;
-    int rc;
+    int fd, rc;
     if (!d->r->missing) return 0;
     if (join(path, sizeof path, out, "dump-missing.txt") != 0) return fail_io(d, "path", out);
-    if (!(f = fopen(path, "w"))) return fail_io(d, "open", path);
-    rc = list_missing(d->h, src, "", 0, f);
+    if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) return fail_io(d, "open", path);
+    if (!(f = fdopen(fd, "w"))) {
+        close(fd);
+        return fail_io(d, "open", path);
+    }
+    rc = list_missing(d->h, src, "", 0, f, &n);
     if (fclose(f) != 0 && rc == 0) rc = -1;
     if (rc == -1) return fail_io(d, "write", path);
-    if (rc == 0 && stat(path, &st) == 0 && st.st_size == 0) (void)unlink(path);
+    if (rc == 0 && n == 0) (void)unlink(path);
     return rc;
 }
 
