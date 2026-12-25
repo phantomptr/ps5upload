@@ -1,0 +1,16 @@
+{
+  "about": "#1165: a save tool's exports of one game, kept in two places beside its package. Each is a folder with sce_sys/param.sfo and the game's title id, but its CATEGORY is sd (save data): no game, so not listed and not a second copy.",
+  "files": [
+    { "path": "APOLLO/17803973_CUSA08004_AWOProfileGameSettings/sce_sys/param.sfo", "param": { "category": "sd", "title": "A Way Out", "title_id": "CUSA08004" } },
+    { "path": "APOLLO/17803973_CUSA08004_AWOProfileGameSettings/profile.sav", "size": 3000 },
+    { "path": "archive/APOLLO/17803973_CUSA08004_AWOProfileGameSettings/sce_sys/param.sfo", "param": { "category": "sd", "title": "A Way Out", "title_id": "CUSA08004" } },
+    { "path": "A Way Out/game.pkg", "size": 8000000,
+      "pkg": { "platform": "ps4", "type": "game", "title": "A Way Out", "title_id": "CUSA08004", "content_id": "EP0006-CUSA08004_00-AWAYOUTEU0000000", "version": "01.00" } }
+  ],
+  "items": [
+    { "path": "A Way Out/game.pkg", "kind": "pkg", "type": "game", "title_id": "CUSA08004", "version": "01.00" }
+  ],
+  "games": [
+    { "id": "CUSA08004", "copies": 1, "duplicate": false, "parts": [ "A Way Out/game.pkg" ] }
+  ]
+}

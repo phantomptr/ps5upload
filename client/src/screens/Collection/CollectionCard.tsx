@@ -414,7 +414,8 @@ export const CollectionCard = memo(function CollectionCard({
             interactive
             overlay={
               <>
-                <div className="absolute left-2 top-2 flex items-center gap-1">
+                {/* One row that wraps: two tags on their own corners overlapped on a phone (#1165). */}
+                <div className="absolute inset-x-2 top-2 flex flex-wrap items-center gap-1">
                   {selecting && (
                     <span
                       aria-hidden
@@ -441,9 +442,8 @@ export const CollectionCard = memo(function CollectionCard({
                       {tr("collection.cheats_tag", undefined, "Cheats")}
                     </CoverTag>
                   )}
-                </div>
                 {game.is_duplicate && (
-                  <span className="absolute right-2 top-2">
+                  <span className="ms-auto">
                     <CoverTag
                       tone="warn"
                       icon={<CopyIcon size={11} aria-hidden />}
@@ -457,6 +457,7 @@ export const CollectionCard = memo(function CollectionCard({
                     </CoverTag>
                   </span>
                 )}
+                </div>
                 {/* Room on the right for the Play control, which sits over this corner. */}
                 <div
                   className={`absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-1 ${

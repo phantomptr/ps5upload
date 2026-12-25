@@ -153,6 +153,10 @@ pub trait RemoteFs: Send + Sync {
         None
     }
     async fn list(&self, path: &str, cursor: Option<String>) -> Result<Page, RemoteError>;
+    /// Whether the connection can really be used from `start` (the Test button).
+    async fn check(&self, start: &str) -> Result<(), RemoteError> {
+        self.list(start, None).await.map(|_| ())
+    }
     async fn stat(&self, path: &str) -> Result<Entry, RemoteError>;
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError>;
     /// Every regular file under `path`, as (path relative to `path`, entry), capped at `limit`.

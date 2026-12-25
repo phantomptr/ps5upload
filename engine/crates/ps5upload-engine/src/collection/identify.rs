@@ -69,6 +69,13 @@ fn version_of(g: &GameInspection) -> String {
     normalize_version(&v)
 }
 
+/// Save data a save tool exported (Apollo's `<user>_CUSA08004_<save>` folders): a folder with a
+/// PARAM.SFO of its own, whose CATEGORY is `sd`. No game, as on the PS5 page (#1165). Told by the
+/// reason kept with it, so one read before this was known is left out without reading it again.
+pub fn is_save_data(p: &PkgInfo) -> bool {
+    p.kind_reason == classify_category("sd").2
+}
+
 fn from_inspection(g: &GameInspection) -> PkgInfo {
     let (kind, confident, reason) = classify_category(&g.identity.category);
     PkgInfo {

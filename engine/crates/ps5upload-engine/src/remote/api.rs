@@ -357,7 +357,7 @@ async fn try_connection(r: &Remote, conn: &Connection, secret: &Secret) -> Respo
         } else {
             conn.start_path.as_str()
         };
-        fs.list(start, None).await.map(|_| ())
+        fs.check(start).await
     }
     .await
     .map_err(|e| super::pool::scrub(e, secret));

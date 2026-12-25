@@ -15,6 +15,7 @@ changes, change it here, in both readers, and add a case.
 | --- | --- | --- |
 | Package (`.pkg`) | PS4 `\x7FCNT`, PS5 `\x7FFIH`, PS5 patch `\x7FLIH` | PS4: PARAM.SFO `CATEGORY` (`gd` game, `gp` update, `ac` DLC). PS5: the header (patch flags = update, content type 0x21 = DLC, else game). A PS5 patch package (`\x7FLIH`) is always an update. |
 | Folder dump | a folder holding `sce_sys/param.json` or `sce_sys/param.sfo` | from its param file, as a package. A param with no category is a game. |
+| Save data | a folder whose `sce_sys/param.sfo` says `CATEGORY` `sd` (a save tool's export) | no game: not listed and not walked into (#1096, #1165) |
 | Backport folder | a folder dump that also holds `fakelib/` | as a folder dump, and marked backport (PS5 page) |
 | Disk image | `.exfat`, `.ffpkg`, `.ffpfs`, `.ffpfsc` | named by its own `sce_sys/param.json` when it can be read |
 | Archive | `.zip`, `.7z`, `.rar` | never read: no type, no version |
@@ -97,8 +98,6 @@ of a release but the largest is what "Remove extra copies" offers.
 - **Split packages** (`game_0.pkg`, `game_1.pkg`, …): the app joins them into one item; the PS5 page
   lists the first part only.
 - **The root itself** as a folder dump: the PS5 page lists it; the app looks only below the root.
-- **Save data.** A folder whose `sce_sys/param.sfo` says `CATEGORY` `sd` (a save tool's export) is
-  no game on the PS5 page: not listed and not walked into (#1096). The app does not check this yet.
 
 ## The shared cases
 

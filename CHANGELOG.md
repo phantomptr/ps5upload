@@ -8,6 +8,10 @@ What's new in ps5upload, written for humans.
 
 - **Important for firmware 14.00 to 14.42: Dump this game no longer decrypts there.** Decrypting has crashed PS5s on 14.xx, so a dump is now always a plain copy on these versions. The app makes sure of that even when the PS5 still has an older helper. If you use 14.0.3 or older, leave **Decrypt the game's executables** off. Firmware up to 13.60 is not changed.
 - **The PS5's own loader stays in place on firmware 14.xx.** The button that puts our elfldr on the PS5 should have left it alone there, but it often couldn't tell the firmware. Now it can. Not tested on a real PS5.
+- **Save backups are no longer counted as games.** Folders exported by a save tool showed up as copies of a PS4 game and marked it "Duplicate" (#1165).
+- **Testing an NFS share without an export** now says when the server lets this device into none of its folders. It said "Connected" until now (#1165).
+- **On phones, the "Duplicate" mark** no longer lies over the PS5 and Cheats marks on a game's picture (#1165).
+- **"PS5 Upload cannot start in this web view"** no longer covers an app that works, and goes away by itself (#917).
 - **Coming back to a page keeps what was there.** Leaving a page and returning cleared the sensor readings on Hardware, the list on Processes (it stayed blank while an upload ran), a folder or PS5s picked in an open window, and a search typed in Help. Long lists also jumped back to their first 50 rows.
 - **Advice for network shares:** when an error named a port that starts with 522, the app gave advice about FTP servers instead of the right one. Fixed.
 
