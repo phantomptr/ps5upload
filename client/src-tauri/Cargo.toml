@@ -185,7 +185,7 @@ gtk = "0.19"
 
 # This Windows' build number: a window has to be shown before its webview on some (pip_window.rs).
 [target.'cfg(windows)'.dependencies]
-windows-version = "0.1"
+windows-version = "0.101"
 
 [dev-dependencies]
 # Matches the asset protocol's scope patterns the way Tauri does (asset_scope_tests in lib.rs).

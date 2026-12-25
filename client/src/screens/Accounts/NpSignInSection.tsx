@@ -23,7 +23,7 @@ import { useTr } from "../../state/lang";
 import { log } from "../../state/logs";
 import {
   NP_FAKE_SIGNIN_ID,
-  NP_FAKE_SIGNIN_PAGE,
+  NP_FAKE_SIGNIN_RELEASES,
   npBackupTarget,
   npSignInReadiness,
   npStateReader,
@@ -522,8 +522,8 @@ export function NpSignInSection({
           size="sm"
           variant="ghost"
           leftIcon={<ExternalLink size={14} />}
-          onClick={() => void openExternalUrl(NP_FAKE_SIGNIN_PAGE)}
-          title={NP_FAKE_SIGNIN_PAGE}
+          onClick={() => void openExternalUrl(NP_FAKE_SIGNIN_RELEASES)}
+          title={NP_FAKE_SIGNIN_RELEASES}
         >
           {tr("payloads_project_page", undefined, "Project page")}
         </Button>

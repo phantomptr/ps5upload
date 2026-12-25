@@ -353,7 +353,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-${{ matrix.part }}-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-nextest
 
@@ -587,7 +587,7 @@ jobs:
           restore-keys: ${{ runner.os }}-engine-test-libs-${{ steps.cache-key.outputs.rust }}-
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-nextest
 
@@ -875,7 +875,7 @@ jobs:
       # like the cargo caches above (a PR's own entries would be visible to that PR alone);
       # a PR reads main's. A cache sccache cannot reach is a miss, never a failed build.
       - name: Install sccache
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: sccache@0.21.0
 
@@ -1399,7 +1399,7 @@ jobs:
           node-version: 26
           check-latest: true
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-audit,cargo-deny
       - name: Install gitleaks (checksum-verified release)
@@ -1506,7 +1506,7 @@ jobs:
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-llvm-cov
 
@@ -1515,7 +1515,7 @@ jobs:
       # ~26 of this job's ~32 min). engine/.config/nextest.toml still serializes the
       # timing-sensitive binaries.
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-nextest
 
@@ -1813,7 +1813,7 @@ jobs:
 
       - name: Install cargo-nextest
         if: steps.plan.outputs.rust == 'true'
-        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-nextest
 

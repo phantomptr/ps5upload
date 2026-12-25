@@ -479,7 +479,7 @@ pub(super) const CATALOGUE: &[CatalogueEntry] = &[
         ports: &[],
         autoload_priority: 5,
         autoload_delay_ms: 200,
-        homepage: "https://git.etawen.dev/earthonion/np-fake-signin",
+        homepage: "https://github.com/earthonion/np-fake-signin/releases",
     },
     CatalogueEntry {
         // Garlic Worker — community save-decryption queue
