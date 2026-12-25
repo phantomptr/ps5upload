@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.5
 
 - **Upload queue:** Stop now always stops, also right after Start. A file you take off the list while the PS5 is being asked about packages is no longer queued. And Start runs the whole queue again after a pause, not only the first file (#1352, thank you @TheHuskinator).
 - **np-fake-signin:** the link on the Accounts page, in the help and in the Payloads list now opens its releases on GitHub, and the app tells you to use the latest one.
