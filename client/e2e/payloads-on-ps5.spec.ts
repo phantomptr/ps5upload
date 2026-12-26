@@ -132,6 +132,27 @@ async function mockConsole(page: Page) {
   );
 }
 
+test("the helper has a row of its own, where it can be stopped (#1369)", async ({ page }) => {
+  let stopped = 0;
+  await mockConsole(page);
+  await page.route("**/api/ps5/helper/stop", async (route) => {
+    stopped++;
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, stopped: true }) });
+  });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/payloads?tab=ps5", { waitUntil: "domcontentloaded" });
+    const row = page.getByTestId("hub-helper");
+    await expect(row).toContainText("PS5Upload's own helper", { timeout: 20_000 });
+    await expect(row.getByRole("button", { name: "Stop helper" })).toBeInViewport();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/helper-row-${width}.png` });
+  }
+  await page.getByTestId("hub-helper").getByRole("button", { name: "Stop helper" }).click();
+  expect(stopped).toBe(0);
+  await page.getByRole("alertdialog").getByRole("button", { name: "Stop helper" }).click({ timeout: 5_000 });
+  await expect.poll(() => stopped).toBe(1);
+});
+
 test("On the PS5 shows each saved running payload once, on its Payload Manager row", async ({ page }) => {
   await mockConsole(page);
   await page.setViewportSize({ width: 1280, height: 1400 });

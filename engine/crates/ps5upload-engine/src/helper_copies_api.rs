@@ -184,11 +184,30 @@ fn replace(
     }
     console.write(path, bytes)?;
     // A kept copy is found beside the file by its name (restore_previous): renaming the file to
-    // the new version would leave it behind under the old name.
-    if !keep_previous {
+    // the new version would leave it behind under the old name. Payload Manager is still told what
+    // the file is now (#1335).
+    if keep_previous {
+        slot_says(console, path, env!("CARGO_PKG_VERSION"), bytes);
+    } else {
         follow_version(console, path, env!("CARGO_PKG_VERSION"), bytes);
     }
     Ok(Outcome::Updated(bytes.len()))
+}
+
+/// Sets the version, checksum and links in the slot's `meta.json` for the helper now at `path`,
+/// whose name stays. Best effort, as in [`follow_version`].
+fn slot_says(console: &dyn Console, path: &str, version: &str, bytes: &[u8]) {
+    let Some((dir, _)) = path.rsplit_once('/') else {
+        return;
+    };
+    let meta_path = format!("{dir}/meta.json");
+    let Some(meta) = console.read_text(&meta_path) else {
+        return;
+    };
+    let text = slot_fields(&meta, version, bytes);
+    if text != meta {
+        let _ = console.write(&meta_path, text.as_bytes());
+    }
 }
 
 /// A helper's file name with its version changed to `version`: `ps5upload-11.2.0.elf`, also
@@ -410,6 +429,9 @@ fn restore_previous(console: &dyn Console, path: &str) -> Result<Restore, String
         return Ok(Restore::Unchanged);
     }
     console.write(path, &bytes)?;
+    if let Some(version) = stored_version(&bytes, path) {
+        slot_says(console, path, &version, &bytes);
+    }
     Ok(Restore::Restored(bytes.len()))
 }
 
@@ -872,8 +894,8 @@ mod tests {
             self.0.borrow_mut().insert(p.to_string(), b.to_vec());
             Ok(())
         }
-        fn read_text(&self, _: &str) -> Option<String> {
-            None
+        fn read_text(&self, p: &str) -> Option<String> {
+            self.get(p).map(|b| String::from_utf8_lossy(&b).into_owned())
         }
         fn rename(&self, _: &str, _: &str) -> Result<(), String> {
             Ok(())
@@ -912,6 +934,35 @@ mod tests {
         assert_eq!(disk.get(p).as_deref(), Some(&b"\x7fELFold"[..]));
         assert!(disk.get(&previous_path(p)).is_some(), "the kept copy stays");
         assert_eq!(restore_previous(&disk, p), Ok(Restore::Unchanged));
+    }
+
+    /// The file keeps its name beside the kept copy; Payload Manager's entry says what it is (#1335).
+    #[test]
+    fn a_slot_whose_old_copy_is_kept_says_the_version_it_has() {
+        let dir = "/data/pldmgr/payloads/ps5upload";
+        let p = format!("{dir}/ps5upload-14.0.2.elf");
+        let meta = format!("{dir}/meta.json");
+        let old = b"\x7fELF old";
+        let new = b"\x7fELF newer";
+        let text = format!(
+            r#"{{"file":"ps5upload-14.0.2.elf","version":"v14.0.2","checksum":"{}"}}"#,
+            sha256_hex(old)
+        );
+        let disk = Disk::with(&[(&p, old), (&meta, text.as_bytes())]);
+        let ours = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            replace(&disk, &p, new, true, true),
+            Ok(Outcome::Updated(new.len()))
+        );
+        let says = String::from_utf8(disk.get(&meta).unwrap()).unwrap();
+        assert!(says.contains(&format!(r#""version":"v{ours}""#)), "{says}");
+        assert!(says.contains(&sha256_hex(new)) && says.contains("ps5upload-14.0.2.elf"));
+        // The old copy back: so is what the entry says.
+        assert_eq!(
+            restore_previous(&disk, &p),
+            Ok(Restore::Restored(old.len()))
+        );
+        assert_eq!(String::from_utf8(disk.get(&meta).unwrap()).unwrap(), text);
     }
 
     #[test]
