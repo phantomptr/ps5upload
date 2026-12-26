@@ -48222,7 +48222,7 @@
     },
     "/api/ps5/fs/get": {
       "get": {
-        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`) and takes a `Range`. Read-only; a folder is refused.",
+        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. Read-only; a folder is refused.",
         "parameters": [
           {
             "in": "query",
