@@ -318,7 +318,13 @@ fn progress_of(file: &[u8]) -> Option<Progress> {
         return None;
     }
     let mut s = Vec::with_capacity(blocks * DATA);
-    for b in file.get(HEAD..)?.chunks_exact(STRIDE).take(blocks) {
+    for b in file
+        .get(HEAD..)?
+        .as_chunks::<STRIDE>()
+        .0
+        .iter()
+        .take(blocks)
+    {
         let (data, sum) = b.split_at(DATA);
         let unused = sum.iter().all(|b| *b == 0) && data.iter().all(|b| *b == 0);
         if !unused && Sha256::digest(data)[..] != sum[..32] {

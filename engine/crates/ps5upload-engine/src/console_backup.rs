@@ -103,7 +103,7 @@ pub struct SavedGame {
     pub user_id: u32,
     /// The save folder on the console it came from.
     pub path: String,
-    /// The zip, under `saves/<title_id>/`.
+    /// The zip's name. It is somewhere under `saves/` ([`find_zip`]).
     pub file: String,
     #[serde(default)]
     pub bytes: u64,
@@ -688,6 +688,32 @@ pub fn target_user(from: u32, chosen: &BTreeMap<String, u32>, here: &[u32]) -> O
         .or_else(|| here.contains(&from).then_some(from))
 }
 
+/// The save's zip in a backup. `backup.json` only has its name, and since 13.0.7 it is not in the
+/// game's folder itself but in one of the PS5's own (`<title>/PS5-<id>/`, save_layout.rs), so a
+/// restore found no save at all. Looked for in every folder of the backup, so that the backups
+/// people have work as they are. The name says game, user and time, so it is the right one
+/// wherever it sits.
+fn find_zip(saves: &Path, s: &SavedGame) -> Option<PathBuf> {
+    /// `<user>/Encrypted/PS5/<title>/PS5-<id>` is the deepest there is.
+    const DEPTH: usize = 6;
+    fn look(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
+        let here = dir.join(name);
+        if here.is_file() {
+            return Some(here);
+        }
+        // Not through links: they lead out of the backup.
+        let mut inside: Vec<PathBuf> = std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .filter(|e| depth > 0 && e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.path())
+            .collect();
+        inside.sort();
+        inside.iter().find_map(|d| look(d, name, depth - 1))
+    }
+    look(&saves.join(&s.title_id), &s.file, DEPTH).or_else(|| look(saves, &s.file, DEPTH))
+}
+
 fn restore_save(
     host: &str,
     root: &Path,
@@ -698,10 +724,11 @@ fn restore_save(
     if !save_backup::plain(&s.title_id) || !save_backup::plain(&s.file) {
         return Err("unexpected backup name".into());
     }
-    let zip = root.join(SAVES_DIR).join(&s.title_id).join(&s.file);
-    if !zip.is_file() {
-        return Err(format!("no backup {}", zip.display()));
-    }
+    let saves = root.join(SAVES_DIR);
+    let zip = find_zip(&saves, s).ok_or_else(|| {
+        let at = saves.join(&s.title_id).join(&s.file);
+        format!("no backup {}", at.display())
+    })?;
     if to == s.user_id {
         save_backup::restore_zip(host, &s.title_id, &zip, &s.path, to)
     } else {
@@ -925,6 +952,48 @@ mod tests {
         assert_eq!(group_of("etaHEN"), Some(GROUP_SETTINGS));
         assert_eq!(group_of("something_else"), Some(GROUP_OTHER));
         assert_eq!(group_of("ps5upload"), None);
+    }
+
+    #[test]
+    fn a_saves_zip_is_found_wherever_a_backup_keeps_it() {
+        let root = std::env::temp_dir().join(format!("ps5upload-cb-{}", uuid::Uuid::new_v4()));
+        let file = "CUSA90021_user10000001_20261226-120000.zip";
+        let s = SavedGame {
+            title_id: "CUSA90021".into(),
+            user_id: 0x1000_0001,
+            path: "/user/home/10000001/savedata/CUSA90021".into(),
+            file: file.into(),
+            bytes: 1,
+        };
+        for (i, dir) in [
+            "CUSA90021",                                              // before 13.0.7
+            "CUSA90021/PS5-0123456789abcdef",                         // since
+            "Kim_10000001/Encrypted/PS4/CUSA90021 - A Game/PS5-0123", // by user
+        ]
+        .iter()
+        .enumerate()
+        {
+            let saves = root.join(i.to_string());
+            std::fs::create_dir_all(saves.join(dir)).unwrap();
+            assert_eq!(find_zip(&saves, &s), None, "{dir}");
+            let zip = saves.join(dir).join(file);
+            std::fs::write(&zip, b"zip").unwrap();
+            assert_eq!(find_zip(&saves, &s), Some(zip), "{dir}");
+        }
+        // Another user's save of the same game is not it.
+        let other = SavedGame {
+            file: file.replace("10000001", "10000002"),
+            ..s.clone()
+        };
+        assert_eq!(find_zip(&root.join("1"), &other), None);
+        #[cfg(unix)]
+        {
+            let saves = root.join("links");
+            std::fs::create_dir_all(saves.join("CUSA90021")).unwrap();
+            std::os::unix::fs::symlink(root.join("0"), saves.join("CUSA90021/out")).unwrap();
+            assert_eq!(find_zip(&saves, &s), None, "not through a link");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
