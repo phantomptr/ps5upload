@@ -6316,7 +6316,7 @@ net_fix_settings_opened: "تنظیمات Windows باز است. «{adapter}» ر
 peripheral_indicator_title: "چراغ جلو و بوق",
 peripheral_beep: "بوق",
 peripheral_led_off: "خاموش کردن چراغ",
-peripheral_led_on: "برگرداندن چراغ به حالت عادی",
+peripheral_beep_back: "PS5 دیگر بوق نمی‌زند؟ بوق را دوباره در تنظیمات PS5 روشن کنید: سیستم › بوق و نور.",
 peripheral_led_dim: "روشنایی {level}",
 peripheral_led_note2: "روی برخی کنسول‌ها نور تغییر نمی‌کند؛ کنسول هم ممکن است خودش دوباره آن را تنظیم کند.",
 peripheral_indicator_failed: "کنسول آن را نپذیرفت ({code}).",

@@ -650,11 +650,8 @@ export async function browserInvoke<T>(
         action: "beep",
         port: args["pattern"],
       });
-    case "peripheral_led":
-      return postJson<T>("/api/ps5/peripheral", {
-        addr: args["addr"],
-        action: args["on"] ? "led_on" : "led_off",
-      });
+    case "peripheral_led_off":
+      return postJson<T>("/api/ps5/peripheral", { addr: args["addr"], action: "led_off" });
     case "peripheral_led_dim":
       return postJson<T>("/api/ps5/peripheral", {
         addr: args["addr"],

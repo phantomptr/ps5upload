@@ -6462,7 +6462,7 @@ struct PeripheralReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
     /// `bd_power_off`, `bd_power_on`, `eject_disc`, `usb_port_off`, `usb_port_on`, `beep`,
-    /// or the front light's `led_off`, `led_on` and `led_dim`.
+    /// or the front light's `led_off` and `led_dim`. `led_on` is refused: it muted the beeper.
     action: String,
     /// The USB port, beep pattern or brightness level the action takes; 0 otherwise.
     #[serde(default)]
@@ -6471,6 +6471,14 @@ struct PeripheralReq {
 
 /// The action a peripheral request names, or why it is refused.
 fn peripheral_action(name: &str) -> Result<ps5upload_core::diagnostics::PeripheralAction, String> {
+    // The call behind it sets the console's "beep off" setting, and that stays until someone
+    // changes it on the PS5. Helpers before 14.0.9 still do it, so it is refused here.
+    if name == "led_on" {
+        return Err(
+            "led_on is no longer offered: it turned the PS5's beep off instead of its light on"
+                .to_string(),
+        );
+    }
     serde_json::from_value(serde_json::Value::String(name.to_string()))
         .map_err(|_| format!("unknown peripheral action: {name}"))
 }
@@ -8300,10 +8308,8 @@ mod peripheral_tests {
             peripheral_action("led_off"),
             Ok(PeripheralAction::LedOff)
         ));
-        assert!(matches!(
-            peripheral_action("led_on"),
-            Ok(PeripheralAction::LedOn)
-        ));
+        // Not "on": that call mutes the console's beeper and never touched the light.
+        assert!(peripheral_action("led_on").unwrap_err().contains("beep"));
         assert!(matches!(
             peripheral_action("led_dim"),
             Ok(PeripheralAction::LedDim)

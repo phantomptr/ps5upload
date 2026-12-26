@@ -12,7 +12,7 @@ import {
   peripheralBdOff,
   peripheralBdOn,
   peripheralBeep,
-  peripheralLed,
+  peripheralLedOff,
   peripheralLedDim,
   type PeripheralAck,
 } from "../../api/ps5";
@@ -204,19 +204,10 @@ export default function PeripheralPanel({
           variant="ghost"
           size="sm"
           leftIcon={<Lightbulb size={11} />}
-          onClick={() => runIndicator((a) => peripheralLed(a, false))}
+          onClick={() => runIndicator(peripheralLedOff)}
           disabled={busy !== null}
         >
           {tr("peripheral_led_off", undefined, "Light off")}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={<Lightbulb size={11} />}
-          onClick={() => runIndicator((a) => peripheralLed(a, true))}
-          disabled={busy !== null}
-        >
-          {tr("peripheral_led_on", undefined, "Light back to normal")}
         </Button>
         {[0, 1, 2].map((level) => (
           <Button
@@ -241,6 +232,14 @@ export default function PeripheralPanel({
           "peripheral_led_note2",
           undefined,
           "On some consoles the light doesn't change; the console may also set it again by itself.",
+        )}
+      </p>
+      <p className="mt-1 text-xs text-[var(--color-muted)]">
+        {/* "Light back to normal" (up to 14.0.8) set the console's "beep off" setting. */}
+        {tr(
+          "peripheral_beep_back",
+          undefined,
+          "The PS5 no longer beeps? Turn the beep on again in the PS5's settings: System › Beep and Light.",
         )}
       </p>
       {last && last.ok && !error && (

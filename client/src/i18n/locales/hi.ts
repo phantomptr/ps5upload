@@ -6044,7 +6044,7 @@ notif_first_run_ready_body: "ps5upload {host} पर चल रहा है।"
 peripheral_indicator_title: "सामने की लाइट और बीपर",
 peripheral_beep: "बीप",
 peripheral_led_off: "लाइट बंद",
-peripheral_led_on: "लाइट वापस सामान्य",
+peripheral_beep_back: "PS5 अब बीप नहीं करता? PS5 की सेटिंग में बीप फिर से चालू करें: सिस्टम › बीप और लाइट।",
 peripheral_led_dim: "चमक {level}",
 peripheral_led_note2: "कुछ कंसोल पर लाइट नहीं बदलती; कंसोल इसे खुद भी फिर से सेट कर सकता है।",
 peripheral_indicator_failed: "कंसोल ने इसे स्वीकार नहीं किया ({code})।",

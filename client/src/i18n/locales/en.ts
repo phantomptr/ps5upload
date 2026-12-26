@@ -5059,7 +5059,7 @@ hardware_fan_lower_louder: "This is the temperature the console's fan control wo
 peripheral_indicator_title: "Front light and beeper",
 peripheral_beep: "Beep",
 peripheral_led_off: "Light off",
-peripheral_led_on: "Light back to normal",
+peripheral_beep_back: "The PS5 no longer beeps? Turn the beep on again in the PS5's settings: System › Beep and Light.",
 peripheral_led_dim: "Brightness {level}",
 peripheral_led_note2: "On some consoles the light doesn't change; the console may also set it again by itself.",
 peripheral_indicator_failed: "The console did not accept that ({code}).",

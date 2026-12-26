@@ -6037,7 +6037,7 @@ notif_first_run_ready_body: "ps5upload กำลังทำงานบน {hos
 peripheral_indicator_title: "ไฟด้านหน้าและเสียงบี๊บ",
 peripheral_beep: "เสียงบี๊บ",
 peripheral_led_off: "ปิดไฟ",
-peripheral_led_on: "ไฟกลับเป็นปกติ",
+peripheral_beep_back: "PS5 ไม่ส่งเสียงบี๊บแล้วใช่ไหม เปิดเสียงอีกครั้งในการตั้งค่าของ PS5: ระบบ › เสียงบี๊บและไฟ",
 peripheral_led_dim: "ความสว่าง {level}",
 peripheral_led_note2: "ในบางเครื่องไฟจะไม่เปลี่ยน และคอนโซลอาจตั้งค่าไฟใหม่เองด้วย",
 peripheral_indicator_failed: "เครื่องไม่ยอมรับคำสั่งนั้น ({code})",

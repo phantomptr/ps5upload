@@ -3634,8 +3634,8 @@ export async function peripheralBeep(addr: string, pattern = 1): Promise<Periphe
 }
 /** Turn the front LED off, or hand it back to the console.
  *  ok-checked-by-caller: PeripheralPanel's run() checks ok once for every action. */
-export async function peripheralLed(addr: string, on: boolean): Promise<PeripheralAck> {
-  return invoke<PeripheralAck>("peripheral_led", { addr, on });
+export async function peripheralLedOff(addr: string): Promise<PeripheralAck> {
+  return invoke<PeripheralAck>("peripheral_led_off", { addr });
 }
 /** Front LED brightness (0-2); the console keeps it across restarts.
  *  ok-checked-by-caller: PeripheralPanel's run() checks ok once for every action. */

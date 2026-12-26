@@ -7832,9 +7832,7 @@ static int handle_peripheral_control(runtime_state_t *state, const char *body,
         /* The beeper and the front LED (indicator.c): `port` carries the pattern or level. */
         rc = indicator_beep(port);
     } else if (strcmp(action, "led_off") == 0) {
-        rc = indicator_led(0);
-    } else if (strcmp(action, "led_on") == 0) {
-        rc = indicator_led(1);
+        rc = indicator_led_off();
     } else if (strcmp(action, "led_dim") == 0) {
         rc = indicator_led_dim(port);
     } else {

@@ -12798,7 +12798,7 @@
       "PeripheralReq": {
         "properties": {
           "action": {
-            "description": "`bd_power_off`, `bd_power_on`, `eject_disc`, `usb_port_off`, `usb_port_on`, `beep`,\nor the front light's `led_off`, `led_on` and `led_dim`.",
+            "description": "`bd_power_off`, `bd_power_on`, `eject_disc`, `usb_port_off`, `usb_port_on`, `beep`,\nor the front light's `led_off` and `led_dim`. `led_on` is refused: it muted the beeper.",
             "type": "string"
           },
           "addr": {

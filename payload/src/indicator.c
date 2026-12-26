@@ -15,7 +15,9 @@
 
 #include <ps5/kernel.h>
 
-/* /dev/icc_indicator, the LED's enable flag: 0 = off, 1 = on (the console drives it again).
+/* /dev/icc_indicator, a flag we took for the LED's enable flag. 1 is the console's "beep off"
+ * setting (Settings > System > Beep and Light), which stays: two other projects measured it on
+ * FW 13.60. So 1 is never sent any more; 0 at most turns the beep on again.
  *
  * #840: this ioctl and sceKernelIccSetDynamicLedDimSetting are accepted (return 0) on every
  * firmware we tried. On a launch PS5 (CFI-1115A) on FW 13.60 the light did not change; a user
@@ -43,8 +45,8 @@ static icc_int_fn resolve(const char *sym) {
     return (icc_int_fn)p;
 }
 
-static int led_flag(uint8_t on) {
-    uint8_t arg[8] = { on, 0 };
+static int led_flag_clear(void) {
+    uint8_t arg[8] = { 0 };
     int fd = open(ICC_INDICATOR_DEV, O_RDWR);
     if (fd < 0) return -errno;
     int rc = ioctl(fd, ICC_INDICATOR_SET_FLAG, arg) != 0 ? -errno : 0;
@@ -69,8 +71,8 @@ int indicator_beep(int pattern) {
     return buzzer ? sony_int_call(buzzer, pattern) : INDICATOR_UNAVAILABLE;
 }
 
-int indicator_led(int on) {
-    return led_flag(on ? 1 : 0);
+int indicator_led_off(void) {
+    return led_flag_clear();
 }
 
 int indicator_led_dim(int level) {
@@ -112,11 +114,10 @@ int indicator_shell(int argc, char *argv[], char **out_text, int *out_exit) {
 
     if (strcmp(argv[0], "led") == 0) {
         const char *sub = argc >= 2 ? argv[1] : "";
-        if (strcmp(sub, "off") == 0 || strcmp(sub, "on") == 0) {
-            int on = strcmp(sub, "on") == 0;
-            int rc = indicator_led(on);
-            if (rc != 0) say(out_text, out_exit, 1, "led %d: errno %d\n", on, -rc);
-            else say(out_text, out_exit, 0, on ? "led on: ok\n" : "led off: ok\n", 0, 0);
+        if (strcmp(sub, "off") == 0) {
+            int rc = indicator_led_off();
+            if (rc != 0) say(out_text, out_exit, 1, "led off: errno %d\n", -rc, 0);
+            else say(out_text, out_exit, 0, "led off: ok\n", 0, 0);
             return 1;
         }
         if (strcmp(sub, "dim") == 0) {
@@ -132,7 +133,7 @@ int indicator_shell(int argc, char *argv[], char **out_text, int *out_exit) {
             else say(out_text, out_exit, 0, "led dim %d: ok\n", level, 0);
             return 1;
         }
-        say(out_text, out_exit, 2, "usage: led off | on | dim <0-2>\n", 0, 0);
+        say(out_text, out_exit, 2, "usage: led off | dim <0-2>\n", 0, 0);
         return 1;
     }
     return 0;
