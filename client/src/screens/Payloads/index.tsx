@@ -1,10 +1,11 @@
-import { Boxes, ChevronRight, Gamepad2, Rocket } from "lucide-react";
+import { AppWindow, Boxes, ChevronRight, Gamepad2, Rocket } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigationType, useSearchParams } from "react-router";
 
 import TabbedShell, { type TabbedShellTab } from "../../layout/TabbedShell";
 import { useTr } from "../../state/lang";
 import CatalogPanel from "./CatalogPanel";
+import HomebrewPanel from "./HomebrewPanel";
 import SendPanel from "./SendPanel";
 import BrowserSendPanel from "./BrowserSendPanel";
 import OnPs5Panel from "./hub/OnPs5Panel";
@@ -62,6 +63,17 @@ export default function PayloadsScreen() {
       ),
     },
     {
+      id: "homebrew",
+      icon: AppWindow,
+      key: "payloads_tab_homebrew",
+      fallback: "Homebrew",
+      description: tr(
+        "payloads_description_homebrew",
+        undefined,
+        "Apps and games made by the community, from ProsperoStore's public list.",
+      ),
+    },
+    {
       id: "ps5",
       icon: Gamepad2,
       key: "payloads_tab_on_ps5",
@@ -88,6 +100,7 @@ export default function PayloadsScreen() {
 
   const renderPanel = (id: TabId) => {
     if (id === "send") return native ? <SendPanel /> : <BrowserSendPanel />;
+    if (id === "homebrew") return <HomebrewPanel />;
     if (id === "ps5") {
       return (
         <div className="flex flex-col gap-6">
