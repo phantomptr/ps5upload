@@ -34,7 +34,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Already a workspace dependency via ps5upload-core; not a new build cost.
 blake3.workspace = true
 mime_guess = "2"
-smb2 = "0.44"
+smb2 = "0.45"
 ps5upload-core = { path = "../ps5upload-core" }
 ps5upload-tailnet = { path = "../ps5upload-tailnet" }
 # Play Together's hub, run in the engine only when PS5UPLOAD_HUB_LISTEN asks (builtin_hub.rs).
