@@ -307,14 +307,20 @@ async function clearLegacy(host: string): Promise<void> {
 
 /** Takes this device's part out of a console that is not to keep it: everything this device wrote,
  *  and whatever anyone wrote about other consoles that no document may hold. What the console's
- *  owner keeps there for their own devices stays. Nothing here changes. */
-export async function withdraw(host: string): Promise<void> {
+ *  owner keeps there for their own devices stays. Nothing here changes.
+ *
+ *  Where this device did keep its set-up (`shared`), all of it goes: the devices that shared it
+ *  write each other's entries back, so by its own stamps the last one would leave the others' for
+ *  good. A device that still has it on brings its copy back at its next sync. */
+export async function withdraw(host: string, shared = false): Promise<void> {
   const me = syncId();
   for (let attempt = 0; attempt < 4; attempt++) {
     const got = await meshDocGet(host, DOC);
     if (!got.supported) return;
     const now = asMap((got.doc as { m?: unknown } | null)?.m);
-    const kept = Object.fromEntries(Object.entries(forHost(now, host)).filter(([, r]) => r.h.d !== me));
+    const kept = shared
+      ? {}
+      : Object.fromEntries(Object.entries(forHost(now, host)).filter(([, r]) => r.h.d !== me));
     if (sameMap(kept, now)) break;
     const put = await meshDocPut(host, DOC, got.rev, { v: 2, m: kept });
     if (!put.supported) return;
@@ -322,6 +328,19 @@ export async function withdraw(host: string): Promise<void> {
   }
   await clearLegacy(host);
   await removeConsoleBackup(host, me);
+}
+
+/** Takes the set-up out of a console it was switched off for. False when the console didn't answer:
+ *  it stays on the list of those to do. */
+export async function leaveConsole(host: string): Promise<boolean> {
+  try {
+    await withdraw(host, true);
+  } catch {
+    return false;
+  }
+  // Switched on again meanwhile: the next sync writes it anew.
+  if (!setupKeptOn(host)) useConsoleSetupStore.getState().left(host);
+  return true;
 }
 
 /** One sync with `host`, when the person keeps their set-up there. Returns the settings it changed
@@ -378,6 +397,9 @@ export async function syncWith(host: string): Promise<string[]> {
   return written;
 }
 
+/** How often a console that keeps nothing of this device is looked at again: a device with an older
+ *  version puts back what a newer one took out. */
+const LOOK_AGAIN_MS = 24 * 60 * 60 * 1000;
 const PULL_MS = 60_000;
 const PUSH_DEBOUNCE_MS = 800;
 
@@ -385,6 +407,7 @@ const PUSH_DEBOUNCE_MS = 800;
  *  other setting is re-read by its store as it arrives: lib/liveSettings). */
 export function startMeshShare(
   onLive: (keys: string[]) => void,
+  onStayed: (console: string) => void = () => {},
 ): () => void {
   const warn = (e: unknown) => console.warn("[mesh-share]", e instanceof Error ? e.message : String(e));
   // Duplicates left by 8.0.0 go before anything is shared.
@@ -394,7 +417,8 @@ export function startMeshShare(
   stampNow(true);
   let running: Promise<void> = Promise.resolve();
   // Consoles this start has cleared the old documents of, or taken its part out of.
-  const cleared = new Set<string>();
+  const cleared = new Map<string, number>();
+  const isClear = (host: string) => Date.now() - (cleared.get(host) ?? -Infinity) < LOOK_AGAIN_MS;
   const run = () => {
     running = running
       .then(async () => {
@@ -405,15 +429,17 @@ export function startMeshShare(
         }
         if (!setupKeptOn(host)) {
           stampNow();
-          if (cleared.has(host)) return;
-          await withdraw(host);
-          cleared.add(host);
+          if (isClear(host)) return;
+          if (useConsoleSetupStore.getState().leaving.includes(hostOf(host))) {
+            if (!(await leaveConsole(host))) return;
+          } else await withdraw(host);
+          cleared.set(host, Date.now());
           return;
         }
         const written = await syncWith(host);
-        if (!cleared.has(host)) {
+        if (!isClear(host)) {
           await clearLegacy(host);
-          cleared.add(host);
+          cleared.set(host, Date.now());
         }
         if (!written.length) return;
         // Every loaded store re-reads what changed, so the app follows at once with nothing to
@@ -435,7 +461,19 @@ export function startMeshShare(
     if (stampNow().changed) soon();
   });
   const unsubRoster = useRosterStore.subscribe((s, prev) => {
-    if (applying || s.profiles === prev.profiles) return;
+    if (s.profiles === prev.profiles) return;
+    // A console that left the list takes nothing of this device along (it may be sold): out now,
+    // while it can still be reached.
+    for (const p of prev.profiles) {
+      if (!setupKeptOn(p.host) || s.profiles.some((q) => hostOf(q.host) === hostOf(p.host))) continue;
+      useConsoleSetupStore.getState().set(p.host, false);
+      running = running
+        .then(async () => {
+          if (!(await leaveConsole(p.host))) onStayed(p.name || p.host);
+        })
+        .catch(warn);
+    }
+    if (applying) return;
     if (stampNow().changed) soon();
   });
   // A console that keeps documents came on screen: sync now.

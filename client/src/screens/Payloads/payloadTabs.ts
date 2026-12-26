@@ -1,12 +1,16 @@
-export type PayloadTabId = "catalog" | "ps5" | "send";
+export type PayloadTabId = "catalog" | "homebrew" | "ps5" | "send";
 
 /** One job each: get and update payloads, see what is on the console, send a file of your own. */
 const ALL_TABS: readonly PayloadTabId[] = ["catalog", "ps5", "send"];
 
+/** The homebrew list stays hidden until installing from it ran on a real PS5 and the catalogue's
+ *  maker has answered. Then: true, and it stands beside the library. */
+const HOMEBREW_READY: boolean = false;
+
 /** Every build has every tab: the catalogue runs on the engine in a browser (`/api/payloads`), and
  *  browser Send forwards selected ELF bytes through it. */
 export function payloadTabs(): readonly PayloadTabId[] {
-  return ALL_TABS;
+  return HOMEBREW_READY ? ["catalog", "homebrew", "ps5", "send"] : ALL_TABS;
 }
 
 /** The tab a bare /payloads opens on: what is on the console once one is connected,

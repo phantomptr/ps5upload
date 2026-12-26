@@ -3433,11 +3433,12 @@ Firmware notes:
   fake-signed (FPKG) build. Use a package made for your firmware (a backport),
   or install the game without the installer: copy its game folder, or a game
   image for ShadowMount+, with **Upload & Install**.
-- **`E2-80B22410`.** An error code the PS5's own installer or system software
-  shows; ps5upload does not generate it and we have no confirmed single cause.
-  It has been reported on packages the console would not accept as built.
-  Try Stream & install, make sure the package is complete and matches the
-  console (PS4 vs PS5), and send a bug report from the app if it persists.
+- **`E2-80B22410`.** The PS5 shows this code itself. Most likely it means that
+  the PS5 could no longer get the package, for example because the install was
+  stopped while it was starting. Install it again and keep PS5Upload open until
+  it's done. We have also seen it with a full M.2 drive, so check the free
+  space on the drive set in **Settings › Storage › Installation location** on
+  the PS5. If it stays, send a bug report from the app.
 - **`CE-108255-1`.** Another code the PS5 shows itself, usually when a game or
   app fails to start rather than when an install fails. See "My uploaded game
   won't launch"; if it appears right after an install, the checks there

@@ -159,7 +159,8 @@ pub fn get(console: &str, kind: &str, identity: &str) -> Cached {
             Cached::Unknown
         };
     }
-    if age >= HIT_TTL {
+    // Exactly 2 MiB is a cover that was cut off there (#1372, up to 14.0.9): read it again.
+    if age >= HIT_TTL || bytes.len() == 2 << 20 {
         return Cached::Unknown;
     }
     let etag = etag_for(&bytes);

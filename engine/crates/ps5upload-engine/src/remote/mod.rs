@@ -112,7 +112,7 @@ pub struct Page {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum RemoteError {
     #[error("{0}")]
     BadPath(String),

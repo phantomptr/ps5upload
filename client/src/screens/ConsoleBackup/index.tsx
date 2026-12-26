@@ -17,6 +17,7 @@ import {
   consoleBackupApi,
   groupsInBackup,
   matchUser,
+  restoreUsers,
   usersWithSaves,
   type BackupGroupId,
   type BackupManifest,
@@ -390,7 +391,7 @@ function RestorePane({
     try {
       // It replaces files on the PS5: asked first, like the snapshot restore.
       const ran = await restoreAfterConfirm(confirm, restoreConfirmOptions(tr), () =>
-        consoleBackupApi.restore(addr, dir, [...picked], map),
+        consoleBackupApi.restore(addr, dir, [...picked], restoreUsers(fromUsers, map)),
       );
       if (!ran) return;
     } catch (e) {

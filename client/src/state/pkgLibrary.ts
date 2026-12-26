@@ -44,7 +44,7 @@ import {
   installSpaceWarningText,
   shortInstallDrives,
   spaceNeedsAsking,
-  SONY_NO_SPACE,
+  SOURCE_GONE,
   SPACE_SUSPECT_CODES,
   spaceCheckLogLine,
   type InstallDrive,
@@ -600,13 +600,15 @@ export async function withSpaceCause(
 ): Promise<PkgInstallOutcome> {
   if (outcome.installed || outcome.unverified || st.reason !== "sony_refused") return outcome;
   if (!SPACE_SUSPECT_CODES.has(st.code >>> 0)) return outcome;
-  // The PS5's own "not enough space" is explained without a size to compare; the others need one.
-  if (!(st.metrics.total_bytes > 0) && (st.code >>> 0) !== SONY_NO_SPACE) return outcome;
+  // A source that is gone is explained without a size to compare; the others need one.
+  if (!(st.metrics.total_bytes > 0) && (st.code >>> 0) !== SOURCE_GONE) return outcome;
   const drives = await readInstallDrives(host);
   const text = installSpaceFailureText(st.code, drives ?? [], st.metrics.total_bytes);
-  return text
+  if (!text) return outcome;
+  // Room to make only when a drive is short: a source that is gone needs none.
+  return shortInstallDrives(drives ?? [], st.metrics.total_bytes).length > 0
     ? { ...outcome, errMessage: text, room: roomForInstall(st.metrics.total_bytes, drives) }
-    : outcome;
+    : { ...outcome, errMessage: text };
 }
 
 /** What to free for a package that didn't fit, on a drive that is short of it (which drive the PS5

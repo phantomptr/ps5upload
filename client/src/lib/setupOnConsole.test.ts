@@ -3,14 +3,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 type Doc = Record<string, unknown>;
-const box = vi.hoisted(() => ({ docs: new Map<string, { rev: number; doc: Record<string, unknown> | null }>() }));
+const box = vi.hoisted(() => ({
+  docs: new Map<string, { rev: number; doc: Record<string, unknown> | null }>(),
+  /** The console that doesn't answer. */
+  silent: "",
+  beforePut: null as null | ((name: string) => Promise<void>),
+}));
 
 vi.mock("../api/mesh", () => ({
   meshDocGet: async (host: string, name: string) => {
+    if (host === box.silent) throw new Error("no answer");
     const d = box.docs.get(`${host}/${name}`) ?? { rev: 0, doc: null };
     return { supported: true, rev: d.rev, doc: structuredClone(d.doc) };
   },
   meshDocPut: async (host: string, name: string, base: number, doc: Doc) => {
+    if (host === box.silent) throw new Error("no answer");
+    await box.beforePut?.(name);
     const k = `${host}/${name}`;
     const cur = box.docs.get(k) ?? { rev: 0, doc: null };
     if (cur.rev !== base) return { supported: true, saved: false, rev: cur.rev, doc: structuredClone(cur.doc) };
@@ -43,9 +51,9 @@ if (typeof window === "undefined")
     clearInterval,
   });
 
-const { consoleKey, fieldKey, forHost, mayKeep, syncId, syncWith, withdraw } = await import("./meshShare");
+const { consoleKey, fieldKey, forHost, leaveConsole, mayKeep, startMeshShare, syncId, syncWith, withdraw } = await import("./meshShare");
 const { useConsoleSetupStore } = await import("./consoleSetup");
-const { buildBackupBundle, buildBundle, listConsoleBackups, saveConsoleBackup } = await import("./settingsBackup");
+const { buildBackupBundle, buildBundle, listConsoleBackups, removeConsoleBackup, saveConsoleBackup } = await import("./settingsBackup");
 const { useRosterStore } = await import("../state/roster");
 type P = ReturnType<typeof useRosterStore.getState>["profiles"][number];
 
@@ -74,7 +82,7 @@ function device(profiles: Partial<P>[], settings: Record<string, string> = {}) {
     disk = store;
     useRosterStore.setState({ profiles: list, active_id: null });
     const kept = JSON.parse(store.get("kept") ?? "[]") as string[];
-    useConsoleSetupStore.setState({ on: kept });
+    useConsoleSetupStore.setState({ on: kept, leaving: [] });
     const r = await f();
     list = useRosterStore.getState().profiles;
     return r;
@@ -83,6 +91,8 @@ function device(profiles: Partial<P>[], settings: Record<string, string> = {}) {
     keepOn: (...hosts: string[]) => void store.set("kept", JSON.stringify(hosts)),
     sync: (host: string) => as(() => syncWith(host)),
     withdraw: (host: string) => as(() => withdraw(host)),
+    leave: (host: string) => as(() => leaveConsole(host)),
+    as,
     id: () => as(() => syncId()),
     backUp: (host: string) =>
       as(async () => {
@@ -101,7 +111,11 @@ function device(profiles: Partial<P>[], settings: Record<string, string> = {}) {
 const onConsoles = () => JSON.stringify([...box.docs.entries()]);
 const state = (host: string) => (box.docs.get(`${host}/state`)?.doc as { m: Record<string, { v: unknown }> } | undefined)?.m ?? {};
 
-beforeEach(() => box.docs.clear());
+beforeEach(() => {
+  box.docs.clear();
+  box.silent = "";
+  box.beforePut = null;
+});
 
 describe("a console the set-up is not kept on", () => {
   it("gets nothing and gives nothing", async () => {
@@ -117,6 +131,58 @@ describe("a console the set-up is not kept on", () => {
     await me.sync(FRIENDS);
     expect(me.hosts()).toEqual([FRIENDS, FAMILY].sort());
     expect(me.setting(OVERWRITE)).toBe("true");
+  });
+
+  it("keeps nothing once the last of two devices that shared it switches it off", async () => {
+    const mac = device([{ id: "a", name: "Mine", host: MINE }], { [OVERWRITE]: "true" });
+    const phone = device([{ id: "b", name: "Mine", host: MINE }]);
+    mac.keepOn(MINE);
+    phone.keepOn(MINE);
+    await mac.sync(MINE);
+    await phone.sync(MINE);
+    // The Mac leaves; the phone, which has the Mac's entries, writes them back.
+    mac.keepOn();
+    await mac.leave(MINE);
+    expect(state(MINE)).toEqual({});
+    await phone.sync(MINE);
+    expect(Object.keys(state(MINE)).length).toBeGreaterThan(0);
+    phone.keepOn();
+    await phone.leave(MINE);
+    expect(state(MINE)).toEqual({});
+  });
+
+  it("takes a copy back that was being written while it was switched off", async () => {
+    const me = device([{ id: "a", name: "Mine", host: MINE }]);
+    const id = await me.id();
+    box.beforePut = async (name) => {
+      if (!name.startsWith("backup-")) return;
+      box.beforePut = null;
+      await removeConsoleBackup(MINE, id);
+    };
+    expect(await me.backUp(MINE)).toBe(false);
+    expect(box.docs.get(`${MINE}/backup-01`)?.doc).toEqual({ app: "", local_storage: {} });
+  });
+
+  it("gives the set-up back when it is removed from the list, or says that it stayed", async () => {
+    const me = device([{ id: "a", name: "Mine", host: MINE }, { id: "b", name: "Den", host: FAMILY }]);
+    me.keepOn(MINE, FAMILY);
+    await me.sync(MINE);
+    await me.sync(FAMILY);
+    const stayed: string[] = [];
+    await me.as(async () => {
+      const stop = startMeshShare(() => {}, (name) => stayed.push(name));
+      box.silent = FAMILY;
+      useRosterStore.setState({ profiles: [] });
+      await vi.waitFor(() => expect(stayed).toEqual(["Den"]));
+      stop();
+      expect(useConsoleSetupStore.getState()).toMatchObject({ on: [], leaving: [FAMILY] });
+      // It answers again: out of there too.
+      box.silent = "";
+      expect(await leaveConsole(FAMILY)).toBe(true);
+      expect(useConsoleSetupStore.getState().leaving).toEqual([]);
+    });
+    expect(state(MINE)).toEqual({});
+    expect(state(FAMILY)).toEqual({});
   });
 
   it("loses what an earlier version wrote there, and the friend's own part stays", async () => {

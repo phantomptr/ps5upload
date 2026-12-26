@@ -130,24 +130,25 @@ export function installSpaceWarningText(
       );
 }
 
-/** The PS5's own "not enough storage space" (#1050: a 286 GB game refused on the PS5's screen
- *  with 340 GB free on internal storage and 5.8 GB on the M.2 drive). Unlike the other space
- *  codes it says so itself, so it is explained whether or not a drive looks short to us. */
-export const SONY_NO_SPACE = 0x80b22410;
+/** 0x80B224xx hands on a web server's answer (0x80B22404 is a 404), so this is most likely our own
+ *  "410 Gone": the engine gives it once an install was stopped. It was read as the PS5's "not
+ *  enough storage space" since #1050, whose M.2 drive really was full. Not proven: 410 is in no
+ *  table of Sony's codes we found, so a short drive is still named first. */
+export const SOURCE_GONE = 0x80b22410;
 
 /** Sony codes a full install drive has been seen to give: 0x80A30002 is the installer's own
  *  NOSPACE; 0x80B21104 came back for a game whose install drive (Settings › Storage ›
- *  Installation location) was short, with room on another drive; 0x80B22410 is
- *  `SONY_NO_SPACE`. */
-export const SPACE_SUSPECT_CODES: ReadonlySet<number> = new Set([0x80a30002, 0x80b21104, SONY_NO_SPACE]);
+ *  Installation location) was short, with room on another drive; `SOURCE_GONE` came
+ *  with a full M.2 drive. */
+export const SPACE_SUSPECT_CODES: ReadonlySet<number> = new Set([0x80a30002, 0x80b21104, SOURCE_GONE]);
 
 function hexCode(code: number): string {
   return `0x${(code >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
 }
 
 /** The message after an install failed with one of `SPACE_SUSPECT_CODES` while a drive it can
- *  install to is short, else null (the caller keeps its own message). `SONY_NO_SPACE` is always
- *  explained, naming a short drive when there is one. */
+ *  install to is short, else null (the caller keeps its own message). `SOURCE_GONE` is explained
+ *  without a short drive too, as what it most likely is. */
 export function installSpaceFailureText(
   code: number,
   drives: readonly InstallDrive[],
@@ -155,16 +156,10 @@ export function installSpaceFailureText(
 ): string | null {
   if (!SPACE_SUSPECT_CODES.has(code >>> 0)) return null;
   const short = shortInstallDrives(drives, pkgBytes);
-  if ((code >>> 0) === SONY_NO_SPACE) {
-    const says = trStatic(
-      "pkg.space_sony_says",
-      "The PS5 says there isn't enough space to install this package ({code}). Check Settings › Storage › Installation location on the PS5, then free space on that drive or set it to one with room, and install again.",
-      { code: hexCode(code) },
-    );
-    if (short.length === 0) return says;
-    return `${says} ${trStatic("pkg.space_short_on", "Not enough on: {drives}.", { drives: driveList(short) })}`;
+  if (short.length === 0) {
+    if ((code >>> 0) !== SOURCE_GONE) return null;
+    return trStatic("pkg.source_gone", "The PS5 ended this install ({code}). Most likely it could no longer get the package from PS5Upload, for example because the install was stopped while it was starting. Install it again, and keep PS5Upload open until it's done. If it keeps happening, check the free space on the drive set in Settings › Storage › Installation location on the PS5.", { code: hexCode(code) });
   }
-  if (short.length === 0) return null;
   return trStatic(
     "pkg.space_failed",
     "The PS5 would not install this package ({code}), most likely for lack of space: it needs about {need} free on the drive the PS5 installs games to. Not enough on: {drives}. Check Settings › Storage › Installation location on the PS5, then free space on that drive or set it to one with room, and install again.",

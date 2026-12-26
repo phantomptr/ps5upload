@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupsInBackup, matchUser, usersWithSaves, type BackupManifest } from "./consoleBackup";
+import { groupsInBackup, LEAVE_OUT, matchUser, restoreUsers, usersWithSaves, type BackupManifest } from "./consoleBackup";
 
 const manifest: BackupManifest = {
   format: 1,
@@ -32,13 +32,25 @@ describe("what a backup holds", () => {
   });
 });
 
+describe("what a restore asks for", () => {
+  it("names the users to skip, so that the engine doesn't go by their number", () => {
+    expect(restoreUsers([{ uid: 5 }, { uid: 6 }], { "5": 9 })).toEqual({ "5": 9, "6": LEAVE_OUT });
+    expect(restoreUsers([{ uid: 5 }], {})).toEqual({ "5": LEAVE_OUT });
+  });
+});
+
 describe("matching a backup's user to one here", () => {
   const here = [
     { uid: 9, username: "ann " },
     { uid: 6, username: "Bob" },
   ];
-  it("takes the same number first", () => {
-    expect(matchUser({ uid: 6, name: "Ann" }, here)).toBe(6);
+  it("takes the same number under the same name, or when the backup has no name", () => {
+    expect(matchUser({ uid: 6, name: "bob" }, here)).toBe(6);
+    expect(matchUser({ uid: 6, name: "" }, here)).toBe(6);
+  });
+  it("never gives someone's saves to another person who has their old number", () => {
+    expect(matchUser({ uid: 6, name: "Alice" }, here)).toBeNull();
+    expect(matchUser({ uid: 6, name: "Ann" }, here)).toBe(9);
   });
   it("then the same name, as a reset console has new numbers", () => {
     expect(matchUser({ uid: 5, name: "Ann" }, here)).toBe(9);

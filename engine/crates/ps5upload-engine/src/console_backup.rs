@@ -685,12 +685,29 @@ pub fn read_manifest(dir: &Path) -> Result<Manifest, String> {
     Ok(m)
 }
 
-/// The user a save goes back to: the one the person chose, or the same user if they're here.
-pub fn target_user(from: u32, chosen: &BTreeMap<String, u32>, here: &[u32]) -> Option<u32> {
-    chosen
-        .get(&from.to_string())
-        .copied()
-        .or_else(|| here.contains(&from).then_some(from))
+/// `users` in a restore: leave this user's saves out.
+pub const LEAVE_OUT: u32 = 0;
+
+/// The user a save goes back to: the one the person chose, or the same user if they're here. The
+/// number alone doesn't say so: a reset PS5 may have given it to someone else, whose saves this
+/// would write over. So the name has to be the same too, where both are known.
+pub fn target_user(
+    from: u32,
+    chosen: &BTreeMap<String, u32>,
+    then: &[BackupUser],
+    here: &[BackupUser],
+) -> Option<u32> {
+    if let Some(to) = chosen.get(&from.to_string()) {
+        return (*to != LEAVE_OUT).then_some(*to);
+    }
+    let name = |list: &[BackupUser]| {
+        list.iter()
+            .find(|u| u.uid == from)
+            .map(|u| u.name.trim().to_lowercase())
+    };
+    let now = name(here)?;
+    let before = name(then).unwrap_or_default();
+    (now.is_empty() || before.is_empty() || now == before).then_some(from)
 }
 
 /// The save's zip in a backup. `backup.json` only has its name, and since 13.0.7 it is not in the
@@ -780,7 +797,13 @@ fn restore(
         .filter(|g| has(&g.id))
         .flat_map(|g| g.folders.iter().map(|f| (g.id.clone(), f.path.clone())))
         .collect();
-    let saves: &[SavedGame] = if has(GROUP_SAVES) { &m.saves } else { &[] };
+    // Those of a user the person left out are not even counted: with the same user on the PS5
+    // they came back all the same (up to 14.0.9).
+    let saves: Vec<&SavedGame> = m
+        .saves
+        .iter()
+        .filter(|s| has(GROUP_SAVES) && chosen.get(&s.user_id.to_string()) != Some(&LEAVE_OUT))
+        .collect();
     update(|s| s.steps = (folders.len() + saves.len()) as u32);
 
     // Settings and folders first: a payload's settings don't depend on anything, and a save may
@@ -805,7 +828,7 @@ fn restore(
     if saves.is_empty() {
         return Ok(());
     }
-    let here: Vec<u32> = users_of(host).iter().map(|u| u.uid).collect();
+    let here = users_of(host);
     let live = save_copy::Live::keeping_in(host, root.join(BEFORE_RESTORE_DIR));
     for s in saves {
         stopped()?;
@@ -816,7 +839,7 @@ fn restore(
             st.bytes = 0;
             st.total_bytes = 0;
         });
-        let result = match target_user(s.user_id, chosen, &here) {
+        let result = match target_user(s.user_id, chosen, &m.users, &here) {
             Some(to) => restore_save(host, &root, s, to, &live),
             None => Err("No user was chosen for this save.".to_string()),
         };
@@ -1072,11 +1095,34 @@ mod tests {
 
     #[test]
     fn a_save_goes_to_the_chosen_user_or_the_same_one() {
-        let chosen: BTreeMap<String, u32> = [("5".to_string(), 9)].into();
-        assert_eq!(target_user(5, &chosen, &[9]), Some(9));
-        assert_eq!(target_user(7, &chosen, &[7, 9]), Some(7));
-        // A reset console's new users: nowhere to go until someone says.
-        assert_eq!(target_user(7, &chosen, &[9]), None);
+        let users = |l: &[(u32, &str)]| -> Vec<BackupUser> {
+            l.iter()
+                .map(|(uid, name)| BackupUser {
+                    uid: *uid,
+                    name: name.to_string(),
+                })
+                .collect()
+        };
+        let chosen: BTreeMap<String, u32> =
+            [("5".to_string(), 9), ("6".to_string(), LEAVE_OUT)].into();
+        let then = users(&[(5, "Ann"), (6, "Cid"), (7, "Alice"), (8, "")]);
+        assert_eq!(
+            target_user(5, &chosen, &then, &users(&[(9, "Bob")])),
+            Some(9)
+        );
+        let same = users(&[(6, "Cid"), (7, "alice "), (8, "Dan")]);
+        assert_eq!(target_user(7, &chosen, &then, &same), Some(7));
+        // A name nobody knows: the number is all there is.
+        assert_eq!(target_user(8, &chosen, &then, &same), Some(8));
+        // Left out, although the user is here.
+        assert_eq!(target_user(6, &chosen, &then, &same), None);
+        // A reset console's new users: nowhere to go until someone says, and that includes
+        // another person with the old number.
+        assert_eq!(
+            target_user(7, &chosen, &then, &users(&[(9, "Alice")])),
+            None
+        );
+        assert_eq!(target_user(7, &chosen, &then, &users(&[(7, "Bob")])), None);
     }
 
     #[test]

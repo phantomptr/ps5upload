@@ -1613,7 +1613,7 @@ impl Console for Live<'_> {
     ) -> Result<(), String> {
         let s = local::settings();
         local::put_in_place(
-            self.host, title_id, src, folder, user_id, &s, None, false, None,
+            self.host, title_id, src, folder, user_id, &s, None, false, None, None,
         )
     }
     fn put_back(
@@ -1623,7 +1623,7 @@ impl Console for Live<'_> {
         folder: &str,
         user_id: u32,
     ) -> Result<(), String> {
-        local::restore_zip_with(self.host, title_id, zip, folder, user_id, false)
+        local::restore_zip_with(self.host, title_id, zip, folder, user_id, false, None)
     }
     fn can_make_owner(&self) -> bool {
         // Asked before anything is written: an older helper has no such call, and finding that
@@ -2129,7 +2129,7 @@ pub(crate) fn copy_emulator_save(
     }
     let tmp = make_temp_dir(&entry.title_id)?;
     let result = local::back_up_one(from, entry, &tmp.to_string_lossy(), 1, None, &|| Ok(()))
-        .and_then(|zip| local::restore_zip(to, &entry.title_id, &zip, to_path, to_user));
+        .and_then(|zip| local::restore_zip(to, &entry.title_id, &zip, to_path, to_user, None));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     result
 }
