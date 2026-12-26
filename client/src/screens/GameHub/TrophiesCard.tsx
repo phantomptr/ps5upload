@@ -203,7 +203,8 @@ export function TrophiesView({
   const tr = useTr();
   const nameOf = (hex: string) => names.find((u) => (u.uid >>> 0) === parseInt(hex, 16))?.username.trim() || hex;
   return (
-    <Card data-testid="trophies-card">
+    <div data-testid="trophies-card" className="min-w-0">
+    <Card>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-3 text-[1.0625rem] font-semibold tracking-[-0.01em]">
           <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--color-accent-soft)] text-[var(--color-accent-bright)]">
@@ -227,5 +228,6 @@ export function TrophiesView({
         ))}
       </div>
     </Card>
+    </div>
   );
 }

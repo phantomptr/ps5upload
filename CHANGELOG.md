@@ -6,7 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-- **Backup & Restore brings your saves back again.** Since 13.0.7, a restore said "no backup …" for every save and put back only the rest. The backups themselves are complete: update, then restore yours again.
+- **Backup & Restore brings your saves back again.** Since 13.0.7, a restore put back everything but the saves. The backups themselves are complete: update, then restore yours again. It also works on a PS5 you have reset, where the games have no saves yet. For a PS4 game, start it once and save first; the app tells you which ones.
 - **Trophies on a game's page.** For a PS5 game installed on the connected PS5: every trophy with its picture and grade, what each user has earned, and when. Hidden trophies stay hidden until you ask for them. It only looks, nothing on the PS5 changes. PS4 games have no list, because the PS5 keeps their progress encrypted.
 - **Can't connect? Check now finds the reason.** It looks for the PS5 by itself and names one cause: the PS5 has a new address, it is in rest mode, a VPN is in the way, or its address is on another network than yours.
 - **A slow upload names a slow cable.** At the speed a 100 Mbit connection has (about 11 MB/s), the app now says so, and that it is most likely the cable or an old port. Until now it only said "Limited by: network".

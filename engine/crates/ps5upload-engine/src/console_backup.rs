@@ -35,6 +35,8 @@ const MANIFEST: &str = "backup.json";
 const FORMAT: u32 = 1;
 /// Under a backup folder: saves as zips, and everything else at its console path.
 const SAVES_DIR: &str = "saves";
+/// Where the saves a restore replaces are kept, inside the backup.
+const BEFORE_RESTORE_DIR: &str = "before-restore";
 const FILES_DIR: &str = "files";
 /// Never reached in practice; a save's backups in this folder are never thrown away.
 const KEEP_ALL: u32 = 1000;
@@ -169,9 +171,12 @@ fn outcome(group: &str, item: &str, r: Result<(), String>) -> Outcome {
     }
 }
 
-/// The refusal for a user with no save of the game yet (`save_copy::no_target_save`).
+/// The refusals the person can do something about: a user with no save of the game yet
+/// (`save_copy::no_target_save`), or with no save of any game (no save database to put it in).
 fn needs_a_save(e: &str) -> bool {
-    e.contains("has no save of") || e.contains("no save of this user")
+    e.contains("has no save of")
+        || e.contains("no save of this user")
+        || e.contains("has no saved data on this PS5 yet")
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -730,7 +735,24 @@ fn restore_save(
         format!("no backup {}", at.display())
     })?;
     if to == s.user_id {
-        save_backup::restore_zip(host, &s.title_id, &zip, &s.path, to)
+        // As every other restore the person asks for: a reset PS5 has no folder for the game yet,
+        // and a save only shows once it is in the user's save database.
+        let beside = Some(root.join(BEFORE_RESTORE_DIR));
+        save_backup::restore_file(
+            host,
+            &s.title_id,
+            &zip,
+            &s.path,
+            to,
+            Some(s.user_id),
+            beside,
+        )
+        // Their own save, so this only comes up when the PS5 has none of the game: said as what to
+        // do about it.
+        .map_err(|e| match e == save_copy::PS4_NOT_MADE_THEIRS {
+            true => save_copy::no_target_save(&s.title_id),
+            false => e,
+        })
     } else {
         save_copy::restore_to_user(live, &s.title_id, &s.file, &zip, to)
             .map(|_| ())
@@ -781,7 +803,7 @@ fn restore(
         return Ok(());
     }
     let here: Vec<u32> = users_of(host).iter().map(|u| u.uid).collect();
-    let live = save_copy::Live::keeping_in(host, root.join("before-restore"));
+    let live = save_copy::Live::keeping_in(host, root.join(BEFORE_RESTORE_DIR));
     for s in saves {
         stopped()?;
         step += 1;
@@ -1062,6 +1084,10 @@ mod tests {
             Err("The other user has no save of PPSA1 yet. Start the game once.".into()),
         );
         assert_eq!(o.result, "needs_save");
+        // A user who never saved anything on a reset PS5.
+        assert!(needs_a_save(
+            "That user has no saved data on this PS5 yet, so a save can't be added for them."
+        ));
         assert_eq!(outcome(GROUP_SAVES, "PPSA1", Ok(())).result, "done");
         assert_eq!(
             outcome(GROUP_SAVES, "PPSA1", Err("x".into())).result,

@@ -30,6 +30,7 @@ describe("the trophies card", () => {
     const list = [t("0000", { grade: "platinum" }), t("0001", { earned: true, earned_at: 100 }), t("0002", { earned: true, earned_at: 900 })];
     expect(trophyOrder(list).map((x) => x.id)).toEqual(["0002", "0001", "0000"]);
     const h = html(view(list));
+    expect(h).toContain('data-testid="trophies-card"');
     expect(h).toContain("2 of 3 earned");
     expect(h).toContain("Bronze 2/2");
     expect(h).toContain("Platinum 0/1");

@@ -931,8 +931,12 @@ fn ps5_save_of<'a>(
     Err(format!("{who} has no save of {title_id}"))
 }
 
+/// A PS4 save can't be entered in a user's save database, so it needs one of theirs to go into.
+pub(crate) const PS4_NOT_MADE_THEIRS: &str =
+    "This backup is a PS4 save: only a PS5 save can be made another user's.";
+
 /// The error when the user a save goes to has none of the game yet.
-fn no_target_save(title_id: &str) -> String {
+pub(crate) fn no_target_save(title_id: &str) -> String {
     format!(
         "The other user has no save of {title_id} yet. Start the game once as that user and save, then try again."
     )
@@ -1370,9 +1374,7 @@ fn restore_owned(
     added: &[String],
 ) -> Result<Vec<String>, Failed> {
     if images.iter().any(|i| ps4_image(&src.join(i))) {
-        return Err(
-            "This backup is a PS4 save: only a PS5 save can be made another user's.".into(),
-        );
+        return Err(PS4_NOT_MADE_THEIRS.into());
     }
     if !c.user_has_saves(to_user)? {
         return Err("That user has no saved data on this PS5 yet, so a save can't be added for them. Start any PS5 game once as that user and save, then try again.".into());
