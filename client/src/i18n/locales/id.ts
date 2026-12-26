@@ -3618,6 +3618,7 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "pkg.reason.bad_request": "Pemasang menolak permintaan.",
 "pkg.reason.later_part": "File ini adalah bagian lanjutan dari sebuah paket dan tidak bisa dipasang sendiri. Letakkan semua bagian dalam satu folder, lalu pasang bagian pertama.",
 "pkg.reason.parts_on_ps5": "Paket ini terbagi menjadi beberapa bagian di PS5 dan tidak bisa dipasang dari sini. Buka foldernya di Berkas, lalu pasang bagian pertama di sana.",
+"pkg.reason.part_missing": "Ada bagian paket ini yang hilang. Paket yang terdiri dari beberapa berkas (…_0.pkg, …_1.pkg) membutuhkan semuanya di satu folder. Satukan, lalu pasang yang pertama.",
 "pkg.reason.sony_refused": "PS5 menolak pemasangan.",
 "pkg.reason.stream_unreachable": "PS5 tidak pernah menjangkau komputer ini untuk mengambil paket. Izinkan ps5upload di firewall komputer ini (di Windows, untuk jaringan Privat dan Publik), tempatkan komputer dan PS5 di jaringan yang sama tanpa VPN, dan setel Server Proxy PS5 ke “Jangan Gunakan”. Unggah & pasang bisa berjalan tanpa koneksi ini.",
 "pkg.reason.stream_proxy": "Pengaturan proxy PS5 memblokir stream. Di Pengaturan Lanjutan jaringan PS5, setel Server Proxy ke “Jangan Gunakan”, atau pakai Unggah & pasang, yang membaca paket dari penyimpanan lokal PS5.",

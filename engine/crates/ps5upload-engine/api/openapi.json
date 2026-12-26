@@ -5210,6 +5210,7 @@
           "reply_lost",
           "later_part",
           "unfinished",
+          "part_missing",
           "parts_on_console"
         ],
         "type": "string"

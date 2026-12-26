@@ -107,6 +107,8 @@ pub enum FailReason {
     /// The package's file is not whole: still being downloaded or copied, or cut short. Refused
     /// before the installer, which would first remove the game it replaces.
     Unfinished,
+    /// The first part of a package in parts, without the part that has to follow it in its folder.
+    PartMissing,
     /// The first of several parts of a package on the PS5: this install would hand over that part
     /// alone. `/api/pkg/install-parts` installs the set.
     PartsOnConsole,

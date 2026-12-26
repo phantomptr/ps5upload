@@ -3639,6 +3639,7 @@ library_mount_tooltip_smp: "Dieses Abbild an ShadowMount+ übergeben, das es ein
 "pkg.reason.bad_request": "Der Installer hat die Anfrage abgelehnt.",
 "pkg.reason.later_part": "Diese Datei ist ein späterer Teil eines Pakets und lässt sich nicht allein installieren. Lege alle Teile in einen Ordner und installiere den ersten.",
 "pkg.reason.parts_on_ps5": "Dieses Paket liegt in mehreren Teilen auf der PS5 und lässt sich von hier aus nicht installieren. Öffne seinen Ordner unter Dateien und installiere dort den ersten Teil.",
+"pkg.reason.part_missing": "Ein Teil dieses Pakets fehlt. Pakete aus mehreren Dateien (…_0.pkg, …_1.pkg) brauchen alle davon in einem Ordner. Lege sie zusammen und installiere dann die erste.",
 "pkg.reason.sony_refused": "Die PS5 hat die Installation abgelehnt.",
 "pkg.reason.stream_unreachable": "Die PS5 hat diesen Computer nie erreicht, um das Paket abzurufen. Lass ps5upload durch die Firewall dieses Computers (unter Windows für private und öffentliche Netzwerke), halte Computer und PS5 im selben Netzwerk ohne VPN und stelle den Proxy-Server der PS5 auf „Nicht verwenden“. Hochladen & installieren funktioniert ohne diese Verbindung.",
 "pkg.reason.stream_proxy": "Die Proxy-Einstellung der PS5 hat den Stream blockiert. Stelle in den erweiterten Netzwerkeinstellungen der PS5 den Proxy-Server auf „Nicht verwenden“ oder nutze Hochladen & installieren – das liest das Paket aus dem lokalen Speicher der PS5.",

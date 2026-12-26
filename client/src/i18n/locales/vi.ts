@@ -3611,6 +3611,7 @@ library_mount_tooltip_smp: "Giao ảnh đĩa này cho ShadowMount+, nó sẽ g�
 "pkg.reason.bad_request": "Trình cài đặt đã từ chối yêu cầu.",
 "pkg.reason.later_part": "Tệp này là phần sau của một gói nên không thể cài riêng. Hãy đặt tất cả các phần vào một thư mục rồi cài phần đầu tiên.",
 "pkg.reason.parts_on_ps5": "Gói này được chia thành nhiều phần trên PS5 và không thể cài từ đây. Hãy mở thư mục của gói trong Tệp rồi cài phần đầu tiên ở đó.",
+"pkg.reason.part_missing": "Gói này bị thiếu một phần. Gói gồm nhiều tệp (…_0.pkg, …_1.pkg) cần có đủ tất cả trong cùng một thư mục. Hãy đặt chúng cạnh nhau rồi cài tệp đầu tiên.",
 "pkg.reason.sony_refused": "PS5 đã từ chối cài đặt.",
 "pkg.reason.stream_unreachable": "PS5 chưa từng kết nối được tới máy tính này để tải gói. Cho phép ps5upload qua tường lửa của máy tính này (trên Windows, cho cả mạng Riêng tư và Công cộng), để máy tính và PS5 cùng một mạng và tắt VPN, và đặt Máy chủ proxy của PS5 thành “Không sử dụng”. Tải lên & cài hoạt động mà không cần kết nối này.",
 "pkg.reason.stream_proxy": "Cài đặt proxy của PS5 đã chặn luồng truyền. Trong Cài đặt nâng cao của mạng PS5, đặt Máy chủ proxy thành “Không sử dụng”, hoặc dùng Tải lên & cài, cách này đọc gói từ bộ nhớ cục bộ của PS5.",

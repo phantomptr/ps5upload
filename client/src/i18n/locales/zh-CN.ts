@@ -3569,6 +3569,7 @@ library_mount_tooltip_smp: "把此镜像交给 ShadowMount+，由它挂载并注
 "pkg.reason.bad_request": "安装程序拒绝了该请求。",
 "pkg.reason.later_part": "这个文件是安装包的后续分卷，不能单独安装。请把所有分卷放进同一个文件夹，然后安装第一个。",
 "pkg.reason.parts_on_ps5": "这个安装包在 PS5 上分成了多个文件，不能从这里安装。请在“文件”中打开它所在的文件夹，然后在那里安装第一个分卷。",
+"pkg.reason.part_missing": "这个安装包缺少一部分。由多个文件组成的安装包（…_0.pkg、…_1.pkg）需要把所有文件放在同一个文件夹中。请把它们放在一起，然后安装第一个。",
 "pkg.reason.sony_refused": "PS5 拒绝了此次安装。",
 "pkg.reason.stream_unreachable": "PS5 始终无法连接到这台电脑来获取软件包。请在这台电脑的防火墙中允许 ps5upload（Windows 上需同时允许专用和公用网络），让电脑和 PS5 处于同一网络且关闭 VPN，并把 PS5 的代理服务器设为“不使用”。“上传并安装”无需此连接。",
 "pkg.reason.stream_proxy": "PS5 的代理设置阻止了串流。请在 PS5 网络的高级设置中把代理服务器设为“不使用”，或改用“上传并安装”，它会从 PS5 本地存储读取软件包。",

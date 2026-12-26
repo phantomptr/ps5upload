@@ -16,6 +16,7 @@ import { hostOf } from "../lib/addr";
 import { loadUploadDest, saveUploadDest } from "../lib/uploadDrive";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
+import { namedAsLaterPart } from "../lib/pkgParts";
 import { isTarArchiveName, tarSuffix } from "../lib/tarNames";
 import { remoteApi } from "../api/remote";
 import { materializeRemote } from "../lib/materialize";
@@ -76,6 +77,14 @@ export interface PkgSourceInfo {
 /** A split package: it installs with Stream & install only (PkgSourceInfo.parts). */
 export function isSplitPkg(source: Pick<PickedSource, "kind" | "pkgInfo"> | null | undefined): boolean {
   return source?.kind === "pkg" && (source.pkgInfo?.parts ?? 1) > 1;
+}
+
+/** Why a later part of a package, picked on its own, is not taken. */
+export function laterPartText(): string {
+  return trStatic(
+    "pkg.reason.later_part",
+    "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",
+  );
 }
 
 export interface PickedSource {
@@ -413,6 +422,9 @@ export const useUploadStore = create<UploadState>((set, get) => ({
           parts?: unknown[];
           total_size?: number;
         };
+        if (!meta.head?.content_id && namedAsLaterPart(path.split(/[/\\]/).pop() ?? path)) {
+          throw new Error(laterPartText());
+        }
         const source: PickedSource = {
           kind: "pkg",
           path,
@@ -437,10 +449,14 @@ export const useUploadStore = create<UploadState>((set, get) => ({
         if (get().source?.path !== path) return;
         set({ source, detecting: false, detectError: null });
       } catch (e) {
-        const detectError = trStatic(
-          "upload_pkg_header_unreadable",
-          "Couldn't read the .pkg header: {error}",
-        ).replace("{error}", () => humanizePs5Error(e instanceof Error ? e.message : String(e)));
+        const why = e instanceof Error ? e.message : String(e);
+        const detectError =
+          why === laterPartText()
+            ? why
+            : trStatic(
+                "upload_pkg_header_unreadable",
+                "Couldn't read the .pkg header: {error}",
+              ).replace("{error}", () => humanizePs5Error(why));
         if (landInStashedDraft(pickedFor, path, { detectError })) return;
         if (get().source?.path !== path) return;
         set({ detecting: false, detectError });

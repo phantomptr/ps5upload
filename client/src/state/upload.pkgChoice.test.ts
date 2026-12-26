@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The package header read: one part, or a split package's part.
 let parts = 1;
+let contentId = "UP0000-PPSA01234_00-GAME000000000000";
 const invoke = vi.fn(async (cmd: string) => {
   if (cmd !== "pkg_metadata_split") throw new Error(`unexpected ${cmd}`);
   return {
-    head: { content_id: "UP0000-PPSA01234_00-GAME000000000000", title: "Game", category: "gd", platform: "PS5" },
+    head: { content_id: contentId, title: "Game", category: "gd", platform: "PS5" },
     parts: Array.from({ length: parts }, () => ({})),
     total_size: 10,
   };
@@ -62,6 +63,20 @@ describe("a .pkg picked on Upload", () => {
     expect(s.detectError).toBeNull();
   });
 
+  it("a later part on its own says what to do instead", async () => {
+    contentId = "";
+    try {
+      await useUploadStore.getState().pickFile("/d/Game_1.pkg");
+      expect(useUploadStore.getState().detectError).toMatch(/^This file is a later part.*install the first one\.$/);
+      await expect(inspectSource("C:\\d\\Game_02.pkg", false, null)).rejects.toThrow(/later part/);
+      // Another file without an id is not called one.
+      await useUploadStore.getState().pickFile("/d/Game.pkg");
+      expect(useUploadStore.getState().detectError).toBeNull();
+    } finally {
+      contentId = "UP0000-PPSA01234_00-GAME000000000000";
+    }
+  });
+
   it("remembers the choice and picks the package again that way", async () => {
     await useUploadStore.getState().pickFile("/d/Game.pkg");
     await useUploadStore.getState().setPkgChoice("copy");
@@ -97,6 +112,25 @@ describe("a .pkg in the review list", () => {
     parts = 2;
     expect(await inspectSource("/d/Game_0.pkg", false, null, "install")).toMatchObject({ kind: "pkg", pkgInfo: { parts: 2 } });
     expect((await inspectSource("/d/Game_0.pkg", false, null, "copy")).kind).toBe("file");
+  });
+
+  it("the later parts of a package on the list go with its first part", async () => {
+    const paths = () => useUploadBatch.getState().rows.map((r) => r.path);
+    parts = 2;
+    useUploadBatch.getState().add(
+      ["/d/Game_1.pkg", "/d/Game_0.pkg", "/d/Game_2.pkg", "/e/Game_1.pkg"].map((path) => ({ path, isDir: false })),
+    );
+    await flush();
+    // Two files belong to it: the third is something else, and so is one in another folder.
+    expect(paths()).toEqual(["/d/Game_0.pkg", "/d/Game_2.pkg", "/e/Game_1.pkg"]);
+    useUploadBatch.getState().add([{ path: "/d/Game_1.pkg", isDir: false }]);
+    expect(paths()).not.toContain("/d/Game_1.pkg");
+    // Copied as files, each part is a file of its own.
+    useUploadBatch.getState().clear();
+    localStorage.setItem(PKG_CHOICE_KEY, "copy");
+    useUploadBatch.getState().add(["/d/Game_0.pkg", "/d/Game_1.pkg"].map((path) => ({ path, isDir: false })));
+    await flush();
+    expect(paths()).toHaveLength(2);
   });
 
   it("new rows take the remembered choice; other rows have none", async () => {

@@ -264,6 +264,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "This package is in parts on the PS5, and it can't be installed from here. Open its folder in Files and install the first part there.",
     true,
   ],
+  part_missing: [
+    "pkg.reason.part_missing",
+    "A part of this package is missing. Packages that come as several files (…_0.pkg, …_1.pkg) need all of them in one folder. Put them together, then install the first one.",
+    true,
+  ],
   later_part: [
     "pkg.reason.later_part",
     "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",

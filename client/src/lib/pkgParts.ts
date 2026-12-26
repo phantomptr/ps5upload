@@ -42,6 +42,39 @@ export function isFirstOfParts(name: string, siblings: readonly { name: string }
   });
 }
 
+const inFolder = (path: string) => {
+  const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  return { dir: path.slice(0, at), name: path.slice(at).toLowerCase() };
+};
+
+/** The place of `name` in a package in parts, and whose: 0 is the first part. Null for any other name. */
+function partOf(name: string): { set: string; at: number } | null {
+  const suffix = SUFFIX_PART.exec(name);
+  if (suffix) return { set: suffix[1], at: Number(suffix[2]) + 1 };
+  const counted = countedPart(name);
+  if (counted) return { set: `${counted.lead}.`, at: counted.n };
+  const named = NAMED_PART.exec(name);
+  return named ? { set: `${named[1]}_`, at: Number(named[2]) } : null;
+}
+
+/** `name` is what a later part of a package is called. A name only: `Game_2.pkg` can be a package. */
+export function namedAsLaterPart(name: string): boolean {
+  const part = partOf(name.toLowerCase());
+  return !!part && part.at > (countedPart(name) ? 1 : 0);
+}
+
+/** `path` is one of the later parts of the package that starts at `first` and has `parts` files. */
+export function isPartOf(path: string, first: string, parts: number): boolean {
+  const a = inFolder(path);
+  const b = inFolder(first);
+  if (parts < 2 || a.dir !== b.dir || a.name === b.name || namedAsLaterPart(b.name)) return false;
+  const later = partOf(a.name);
+  if (!later) return false;
+  const lead = partOf(b.name);
+  if (!lead) return later.set === b.name && later.at < parts;
+  return later.set === lead.set && later.at > lead.at && later.at - lead.at < parts;
+}
+
 export interface PartsText {
   key:
     | "cw_pkg_err_part_missing"

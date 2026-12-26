@@ -3616,6 +3616,7 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "pkg.reason.bad_request": "Yükleyici isteği reddetti.",
 "pkg.reason.later_part": "Bu dosya bir paketin sonraki parçası ve tek başına yüklenemez. Tüm parçaları tek bir klasöre koyup ilkini yükleyin.",
 "pkg.reason.parts_on_ps5": "Bu paket PS5'te parçalara bölünmüş durumda ve buradan yüklenemez. Dosyalar bölümünde klasörünü açın ve ilk parçayı oradan yükleyin.",
+"pkg.reason.part_missing": "Bu paketin bir parçası eksik. Birden çok dosyadan oluşan paketlerin (…_0.pkg, …_1.pkg) tüm dosyaları aynı klasörde olmalıdır. Hepsini bir araya koyun, sonra ilkini yükleyin.",
 "pkg.reason.sony_refused": "PS5 kurulumu reddetti.",
 "pkg.reason.stream_unreachable": "PS5 paketi almak için bu bilgisayara hiç ulaşamadı. ps5upload'a bu bilgisayarın güvenlik duvarında izin verin (Windows'ta özel ve genel ağlar için), bilgisayarı ve PS5'i VPN olmadan aynı ağda tutun ve PS5'in proxy sunucusunu “Kullanma” olarak ayarlayın. Yükle ve kur bu bağlantı olmadan çalışır.",
 "pkg.reason.stream_proxy": "PS5'in proxy ayarı akışı engelledi. PS5'in gelişmiş ağ ayarlarında proxy sunucusunu “Kullanma” olarak ayarlayın ya da paketi PS5'in yerel depolamasından okuyan Yükle ve kur'u kullanın.",
