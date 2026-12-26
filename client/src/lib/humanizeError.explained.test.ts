@@ -33,3 +33,10 @@ describe("a refused install that is explained already", () => {
     expect(humanizePs5Error("sony refused", 0x80b2ffff)).toMatch(/refused to install this package/);
   });
 });
+
+describe("a save the game never stopped writing to", () => {
+  it("says so, and what to do", () => {
+    const raw = "save_keeps_changing: the game kept writing to this save while it was copied (sdimg_A); nothing was backed up";
+    expect(humanizePs5Error(raw)).toMatch(/^The game kept writing .* Close the game/);
+  });
+});

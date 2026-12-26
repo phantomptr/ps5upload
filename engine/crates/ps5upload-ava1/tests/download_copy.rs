@@ -165,6 +165,7 @@ fn counters() -> Counters {
         files_finalized: Arc::default(),
         bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
+        changed: Arc::default(),
     }
 }
 
@@ -1967,4 +1968,49 @@ async fn a_finished_file_moved_away_from_an_existing_folder_is_no_failure() {
     r.unwrap();
     assert!(std::fs::read(&away).unwrap() == bytes_for(5, 6 << 20));
     assert!(std::fs::read(out.join("Game/b_big.bin")).unwrap() == bytes_for(6, 14 << 20));
+}
+
+/// A game that saves while its save is copied: the job is done, and says which file it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_written_to_while_it_is_read_is_named() {
+    for written in [false, true] {
+        let d = temp(if written { "written-to" } else { "left-alone" });
+        let game = d.join("share/Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("save.img"), bytes_for(5, 12 << 20)).unwrap();
+        std::fs::write(game.join("key.bin"), bytes_for(6, 96)).unwrap();
+        let (_flaky, pool) = Flaky::start(&d).await;
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let c = counters();
+        let writes = async {
+            if !written {
+                return;
+            }
+            // From the start on: the sender reads far ahead of what has arrived here.
+            use std::io::{Seek, Write};
+            let mut f = std::fs::File::options()
+                .write(true)
+                .open(game.join("save.img"))
+                .unwrap();
+            while c.bytes.load(Ordering::Relaxed) < (2 << 20) {
+                f.seek(std::io::SeekFrom::Start(11 << 20)).unwrap();
+                f.write_all(&[9u8; 4096]).unwrap();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let run = local(
+            Arc::new(pool),
+            "Game",
+            DownloadKind::Folder,
+            &out,
+            c.clone(),
+            74,
+        );
+        let (r, ()) = tokio::join!(run, writes);
+        r.unwrap();
+        let changed: Vec<String> = c.changed.lock().unwrap().iter().cloned().collect();
+        let want: &[&str] = if written { &["save.img"] } else { &[] };
+        assert_eq!(changed, want);
+    }
 }

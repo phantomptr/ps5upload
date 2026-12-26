@@ -324,6 +324,7 @@ import { createLongPress } from "../../lib/longPress";
 import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from "./phoneFiles";
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
+import { jobLiveFromSnapshot } from "../../lib/jobLive";
 
 function parent(p: string): string {
   if (p === "/" || p === "") return "/";
@@ -3341,6 +3342,7 @@ export default function FileSystemScreen() {
         onDone: () => {
           outcome = "done";
           fsDownload.end(null);
+          void warnIfChanged(jobId);
         },
         onFailed: (error) => {
           outcome = "failed";
@@ -3352,6 +3354,22 @@ export default function FileSystemScreen() {
       { jobStatus: (id) => jobStatus(id) },
     );
     return outcome;
+  };
+
+  /** A finished download some of whose files were written to on the PS5 while they were read. */
+  const warnIfChanged = async (jobId: string) => {
+    const snap = await jobStatus(jobId).catch(() => null);
+    const live = snap ? jobLiveFromSnapshot(snap) : undefined;
+    if (!live?.changedCount) return;
+    const names = (live.changedFiles ?? []).slice(0, 3);
+    const more = live.changedCount - names.length;
+    pushNotification("warning", withConsolePrefix(host, tr("file_system", undefined, "Files")), {
+      body: tr(
+        "fs_download_changed",
+        { count: live.changedCount, files: names.join(", ") + (more > 0 ? ` +${more}` : "") },
+        "Changed on the PS5 while it was being copied ({count}): {files}. The copy may be a mix of old and new. Download it again once nothing is writing to it.",
+      ),
+    });
   };
 
   /** Copy or move `list` into one folder picked on `server` (#953), one item after another: a

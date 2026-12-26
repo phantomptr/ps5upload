@@ -145,6 +145,8 @@ function Results({ status }: { status: BackupStatus }) {
   const tr = useTr();
   const failed = status.outcomes.filter((o) => o.result === "failed");
   const waiting = status.outcomes.filter((o) => o.result === "needs_save");
+  // Copied, but these files never held still: their names are the detail.
+  const changing = status.outcomes.filter((o) => o.result === "done" && o.detail);
   return (
     <div className="space-y-2" data-testid="cb-results">
       {status.state === "failed" && (
@@ -173,6 +175,29 @@ function Results({ status }: { status: BackupStatus }) {
                 "cb_needs_save_hint",
                 undefined,
                 "Start each game once as that user and save, then run this restore again. Doing it again is safe.",
+              )}
+            </>
+          }
+        />
+      )}
+      {changing.length > 0 && (
+        <WarningCard
+          title={tr(
+            "cb_changing",
+            { n: changing.reduce((n, o) => n + (o.detail ?? "").split(", ").length, 0) },
+            "{n} files were being written while they were copied",
+          )}
+          detail={
+            <>
+              {changing.map((o, i) => (
+                <span key={`${i}-${o.item}`} className="block break-words">
+                  {o.item}: {o.detail}
+                </span>
+              ))}
+              {tr(
+                "cb_changing_hint",
+                undefined,
+                "These copies may be a mix of old and new. If you need them, close all games and homebrew and make the backup again.",
               )}
             </>
           }

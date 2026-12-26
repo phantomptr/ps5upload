@@ -181,6 +181,9 @@ export function humanizePs5Error(
   // Something else is there: damage on the way.
   if (/PS5 FIH embedded CNT|\bembedded CNT magic mismatch/.test(raw)) return te("err_pkg_damaged");
 
+  // The engine copied the save three times and the game wrote to it each time (save_backup.rs).
+  if (raw.includes("save_keeps_changing")) return te("err_save_keeps_changing");
+
   const kept = helperKeptText(raw);
   if (kept) return kept;
 

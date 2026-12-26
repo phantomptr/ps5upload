@@ -43,6 +43,10 @@ pub struct Counters {
     pub files_finalized: Arc<AtomicU64>,
     pub bytes_finalized: Arc<AtomicU64>,
     pub total: Option<Arc<AtomicU64>>,
+    /// Files, by their path in the listing, that were written to on the console while they were
+    /// read: the copy may mix old and new. Filled when the download is done. A small file is
+    /// read again by the console until it holds still, so these are large ones.
+    pub changed: Arc<Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Copies AVA1's progress into the counters every 200 ms until dropped, and once more on
@@ -1066,6 +1070,19 @@ fn run(
             );
             let (why, dropped) = match download_job(&mut link, src, flags, sink.clone(), o).await {
                 Ok(r) => {
+                    let changed = std::mem::take(&mut *progress.changed_files.lock().unwrap());
+                    if !changed.is_empty() {
+                        ps5upload_core::clog!(
+                            Warn,
+                            "transfer",
+                            "ava1 download {}: {} file(s) were written to on the console while they \
+                             were read, so the copy may mix old and new: {}",
+                            crate::upload::hex(&job_id),
+                            changed.len(),
+                            changed.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                        );
+                    }
+                    *counters.changed.lock().unwrap() = changed;
                     let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                     return Ok(r.bytes);
                 }

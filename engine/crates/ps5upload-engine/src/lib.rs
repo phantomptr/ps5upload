@@ -13165,7 +13165,9 @@ fn start_ava1_download(
         files_finalized: Arc::clone(&progress_files_finalized),
         bytes_finalized: Arc::clone(&progress_bytes_finalized),
         total: Some(dynamic_total),
+        changed: Arc::default(),
     };
+    let changed = Arc::clone(&counters.changed);
     // POST /api/jobs/{id}/cancel flips this; the download stops at its next check and
     // the job ends failed with `transfer_cancelled`, like a cancelled upload.
     let cancel = register_transfer_cancel(job_id);
@@ -13183,6 +13185,7 @@ fn start_ava1_download(
             started_at_ms,
             dest_display,
             &progress_files,
+            &changed,
             ready,
             || match &target {
                 Ava1DownloadTarget::Folder(dir, false) => ps5upload_ava1::download::to_local_kept(
@@ -13241,6 +13244,20 @@ fn start_ava1_download(
         .into_response()
 }
 
+/// How many changed files a finished download names; all of them are counted.
+const CHANGED_NAMES: usize = 20;
+
+/// What a finished download says about files that were written to while they were read, in the
+/// same words as an upload's (`changed_count`, `changed_files`). None: there were none.
+fn changed_body(changed: &std::collections::BTreeSet<String>) -> Option<serde_json::Value> {
+    (!changed.is_empty()).then(|| {
+        serde_json::json!({
+            "changed_count": changed.len(),
+            "changed_files": changed.iter().take(CHANGED_NAMES).collect::<Vec<_>>(),
+        })
+    })
+}
+
 /// Runs a download's transfer and records how the job ended: done, or failed with the
 /// transfer's error (`transfer_cancelled` after a cancel). `ready` records its own
 /// failure and returns false when the console cannot take the job.
@@ -13252,6 +13269,7 @@ fn run_download_job(
     started_at_ms: u64,
     dest_display: String,
     progress_files: &AtomicU64,
+    changed: &Mutex<std::collections::BTreeSet<String>>,
     ready: impl FnOnce() -> bool,
     transfer: impl FnOnce() -> anyhow::Result<u64>,
 ) {
@@ -13280,7 +13298,7 @@ fn run_download_job(
                     files_sent: files,
                     skipped_files: 0,
                     skipped_bytes: 0,
-                    commit_ack: None,
+                    commit_ack: changed_body(&changed.lock().unwrap()),
                 },
             );
         }
@@ -17150,6 +17168,7 @@ mod cancel_registry_tests {
                 now_ms(),
                 out.to_string_lossy().into_owned(),
                 &files,
+                &Mutex::default(),
                 || true,
                 || {
                     ps5upload_ava1::download::to_local_in(
