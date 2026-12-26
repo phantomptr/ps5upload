@@ -825,6 +825,9 @@ If you find this tool useful, consider buying me a coffee!
 
 * Join UndefinedLab on Discord: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
 * Support me on Ko-fi: [https://ko-fi.com/B0B81S0WUA](https://ko-fi.com/B0B81S0WUA)
+* More from the maker of PS5Upload: [phantomptr.com](https://phantomptr.com/), with the stories behind it, like
+  [a 10G adapter that was stuck at 220 MB/s](https://phantomptr.com/blog/usb-adapter) and
+  [how a friend ends up on your PS5](https://phantomptr.com/blog/how-a-friend-joins)
 
 [![Support me on Ko-fi](https://storage.ko-fi.com/cdn/kofi3.png?v=3)](https://ko-fi.com/B0B81S0WUA)
 
