@@ -14,6 +14,7 @@ What's new in ps5upload, written for humans.
 - **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for the uploads and installs too, and gives you a minute to cancel. Only in the desktop app.
 - **Name a package like its source (#1368).** A new switch in the **Workshop**'s options. Without it, a package is still named after the game's content ID.
 - **Eject a USB drive while something else is running (#1371).** An upload to the internal drive no longer blocks it. Only work that uses this very drive does, and a forced eject still waits for everything.
+- **PS5Upload Play for the PS4** has a new file name among the downloads: `Play-for-PS4-FAKE99262-….pkg`. The app in it is the same.
 - **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
 
 ## 14.0.8

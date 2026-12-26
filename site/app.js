@@ -199,7 +199,7 @@ const KINDS = [
   { re: /-ios-unsigned\.ipa$/, os: "ios", label: () => t("dl.ios", "iPhone, sideload"), note: ".ipa" },
   // For the PS5 itself: PS5Upload Play (the package, and the app folder PS5Upload installs) and the helper.
   // PS5Upload Play PS4 first: the PS5 app's rule below would also take its name.
-  { re: /^PS5Upload-Play-PS4-[\w-]*?[\d.]+\.pkg$/, os: "ps4", label: () => t("dl.play_ps4_pkg", "PS5Upload Play PS4, package"), note: ".pkg" },
+  { re: /^(?:PS5Upload-Play|Play-for)-PS4-[\w-]*?[\d.]+\.pkg$/, os: "ps4", label: () => t("dl.play_ps4_pkg", "PS5Upload Play PS4, package"), note: ".pkg" },
   { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.pkg$/, os: "ps5", label: () => t("dl.play_pkg", "PS5Upload Play PS5, package"), note: ".pkg" },
   { re: /^PS5Upload-Play-[\w-]*?[\d.]+\.zip$/, os: "ps5", label: () => t("dl.play_zip", "PS5Upload Play PS5, app folder"), note: ".zip" },
   { re: /^ps5upload-[\d.]+\.elf$/, os: "ps5", label: () => t("dl.payload", "PS5 helper (payload)"), note: ".elf" },

@@ -39,6 +39,7 @@ test("classifies every asset name a release has shipped", () => {
     "ps5upload-13.1.2.elf": "helper",
     "ps5upload-installer.elf.gz": "helper",
     "PS5Upload-Play-PS5-FAKE99261-13.1.2.pkg": "play",
+    "Play-for-PS4-FAKE99262-14.0.9.pkg": "play",
     "PS5Upload-Play-FAKE99261-13.1.2.zip": "play",
     "ps5upload-engine-13.1.2-windows-x64.exe": "engine",
     "ps5upload-engine-13.1.2-linux-arm64": "engine",

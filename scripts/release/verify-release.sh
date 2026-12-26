@@ -74,9 +74,9 @@ if grep -qxF "$play_pkg" <<<"$optional"; then
     required="$(printf '%s\n%s' "$required" "$play_pkg")"
   fi
 fi
-# PS5Upload Play PS4 (PS5Upload-Play-PS4-FAKE99262-<v>.pkg), once the tag's apps/play/Makefile has
+# PS5Upload Play PS4 (Play-for-PS4-FAKE99262-<v>.pkg), once the tag's apps/play/Makefile has
 # the `ps4-spike` target that builds it (publish.yml requires it from then on).
-play_ps4="PS5Upload-Play-PS4-FAKE99262-$version.pkg"
+play_ps4="Play-for-PS4-FAKE99262-$version.pkg"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   git show "$tag:apps/play/Makefile" 2>/dev/null | grep -q '^ps4-spike:' && ps4_required=1 || ps4_required=0
 else

@@ -17,7 +17,9 @@
 #   scripts/play-app-ci.sh ps4 <out-dir>           after `build` (its assets): PS5Upload Play PS4 with
 #                                                  the OpenOrbis toolchain (pinned, sha256 checked,
 #                                                  kept in apps/play/.deps), our package writer, as
-#                                                  PS5Upload-Play-PS4-FAKE99262-<VERSION>.pkg
+#                                                  Play-for-PS4-FAKE99262-<VERSION>.pkg
+#                                                  (no "PS5" in this name: the store pkg-zone takes a release's
+#                                                  file by its console's name, and takes none when two match)
 #
 # The app's Makefile builds in Docker and owns its image names; this script only notices which
 # images appeared, so the cache needs no list that could drift from the app's build.
@@ -79,7 +81,7 @@ case "${1:-}" in
     work="$(mktemp -d)"
     make -C apps/play ps4-spike OO_PS4_TOOLCHAIN="$tc" PS4_OUT="$work"
     pkg="$(ls "$work"/UP9000-FAKE99262_00-PS5UPLOADPLAYPS4.pkg)"
-    cp -v "$pkg" "$out/PS5Upload-Play-PS4-FAKE99262-${version}.pkg"
+    cp -v "$pkg" "$out/Play-for-PS4-FAKE99262-${version}.pkg"
     rm -rf "$work"
     ;;
   pkg)

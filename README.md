@@ -201,7 +201,7 @@
     (`PS5Upload-Play-PS5-FAKE99261-<version>.pkg`) for consoles that install fake packages;
     ProsperoStore and PS5Upload's own install stay the main way.
   - **PS5Upload Play PS4:** the same app for a PS4 that installs packages
-    (`PS5Upload-Play-PS4-FAKE99262-<version>.pkg` in each release). It joins rooms from the Rooms
+    (`Play-for-PS4-FAKE99262-<version>.pkg` in each release). It joins rooms from the Rooms
     list or with a room code, on the same network or over the internet, with room voice, and plays
     as Player 2, 3 or 4 or watches. It can't host a room. It refuses to run on a PS5; don't install
     it on one. Not tested on a PS4 yet.
@@ -305,7 +305,7 @@ Pre-built downloads land on the
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
 | iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
 | PS5Upload Play PS5 (on the PS5) | `PS5Upload-Play-PS5-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
-| PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
+| PS5Upload Play PS4 (on a PS4) | `Play-for-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
 
 ### NixOS

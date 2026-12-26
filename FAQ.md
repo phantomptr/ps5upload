@@ -4613,7 +4613,7 @@ unofficial.
 
 **Q: Is there PS5Upload Play for the PS4?**
 Yes (13.1.10): **PS5Upload Play PS4**, for a PS4 set up to install packages. Each release on GitHub
-has it as `PS5Upload-Play-PS4-FAKE99262-<version>.pkg`; install it like any other package on the
+has it as `Play-for-PS4-FAKE99262-<version>.pkg`; install it like any other package on the
 PS4. It joins rooms from the Rooms list or with a room code, on the same network or over the
 internet, with room voice, and plays as Player 2, 3 or 4 or watches. It can't host a room. Voice
 uses the same keys as on a PS5: TOUCHPAD + L1 for the mic, hold TOUCHPAD + R1 to talk. It refuses to run on a PS5, and don't install it on a PS5: on some PS5s,
@@ -4634,7 +4634,7 @@ time, PS5Upload asks you to let it finish first.
 
 **Q: Is there a .pkg of PS5Upload Play?**
 Yes: each release on GitHub has `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, the same app as
-a PS5 package, for consoles set up to install fake packages. (`PS5Upload-Play-PS4-...pkg` is the
+a PS5 package, for consoles set up to install fake packages. (`Play-for-PS4-...pkg` is the
 PS4 app: see "Is there PS5Upload Play for the PS4?") Install it like any other package
 (**Install a package**). ProsperoStore and PS5Upload's own install (above) stay the main way: they
 need no package support, and PS5Upload can update and remove that copy for you.
