@@ -21316,6 +21316,7 @@
         "description": "What became of one folder or save.",
         "properties": {
           "detail": {
+            "description": "Why it failed; with `done`, the files that were being written to the whole time, so their\ncopies may mix old and new.",
             "type": [
               "string",
               "null"
