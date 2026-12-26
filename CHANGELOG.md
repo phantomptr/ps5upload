@@ -13,6 +13,7 @@ What's new in ps5upload, written for humans.
 - **A package that is still being downloaded** is now called "not complete yet" instead of damaged.
 - **USB network adapter:** its settings now say that the PS5 itself never uses it, for example for a NAS (#1258).
 - **Bug reports:** the helper's log now leaves out every file that isn't there. Needs the new helper.
+- **Windows and antivirus programs:** the app asked Windows about its firewall in a way that some antivirus programs may take for malware. It now asks openly. Whether this was the reason for the alarm in #1359 isn't proven yet.
 - **Docker:** to build the image yourself, use `engine/Dockerfile` with `--target webui` or `--target engine`; `engine/Dockerfile.webui` is gone.
 
 ## 14.0.5
