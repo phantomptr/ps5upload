@@ -17,6 +17,7 @@ import {
   consoleBackupApi,
   groupsInBackup,
   matchUser,
+  LEAVE_OUT,
   usersWithSaves,
   type BackupGroupId,
   type BackupManifest,
@@ -390,7 +391,13 @@ function RestorePane({
     try {
       // It replaces files on the PS5: asked first, like the snapshot restore.
       const ran = await restoreAfterConfirm(confirm, restoreConfirmOptions(tr), () =>
-        consoleBackupApi.restore(addr, dir, [...picked], map),
+        // Every user with saves is named: one left out here must not come back by their number.
+        consoleBackupApi.restore(
+          addr,
+          dir,
+          [...picked],
+          Object.fromEntries(fromUsers.map((u) => [String(u.uid), map[String(u.uid)] ?? LEAVE_OUT])),
+        ),
       );
       if (!ran) return;
     } catch (e) {

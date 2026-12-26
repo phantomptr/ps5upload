@@ -2486,13 +2486,14 @@ fn not_a_shared_save(dir: &Path) -> Result<(), String> {
 
 /// Puts the backup zip `zip` (on this computer) of `title_id` back into the save folder
 /// `save_path` on `host`: checked and unpacked first, the save there now backed up, then
-/// replaced (see `put_in_place`).
+/// replaced (see `put_in_place`, also for `beside`).
 pub(crate) fn restore_zip(
     host: &str,
     title_id: &str,
     zip: &Path,
     save_path: &str,
     user_id: u32,
+    beside: Option<&Path>,
 ) -> Result<(), String> {
     let _op = save_op(&[host]);
     // A save made on another PS5, or another user's here, does not load as this user's when it is
@@ -2508,7 +2509,7 @@ pub(crate) fn restore_zip(
     if a_save_is_open(host) {
         return Err(SAVE_OPEN_ERROR.into());
     }
-    restore_zip_with(host, title_id, zip, save_path, user_id, true)
+    restore_zip_with(host, title_id, zip, save_path, user_id, true, beside)
 }
 
 /// `restore_zip`, for a backup of a user this console no longer has under that ID (a reset gives
@@ -2524,7 +2525,7 @@ pub(crate) fn restore_zip_any_user(
     beside: Option<PathBuf>,
 ) -> Result<(), String> {
     let _op = save_op(&[host]);
-    match restore_zip(host, title_id, zip, save_path, user_id) {
+    match restore_zip(host, title_id, zip, save_path, user_id, beside.as_deref()) {
         Err(e) if e == OTHER_USER_ERROR || e == OTHER_CONSOLE_ERROR => {
             let from = backup_user(zip, title_id);
             restore_made_theirs(host, title_id, zip, from, user_id, beside)
@@ -2632,6 +2633,7 @@ pub(crate) fn restore_zip_with(
     save_path: &str,
     user_id: u32,
     keep_current: bool,
+    beside: Option<&Path>,
 ) -> Result<(), String> {
     let _op = save_op(&[host]);
     let s = settings();
@@ -2667,6 +2669,7 @@ pub(crate) fn restore_zip_with(
             Some(crate::save_backup_server::BEFORE_RESTORE_TAG),
             keep_current,
             Some(zip),
+            beside,
         )
     })();
     let _ = cleanup_temp_dir(&tmp_s);
@@ -2726,6 +2729,15 @@ pub(crate) fn all_entries(
     }
 }
 
+/// The folder a replaced save is kept in: the backup folder, else `beside`. Empty when there is
+/// neither, or when the server (`server`: one is set) gets it.
+fn keep_replaced_in(dir: &str, server: bool, beside: Option<&Path>) -> String {
+    match beside {
+        Some(b) if dir.trim().is_empty() && !server => b.to_string_lossy().into_owned(),
+        _ => dir.to_string(),
+    }
+}
+
 /// Replace what is in the console's save folder `save_path` with the files of the local folder
 /// `src`: the save there now is backed up first (tagged `tag`, so it can be put back), then the
 /// folder is emptied (kept itself: the console refuses a fresh mkdir under its save root) and
@@ -2744,12 +2756,15 @@ pub(crate) fn put_in_place(
     tag: Option<&str>,
     keep_current: bool,
     restoring: Option<&Path>,
+    beside: Option<&Path>,
 ) -> Result<(), String> {
     // Every name first: this empties the folder.
     save_folder_ok(save_path, title_id)?;
     let _op = save_op(&[host]);
     // Keep what is there now, so the change can be undone: in the backup folder, or (with none
-    // set) on the server the save backups go to.
+    // set) on the server the save backups go to, or (with neither) in `beside`. Without any of
+    // them the copy is only for putting the save back if this fails.
+    let keep_in = keep_replaced_in(&s.dir, crate::save_backup_server::configured(), beside);
     let current = SaveEntry {
         title_id: title_id.to_string(),
         user_id: user_id as i32,
@@ -2768,9 +2783,9 @@ pub(crate) fn put_in_place(
     let mut scratch: Option<PathBuf> = None;
     if !keep_current {
         // Already kept by the caller, or nothing to keep.
-    } else if !s.dir.trim().is_empty() {
+    } else if !keep_in.trim().is_empty() {
         kept = Some(
-            back_up_one_sparing(host, &current, &s.dir, s.keep, tag, &|| Ok(()), restoring)
+            back_up_one_sparing(host, &current, &keep_in, s.keep, tag, &|| Ok(()), restoring)
                 .map_err(|e| format!("could not back up the current save first: {e}"))?,
         );
     } else {
@@ -2844,7 +2859,7 @@ pub(crate) fn put_in_place(
         (Err(why), None) => Err(why),
         // Every file of the folder back as it was, so a restore never leaves a save half put in.
         (Err(why), Some(zip)) => {
-            match restore_zip_with(host, title_id, &zip, save_path, user_id, false) {
+            match restore_zip_with(host, title_id, &zip, save_path, user_id, false, None) {
                 Ok(()) => {
                     drop_scratch();
                     Err(format!("{why}. The save there before was put back."))
@@ -3014,6 +3029,7 @@ fn import_ps4(
         &s,
         Some(BEFORE_PS4_TAG),
         true,
+        None,
         None,
     )?;
     crate::log_info!("save backup: PS4 save of {title_id} put on {host} ({save_path})");
@@ -5107,6 +5123,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Restore from a Backup & Restore folder: without a save backup folder the save it replaced
+    /// was deleted once the restore had worked (up to 14.0.9).
+    #[test]
+    fn a_replaced_save_is_kept_beside_the_backup_when_there_is_no_other_place() {
+        let beside = Some(Path::new("/b/before-restore"));
+        assert_eq!(keep_replaced_in("", false, beside), "/b/before-restore");
+        assert_eq!(keep_replaced_in(" ", false, beside), "/b/before-restore");
+        assert_eq!(keep_replaced_in("/saves", false, beside), "/saves");
+        assert_eq!(keep_replaced_in("", true, beside), "");
+        assert_eq!(keep_replaced_in("", false, None), "");
+    }
+
     /// A restore empties the folder it is given, so a save path that climbs out with `..` (it
     /// still ends with the title ID), or a title ID that is a path, is refused before the console
     /// or this computer is touched. The payload's own restore refuses the same (backup.c).
@@ -5141,6 +5169,7 @@ mod tests {
                 &Settings::default(),
                 None,
                 false,
+                None,
                 None,
             )
             .unwrap_err();

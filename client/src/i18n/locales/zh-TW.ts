@@ -8607,6 +8607,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "dump_err_closed": "遊戲在檔案複製完成前關閉了。請保持遊戲執行(停在開始畫面)直到傾印完成。",
 "setup_keep_title": "你的其他裝置",
 "setup_keep_label": "在這台 PS5 上保存我的設定",
+"setup_stayed_title": "你的設定仍在 {name} 上",
+"setup_stayed_body": "移除時 PS5 沒有回應。請在它開機時在這裡重新加入一次：PS5Upload 會自動從中清除你的設定。",
 "setup_keep_hint": "適用於只有你自己使用的 PS5，而且你在多台裝置上使用 PS5Upload。凡是開啟此選項的裝置，都會得到相同的設定和主機清單。這台 PS5 會保存你的設定、它自己的配對金鑰，以及你其他 PS5 的名稱和位址。任何能連線到它的人都能讀取這些內容，所以在朋友的 PS5 和與他人共用的 PS5 上請保持關閉。預設為關閉。",
 "backup_auto_hint_v3": "每天以及同步或還原之前都會備份。此應用程式保留最近 14 份。保存你設定的 PS5（設定 › 這台 PS5）還會保留每台裝置最新的一份。",
 "backup_device_unnamed": "未命名裝置",

@@ -8669,6 +8669,8 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "dump_err_closed": "파일을 복사하기 전에 게임이 종료되었습니다. 덤프가 끝날 때까지 (시작 화면에서) 실행 상태로 두세요.",
 "setup_keep_title": "내 다른 기기",
 "setup_keep_label": "이 PS5에 내 설정 보관",
+"setup_stayed_title": "내 설정이 아직 {name}에 있습니다",
+"setup_stayed_body": "제거할 때 PS5가 응답하지 않았습니다. PS5가 켜져 있을 때 여기에 다시 추가하면 PS5Upload가 내 설정을 알아서 지웁니다.",
 "setup_keep_hint": "PS5Upload를 여러 기기에서 쓰고, 나만 사용하는 PS5일 때 켜세요. 이 옵션을 켠 모든 기기는 같은 설정과 콘솔 목록을 갖게 됩니다. 이 PS5에는 내 설정, 이 PS5 자체의 페어링 키, 그리고 내 다른 PS5의 이름과 주소가 보관됩니다. 이 PS5에 연결할 수 있는 사람은 누구나 읽을 수 있으므로, 친구의 PS5나 함께 쓰는 PS5에서는 꺼 두세요. 기본값은 꺼짐입니다.",
 "backup_auto_hint_v3": "매일, 그리고 동기화나 복원 전에 백업합니다. 이 앱은 최근 14개를 보관합니다. 내 설정을 보관하는 PS5(설정 › 이 PS5)에는 각 기기의 최신 백업도 보관됩니다.",
 "backup_device_unnamed": "이름 없는 기기",

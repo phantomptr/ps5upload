@@ -8693,6 +8693,8 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "dump_err_closed": "Das Spiel wurde geschlossen, bevor seine Dateien kopiert waren. Lass es (im Startbildschirm) laufen, bis der Dump fertig ist.",
 "setup_keep_title": "Deine anderen Geräte",
 "setup_keep_label": "Meine Einrichtung auf dieser PS5 speichern",
+"setup_stayed_title": "Deine Einrichtung ist noch auf {name}",
+"setup_stayed_body": "Die PS5 hat beim Entfernen nicht geantwortet. Füge sie hier noch einmal hinzu, während sie an ist: PS5Upload nimmt deine Einrichtung dann von selbst herunter.",
 "setup_keep_hint": "Für eine PS5, die nur du nutzt, wenn du PS5Upload auf mehreren Geräten hast. Jedes Gerät, auf dem du das einschaltest, bekommt dieselben Einstellungen und dieselbe Konsolenliste. Diese PS5 speichert dann deine Einstellungen, ihre eigenen Kopplungsschlüssel sowie Namen und Adressen deiner anderen PS5s. Jeder, der sich mit ihr verbinden kann, kann das lesen. Lass es also aus bei der PS5 von Freunden und bei einer, die du teilst. Standardmäßig aus.",
 "backup_auto_hint_v3": "Wird täglich und vor einem Abgleich oder einer Wiederherstellung gesichert. Diese App behält die letzten 14. Eine PS5, auf der du deine Einrichtung speicherst (Einstellungen › Diese PS5), behält zusätzlich die neueste Sicherung jedes Geräts.",
 "backup_device_unnamed": "Unbenanntes Gerät",

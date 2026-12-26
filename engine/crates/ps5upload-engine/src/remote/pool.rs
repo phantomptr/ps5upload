@@ -85,13 +85,15 @@ impl Connector for RealConnector {
 
 /// Connection id → (its session, when it was last used).
 type Sessions = HashMap<String, (Arc<dyn RemoteFs>, Instant)>;
+/// One connection's turn to sign in, with when it last failed and why.
+type SignIn = Arc<tokio::sync::Mutex<Option<(Instant, u64, RemoteError)>>>;
 
 pub struct Pool {
     connector: Box<dyn Connector>,
     entries: Mutex<Sessions>,
     connects: AtomicUsize,
     /// One sign-in at a time per connection: readers that lost it together share the new one.
-    signing_in: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    signing_in: Mutex<HashMap<String, SignIn>>,
     /// Bumped by every `invalidate`: a sign-in that started before an edit or delete must not
     /// keep its session (made with the old settings) after it.
     generation: AtomicU64,
@@ -139,9 +141,17 @@ impl Pool {
             let mut all = self.signing_in.lock().unwrap_or_else(|e| e.into_inner());
             Arc::clone(all.entry(id.to_string()).or_default())
         };
-        let _turn = turn.lock().await;
+        let asked = Instant::now();
+        let mut failed = turn.lock().await;
         if let Some(fs) = self.signed_in(id) {
             return Ok(fs);
+        }
+        // It failed while this one waited: the same answer for all, or eight readers would each
+        // wait for a server that is off, one after another.
+        if let Some((at, of, e)) = failed.as_ref() {
+            if *at >= asked && *of == self.generation.load(Ordering::SeqCst) {
+                return Err(e.clone());
+            }
         }
         // Read after the wait: the connection may have been edited or deleted meanwhile.
         let started = self.generation.load(Ordering::SeqCst);
@@ -160,11 +170,15 @@ impl Pool {
         let Some((conn, secret)) = store.get(id) else {
             return Err(RemoteError::UnknownConnection(id.to_string()));
         };
-        let fs = self
-            .connector
-            .connect(&conn, &secret)
-            .await
-            .map_err(|e| scrub(e, &secret))?;
+        let fs = match self.connector.connect(&conn, &secret).await {
+            Ok(fs) => fs,
+            Err(e) => {
+                let e = scrub(e, &secret);
+                *failed = Some((Instant::now(), started, e.clone()));
+                return Err(e);
+            }
+        };
+        *failed = None;
         self.connects.fetch_add(1, Ordering::SeqCst);
         let mut entries = self.lock();
         // Checked under the lock `invalidate` takes, so an edit can't slip in between.
@@ -832,6 +846,42 @@ mod tests {
         let all = futures_util::future::join_all(files.iter().map(|f| f.read_at(0, 5))).await;
         assert!(all.iter().all(|b| b.as_deref().unwrap() == b"hello"));
         assert_eq!(r.pool.connects(), 2, "one new sign-in for all of them");
+    }
+
+    /// A server that says no, slowly, and counts how often it was asked.
+    struct SlowNo(Arc<AtomicUsize>);
+
+    #[async_trait::async_trait]
+    impl Connector for SlowNo {
+        async fn connect(
+            &self,
+            _: &Connection,
+            _: &Secret,
+        ) -> Result<Arc<dyn RemoteFs>, RemoteError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            Err(RemoteError::Unreachable("off".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn readers_that_wait_for_a_failed_sign_in_share_its_answer() {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let store = Store::open(&crate::remote::store::test_dir()).unwrap();
+        let pool = Pool::new(Box::new(SlowNo(Arc::clone(&asked))));
+        let id = store
+            .add(conn("NAS", Protocol::Ftp), Secret::None)
+            .unwrap()
+            .conn
+            .id;
+        let all = futures_util::future::join_all((0..8).map(|_| pool.fs(&store, &id))).await;
+        assert!(all
+            .iter()
+            .all(|r| matches!(r, Err(RemoteError::Unreachable(_)))));
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Someone who asks afterwards gets a fresh try.
+        assert!(pool.fs(&store, &id).await.is_err());
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
     /// A file replaced while the connection was away is not carried on with.

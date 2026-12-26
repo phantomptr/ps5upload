@@ -1858,7 +1858,16 @@ export default function AppShell() {
     );
     // 8.0.0: every device that uses a console shares the console list and set-up through it.
     // A change from another device applies at once (lib/liveSettings): no reload prompt.
-    const stopMeshShare = startMeshShare(() => useNavSidebarStore.setState(navListsFromStorage()));
+    const stopMeshShare = startMeshShare(
+      () => useNavSidebarStore.setState(navListsFromStorage()),
+      (name) =>
+        pushNotification("warning", trStatic("setup_stayed_title", "Your set-up is still on {name}", { name }), {
+          body: trStatic(
+            "setup_stayed_body",
+            "The PS5 didn't answer when you removed it. Add it here again while it's on: PS5Upload then takes your set-up out by itself.",
+          ),
+        }),
+    );
     // Automatic save backups are run by the engine; it backs up the consoles in this list.
     const stopSaveBackupSync = startSaveBackupSync();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).

@@ -8945,6 +8945,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_err_closed": "A játék bezárult, mielőtt a fájljai átmásolódtak. Hagyd futni (a kezdőképernyőn), amíg a dump elkészül.",
 "setup_keep_title": "A többi eszközöd",
 "setup_keep_label": "A beállításaim tárolása ezen a PS5-ön",
+"setup_stayed_title": "A beállításaid még rajta vannak ezen: {name}",
+"setup_stayed_body": "A PS5 nem válaszolt, amikor eltávolítottad. Add hozzá itt újra, amíg be van kapcsolva: a PS5Upload ekkor magától leveszi róla a beállításaidat.",
 "setup_keep_hint": "Olyan PS5-höz, amelyet csak te használsz, ha a PS5Upload több eszközödön is megvan. Minden eszköz, amelyen bekapcsolod, ugyanazokat a beállításokat és konzollistát kapja. Ez a PS5 ekkor tárolja a beállításaidat, a saját párosítási kulcsait, valamint a többi PS5-öd nevét és címét. Ezeket bárki elolvashatja, aki csatlakozni tud hozzá, ezért hagyd kikapcsolva egy barátod PS5-jén és olyanon, amelyet megosztasz. Alapból ki van kapcsolva.",
 "backup_auto_hint_v3": "Naponta, valamint szinkronizálás és visszaállítás előtt készül mentés. Ez az alkalmazás az utolsó 14-et őrzi meg. Az a PS5, amelyen a beállításaidat tárolod (Beállítások › Ez a PS5), minden eszköz legutóbbi mentését is megőrzi.",
 "backup_device_unnamed": "Névtelen eszköz",

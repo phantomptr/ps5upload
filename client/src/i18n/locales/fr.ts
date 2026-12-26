@@ -8668,6 +8668,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "dump_err_closed": "Le jeu s'est fermé avant la copie de ses fichiers. Laissez-le ouvert (sur son écran d'accueil) jusqu'à la fin du dump.",
 "setup_keep_title": "Vos autres appareils",
 "setup_keep_label": "Garder ma configuration sur cette PS5",
+"setup_stayed_title": "Votre configuration est encore sur {name}",
+"setup_stayed_body": "La PS5 n’a pas répondu lors du retrait. Ajoutez-la de nouveau ici pendant qu’elle est allumée : PS5Upload en retirera alors votre configuration tout seul.",
 "setup_keep_hint": "Pour une PS5 que vous êtes seul à utiliser, si vous avez PS5Upload sur plusieurs appareils. Chaque appareil où vous activez cette option reçoit les mêmes réglages et la même liste de consoles. Cette PS5 garde alors vos réglages, ses propres clés d’association, ainsi que les noms et adresses de vos autres PS5. Toute personne qui peut s’y connecter peut les lire : laissez donc cette option désactivée pour la PS5 d’un ami et pour une PS5 que vous partagez. Désactivé par défaut.",
 "backup_auto_hint_v3": "Sauvegardé chaque jour et avant une synchronisation ou une restauration. Cette app garde les 14 dernières copies. Une PS5 sur laquelle vous gardez votre configuration (Paramètres › Cette PS5) garde aussi la plus récente de chaque appareil.",
 "backup_device_unnamed": "Appareil sans nom",

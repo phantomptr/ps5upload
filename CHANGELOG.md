@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **"Skip these saves" skips them.** In Backup & Restore, saves of a user you had set to be skipped were restored all the same if that user is on the PS5.
+- **A restore always keeps the save it replaces.** Without a folder for save backups, the copy was deleted once the restore had worked. Now it stays in **before-restore** in the backup's folder.
+- **A restore no longer mixes people up.** On a PS5 you reset, someone else can have the number a user had before. The app now goes by the name too, and asks when it isn't sure.
+- **Your set-up leaves with you.** If you keep your set-up on a PS5 and remove that PS5 from the list, it's taken out of there. The app tells you when the PS5 didn't answer. Switching it off on the last device now takes out everything the devices shared.
+- **A network folder whose server is off** says so once, instead of every file waiting for it in turn. And a server that shut you out for wrong passwords isn't asked again and again.
 - **Covers larger than 2 MB show again (#1372).** They were cut off on the way from the PS5, so the game had no picture.
 - **An install that ended with 0x80B22410 no longer blames a full drive** when there is enough room. The app says what it most likely was: the PS5 couldn't get the package any more.
 - **Clean Up says "internal"** where it said "interna".

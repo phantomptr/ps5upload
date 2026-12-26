@@ -8890,6 +8890,8 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "dump_err_closed": "Gra zamknęła się przed skopiowaniem plików. Zostaw ją uruchomioną (na ekranie startowym), aż zrzut się zakończy.",
 "setup_keep_title": "Twoje inne urządzenia",
 "setup_keep_label": "Przechowuj moją konfigurację na tej PS5",
+"setup_stayed_title": "Twoja konfiguracja jest nadal na {name}",
+"setup_stayed_body": "PS5 nie odpowiedziało podczas usuwania. Dodaj je tu ponownie, gdy jest włączone: PS5Upload sam usunie wtedy z niego twoją konfigurację.",
 "setup_keep_hint": "Dla PS5, z której korzystasz tylko ty, jeśli masz PS5Upload na więcej niż jednym urządzeniu. Każde urządzenie, na którym to włączysz, dostaje te same ustawienia i tę samą listę konsol. Ta PS5 przechowuje wtedy twoje ustawienia, własne klucze parowania oraz nazwy i adresy twoich innych PS5. Może je odczytać każdy, kto może się z nią połączyć, więc zostaw to wyłączone na PS5 znajomego i na konsoli, którą się dzielisz. Domyślnie wyłączone.",
 "backup_auto_hint_v3": "Kopia powstaje codziennie oraz przed synchronizacją lub przywracaniem. Ta aplikacja przechowuje 14 ostatnich. PS5, na której przechowujesz konfigurację (Ustawienia › Ta PS5), trzyma też najnowszą kopię każdego urządzenia.",
 "backup_device_unnamed": "Urządzenie bez nazwy",

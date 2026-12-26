@@ -8660,6 +8660,8 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_err_closed": "Oyun dosyaları kopyalanmadan kapandı. Döküm bitene kadar (başlangıç ekranında) açık tutun.",
 "setup_keep_title": "Diğer cihazların",
 "setup_keep_label": "Kurulumumu bu PS5'te sakla",
+"setup_stayed_title": "Kurulumunuz hâlâ {name} üzerinde",
+"setup_stayed_body": "Kaldırırken PS5 yanıt vermedi. Açıkken buraya yeniden ekleyin: PS5Upload kurulumunuzu o zaman kendiliğinden siler.",
 "setup_keep_hint": "PS5Upload'u birden fazla cihazda kullanıyorsan, yalnızca senin kullandığın bir PS5 için. Bunu açtığın her cihaz aynı ayarları ve konsol listesini alır. Bu PS5 o zaman ayarlarını, kendi eşleştirme anahtarlarını ve diğer PS5'lerinin adlarını ve adreslerini saklar. Ona bağlanabilen herkes bunları okuyabilir; bu yüzden bir arkadaşının PS5'inde ve paylaştığın bir PS5'te kapalı bırak. Varsayılan olarak kapalıdır.",
 "backup_auto_hint_v3": "Her gün ve bir eşitleme ya da geri yüklemeden önce yedeklenir. Bu uygulama son 14 yedeği saklar. Kurulumunu sakladığın bir PS5 (Ayarlar › Bu PS5) her cihazın en son yedeğini de saklar.",
 "backup_device_unnamed": "Adsız cihaz",

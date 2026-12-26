@@ -37,8 +37,13 @@ describe("matching a backup's user to one here", () => {
     { uid: 9, username: "ann " },
     { uid: 6, username: "Bob" },
   ];
-  it("takes the same number first", () => {
-    expect(matchUser({ uid: 6, name: "Ann" }, here)).toBe(6);
+  it("takes the same number under the same name, or when the backup has no name", () => {
+    expect(matchUser({ uid: 6, name: "bob" }, here)).toBe(6);
+    expect(matchUser({ uid: 6, name: "" }, here)).toBe(6);
+  });
+  it("never gives someone's saves to another person who has their old number", () => {
+    expect(matchUser({ uid: 6, name: "Alice" }, here)).toBeNull();
+    expect(matchUser({ uid: 6, name: "Ann" }, here)).toBe(9);
   });
   it("then the same name, as a reset console has new numbers", () => {
     expect(matchUser({ uid: 5, name: "Ann" }, here)).toBe(9);

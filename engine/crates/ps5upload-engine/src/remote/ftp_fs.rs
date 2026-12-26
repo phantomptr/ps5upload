@@ -303,6 +303,16 @@ fn too_many(e: &RemoteError) -> bool {
         return false;
     };
     let m = m.to_ascii_lowercase();
+    // Shut out for wrong passwords, with the same number or words: asking again keeps it so.
+    let shut_out = [
+        "banned",
+        "failed login",
+        "login failures",
+        "failed attempts",
+    ];
+    if shut_out.iter().any(|w| m.contains(w)) || m.contains("authentication failures") {
+        return false;
+    }
     m.contains("[421]") || m.contains("too many") || m.contains("maximum number of")
 }
 
@@ -3114,6 +3124,15 @@ mod tests {
             assert!(too_many(&full), "{full}");
         }
         assert!(!too_many(&RemoteError::Auth("530 Login incorrect.".into())));
+        for shut_out in [
+            "h:21: Invalid response: [421] You are banned for too many failed login attempts",
+            "[530] Too many login failures",
+        ] {
+            assert!(
+                !too_many(&RemoteError::Unreachable(shut_out.into())),
+                "{shut_out}"
+            );
+        }
         assert!(!too_many(&RemoteError::NotFound("too many".into())));
     }
 

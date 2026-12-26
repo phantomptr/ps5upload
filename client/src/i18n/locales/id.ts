@@ -8662,6 +8662,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_err_closed": "Game tertutup sebelum file-nya tersalin. Biarkan tetap berjalan (di layar awal) sampai dump selesai.",
 "setup_keep_title": "Perangkat Anda yang lain",
 "setup_keep_label": "Simpan pengaturan saya di PS5 ini",
+"setup_stayed_title": "Pengaturan Anda masih ada di {name}",
+"setup_stayed_body": "PS5 tidak menjawab saat dihapus. Tambahkan lagi di sini saat menyala: PS5Upload lalu mengeluarkan pengaturan Anda dengan sendirinya.",
 "setup_keep_hint": "Untuk PS5 yang hanya Anda pakai, jika Anda memakai PS5Upload di lebih dari satu perangkat. Setiap perangkat tempat Anda menyalakan ini mendapat pengaturan dan daftar konsol yang sama. PS5 ini lalu menyimpan pengaturan Anda, kunci pemasangannya sendiri, serta nama dan alamat PS5 Anda yang lain. Siapa pun yang bisa terhubung ke PS5 ini bisa membacanya, jadi biarkan mati di PS5 teman dan di PS5 yang Anda pakai bersama. Mati secara bawaan.",
 "backup_auto_hint_v3": "Dicadangkan setiap hari dan sebelum sinkronisasi atau pemulihan. Aplikasi ini menyimpan 14 cadangan terakhir. PS5 tempat Anda menyimpan pengaturan (Pengaturan › PS5 ini) juga menyimpan yang terbaru dari setiap perangkat.",
 "backup_device_unnamed": "Perangkat tanpa nama",

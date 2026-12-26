@@ -10,7 +10,7 @@
 import { meshDocGet, meshDocPut } from "../api/mesh";
 import { getEngineUrl } from "../state/engine";
 import { hostOf } from "./addr";
-import { SETUP_KEY } from "./consoleSetup";
+import { SETUP_KEY, SETUP_LEAVING_KEY } from "./consoleSetup";
 import { MESH_KEYS } from "./sharedPrefs";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
 
@@ -31,6 +31,7 @@ const OWN_KEYS = new Set([
   RESTORED_KEY,
   "ps5upload.mesh_state.v2",
   SETUP_KEY,
+  SETUP_LEAVING_KEY,
   "ps5upload.shared_prefs.meta.v1",
   "ps5upload.mesh_prefs.meta.v1",
   "ps5upload.mesh.client",
@@ -373,7 +374,12 @@ export async function saveConsoleBackup(host: string, app: string, name: string,
     if (!cur.supported) return false;
     const put = await meshDocPut(host, slotDoc(slot), cur.rev, { app, ...doc } as unknown as Record<string, unknown>);
     if (!put.supported) return false;
-    if (put.saved) return true;
+    if (!put.saved) continue;
+    // Taken off this console while it was being written: it would stay with nothing naming it.
+    const idx = await meshDocGet(host, INDEX_DOC);
+    if (!idx.supported || readIndex(idx.doc).some((e) => e.app === app)) return true;
+    await meshDocPut(host, slotDoc(slot), put.rev, { app: "", local_storage: {} });
+    return false;
   }
   return false;
 }

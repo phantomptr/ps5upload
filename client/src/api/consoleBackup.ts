@@ -96,14 +96,20 @@ export function usersWithSaves(m: BackupManifest): { uid: number; name: string }
   return out;
 }
 
-/** First guess at who a backup's user is here: the same number, then the same name. */
+/** In a restore's `users`: leave this user's saves out. */
+export const LEAVE_OUT = 0;
+
+/** First guess at who a backup's user is here: the same number under the same name, then the same
+ *  name. Never the number under another name: a reset PS5 may have given it to someone else, whose
+ *  saves the restore would write over. */
 export function matchUser(
   from: { uid: number; name: string },
   here: { uid: number; username: string }[],
 ): number | null {
+  const plain = (s: string) => s.trim().toLowerCase();
+  const name = plain(from.name);
   const same = here.find((u) => u.uid === from.uid);
-  if (same) return same.uid;
-  const name = from.name.trim().toLowerCase();
-  const named = name ? here.find((u) => u.username.trim().toLowerCase() === name) : undefined;
+  if (same && (!name || !plain(same.username) || plain(same.username) === name)) return same.uid;
+  const named = name ? here.find((u) => plain(u.username) === name) : undefined;
   return named ? named.uid : null;
 }

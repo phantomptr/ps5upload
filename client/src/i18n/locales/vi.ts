@@ -8655,6 +8655,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_err_closed": "Trò chơi đã đóng trước khi tệp được sao chép. Hãy để nó chạy (ở màn hình bắt đầu) cho đến khi dump xong.",
 "setup_keep_title": "Các thiết bị khác của bạn",
 "setup_keep_label": "Giữ thiết lập của tôi trên PS5 này",
+"setup_stayed_title": "Thiết lập của bạn vẫn còn trên {name}",
+"setup_stayed_body": "PS5 không trả lời khi bạn gỡ. Hãy thêm lại tại đây khi máy đang bật: PS5Upload sẽ tự lấy thiết lập của bạn ra.",
 "setup_keep_hint": "Dành cho PS5 chỉ mình bạn dùng, khi bạn có PS5Upload trên nhiều thiết bị. Mọi thiết bị bạn bật mục này sẽ có cùng cài đặt và danh sách máy. PS5 này khi đó giữ cài đặt của bạn, khóa ghép nối của chính nó, cùng tên và địa chỉ các PS5 khác của bạn. Bất kỳ ai kết nối được với máy đều đọc được những thông tin này, vì vậy hãy để tắt trên PS5 của bạn bè và trên máy bạn dùng chung. Mặc định là tắt.",
 "backup_auto_hint_v3": "Sao lưu hằng ngày và trước khi đồng bộ hoặc khôi phục. Ứng dụng này giữ 14 bản gần nhất. PS5 mà bạn giữ thiết lập trên đó (Cài đặt › PS5 này) cũng giữ bản mới nhất của từng thiết bị.",
 "backup_device_unnamed": "Thiết bị chưa đặt tên",
