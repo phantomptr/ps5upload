@@ -3058,7 +3058,7 @@ async fn ps5_fs_delete(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.path]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -3148,7 +3148,7 @@ async fn ps5_fs_unpack(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.path]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -3258,7 +3258,7 @@ async fn ps5_fs_extract(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.path, &req.dest]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -3473,7 +3473,7 @@ async fn ps5_fs_move(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.from, &req.to]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -3568,7 +3568,7 @@ async fn ps5_fs_copy(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.from, &req.to]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -5086,7 +5086,14 @@ async fn ps5_usb_eject(
     crate::log_info!("usb_eject: addr={addr} mount_point={mp} force={force}");
     // Our own job writing to the drive holds it open too, and a forced unmount would cut it off:
     // truncated files, and possibly a damaged exFAT volume.
-    if helper_stop::is_busy(&addr) || installs.jobs.active_for(&addr) {
+    // A job that uses other drives only (an upload to the internal one) holds nothing here (#1371),
+    // unless the unmount is forced: then nothing of ours may run at all.
+    let held = if force {
+        helper_stop::is_busy(&addr) || installs.jobs.active_for(&addr)
+    } else {
+        helper_stop::is_busy_on(&addr, &mp) || installs.jobs.reads_the_console(&addr)
+    };
+    if held {
         return eject_refused(EJECT_REFUSED_JOBS);
     }
     let r = tokio::task::spawn_blocking(move || {
@@ -8933,7 +8940,7 @@ async fn transfer_file_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -9176,7 +9183,7 @@ async fn transfer_dir_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -9896,7 +9903,7 @@ async fn transfer_zip_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -11538,7 +11545,7 @@ async fn transfer_7z_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -11829,7 +11836,7 @@ async fn transfer_tar_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -12082,7 +12089,7 @@ async fn transfer_rar_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -12457,7 +12464,7 @@ async fn link_download_handler(
     };
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_dir]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -12746,7 +12753,7 @@ async fn transfer_file_list_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
@@ -13027,7 +13034,7 @@ fn start_ava1_download(
     target: Ava1DownloadTarget,
 ) -> axum::response::Response {
     // Counted busy before the job exists: a stop or removal of the helper running now refuses it.
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_at(&addr, &[&src]) else {
         return helper_stop::stopping_refusal();
     };
     let job_id = Uuid::new_v4();

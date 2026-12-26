@@ -167,6 +167,18 @@ impl JobStore {
         lock(&self.active).contains_key(&slot_key(ps5_addr))
     }
 
+    /// Whether an install running on `ps5_addr` may read its package from the console's own
+    /// drives: any that is not known to come from this computer.
+    pub fn reads_the_console(&self, ps5_addr: &str) -> bool {
+        let slot = slot_key(ps5_addr);
+        let Some(job) = lock(&self.active).get(&slot).cloned() else {
+            return false;
+        };
+        lock(&self.jobs)
+            .get(&job)
+            .is_none_or(|st| st.route != Some(Route::Stream))
+    }
+
     /// Whether any console has an install running.
     pub fn any_active(&self) -> bool {
         !lock(&self.active).is_empty()

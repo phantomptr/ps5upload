@@ -12,13 +12,22 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// One job running against a console, and the paths it reads or writes there; `None` when the job
+/// did not say: it may be using any drive.
+struct Job {
+    id: u64,
+    paths: Option<Vec<String>>,
+}
+
 /// Jobs running per console and the consoles whose helper is being stopped or removed, under
 /// one lock: a job is let in ([`try_enter`]) and a stop marked ([`begin_stopping`]) atomically
 /// with respect to each other, so no job starts after a stop has read the console as idle.
 #[derive(Default)]
 struct Consoles {
     /// Jobs running per console (case-folded host, no port).
-    busy: HashMap<String, usize>,
+    busy: HashMap<String, Vec<Job>>,
+    /// The number the next job gets.
+    next: u64,
     /// Consoles whose helper is being stopped or removed right now (a call that can take minutes).
     stopping: std::collections::HashSet<String>,
 }
@@ -71,14 +80,40 @@ impl Drop for StoppingGuard {
 
 /// Whether a job holding a [`BusyGuard`] runs against `addr` (a stop in progress not counted).
 pub(crate) fn jobs_running(addr: &str) -> bool {
-    consoles().busy.get(&key(addr)).is_some_and(|n| *n > 0)
+    consoles().busy.contains_key(&key(addr))
+}
+
+/// Whether a job running against `addr` uses the drive at `mount`, or may (it did not say which
+/// paths it uses); true as well while the helper there is being stopped or removed.
+pub(crate) fn is_busy_on(addr: &str, mount: &str) -> bool {
+    let k = key(addr);
+    let mount = mount.trim_end_matches('/');
+    let on_drive = |p: &String| {
+        // A path that can lead elsewhere counts as on every drive.
+        !p.starts_with('/')
+            || p.split('/').any(|part| part == "..")
+            || p.strip_prefix(mount)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let c = consoles();
+    c.stopping.contains(&k)
+        || c.busy.get(&k).is_some_and(|jobs| {
+            jobs.iter()
+                .any(|j| j.paths.as_ref().is_none_or(|paths| paths.iter().any(on_drive)))
+        })
 }
 
 /// Marks a console busy until dropped (a panic unwinding the job drops it too).
-pub(crate) struct BusyGuard(String);
+pub(crate) struct BusyGuard(String, u64);
 
-fn add_job(c: &mut Consoles, k: &str) {
-    *c.busy.entry(k.to_string()).or_insert(0) += 1;
+fn add_job(c: &mut Consoles, k: &str, paths: Option<Vec<String>>) -> u64 {
+    c.next += 1;
+    let id = c.next;
+    c.busy
+        .entry(k.to_string())
+        .or_default()
+        .push(Job { id, paths });
+    id
 }
 
 /// Mark `addr` busy for the life of the returned guard, whether or not a stop runs (tests stand
@@ -86,23 +121,33 @@ fn add_job(c: &mut Consoles, k: &str) {
 #[cfg(test)]
 pub(crate) fn enter(addr: &str) -> BusyGuard {
     let k = key(addr);
-    add_job(&mut consoles(), &k);
-    BusyGuard(k)
+    let id = add_job(&mut consoles(), &k, None);
+    BusyGuard(k, id)
 }
 
 /// Mark `addr` busy for the life of the returned guard, or None while its helper is being
 /// stopped or removed (checked and counted under one lock). Taken before a handler's first await,
 /// so nothing slips in between a stop's check and the job's start.
 pub(crate) fn try_enter(addr: &str) -> Option<BusyGuard> {
+    enter_with(addr, None)
+}
+
+/// [`try_enter`] for a job that knows every path it reads or writes on the console, so that a
+/// drive it does not use can be ejected meanwhile ([`is_busy_on`]).
+pub(crate) fn try_enter_at(addr: &str, paths: &[&str]) -> Option<BusyGuard> {
+    enter_with(addr, Some(paths.iter().map(|p| p.to_string()).collect()))
+}
+
+fn enter_with(addr: &str, paths: Option<Vec<String>>) -> Option<BusyGuard> {
     let k = key(addr);
-    {
+    let id = {
         let mut c = consoles();
         if c.stopping.contains(&k) {
             return None;
         }
-        add_job(&mut c, &k);
-    }
-    Some(BusyGuard(k))
+        add_job(&mut c, &k, paths)
+    };
+    Some(BusyGuard(k, id))
 }
 
 /// The answer to a request refused by [`try_enter`]: 409 `{ error, reason: "stopping" }`.
@@ -118,9 +163,9 @@ pub(crate) fn stopping_refusal() -> axum::response::Response {
 impl Drop for BusyGuard {
     fn drop(&mut self) {
         let mut c = consoles();
-        if let Some(n) = c.busy.get_mut(&self.0) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
+        if let Some(jobs) = c.busy.get_mut(&self.0) {
+            jobs.retain(|j| j.id != self.1);
+            if jobs.is_empty() {
                 c.busy.remove(&self.0);
             }
         }
@@ -132,7 +177,7 @@ impl Drop for BusyGuard {
 pub(crate) fn is_busy(addr: &str) -> bool {
     let k = key(addr);
     let c = consoles();
-    c.busy.get(&k).is_some_and(|n| *n > 0) || c.stopping.contains(&k)
+    c.busy.contains_key(&k) || c.stopping.contains(&k)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -452,6 +497,33 @@ mod tests {
             status: 1,
             cause: cause.into(),
         })
+    }
+
+    #[test]
+    fn a_job_holds_only_the_drives_it_uses() {
+        let ps5 = "192.0.2.77";
+        let upload = try_enter_at(ps5, &["/data/games/Game"]).unwrap();
+        assert!(is_busy(ps5) && !is_busy_on(ps5, "/mnt/usb0"));
+        assert!(!is_busy_on("192.0.2.78", "/mnt/usb0"));
+        let copy = try_enter_at(ps5, &["/data/a.pkg", "/mnt/usb0/a.pkg"]).unwrap();
+        assert!(is_busy_on(ps5, "/mnt/usb0") && is_busy_on(ps5, "/mnt/usb0/"));
+        assert!(!is_busy_on(ps5, "/mnt/usb1") && !is_busy_on(ps5, "/mnt/usb"));
+        drop(copy);
+        assert!(!is_busy_on(ps5, "/mnt/usb0"));
+        // One that did not say, or whose path can lead elsewhere, holds them all.
+        for paths in [None, Some("/data/../mnt/usb0/x"), Some("games")] {
+            let any = match paths {
+                None => try_enter(ps5),
+                Some(p) => try_enter_at(ps5, &[p]),
+            };
+            assert!(is_busy_on(ps5, "/mnt/usb0"), "{paths:?}");
+            drop(any);
+        }
+        drop(upload);
+        assert!(!is_busy(ps5));
+        let stop = begin_stopping(ps5).unwrap();
+        assert!(is_busy_on(ps5, "/mnt/usb0") && try_enter_at(ps5, &["/data"]).is_none());
+        drop(stop);
     }
 
     #[test]
