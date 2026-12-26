@@ -1,5 +1,5 @@
-//! The public catalogue of PS5 homebrew (prosperostore.net), read and checked: what the app's
-//! Homebrew screen lists. Reading only; nothing here reaches a console.
+//! The public catalogue of PS5 homebrew (prosperostore.net), read and checked: for a
+//! Homebrew screen to come. Reading only; nothing here reaches a console.
 //!
 //! - `GET /api/homebrew/catalog[?refresh=1]`  every app, newest catalogue first asked for
 //! - `GET /api/homebrew/apps/{id}`            one app: its notes, download and checksum
@@ -31,6 +31,9 @@ const FRESH: Duration = Duration::from_secs(3 * 60 * 60);
 /// Someone pressing Refresh again and again asks the site at most this often.
 const REFRESH_MIN: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+/// After the site couldn't be asked, the kept copy is served this long before it is asked again:
+/// every screen that opens would otherwise wait for the same failure.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 /// Far above today's sizes (index 250 KB, manifest 30 KB, an app 4 KB).
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -185,6 +188,8 @@ pub(crate) struct Catalog {
     /// Where the last good copy is kept; `None` keeps it in memory only.
     dir: Option<PathBuf>,
     loaded: Arc<Mutex<Option<Loaded>>>,
+    /// The last time the site couldn't be asked, and why.
+    failed: Arc<Mutex<Option<(std::time::Instant, CatalogError)>>>,
 }
 
 impl Catalog {
@@ -194,6 +199,7 @@ impl Catalog {
             keys: Arc::new(KEYS.iter().filter_map(|k| from_hex(k)).collect()),
             dir: ps5upload_core::state_dir::state_dir().map(|d| d.join("homebrew-catalog")),
             loaded: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -255,7 +261,25 @@ impl Catalog {
         on_disk.max(kept.map_or(0, |k| k.manifest.sequence))
     }
 
+    /// Asks the site, and once more when the files don't belong together: it is rebuilt many times
+    /// a day, and a rebuild between two of the requests looks just like that.
     fn ask_site(&self, highest: u64) -> Result<Loaded, CatalogError> {
+        let last = |s: &Self| s.failed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((_, e)) = last(self).filter(|(at, _)| at.elapsed() < RETRY_AFTER) {
+            return Err(e);
+        }
+        let answer = match self.ask_site_once(highest) {
+            Err(CatalogError::Untrusted(_)) => self.ask_site_once(highest),
+            other => other,
+        };
+        *self.failed.lock().unwrap_or_else(|e| e.into_inner()) = answer
+            .as_ref()
+            .err()
+            .map(|e| (std::time::Instant::now(), e.clone()));
+        answer
+    }
+
+    fn ask_site_once(&self, highest: u64) -> Result<Loaded, CatalogError> {
         let bytes = (self.fetch)("manifest.json")?;
         let sig = (self.fetch)("manifest.sig")?;
         let manifest = signed_manifest(&bytes, &sig, &self.keys)?;
@@ -492,6 +516,7 @@ mod tests {
             ]),
             dir,
             loaded: Arc::default(),
+            failed: Arc::default(),
         }
     }
 
@@ -582,6 +607,45 @@ mod tests {
         let v = later.view(false).unwrap();
         assert!(v.offline && v.problem.is_some());
         assert_eq!(ids(&v), ["PPSA99203", "FAKE99261"]);
+    }
+
+    #[test]
+    fn a_rebuild_between_two_requests_is_not_a_forgery() {
+        let site = Site::default();
+        publish(&site, 5, &signer(1), "a");
+        let mut c = catalog(&site, None);
+        let (inner, seen) = (c.fetch.clone(), Arc::new(Mutex::new(0)));
+        // The manifest is the old one; everything after it is from the next build.
+        c.fetch = Arc::new(move |p| {
+            let got = inner(p);
+            let mut n = seen.lock().unwrap();
+            *n += 1;
+            if *n == 1 {
+                publish(&site, 6, &signer(1), "b");
+            }
+            got
+        });
+        assert_eq!(c.view(false).unwrap().sequence, 6);
+    }
+
+    #[test]
+    fn a_site_that_failed_is_left_alone_for_a_minute() {
+        let site = Site::default();
+        publish(&site, 5, &signer(1), "a");
+        let mut c = catalog(&site, None);
+        c.view(false).unwrap();
+        make_old(&c);
+        let asked = Arc::new(Mutex::new(0));
+        let n = asked.clone();
+        c.fetch = Arc::new(move |p| {
+            *n.lock().unwrap() += 1;
+            Err(CatalogError::Unreachable(p.to_string()))
+        });
+        for _ in 0..5 {
+            let v = c.view(true).unwrap();
+            assert!(v.offline && v.problem.is_some());
+        }
+        assert_eq!(*asked.lock().unwrap(), 1);
     }
 
     #[test]

@@ -21,7 +21,7 @@ export function ShutdownCountdown() {
   if (left === null) return null;
   const cancel = () => arm(false);
   return (
-    <Modal open onClose={cancel} title={tr("shutdown_after_title", undefined, "Everything is done")} size="sm">
+    <Modal open onClose={cancel} title={tr("shutdown_after_title", undefined, "Everything is done")} size="sm" role="alertdialog" onTop>
       <div className="flex flex-col gap-4 p-5" data-testid="shutdown-countdown">
         <p className="text-sm" role="timer">
           {tr("shutdown_after_body", { s: left }, "This computer shuts down in {s} seconds. Save what you have open, or cancel.")}

@@ -772,7 +772,7 @@ export function ConsoleCard({
         tsOpen={tsOpen}
         devicesOpen={devicesOpen}
         error={error}
-        checklist={<SetupChecklist host={host} status={status} active />}
+        checklist={<SetupChecklist key={host} host={host} status={status} active />}
         priorKilled={up && runtime.priorInstance === "killed_externally"}
         autoUpdateNote={
           status.helper === "missing" ? redeployWhyText(tr, redeployWhy) : autoUpdateNote(tr, autoUpdate)

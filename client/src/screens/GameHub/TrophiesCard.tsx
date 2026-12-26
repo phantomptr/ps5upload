@@ -163,7 +163,8 @@ export function TrophiesCard({ host, titleId }: { host: string; titleId: string 
   useEffect(() => {
     let live = true;
     void gameTrophies(host, titleId, lang, user).then((v) => {
-      if (live) setView(v);
+      // A read that failed keeps what is shown (and the choice of user with it).
+      if (live) setView((old) => v ?? old);
     });
     return () => {
       live = false;

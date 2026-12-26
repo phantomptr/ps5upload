@@ -259,7 +259,11 @@ export function SetupChecklist({
       // Nothing answered: find out why, instead of listing what it could be.
       const [look, way] = await Promise.all([lookForConsole(target, true).catch(() => null), wayTo(target)]);
       const why = whyUnreachable({ blocked: systemBlocks(c.error), look: look === "busy" ? null : look, way });
-      text.text = whyText(tr, target, why, text.text);
+      const said = whyText(tr, target, why, text.text);
+      // Not found is what a wrong name looks like too: the check's own reason stays with it (#272).
+      // Where the network couldn't be searched, "not found on it" would claim too much.
+      if (why.cause !== "not_found") text.text = said;
+      else if (look === "not-found") text.text = c.error ? `${said} (${c.error})` : said;
       text.rest = why.cause === "asleep";
       text.elfldr = why.cause === "no_loader";
     }

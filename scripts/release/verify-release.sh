@@ -77,6 +77,10 @@ fi
 # PS5Upload Play PS4 (Play-for-PS4-FAKE99262-<v>.pkg), once the tag's apps/play/Makefile has
 # the `ps4-spike` target that builds it (publish.yml requires it from then on).
 play_ps4="Play-for-PS4-FAKE99262-$version.pkg"
+# Releases up to 14.0.8 have it under its old name.
+if git show "$tag:scripts/play-app-ci.sh" 2>/dev/null | grep -q 'PS5Upload-Play-PS4-FAKE99262'; then
+  play_ps4="PS5Upload-Play-PS4-FAKE99262-$version.pkg"
+fi
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   git show "$tag:apps/play/Makefile" 2>/dev/null | grep -q '^ps4-spike:' && ps4_required=1 || ps4_required=0
 else

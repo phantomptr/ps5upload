@@ -371,7 +371,7 @@ export function slowTransferHint(input: {
   if (
     input.bottleneck === "network" &&
     inHundredBand(input.bytesPerSec) &&
-    (tested === null || tested <= HUNDRED_MAX_BPS * 1.2)
+    (tested === null || tested <= 12_500_000)
   ) {
     return { cause: "hundred", expectedBps: null };
   }

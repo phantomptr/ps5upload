@@ -3304,6 +3304,11 @@ export class RemotePlayStream {
     if (this.gaveUp || !this.pictureOn) return;
     // The media player shows the stream: it watches itself (MsePlayer gives up on its own).
     if (this.mse) return;
+    // Behind a locked screen the device's decoder has nothing to draw on: no stall either.
+    if (this.device && document.visibilityState === "hidden") {
+      this.waitingSince = performance.now();
+      return;
+    }
     const verdict = decoderVerdict({
       now: performance.now(),
       haveHeader: !!this.header,
@@ -3559,7 +3564,9 @@ export class RemotePlayStream {
     if (!req || !ws) return;
     const reply = await takeSnapshot(req, {
       canvas: this.cv,
-      frameSeq: () => this.frameSeq,
+      // Shown by the device's decoder or the media player, the canvas is empty: no picture here, so
+      // the engine takes one from the stream itself.
+      frameSeq: () => (this.device || this.mse ? 0 : this.frameSeq),
       frameAt: () => this.frameAt,
       waitForFrame: (seq, ms) => this.waitForFrame(seq, ms),
     });

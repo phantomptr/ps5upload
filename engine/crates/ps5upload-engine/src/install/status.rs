@@ -211,6 +211,10 @@ pub struct InstallStatus {
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
     pub updated_at: u64,
+    /// The package is a file on the PS5's own drives, whichever way it gets to the installer: a
+    /// streamed one is read back from there. Only for the engine (`JobStore::reads_the_console`).
+    #[serde(skip)]
+    pub console_source: bool,
 }
 
 impl InstallStatus {
@@ -247,6 +251,7 @@ impl InstallStatus {
             rename_error: None,
             started_at: now,
             updated_at: now,
+            console_source: false,
         }
     }
 }
@@ -313,6 +318,7 @@ mod tests {
             rename_error: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
+            console_source: true,
         };
         let v: serde_json::Value = serde_json::to_value(&s).unwrap();
         assert_eq!(v["phase"], "deliver");

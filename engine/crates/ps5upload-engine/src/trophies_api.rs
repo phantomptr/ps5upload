@@ -29,7 +29,7 @@ use ps5upload_core::fs_ops;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::json_err;
+use crate::{json_err, missing_console_addr, required_console_addr};
 
 const CONF: &str = "/user/trophy2/nobackup/conf";
 const HOME: &str = "/user/home";
@@ -498,7 +498,7 @@ fn view(
 #[derive(Deserialize)]
 pub(crate) struct TrophiesQuery {
     #[serde(alias = "console", alias = "host")]
-    addr: String,
+    addr: Option<String>,
     title_id: String,
     /// A user's folder on the console, 8 hex digits; left out: whoever earned a trophy last.
     #[serde(default)]
@@ -520,9 +520,12 @@ pub(crate) async fn trophies_handler(Query(q): Query<TrophiesQuery>) -> Response
     if q.user.as_deref().is_some_and(|u| !is_user(u)) {
         return json_err(StatusCode::BAD_REQUEST, "user is not a user folder").into_response();
     }
+    let Some(addr) = required_console_addr(q.addr) else {
+        return missing_console_addr();
+    };
     let run = move || {
         view(
-            &Console(&q.addr),
+            &Console(&addr),
             &q.title_id,
             q.user.as_deref(),
             q.lang.as_deref().unwrap_or_default(),
@@ -538,7 +541,7 @@ pub(crate) async fn trophies_handler(Query(q): Query<TrophiesQuery>) -> Response
 #[derive(Deserialize)]
 pub(crate) struct IconQuery {
     #[serde(alias = "console", alias = "host")]
-    addr: String,
+    addr: Option<String>,
     set: String,
     id: String,
 }
@@ -550,8 +553,11 @@ pub(crate) async fn icon_handler(Query(q): Query<IconQuery>) -> Response {
     if !is_set_id(&q.set) || q.id.len() != 4 || !q.id.bytes().all(|b| b.is_ascii_digit()) {
         return json_err(StatusCode::BAD_REQUEST, "no such trophy").into_response();
     }
+    let Some(addr) = required_console_addr(q.addr) else {
+        return missing_console_addr();
+    };
     let run = move || {
-        let files = Console(&q.addr);
+        let files = Console(&addr);
         let path = format!("{CONF}/{}/TROPHY.UCP", q.set);
         let Some(toc) = toc_of(&files, &path)? else {
             return Ok(None);

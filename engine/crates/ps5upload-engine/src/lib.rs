@@ -5086,16 +5086,7 @@ async fn ps5_usb_eject(
     let mp = req.mount_point;
     let force = req.force;
     crate::log_info!("usb_eject: addr={addr} mount_point={mp} force={force}");
-    // Our own job writing to the drive holds it open too, and a forced unmount would cut it off:
-    // truncated files, and possibly a damaged exFAT volume.
-    // A job that uses other drives only (an upload to the internal one) holds nothing here (#1371),
-    // unless the unmount is forced: then nothing of ours may run at all.
-    let held = if force {
-        helper_stop::is_busy(&addr) || installs.jobs.active_for(&addr)
-    } else {
-        helper_stop::is_busy_on(&addr, &mp) || installs.jobs.reads_the_console(&addr)
-    };
-    if held {
+    if our_work_uses(&installs, &addr, &mp) {
         return eject_refused(EJECT_REFUSED_JOBS);
     }
     let r = tokio::task::spawn_blocking(move || {
@@ -5115,6 +5106,15 @@ async fn ps5_usb_eject(
         Err(e) if e.to_string() == EJECT_REFUSED_GAME => eject_refused(EJECT_REFUSED_GAME),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
+}
+
+/// Whether a job of this engine uses the drive at `mount`, or may. It holds the drive open, and a
+/// forced unmount would cut it off: truncated files, and possibly a damaged exFAT volume. A job that
+/// uses other drives only (an upload to the internal one) holds nothing here (#1371), forced or not:
+/// the PS5's own services keep nearly every drive open, so the plain unmount is refused with
+/// `usb_eject_busy` and the forced one is what ejects it.
+fn our_work_uses(installs: &pkg_install::PkgInstallStateHandle, addr: &str, mount: &str) -> bool {
+    helper_stop::is_busy_on(addr, mount) || installs.jobs.reads_the_console(addr)
 }
 
 /// An eject refused because this engine runs a transfer, file operation or install there.
@@ -12758,6 +12758,21 @@ fn read_until_sent<'a>(
         .collect()
 }
 
+/// Every place a file list writes to: its folder, and each file it puts somewhere else by an
+/// absolute path of its own.
+fn file_list_paths(req: &TransferFileListReq) -> Vec<&str> {
+    let root = req.dest_root.trim_end_matches('/');
+    let below = |d: &str| d.strip_prefix(root).is_some_and(|r| r.starts_with('/'));
+    std::iter::once(req.dest_root.as_str())
+        .chain(
+            req.files
+                .iter()
+                .map(|f| f.dest.as_str())
+                .filter(|d| d.starts_with('/') && !below(d)),
+        )
+        .collect()
+}
+
 /// POST /api/transfer/file-list
 async fn transfer_file_list_handler(
     State(state): State<AppState>,
@@ -12766,7 +12781,7 @@ async fn transfer_file_list_handler(
     if req.files.is_empty() {
         return json_err(StatusCode::BAD_REQUEST, "files list is empty").into_response();
     }
-    let Some(addr) = required_console_addr(req.addr) else {
+    let Some(addr) = required_console_addr(req.addr.clone()) else {
         return missing_console_addr();
     };
     // macOS folder access (#1022): a source waiting on its dialog, or refused, is said now.
@@ -12777,11 +12792,12 @@ async fn transfer_file_list_handler(
     }
     // Counted busy from here, before any await: a stop or removal of the helper running
     // now refuses this, and one that starts later sees this job (helper_stop::try_enter).
-    let Some(busy) = helper_stop::try_enter_at(&addr, &[&req.dest_root]) else {
+    let writes = file_list_paths(&req);
+    let Some(busy) = helper_stop::try_enter_at(&addr, &writes) else {
         return helper_stop::stopping_refusal();
     };
     // Our own write there: the folder sizes it touches are no longer right (#974).
-    folder_sizes::changed(&addr, &[&req.dest_root]);
+    folder_sizes::changed(&addr, &writes);
     let tx_id = match parse_or_random_tx_id(req.tx_id.as_deref()) {
         Ok(id) => id,
         Err(e) => return json_err(StatusCode::BAD_REQUEST, e.to_string()).into_response(),
@@ -17894,6 +17910,49 @@ mod helpers_tests {
         assert_eq!(v["resumed_bytes"].as_u64(), Some(60));
         let done = serde_json::json!({"status": "done"});
         assert_eq!(merge_live_notes(Some(&n), done.clone()), done);
+    }
+
+    #[test]
+    fn only_work_on_the_drive_holds_it() {
+        let installs = std::sync::Arc::new(pkg_install::PkgInstallState::default());
+        let (ps5, usb) = ("192.0.2.91", "/mnt/usb0");
+        let upload = helper_stop::try_enter_at(ps5, &["/data/homebrew/x"]).unwrap();
+        assert!(!our_work_uses(&installs, ps5, usb));
+        drop(upload);
+        let copy = helper_stop::try_enter_at(ps5, &["/data/x", "/mnt/usb0/x"]).unwrap();
+        assert!(our_work_uses(&installs, ps5, usb));
+        drop(copy);
+
+        // An install holds it, unless its package is known to come from this computer: a package
+        // on the console that is streamed after all is read back from its drive.
+        let job = installs.jobs.begin(ps5).unwrap();
+        assert!(our_work_uses(&installs, ps5, usb));
+        let stream = install::status::Route::Stream;
+        installs.jobs.update(&job, |s| {
+            s.route = Some(stream);
+            s.console_source = true;
+        });
+        assert!(our_work_uses(&installs, ps5, usb));
+        installs.jobs.update(&job, |s| s.console_source = false);
+        assert!(!our_work_uses(&installs, ps5, usb));
+    }
+
+    #[test]
+    fn a_file_list_names_every_place_it_writes_to() {
+        let req: TransferFileListReq = serde_json::from_value(serde_json::json!({
+            "dest_root": "/data/x/",
+            "files": [
+                { "src": "a", "dest": "a.bin" },
+                { "src": "b", "dest": "/data/x/b.bin" },
+                { "src": "c", "dest": "/mnt/usb0/y/c.bin" },
+                { "src": "d", "dest": "/data/xy/d.bin" },
+            ],
+        }))
+        .unwrap();
+        assert_eq!(
+            file_list_paths(&req),
+            ["/data/x/", "/mnt/usb0/y/c.bin", "/data/xy/d.bin"]
+        );
     }
 
     /// With two consoles, a request that names none used to act on the default one with a 200.

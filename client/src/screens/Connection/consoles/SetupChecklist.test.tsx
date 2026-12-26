@@ -71,9 +71,9 @@ describe("why a PS5 doesn't answer", () => {
 
   it("names the VPN, and the two networks", () => {
     expect(whyText(tr, HOST, { cause: "vpn", name: "utun4" }, "closed")).toContain("(utun4)");
-    const other = whyText(tr, `${HOST}:9120`, { cause: "other_network", own: "192.168.0.36" }, "closed");
+    const other = whyText(tr, `${HOST}:9120`, { cause: "other_network", own: "192.168.1.20" }, "closed");
     expect(other).toContain(`(${HOST})`);
-    expect(other).toContain("(192.168.0.36)");
+    expect(other).toContain("(192.168.1.20)");
   });
 
   it("keeps the system's own instructions when the system blocks the app", () => {

@@ -23830,6 +23830,47 @@
         }
       }
     },
+    "/api/at-work": {
+      "get": {
+        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the\ncomputer down (#1368).",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "busy": {},
+                    "why": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "at-work"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/automations": {
       "get": {
         "responses": {
@@ -59470,9 +59511,12 @@
           {
             "in": "query",
             "name": "addr",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "x-aliases": [
               "console",
@@ -59569,9 +59613,12 @@
           {
             "in": "query",
             "name": "addr",
-            "required": true,
+            "required": false,
             "schema": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "x-aliases": [
               "console",
@@ -69781,6 +69828,9 @@
     },
     {
       "name": "archive"
+    },
+    {
+      "name": "at-work"
     },
     {
       "name": "automations"

@@ -176,7 +176,7 @@ impl JobStore {
         };
         lock(&self.jobs)
             .get(&job)
-            .is_none_or(|st| st.route != Some(Route::Stream))
+            .is_none_or(|st| st.console_source || st.route != Some(Route::Stream))
     }
 
     /// Whether any console has an install running.
@@ -1696,6 +1696,8 @@ pub async fn install_handler(
                 .into_response()
         }
     };
+    let from_console = matches!(req.source, Source::ConsolePath(_));
+    state.jobs.update(&job, |s| s.console_source = from_console);
     let st = state.clone();
     let job2 = job.clone();
     tokio::spawn(async move {

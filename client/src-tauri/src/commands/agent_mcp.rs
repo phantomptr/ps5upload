@@ -360,7 +360,21 @@ fn usual_dirs() -> Vec<PathBuf> {
         dirs.push(PathBuf::from("/usr/local/bin"));
         dirs.push(PathBuf::from("/usr/bin"));
     }
+    if cfg!(target_os = "macos") {
+        dirs.extend(dirs_inside_apps(home_dir().as_deref()));
+    }
     dirs
+}
+
+/// The ChatGPT app for Mac carries its own Codex, for people who never installed the command line
+/// one (#1367). Last in the search: a Codex the user installed is the one they use.
+fn dirs_inside_apps(home: Option<&Path>) -> Vec<PathBuf> {
+    const CODEX: &str = "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin";
+    [Some(Path::new("/")), home]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join(CODEX))
+        .collect()
 }
 
 fn find_program(name: &str, path: &OsString) -> Option<PathBuf> {
@@ -816,6 +830,24 @@ mod tests {
             Some(Agent::ClaudeCode.add_args(URL))
         );
         assert_eq!(put_back_args(Agent::ClaudeCode, None, None), None);
+    }
+
+    #[test]
+    fn the_codex_inside_the_chatgpt_app_is_looked_for_last() {
+        let inside = "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin";
+        assert_eq!(
+            dirs_inside_apps(Some(Path::new("/Users/kim"))),
+            [
+                PathBuf::from("/").join(inside),
+                Path::new("/Users/kim").join(inside)
+            ]
+        );
+        let usual = usual_dirs();
+        if cfg!(target_os = "macos") {
+            assert!(usual.last().is_some_and(|d| d.ends_with(inside)));
+        } else {
+            assert!(!usual.iter().any(|d| d.ends_with(inside)));
+        }
     }
 
     #[test]

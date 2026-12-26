@@ -105,6 +105,8 @@ const NATIVE_ONLY: Record<string, string> = {
   keep_awake_acquire: "native: OS power assertion",
   keep_awake_release: "native: OS power assertion",
   computer_shutdown: "native: turns the computer the desktop app runs on off",
+  computer_shutdown_allowed: "native: a Mac asks once whether the desktop app may turn it off",
+  computer_shutdown_soon: "native: brings the desktop window up for the countdown",
   update_check: "native: desktop self-update",
   update_download: "native: desktop self-update",
   update_install: "native: desktop self-update",

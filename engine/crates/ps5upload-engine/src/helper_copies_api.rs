@@ -186,10 +186,13 @@ fn replace(
     // A kept copy is found beside the file by its name (restore_previous): renaming the file to
     // the new version would leave it behind under the old name. Payload Manager is still told what
     // the file is now (#1335).
+    // The version in the file itself: a helper given by path need not be this engine's.
+    let version = ps5upload_core::payload_lifecycle::helper_image_version(bytes)
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     if keep_previous {
-        slot_says(console, path, env!("CARGO_PKG_VERSION"), bytes);
+        slot_says(console, path, &version, bytes);
     } else {
-        follow_version(console, path, env!("CARGO_PKG_VERSION"), bytes);
+        follow_version(console, path, &version, bytes);
     }
     Ok(Outcome::Updated(bytes.len()))
 }

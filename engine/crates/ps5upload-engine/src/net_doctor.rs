@@ -656,7 +656,7 @@ mod tests {
                 prefix: 8,
             },
             LocalAddr {
-                ip: Ipv4Addr::new(192, 168, 0, 36),
+                ip: Ipv4Addr::new(192, 168, 0, 20),
                 prefix: 24,
             },
             // A VPN's own end: 10.x is not our network because of it.

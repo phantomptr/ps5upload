@@ -16,7 +16,7 @@
 #include <ps5/kernel.h>
 
 /* /dev/icc_indicator, a flag we took for the LED's enable flag. 1 is the console's "beep off"
- * setting (Settings > System > Beep and Light), which stays: two other projects measured it on
+ * setting (Settings > System > Beep and Light), which stays: measured on
  * FW 13.60. So 1 is never sent any more; 0 at most turns the beep on again.
  *
  * #840: this ioctl and sceKernelIccSetDynamicLedDimSetting are accepted (return 0) on every

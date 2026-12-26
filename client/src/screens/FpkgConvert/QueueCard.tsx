@@ -130,7 +130,8 @@ export function QueueCard(p: QueueCardProps) {
   );
   const sent = p.items.some((i) => i.status === "handed" || i.status === "installing");
   // Nothing queued: no card. ① says how games get here.
-  if (p.items.length === 0) return null;
+  // Except while the computer is to shut down: the switch must stay in reach.
+  if (p.items.length === 0 && !armed) return null;
   const send = tr("send_title_v2", undefined, "Upload & Install");
   return (
     <Card padded={false} className="p-3.5 sm:p-4">

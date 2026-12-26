@@ -14,11 +14,12 @@ What's new in ps5upload, written for humans.
 - **Packages in several files (`…_0.pkg`, `…_1.pkg`):** if a part is missing, the app now says so instead of only "isn't complete yet". A later part is no longer sent on its own: it goes with the first one, and if you pick only a later part, the app tells you what to do.
 - **Payload Manager shows the right version (#1335)** after **Update for the next restart**. Before, it kept showing the old one.
 - **Stop helper is under Payloads too (#1369),** at the top of **On the PS5**. Until now it was only on the PS5's card under **Connection**.
-- **Home shows the progress of all your PS5s (#1368).** Each upload, install or copy gets its own line with its PS5 and progress bar, instead of just "2 more".
-- **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for the uploads and installs too, and gives you a minute to cancel. Only in the desktop app.
+- **Home shows the progress of all your PS5s (#1368).** Up to five uploads, installs and copies are shown, each with its PS5 and progress bar, instead of just "2 more".
+- **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for everything: conversions, uploads, installs, a running Remote Play or Play Room, and work another device started. Then it warns you for a minute, and you can cancel. Only in the desktop app. A Mac asks for permission when you turn it on.
 - **Name a package like its source (#1368).** A new switch in the **Workshop**'s options. Without it, a package is still named after the game's content ID.
-- **Eject a USB drive while something else is running (#1371).** An upload to the internal drive no longer blocks it. Only work that uses this very drive does, and a forced eject still waits for everything.
+- **Eject a USB drive while something else is running (#1371).** In the app, an upload to the internal drive no longer blocks it, and neither does it block **Eject anyway**. Work that uses this drive, or may use it, still does, and so does a running game. Not tried on a real PS5 yet.
 - **"Light back to normal" is gone (Hardware).** The command behind it doesn't switch the light on: on some PS5s it turned the console's beep off, and it stayed off. If your PS5 no longer beeps, turn it on again on the PS5 under **Settings › System › Beep and Light**. **Light off** and the brightness buttons stay. (#840)
+- **MCP & API finds the Codex inside the ChatGPT app for Mac (#1367).** If you never installed the Codex command line program, it said "Not found on this computer".
 - **PS5Upload Play for the PS4** has a new file name among the downloads: `Play-for-PS4-FAKE99262-….pkg`. The app in it is the same.
 - **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
 

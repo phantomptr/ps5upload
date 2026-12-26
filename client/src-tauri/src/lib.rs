@@ -736,6 +736,8 @@ pub fn run() {
             commands::keep_awake_state,
             commands::keep_awake_acquire, // refcounted hold by reason (auto: active transfer)
             commands::keep_awake_release,
+            commands::computer_shutdown_allowed,
+            commands::computer_shutdown_soon,
             commands::computer_shutdown, // the convert queue's "when everything is done" (#1368)
             // Remote Play full screen on Android: hide the system bars, hold landscape.
             commands::android_system_ui,

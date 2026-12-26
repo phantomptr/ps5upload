@@ -42,6 +42,7 @@ export function Modal({
   variant = "center",
   closeOnScrim = true,
   role = "dialog",
+  onTop = false,
   ariaLabel,
   panelClassName = "",
   bodyClassName = "",
@@ -62,6 +63,8 @@ export function Modal({
   /** Whether clicking the backdrop closes the modal. Default true. */
   closeOnScrim?: boolean;
   role?: "dialog" | "alertdialog";
+  /** Above everything, a full-screen stream (z 200) too: for what can't wait until it is closed. */
+  onTop?: boolean;
   /** aria-label for modals with no visible title. */
   ariaLabel?: string;
   panelClassName?: string;
@@ -124,9 +127,10 @@ export function Modal({
 
   // Sheet variant: bottom-anchored on mobile, centered on ≥640px.
   const isSheet = variant === "sheet";
+  const layer = onTop ? "z-[1000]" : "z-50";
   const wrapperCls = isSheet
-    ? "anim-scrim scrim modal-safe-x fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:py-4"
-    : "anim-scrim scrim modal-safe-x fixed inset-0 z-50 flex items-center justify-center py-4";
+    ? `anim-scrim scrim modal-safe-x fixed inset-0 ${layer} flex items-end justify-center sm:items-center sm:py-4`
+    : `anim-scrim scrim modal-safe-x fixed inset-0 ${layer} flex items-center justify-center py-4`;
   const panelCls = isSheet
     ? `anim-sheet-up glass-float elev-3 flex max-h-[90dvh] w-full ${SIZES[size]} flex-col overflow-hidden rounded-t-[var(--radius-panel)] sm:rounded-[var(--radius-panel)] ${panelClassName}`
     : `anim-pop glass-float elev-3 flex max-h-[90dvh] w-full ${SIZES[size]} flex-col overflow-hidden rounded-[var(--radius-panel)] ${panelClassName}`;

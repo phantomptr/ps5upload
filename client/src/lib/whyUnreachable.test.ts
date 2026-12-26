@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { whyUnreachable, type WayFacts } from "./whyUnreachable";
 
-const way = (over: Partial<WayFacts> = {}): WayFacts => ({ vpn: null, same_network: true, own: "192.168.0.36", ...over });
+const way = (over: Partial<WayFacts> = {}): WayFacts => ({ vpn: null, same_network: true, own: "192.168.1.20", ...over });
 const cause = (f: Partial<Parameters<typeof whyUnreachable>[0]>) =>
   whyUnreachable({ blocked: false, look: "not-found", way: way(), ...f }).cause;
 
