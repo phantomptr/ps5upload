@@ -86,7 +86,7 @@ flate2 = "1"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 # Mesh Drive passwords (Argon2id).
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
-russh = { version = "0.66", default-features = false, features = ["ring", "rsa", "flate2"] }
+russh = { version = "0.67", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "4"
 # Automations' clock: the person's own time zone, summer time included. The zones come along: the
 # Docker image has no zone files of its own.
