@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Very slow servers and links:** uploads from a server slower than about 0.1 MB/s, for example over the internet, no longer stop with "progress stalled". The PS5 now waits 3 minutes for data instead of 36 seconds. Needs the new helper; not tested on a real PS5 yet.
+- **When a saved server can't be read,** a folder upload now says why, for example that the server's key has changed or that it refused the password. Before, it said that the folder wasn't found.
 - **An unfinished package is no longer sent to the PS5's installer.** If a package is still being downloaded or copied, or was cut short, the install now stops before anything happens to the game you already have, and says that the package isn't complete yet. Not tested on a real PS5 yet.
 - **A package in parts that is already on the PS5:** an install from the queue or an AI app now says at once that it has to be installed from **Files**, instead of waiting for minutes. **Files** installs such packages as before.
 - **FTP servers that allow only 2 or 3 connections, such as some routers and NAS boxes:** if a connection breaks, the upload now goes on instead of being refused because of the app's own old connections. Small files that wait behind a big one no longer give up after a minute, and neither does the next file after a very big one.

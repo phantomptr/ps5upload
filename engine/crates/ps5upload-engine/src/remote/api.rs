@@ -265,7 +265,11 @@ pub(crate) fn failure_body(e: &RemoteError) -> serde_json::Value {
 /// The error's text with its plain-language hint after it, for a job's error or a transfer's
 /// refusal, which have one line to say it in.
 pub(crate) fn error_with_hint(e: &RemoteError) -> String {
-    let msg = e.to_string();
+    with_hint(e.to_string())
+}
+
+/// [`error_with_hint`] for a server's error that is only its text by now.
+pub(crate) fn with_hint(msg: String) -> String {
     match hint_for(&msg) {
         Some(hint) => format!("{}. {hint}", msg.trim_end_matches('.')),
         None => msg,

@@ -388,6 +388,10 @@ int ava1_payload_start(void) {
         dc.may_read = may_read;
         dc.refuse_link = path_tree_op_refused;
         dc.same_device = same_device;
+        /* A sender that is there but gets its data slowly: 4 MiB, a large file's piece, takes a server at
+         * 0.06 MB/s over a minute, and AVA1's 36 s ended such an upload. One whose connection is gone is
+         * parked as before; only one that hangs with its connection up keeps the job this much longer. */
+        dc.progress_ms = 180000;
         if (mkdir(AVA1_JOBS, 0777) != 0 && errno != EEXIST) {
             /* Not fatal: the server keeps working without the data plane. */
             on_log("ava1: cannot create the jobs folder; transfers are unavailable");
