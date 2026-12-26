@@ -557,14 +557,15 @@ impl Sink for CheckedSink {
     fn finish(&self) -> io::Result<()> {
         let landed = self.landed.lock().unwrap();
         if let Some(m) = landed.as_ref() {
-            // A new folder is still under its staging name here.
+            // A new folder is still under its staging name here. In a folder that was there before,
+            // each file took its place by a rename of its own, which fails when the file is lost;
+            // from then on it is its owner's to move or change while the rest still arrives.
             let staged = self.inner.resume_key().is_some_and(|(_, staged)| staged);
-            let base = if staged {
-                part_of(&self.root)
-            } else {
-                self.root.clone()
-            };
-            all_there(&base, self.single, m)?;
+            if self.single {
+                all_there(&self.root, true, m)?;
+            } else if staged {
+                all_there(&part_of(&self.root), false, m)?;
+            }
         }
         self.inner.finish()?;
         if let Some(m) = landed.as_ref() {

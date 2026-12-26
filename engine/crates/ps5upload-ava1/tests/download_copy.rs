@@ -1934,3 +1934,37 @@ async fn a_zip_is_whole_when_a_file_comes_in_a_break() {
 async fn a_deflated_zip_is_whole_when_a_file_changes_in_a_break() {
     zip_changed_in_a_break("break-zip-d", ZipCompression::Deflate, one_more_line).await;
 }
+
+/// Into a folder that was there before: a file that has arrived is the person's, who may move it
+/// away while the rest still comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_file_moved_away_from_an_existing_folder_is_no_failure() {
+    let d = temp("moved-away");
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("a_big.bin"), bytes_for(5, 6 << 20)).unwrap();
+    std::fs::write(game.join("b_big.bin"), bytes_for(6, 14 << 20)).unwrap();
+    let (_flaky, pool) = Flaky::start(&d).await;
+    let out = d.join("out");
+    std::fs::create_dir_all(out.join("Game")).unwrap();
+    let (first, away) = (out.join("Game/a_big.bin"), d.join("away.bin"));
+    let mover = async {
+        while !first.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!out.join("Game/b_big.bin").exists(), "too late to tell");
+        std::fs::rename(&first, &away).unwrap();
+    };
+    let run = local(
+        Arc::new(pool),
+        "Game",
+        DownloadKind::Folder,
+        &out,
+        counters(),
+        73,
+    );
+    let (r, ()) = tokio::join!(run, mover);
+    r.unwrap();
+    assert!(std::fs::read(&away).unwrap() == bytes_for(5, 6 << 20));
+    assert!(std::fs::read(out.join("Game/b_big.bin")).unwrap() == bytes_for(6, 14 << 20));
+}
