@@ -5351,6 +5351,11 @@ export function humanizeJobErrorReason(
         "joberr.ava1_stalled",
         "The transfer stopped making progress (the source stopped sending data). Retry; if it repeats, check the source drive or network share.",
       );
+    case "ava1_no_progress":
+      return trStatic(
+        "joberr.ava1_no_progress",
+        "No data got through to or from the PS5 for 10 minutes, so the transfer stopped. The connection probably keeps breaking. Check the network between the PS5 and the computer PS5Upload runs on, with a cable if you can, then try again.",
+      );
     case "fs_delete_path_not_allowed":
     case "fs_mkdir_path_not_allowed":
     case "fs_list_dir_path_denied":

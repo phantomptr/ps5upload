@@ -532,7 +532,11 @@ impl SessionGate {
             );
             return f.into();
         }
-        anyhow::anyhow!(bare)
+        UploadFailure {
+            reason: NO_PROGRESS.into(),
+            detail: bare,
+        }
+        .into()
     }
 
     /// A session was opened.
@@ -665,6 +669,10 @@ const REMOTE_SOURCE_READERS: usize = 16;
 /// `bytes_durable` grows, so a link that keeps reconnecting but never lands a byte
 /// gives up.
 pub(crate) const STALL_LIMIT: Duration = Duration::from_secs(600);
+
+/// The reason of a job that ended at [`STALL_LIMIT`] while the console wasn't in rest mode. Not
+/// `ava1_stalled`: there the link is fine and the source sends nothing.
+pub(crate) const NO_PROGRESS: &str = "ava1_no_progress";
 
 /// The link an upload took, in words, for its log line.
 /// `why`: why the USB adapter was not chosen (`Pool::why_not_usb`), for the console's own port.
@@ -2395,11 +2403,12 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_on_an_awake_or_silent_console_stays_the_bare_stall() {
+    fn a_stall_on_an_awake_or_silent_console_has_its_own_reason() {
         for code in [Some(200), None] {
             let pool = Pool::unavailable().with_power_probe(move |_| code);
             let e = SessionGate::stalled(&pool, "10.0.0.2", "no durable progress".into());
-            assert!(e.downcast_ref::<UploadFailure>().is_none(), "{code:?}");
+            let f = e.downcast_ref::<UploadFailure>().expect("a typed failure");
+            assert_eq!(f.reason, "ava1_no_progress", "{code:?}");
             assert_eq!(e.to_string(), "no durable progress");
         }
     }
