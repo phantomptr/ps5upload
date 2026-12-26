@@ -238,3 +238,24 @@ describe("runHelperSend", () => {
     await p;
   });
 });
+
+describe("a helper kept because its loader takes nothing from this device (#1353)", () => {
+  it("is marked, so that the step offers the update for the next restart", async () => {
+    const kept =
+      "The PS5's payload loader (port 9021) is closed, so the helper that runs now was kept and nothing was sent: replacing it through Payload Manager has crashed a PS5. (connect: refused)";
+    const w = world({
+      send: async () => {
+        throw new Error(kept);
+      },
+    });
+    await runHelperSend("192.0.2.9", w.deps, text);
+    expect(at("192.0.2.9")).toMatchObject({ state: "fail", kept: true });
+    const other = world({
+      send: async () => {
+        throw new Error("the ELF is missing");
+      },
+    });
+    await runHelperSend("192.0.2.10", other.deps, text);
+    expect(at("192.0.2.10")?.kept).toBeUndefined();
+  });
+});

@@ -161,8 +161,10 @@ export function humanizePs5Error(
   const inUse = leaseRefusalText(raw, te);
   if (inUse) return inUse;
 
-  // The part of a PS5 package that says what it is isn't where its header says (a download or copy
-  // that stopped early, or damage on the way).
+  // The part of a PS5 package that says what it is isn't there yet: the file ends before it, or has its
+  // full size with nothing written there (a download or copy still running, or stopped early).
+  if (/PS5 FIH embedded CNT (offset out of range|is still empty)/.test(raw)) return te("err_pkg_unfinished");
+  // Something else is there: damage on the way.
   if (/PS5 FIH embedded CNT|\bembedded CNT magic mismatch/.test(raw)) return te("err_pkg_damaged");
 
   const kept = helperKeptText(raw);

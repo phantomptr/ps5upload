@@ -26,6 +26,13 @@ describe("what a helper send says under its button", () => {
     expect(show({ state: "fail", phase: null, msg: "An install is running.", startedAtMs: 1, forceable: true })).toContain("Send anyway");
   });
 
+  it("a helper kept because port 9021 is closed can be updated for the next restart (#1335, #1353)", () => {
+    const kept = show({ state: "fail", phase: null, msg: "Nothing was sent.", startedAtMs: 1, kept: true });
+    expect(kept).toContain("Update for the next restart");
+    expect(kept).not.toContain("Send anyway");
+    expect(show({ state: "fail", phase: null, msg: "No loader is running.", startedAtMs: 1 })).not.toContain("next restart");
+  });
+
   it("a send held back counts down, and is over by itself when the wait ends", () => {
     const held: HelperSendState = {
       state: "fail",

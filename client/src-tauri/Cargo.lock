@@ -1189,7 +1189,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1490,7 +1490,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1785,7 +1785,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2252,7 +2252,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3454,6 +3454,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3640,18 +3650,6 @@ name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags",
- "cfg-if",
- "cfg_aliases",
- "libc",
-]
-
-[[package]]
-name = "nix"
-version = "0.32.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags",
  "cfg-if",
@@ -4525,7 +4523,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4534,14 +4532,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -4550,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -4559,7 +4557,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.4",
@@ -4570,7 +4568,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -4580,7 +4578,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4599,7 +4597,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "blake3",
  "libc",
@@ -4616,7 +4614,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4650,7 +4648,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-desktop"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "anyhow",
  "ava1",
@@ -4695,7 +4693,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -4721,6 +4719,7 @@ dependencies = [
  "lz4_flex",
  "lzma-rust2 0.27.0",
  "md-5",
+ "mime_guess",
  "p256",
  "pbkdf2",
  "ps5-dump-forge-exfat",
@@ -4764,7 +4763,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "crc32fast",
@@ -4787,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4801,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "aes",
  "blake3",
@@ -4813,7 +4812,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "14.0.4"
+version = "14.0.5"
 dependencies = [
  "cc",
 ]
@@ -4892,7 +4891,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5361,7 +5360,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6660,7 +6659,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7101,6 +7100,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7536,7 +7541,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8391,9 +8396,9 @@ dependencies = [
 
 [[package]]
 name = "zip"
-version = "9.10.0"
+version = "9.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
@@ -8402,9 +8407,9 @@ dependencies = [
  "indexmap 2.15.0",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix 0.30.1",
  "typed-path",
- "windows-sys 0.101.0",
+ "windows-sys 0.61.2",
  "zeroize",
  "zopfli",
 ]
@@ -8470,27 +8475,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.14.5"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
+checksum = "d25f36787002b70aac879a442581115c6e081666bcb8c3ed9e84ce39d7808e7f"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "8.4.0"
+version = "8.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
+checksum = "0f95732a2aa71ff534f91aeeab9563307c63f6cf74e84c6dac899e6bcdec8fcc"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.2.0+zstd.1.6.0"
+version = "2.2.1+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+checksum = "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"
 dependencies = [
  "cc",
  "pkg-config",

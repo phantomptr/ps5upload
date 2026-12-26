@@ -122,7 +122,7 @@ export function UsbNetCard({
       {tr(
         "usbnet_note",
         undefined,
-        "The console's own network keeps working and is used whenever the adapter isn't.",
+        "The console's own network keeps working and is used whenever the adapter isn't. The PS5 itself never uses the adapter: what it fetches on its own, for example from a NAS, comes over its own network.",
       )}{" "}
       <span data-testid="usbnet-risk">
         {tr(

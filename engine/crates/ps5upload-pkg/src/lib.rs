@@ -877,9 +877,7 @@ pub fn parse_pkg_from<R: Read + Seek>(
         f.seek(SeekFrom::Start(cnt_base))?;
         let mut cnt = [0u8; 0xA0];
         f.read_exact(&mut cnt)?;
-        if u32::from_be_bytes([cnt[0], cnt[1], cnt[2], cnt[3]]) != PKG_MAGIC {
-            return Err(PkgError::Header("PS5 FIH embedded CNT magic mismatch"));
-        }
+        check_embedded_cnt(&cnt)?;
         (cnt_base, cnt)
     } else if magic == PKG_MAGIC {
         (0, head)
@@ -1532,6 +1530,18 @@ fn known_entry_name(id: u32) -> Option<&'static str> {
     })
 }
 
+/// The metadata header inside a PS5 image, where the image's own header says it is. All zeros is a file
+/// that has its full size but isn't filled yet: a download or copy still running, or one that stopped.
+fn check_embedded_cnt(cnt: &[u8; 0xA0]) -> Result<(), PkgError> {
+    if cnt[..4] == PKG_MAGIC.to_be_bytes() {
+        Ok(())
+    } else if cnt.iter().all(|&b| b == 0) {
+        Err(PkgError::Header("PS5 FIH embedded CNT is still empty"))
+    } else {
+        Err(PkgError::Header("PS5 FIH embedded CNT magic mismatch"))
+    }
+}
+
 /// The metadata container of a package: its base offset in the file and its
 /// 0xA0-byte header. A PS5 `\x7FFIH` image points at an embedded `\x7FCNT`, and so does a
 /// patch package (`\x7FLIH`).
@@ -1564,9 +1574,7 @@ fn container_of<R: Read + Seek>(f: &mut R, size: u64) -> Result<(u64, [u8; 0xA0]
     let mut cnt = [0u8; 0xA0];
     f.seek(SeekFrom::Start(base))?;
     f.read_exact(&mut cnt)?;
-    if u32::from_be_bytes([cnt[0], cnt[1], cnt[2], cnt[3]]) != PKG_MAGIC {
-        return Err(PkgError::Header("PS5 FIH embedded CNT magic mismatch"));
-    }
+    check_embedded_cnt(&cnt)?;
     Ok((base, cnt))
 }
 
@@ -2278,6 +2286,33 @@ mod tests {
             package_type_for_category_and_platform(&m.category, &m.platform).as_deref(),
             Some("PS5DP")
         );
+    }
+
+    /// A download that reserves the whole file first has nothing at the container's place yet; that is
+    /// not a damaged package. Other bytes there are.
+    #[test]
+    fn a_package_still_being_downloaded_is_told_from_a_damaged_one() {
+        let cnt_base = 0x1000usize;
+        let mut pkg = vec![0u8; cnt_base + 0x200];
+        pkg[0..4].copy_from_slice(&PKG_MAGIC_FIH.to_be_bytes());
+        pkg[0x06..0x08].copy_from_slice(&3u16.to_le_bytes());
+        pkg[0x58..0x60].copy_from_slice(&(cnt_base as u64).to_le_bytes());
+        let read = |bytes: &[u8]| {
+            let size = bytes.len() as u64;
+            let mut f = std::io::Cursor::new(bytes.to_vec());
+            let whole = parse_pkg_from(&mut f, size, Path::new("game.pkg"))
+                .expect_err("no container")
+                .to_string();
+            let container = container_of(&mut f, size)
+                .expect_err("no container")
+                .to_string();
+            assert_eq!(whole, container);
+            whole
+        };
+        assert!(read(&pkg).contains("embedded CNT is still empty"));
+        assert!(read(&pkg[..cnt_base]).contains("embedded CNT offset out of range"));
+        pkg[cnt_base + 0x20] = 1;
+        assert!(read(&pkg).contains("embedded CNT magic mismatch"));
     }
 
     /// #1232: an update can be a `\x7FLIH` package, which holds only what it changed. Its first

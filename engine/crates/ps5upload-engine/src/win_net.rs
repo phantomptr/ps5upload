@@ -375,14 +375,6 @@ pub(crate) fn settings_uri(adapter: &str) -> &'static str {
     }
 }
 
-/// `-EncodedCommand` text for `script`: base64 of its UTF-16LE bytes. It reaches PowerShell with
-/// no command-line quoting to get wrong (the scripts hold quotes of both kinds).
-pub(crate) fn encoded_command(script: &str) -> String {
-    use base64::Engine as _;
-    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
 #[cfg(windows)]
 pub(crate) mod win {
     use std::os::windows::process::CommandExt;
@@ -396,14 +388,12 @@ pub(crate) mod win {
     /// cannot start or does not finish within `limit`.
     pub(crate) fn powershell(script: &str, limit: Duration) -> Option<(String, i32)> {
         let mut child = Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-EncodedCommand",
-                &super::encoded_command(script),
-            ])
+            // In plain text: a hidden PowerShell with `-EncodedCommand` and `-ExecutionPolicy Bypass`
+            // is what malware does, and an antivirus that watches behaviour may stop the app for it
+            // (#1359). Neither is needed: Windows' own modules load under the default policy, and
+            // the quotes in the scripts get through as std escapes them (scripts/win-powershell.test.mjs
+            // runs the same on Windows).
+            .args(["-NoProfile", "-NonInteractive", "-Command", script])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -673,20 +663,6 @@ mod tests {
         );
         let e = elevate_script(r"C:\App\ps5upload-engine.exe", "Public");
         assert!(e.contains("-Verb RunAs") && e.contains("-Wait") && e.contains("exit $p.ExitCode"));
-    }
-
-    #[test]
-    fn the_script_travels_as_utf16_base64() {
-        use base64::Engine as _;
-        let enc = encoded_command("a'\"é");
-        let raw = base64::engine::general_purpose::STANDARD
-            .decode(enc)
-            .unwrap();
-        let units: Vec<u16> = raw
-            .chunks(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        assert_eq!(String::from_utf16(&units).unwrap(), "a'\"é");
     }
 
     #[test]

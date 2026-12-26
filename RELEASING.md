@@ -308,7 +308,7 @@ Outside the lanes:
 - CodeQL analyses Rust on a PR only when the PR changes `*.rs`, a `Cargo.toml`/`Cargo.lock`,
   the CodeQL config or its workflow. Pushes to `main`, the weekly run and manual runs analyse
   all four languages.
-- The Docker image smoke-check (`docker-engine.yml`: verify, verify-webui) runs on every push to
+- The Docker image smoke-check (`docker-engine.yml`: verify, both images) runs on every push to
   `main`, nightly, and on a manual run with no tag. On a PR it runs only when the Dockerfiles,
   their `.dockerignore`, `scripts/docker-smoke.sh`, the workflow or the engine's Cargo
   manifests change. Tag pushes and tagged dispatches publish exactly as before.
@@ -368,7 +368,7 @@ in its own PR:
 2. Set the same version as `toolchain:` in every `dtolnay/rust-toolchain` step in
    `.github/workflows` (`node scripts/check-rust-toolchain.mjs`, also `make rust-toolchain-check`,
    lists any step that differs).
-3. Move the `rust:` Docker images (`engine/Dockerfile`, `engine/Dockerfile.webui`,
+3. Move the `rust:` Docker images (`engine/Dockerfile`,
    `engine/crates/ps5upload-hub/Dockerfile`, `payload/convert/Dockerfile` with its
    `RUSTUP_TOOLCHAIN`) to the same minor release, with their digests. The check allows the image's
    patch release to differ, so a Dependabot patch bump of the images still passes; a new minor

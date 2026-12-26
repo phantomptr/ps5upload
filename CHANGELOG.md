@@ -6,6 +6,18 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Update the helper when port 9021 is closed (#1335, #1353).** Some autoloaders let nothing in from the network, so **Send helper** can't work there. The app now offers **Update for the next restart**: it replaces the helper file in your autoloader, keeps the old one beside it, and touches nothing that runs. Restart the PS5, and it starts the new helper. Not tested on a real PS5.
+- **Edits in an open save are kept.** If the game saved while you were editing, closing the save could delete your edit without a word on some firmware. It is kept now whenever there is any doubt. Needs the new helper; not tested on a real PS5.
+- **A folder an FTP server can't read** is no longer left out while the upload says "done". The upload now stops and names the folder.
+- **FTP servers that allow only a few connections:** uploads from them no longer fail with "Too many connections".
+- **A package that is still being downloaded** is now called "not complete yet" instead of damaged.
+- **USB network adapter:** its settings now say that the PS5 itself never uses it, for example for a NAS (#1258).
+- **Bug reports:** the helper's log now leaves out every file that isn't there. Needs the new helper.
+- **Windows and antivirus programs:** the app asked Windows about its firewall in a way that some antivirus programs may take for malware. It now asks openly. Whether this was the reason for the alarm in #1359 isn't proven yet.
+- **Docker:** to build the image yourself, use `engine/Dockerfile` with `--target webui` or `--target engine`; `engine/Dockerfile.webui` is gone.
+
+## 14.0.5
+
 - **Upload queue:** Stop now always stops, also right after Start. A file you take off the list while the PS5 is being asked about packages is no longer queued. And Start runs the whole queue again after a pause, not only the first file (#1352, thank you @TheHuskinator).
 - **np-fake-signin:** the link on the Accounts page, in the help and in the Payloads list now opens its releases on GitHub, and the app tells you to use the latest one.
 - **A damaged or incomplete package** is now called that, instead of an error about its header.

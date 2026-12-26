@@ -69,3 +69,9 @@ int keep_aside(const char *path, char *kept, size_t kept_sz) {
     snprintf(kept, kept_sz, "%s", path);
     return -1;
 }
+
+int save_copy_may_be_edited(const char *copy, const char *image, time_t mtime, off_t size) {
+    struct stat st;
+    if (stat(copy, &st) != 0 || st.st_mtime != mtime || st.st_size != size) return 1;
+    return file_contents_differ(copy, image) != 0;
+}

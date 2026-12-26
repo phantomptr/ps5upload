@@ -162,7 +162,7 @@ location /ps5/ {
 Open `/ps5/`. The API is `/ps5/api/...`; the container healthcheck probes that same prefix.
 `/pkg-host/` stays at the root, because the console fetches packages from it directly.
 
-If you build the image yourself (`docker build -f engine/Dockerfile.webui .`), Send helper needs
+If you build the image yourself (`docker build -f engine/Dockerfile .`), Send helper needs
 the helper in the build: run `make payload` first, which needs the PS5 payload SDK, or point
 `PS5UPLOAD_PAYLOAD_DIR` at a folder holding `ps5upload.elf`. The published images carry it.
 `--build-arg PS5UPLOAD_BASE_URL=/ps5/` still bakes a prefix in, but it is no longer needed.

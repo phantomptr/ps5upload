@@ -22722,17 +22722,11 @@
   "paths": {
     "/": {
       "get": {
-        "description": "GET / — full React SPA when the `webui` feature is compiled in; otherwise\nthe minimal transfer-and-jobs dashboard baked into `static/index.html`.",
+        "description": "GET / — the app, when there is a build of it to serve (webui.rs); otherwise\nthe minimal transfer-and-jobs dashboard baked into `static/index.html`.",
         "responses": {
           "200": {
             "content": {
               "text/html; charset=utf-8": {
-                "schema": {
-                  "contentEncoding": "binary",
-                  "type": "string"
-                }
-              },
-              "text/plain; charset=utf-8": {
                 "schema": {
                   "contentEncoding": "binary",
                   "type": "string"
@@ -22750,7 +22744,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Full React SPA when the `webui` feature is compiled in; otherwise the minimal transfer-and-jobs dashboard baked into `static/index.html`",
+        "summary": "The app, when there is a build of it to serve (webui.rs); otherwise the minimal transfer-and-jobs dashboard baked into `static/index.html`",
         "tags": [
           "pages"
         ],

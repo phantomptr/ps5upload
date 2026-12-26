@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use super::store::{Connection, Protocol, Secret, Store};
@@ -90,6 +90,8 @@ pub struct Pool {
     connector: Box<dyn Connector>,
     entries: Mutex<Sessions>,
     connects: AtomicUsize,
+    /// One sign-in at a time per connection: readers that lost it together share the new one.
+    signing_in: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Bumped by every `invalidate`: a sign-in that started before an edit or delete must not
     /// keep its session (made with the old settings) after it.
     generation: AtomicU64,
@@ -101,6 +103,7 @@ impl Pool {
             connector,
             entries: Mutex::new(HashMap::new()),
             connects: AtomicUsize::new(0),
+            signing_in: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
         }
     }
@@ -117,20 +120,26 @@ impl Pool {
 
     /// The session for connection `id`, signing in if there is none (or it went idle).
     pub async fn fs(&self, store: &Store, id: &str) -> Result<Arc<dyn RemoteFs>, RemoteError> {
-        let started = self.generation.load(Ordering::SeqCst);
-        let Some((conn, secret)) = store.get(id) else {
+        if store.get(id).is_none() {
             self.invalidate(id);
             return Err(RemoteError::UnknownConnection(id.to_string()));
-        };
-        {
-            let mut entries = self.lock();
-            let now = Instant::now();
-            entries.retain(|_, (_, used)| now.duration_since(*used) < IDLE);
-            if let Some((fs, used)) = entries.get_mut(id) {
-                *used = now;
-                return Ok(Arc::clone(fs));
-            }
         }
+        if let Some(fs) = self.signed_in(id) {
+            return Ok(fs);
+        }
+        let turn = {
+            let mut all = self.signing_in.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(all.entry(id.to_string()).or_default())
+        };
+        let _turn = turn.lock().await;
+        if let Some(fs) = self.signed_in(id) {
+            return Ok(fs);
+        }
+        // Read after the wait: the connection may have been edited or deleted meanwhile.
+        let started = self.generation.load(Ordering::SeqCst);
+        let Some((conn, secret)) = store.get(id) else {
+            return Err(RemoteError::UnknownConnection(id.to_string()));
+        };
         let fs = self
             .connector
             .connect(&conn, &secret)
@@ -145,6 +154,33 @@ impl Pool {
         Ok(fs)
     }
 
+    /// The session for `id` when there is one that did not go idle.
+    fn signed_in(&self, id: &str) -> Option<Arc<dyn RemoteFs>> {
+        let mut entries = self.lock();
+        let now = Instant::now();
+        entries.retain(|_, (_, used)| now.duration_since(*used) < IDLE);
+        let (fs, used) = entries.get_mut(id)?;
+        *used = now;
+        Some(Arc::clone(fs))
+    }
+
+    /// The session `id` has now, to name it in [`Pool::broke`].
+    fn held(&self, id: &str) -> Option<Weak<dyn RemoteFs>> {
+        self.lock().get(id).map(|(fs, _)| Arc::downgrade(fs))
+    }
+
+    /// The session `which` of `id` broke: forgotten, unless a new one has taken its place already
+    /// (another reader saw it break first).
+    fn broke(&self, id: &str, which: Option<&Weak<dyn RemoteFs>>) {
+        let newer = match (self.held(id), which) {
+            (Some(now), Some(was)) => !Weak::ptr_eq(&now, was),
+            _ => false,
+        };
+        if !newer {
+            self.invalidate(id);
+        }
+    }
+
     /// Run `f` on the session for `id`. If it fails the way a dropped connection does, the
     /// session is thrown away and `f` runs once more on a fresh sign-in — a NAS that rebooted
     /// under a pooled session otherwise fails every browse until the app restarts.
@@ -154,10 +190,11 @@ impl Pool {
         Fut: std::future::Future<Output = Result<T, RemoteError>>,
     {
         let fs = self.fs(store, id).await?;
+        let which = Arc::downgrade(&fs);
         match f(fs).await {
             // A stop the user asked for reads like a lost connection; it is neither.
             Err(e) if is_transient(&e) && e.to_string() != "cancelled" => {
-                self.invalidate(id);
+                self.broke(id, Some(&which));
                 let fs = self.fs(store, id).await?;
                 f(fs).await
             }
@@ -208,7 +245,7 @@ pub fn retrying(
 ) -> Arc<dyn RemoteFile> {
     Arc::new(Retrying {
         size: file.size(),
-        inner: Mutex::new(file),
+        inner: Mutex::new((file, pool.held(&id))),
         pool,
         store,
         id,
@@ -217,9 +254,13 @@ pub fn retrying(
     })
 }
 
+/// An open file, and the session it was opened on.
+type Opened = (Arc<dyn RemoteFile>, Option<Weak<dyn RemoteFs>>);
+
 struct Retrying {
     size: u64,
-    inner: Mutex<Arc<dyn RemoteFile>>,
+    /// The file, and the session it was opened on.
+    inner: Mutex<Opened>,
     pool: Arc<Pool>,
     store: Arc<Store>,
     id: String,
@@ -228,8 +269,8 @@ struct Retrying {
 }
 
 impl Retrying {
-    fn current(&self) -> Arc<dyn RemoteFile> {
-        Arc::clone(&self.inner.lock().unwrap_or_else(|e| e.into_inner()))
+    fn current(&self) -> Opened {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -240,7 +281,8 @@ impl RemoteFile for Retrying {
     }
 
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
-        let mut last = match self.current().read_at(offset, len).await {
+        let (file, mut which) = self.current();
+        let mut last = match file.read_at(offset, len).await {
             Ok(b) => return Ok(b),
             Err(e) => e,
         };
@@ -249,9 +291,12 @@ impl RemoteFile for Retrying {
                 return Err(last);
             }
             tokio::time::sleep(*delay).await;
-            self.pool.invalidate(&self.id);
+            self.pool.broke(&self.id, which.as_ref());
             let reopened = match self.pool.fs(&self.store, &self.id).await {
-                Ok(fs) => fs.open(&self.path).await,
+                Ok(fs) => {
+                    which = Some(Arc::downgrade(&fs));
+                    fs.open(&self.path).await
+                }
                 Err(e) => Err(e),
             };
             match reopened {
@@ -266,7 +311,8 @@ impl RemoteFile for Retrying {
                     )));
                 }
                 Ok(f) => {
-                    *self.inner.lock().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&f);
+                    *self.inner.lock().unwrap_or_else(|e| e.into_inner()) =
+                        (Arc::clone(&f), which.clone());
                     match f.read_at(offset, len).await {
                         Ok(b) => return Ok(b),
                         Err(e) => last = e,
@@ -671,6 +717,37 @@ mod tests {
         assert_eq!(f.read_at(0, 5).await.unwrap(), b"hello");
         mem.fail_next_reads(4);
         assert!(f.read_at(0, 5).await.is_err());
+    }
+
+    /// Files read side by side that lose the connection together share one new sign-in; each used to
+    /// throw the others' away, one sign-in per file and try.
+    #[tokio::test]
+    async fn files_that_lose_the_connection_together_sign_in_once() {
+        let mem = Arc::new(MemFs::new(&[("/a", b"hello")]));
+        let r = testing::remote_with_shared(Arc::clone(&mem), None);
+        let id = r
+            .store
+            .add(conn("NAS", Protocol::Ftp), Secret::None)
+            .unwrap()
+            .conn
+            .id;
+        let fs = r.pool.fs(&r.store, &id).await.unwrap();
+        let mut files = Vec::new();
+        for _ in 0..8 {
+            files.push(retrying(
+                Arc::clone(&r.pool),
+                Arc::clone(&r.store),
+                id.clone(),
+                "/a".into(),
+                fs.open("/a").await.unwrap(),
+                Backoff::instant(),
+            ));
+        }
+        assert_eq!(r.pool.connects(), 1);
+        mem.fail_next_reads(8);
+        let all = futures_util::future::join_all(files.iter().map(|f| f.read_at(0, 5))).await;
+        assert!(all.iter().all(|b| b.as_deref().unwrap() == b"hello"));
+        assert_eq!(r.pool.connects(), 2, "one new sign-in for all of them");
     }
 
     /// A file replaced while the connection was away is not carried on with.

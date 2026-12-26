@@ -8502,23 +8502,12 @@ static int save_do_unmount(int *written_back, int *discarded, char *kept, size_t
         return 0;
     }
     if (g_save_copy[0] && g_save_image[0]) {
-        struct stat cst;
-        int changed = stat(g_save_copy, &cst) != 0 || cst.st_mtime != g_save_copy_mtime ||
-                      cst.st_size != g_save_copy_size;
+        /* Changed goes on to the write-back, which keeps the copy when it fails; unchanged deletes
+         * the copy, so any doubt counts as changed (file_compare.h). */
+        int changed = save_copy_may_be_edited(g_save_copy, g_save_image, g_save_copy_mtime, g_save_copy_size);
         struct stat ist;
         int image_moved = stat(g_save_image, &ist) != 0 || ist.st_mtime != g_save_image_mtime ||
                           ist.st_size != g_save_image_size;
-        /* A save image is a fixed size, and edits made through the mount do not always move the
-         * copy's mtime (FW 9.60, #770: "Nothing changed" and the edit was lost). When neither the
-         * copy nor the real image looks touched, compare the bytes: the copy started as the
-         * image, so any difference is an edit. (Not when the image moved: the game saved, and
-         * that is handled below.)
-         * ANY non-zero answer counts as changed: -1 means one of the two could not be read, and
-         * "could not compare" must never be taken for "nothing changed" — that branch deletes the
-         * copy, which may hold the only edits. Changed goes on to the write-back, which keeps the
-         * copy when it fails. */
-        if (!changed && !image_moved && file_contents_differ(g_save_copy, g_save_image) != 0)
-            changed = 1;
         if (!changed) {
             unlink(g_save_copy);
         } else if (image_moved) {
