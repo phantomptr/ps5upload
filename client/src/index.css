@@ -1829,6 +1829,16 @@ select option {
 .rp-mini[data-corner="tr"] { top: var(--mini-top); right: var(--mini-right); }
 .rp-mini[data-corner="bl"] { bottom: var(--mini-bottom); left: var(--mini-left); }
 .rp-mini[data-corner="br"] { bottom: var(--mini-bottom); right: var(--mini-right); }
+/* Remote Play decoded by the Android device: its picture lies behind the page (lib/androidVideo). */
+[data-rp-see-through],
+[data-rp-see-through]::before,
+[data-rp-see-through]::after {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+[data-rp-behind] {
+  visibility: hidden !important;
+}
 .rp-picture {
   display: block;
   flex: none;

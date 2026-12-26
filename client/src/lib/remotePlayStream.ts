@@ -660,6 +660,7 @@ export function rumblePads(pads: ReadonlyArray<Gamepad | null>): { pads: number;
 export { avcCodecString, isKeyframe, supportedHevc } from "./rpCodec";
 import { avcCodecString, isKeyframe, noPictureStep, supportedHevc } from "./rpCodec";
 import { avcDescription, lengthPrefixed } from "./fmp4";
+import { AndroidVideoDecoder, FORCE_KEY, PictureWindow, androidDecodesAvc, deviceChunk } from "./androidVideo";
 import { PressLatch } from "./psButton";
 import { HOST_MSE_EDGE, MsePlayer, MseSound, mseJumpsText, mseOpusSupported } from "../pad/watchPlayer";
 import {
@@ -773,7 +774,8 @@ export function pictureUnseen(s: {
 export function canStream(): boolean {
   // WebCodecs, or the system's media player (an older WebKit has MSE but no WebCodecs: macOS 11
   // and 12 without Safari 16.4, #766).
-  return typeof WebSocket !== "undefined" && (typeof VideoDecoder !== "undefined" || mseAvailable());
+  // Or the Android device itself (#1358).
+  return typeof WebSocket !== "undefined" && (typeof VideoDecoder !== "undefined" || mseAvailable() || androidDecodesAvc(1280, 720));
 }
 
 /** Why a stream can't play here: browsers only give VideoDecoder to a secure page, so on a plain
@@ -1401,6 +1403,9 @@ export class RemotePlayStream {
   private cv: HTMLCanvasElement;
   private ws: WebSocket | null = null;
   private video: VideoDecoder | null = null;
+  /** The Android device decodes and shows the picture itself, behind the page (lib/androidVideo):
+   *  its WebView has no H.264. The canvas then only holds the picture's place. */
+  private device: PictureWindow | null = null;
   /** The decoder is being made (videoDecoderGuard): ended by its first picture or the stream's end. */
   private decoderStart: DecoderStart | null = null;
   private header: Uint8Array | null = null;
@@ -1698,11 +1703,15 @@ export class RemotePlayStream {
     // The canvas gets its context at the first frame (drawFrame), or at the start for HDR.
   }
 
-  /** The video's codec string as its decoder was set up with ("" before the first picture). */
+  /** The Android device draws the picture itself, behind the page: no screenshots, clips or filters. */
+  get byDevice(): boolean {
+    return !!this.device;
+  }
   /** The picture's shape (width / height) as it is shown: 16:9 until a frame says otherwise. */
   get pictureShape(): number {
     return this.shape;
   }
+  /** The video's codec string as its decoder was set up with ("" before the first picture). */
   get videoCodec(): string {
     return this.codec;
   }
@@ -2099,6 +2108,8 @@ export class RemotePlayStream {
     // Stopped while waiting: no socket, no console woken, nothing behind a page that has gone on.
     if (this.ended) return;
     let { codec, hdrOff } = pickCodec(pref, hevc, hdr);
+    const forced = safeGetItem(FORCE_KEY) === "1" && androidDecodesAvc(width, height);
+    if (forced) codec = "h264";
     if (codec === "h265_hdr" && this.pictureOn) {
       // The HDR canvas is set up before the console is asked: if it cannot be, the session is
       // plain HEVC from the start.
@@ -2123,7 +2134,15 @@ export class RemotePlayStream {
       this.o.onHdrOff?.(hdrOff, false);
     }
     this.diag?.set({ codec_asked: codec, hdr: codec === "h265_hdr" });
-    if (codec === "h264" && !(await canDecodeAvc(width, height))) {
+    const byDevice = codec === "h264" && (forced || (!(await canDecodeAvc(width, height)) && androidDecodesAvc(width, height)));
+    if (this.ended) return;
+    if (byDevice) {
+      log.info("remote-play", `the picture is decoded by the Android device itself (${forced ? "asked for" : "its WebView has no H.264"})`);
+      this.diag?.fallback("Android's own decoder: the WebView has no H.264");
+      this.annexB = true;
+      this.device = new PictureWindow(() => this.cv, () => this.shape);
+      this.device.start();
+    } else if (codec === "h264" && !(await canDecodeAvc(width, height))) {
       // Found before the console is woken or asked to stream.
       if (this.ended) return;
       this.decoderEvent({ event: "no_decoder", codec: "avc1", coded_width: width, coded_height: height });
@@ -2718,7 +2737,8 @@ export class RemotePlayStream {
   /** The picture as it is now, a PNG at the stream's own size (null before the first frame). */
   snapshot(): Promise<Blob | null> {
     const c = this.cv;
-    if (!this.decoded || !this.pictureOn) return Promise.resolve(null);
+    // The device shows the picture: the page has none to save.
+    if (!this.decoded || !this.pictureOn || this.device) return Promise.resolve(null);
     if (this.mse) {
       // The media player shows the picture and the canvas is never drawn: the shot comes from
       // its <video>. (The canvas gave a blank image, saved as if it had worked.)
@@ -2746,7 +2766,7 @@ export class RemotePlayStream {
     if (!this.pictureOn) return null;
     // The media player shows the picture: the canvas is empty, and a recording of it is a blank
     // clip. None is made (the caller says the clip could not be recorded).
-    if (this.mse) return null;
+    if (this.mse || this.device) return null;
     const c = this.cv as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream };
     if (typeof c.captureStream !== "function") return null;
     const stream = c.captureStream(fps);
@@ -2939,6 +2959,7 @@ export class RemotePlayStream {
   }
 
   private finish(): void {
+    this.device?.stop();
     if (this.ended) return;
     this.ended = true;
     this.stopRumble();
@@ -3214,7 +3235,7 @@ export class RemotePlayStream {
     this.bytes += payload.length;
     this.received++;
     // No WebCodecs, and the media player not started yet (see `openVideo`): nothing takes frames.
-    if (typeof EncodedVideoChunk === "undefined") return;
+    if (typeof EncodedVideoChunk === "undefined" && !this.device) return;
     const key = isKeyframe(payload, this.hevc);
     // Behind, and staying behind (BacklogGate): old pictures are no use to someone playing.
     // Skip to a keyframe, and ask the console for one now.
@@ -3253,7 +3274,8 @@ export class RemotePlayStream {
     this.slotTs[slot] = this.ts;
     this.slotRecv[slot] = recv;
     this.slotEngine[slot] = engineAt;
-    const chunk = new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: this.ts, data });
+    const type = key ? "key" : "delta";
+    const chunk = this.device ? deviceChunk(type, this.ts, data) : new EncodedVideoChunk({ type, timestamp: this.ts, data });
     const now = performance.now();
     // The wait for a picture starts at the first frame in, or again after a pause in frames (a
     // keyframe waited for, a hidden page): a gap in the input is not the decoder's.
@@ -3367,6 +3389,12 @@ export class RemotePlayStream {
     }
     const fw = frame.displayWidth;
     const fh = frame.displayHeight;
+    if (this.device) {
+      // On the screen already, behind the page: only its shape matters here.
+      frame.close();
+      this.drawn(fw, fh, { w: fw, h: fh }, fw / fh);
+      return;
+    }
     let out = { w: fw, h: fh };
     // The picture's own shape (before any upscale), which its layout follows.
     let shape = fw / fh;
@@ -3675,19 +3703,19 @@ export class RemotePlayStream {
     // The media player shows the stream: no WebCodecs decoder beside it.
     if (this.mse) return;
     // Settings › Video decoding › System media player: straight to MSE, WebCodecs never tried.
-    if (this.o.decoding === "mse" && this.startMse("chosen in Settings › Video decoding", true)) return;
+    if (!this.device && this.o.decoding === "mse" && this.startMse("chosen in Settings › Video decoding", true)) return;
     // No WebCodecs on this system at all (an older WebKit, #766): the media player from the start.
-    if (typeof VideoDecoder === "undefined" && this.startMse("this system has no WebCodecs", true)) return;
+    if (!this.device && typeof VideoDecoder === "undefined" && this.startMse("this system has no WebCodecs", true)) return;
     // No WebCodecs and the media player could not start (the picture is not on a page yet, so
     // it has nowhere to go): nothing to open. `mount` opens it once the picture is shown.
-    if (typeof VideoDecoder === "undefined") return;
+    if (!this.device && typeof VideoDecoder === "undefined") return;
     // A new decoder: its wait for a picture starts with its first frame.
     this.waitingSince = 0;
     // Linux: the GL display WebKitGTK needs first, and the crash marker until the first picture.
     this.endDecoderStart();
     const start = decoderStarting();
     this.decoderStart = start;
-    const video = new VideoDecoder({
+    const init: VideoDecoderInit = {
       output: (decoded) => {
         const now = performance.now();
         const slot = (decoded.timestamp / 16667) % FRAME_SLOTS;
@@ -3709,7 +3737,7 @@ export class RemotePlayStream {
         this.rebuilds = 0;
         this.gaveUp = false;
         this.noteFrameFormat(decoded.format);
-        const frame = this.withRealVisibleRect(decoded);
+        const frame = this.device ? decoded : this.withRealVisibleRect(decoded);
         // Decoding has to go on (the next frames build on this one); showing it does not.
         if (this.pictureUnseen()) frame.close();
         else if (this.drawOnTick) {
@@ -3739,7 +3767,10 @@ export class RemotePlayStream {
         if (this.header) this.openVideo();
         this.ws?.send(JSON.stringify({ keyframe: true }));
       },
-    });
+    };
+    const video: VideoDecoder = this.device
+      ? (new AndroidVideoDecoder(init, { width: this.o.width, height: this.o.height, fps: this.o.fps ?? 60 }) as unknown as VideoDecoder)
+      : new VideoDecoder(init);
     this.video = video;
     const configure = async (codec: string, description?: Uint8Array) => {
       // The hardware decoder when there is one. "prefer-hardware" is a demand, not a wish: where
@@ -3757,12 +3788,12 @@ export class RemotePlayStream {
       if (video !== this.video) return;
       const asked = cfg.hardwareAcceleration;
       try {
-        if (!(await VideoDecoder.isConfigSupported(cfg)).supported) cfg = base;
+        if (this.device || !(await VideoDecoder.isConfigSupported(cfg)).supported) cfg = base;
       } catch {
         cfg = base;
       }
       if (video !== this.video) return;
-      if (cfg === base) this.diag?.fallback(`${codec} ${asked} not supported: the browser's default decoder`);
+      if (cfg === base && !this.device) this.diag?.fallback(`${codec} ${asked} not supported: the browser's default decoder`);
       this.codec = codec;
       this.lastVideoCfg = cfg;
       try {
@@ -3819,6 +3850,13 @@ export class RemotePlayStream {
    *  error (#683), so a few tries lead to the next setup. False when the session ended. */
   private nextAfterNoPicture(detail: string): boolean {
     this.noPictureFails++;
+    if (this.device) {
+      // There is no other decoder to go on to.
+      if (this.noPictureFails <= 3) return true;
+      this.o.onError({ code: "no_decoder", detail });
+      this.stop();
+      return false;
+    }
     const software = this.o.decoding === "software" || this.softwareAfterBadFrame || linuxSoftwareVideo();
     const step = noPictureStep(this.noPictureFails, { hevc: this.hevc, software });
     if (step === "retry") return true;
