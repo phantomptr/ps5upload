@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Android devices that can't show the Remote Play picture, such as the PlayStation Portal (#1358):** the app now uses the device's own video chip there. Screenshots, clips and picture filters aren't available in that case. Tested on an Android emulator, not yet on a real Portal.
 - **Packages in several files (`…_0.pkg`, `…_1.pkg`):** if a part is missing, the app now says so instead of only "isn't complete yet". A later part is no longer sent on its own: it goes with the first one, and if you pick only a later part, the app tells you what to do.
 - **Payload Manager shows the right version (#1335)** after **Update for the next restart**. Before, it kept showing the old one.
 - **Stop helper is under Payloads too (#1369),** at the top of **On the PS5**. Until now it was only on the PS5's card under **Connection**.
@@ -13,6 +14,9 @@ What's new in ps5upload, written for humans.
 - **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for the uploads and installs too, and gives you a minute to cancel. Only in the desktop app.
 - **Eject a USB drive while something else is running (#1371).** An upload to the internal drive no longer blocks it. Only work that uses this very drive does, and a forced eject still waits for everything.
 - **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
+
+## 14.0.8
+
 - **Your set-up stays with you. Please update all your devices.** The app kept your console list and settings on every PS5 you used it with, so that your devices share them. That isn't right for a friend's PS5, or for one you share. Now nothing is kept on a PS5 unless you turn on **Settings › This PS5 › Keep my set-up on this PS5**, and other PS5s are then listed there by name and address only. What earlier versions left on a PS5 is taken out when the app connects to it, so open each PS5 on your list once after the update.
 - **Your own devices no longer share settings and the console list by themselves.** To get that back, turn on **Keep my set-up on this PS5** on each device, for a PS5 only you use.
 - **Export bundle** no longer contains the passes to Play Rooms and to your remembered devices.
