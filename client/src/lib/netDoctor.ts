@@ -336,7 +336,13 @@ export function diagnose(input: DoctorInput): Finding[] {
  *  its own. Conservative on purpose: it must never nag. */
 export const HINT_AFTER_MS = 30_000;
 
-export type SlowCause = Exclude<BottleneckCause, "memory"> | "cap";
+export type SlowCause = Exclude<BottleneckCause, "memory"> | "cap" | "hundred";
+
+/** The speed a 100 Mb/s link carries and nothing else settles at: about 11 to 11.8 MB/s when it is
+ *  full, a little less with small files between. */
+const HUNDRED_MIN_BPS = 9_500_000;
+const HUNDRED_MAX_BPS = 12_200_000;
+const inHundredBand = (bps: number) => bps >= HUNDRED_MIN_BPS && bps <= HUNDRED_MAX_BPS;
 
 export function slowTransferHint(input: {
   bytesPerSec: number;
@@ -360,6 +366,15 @@ export function slowTransferHint(input: {
   // "console memory" is AVA1's full receive window, which on its own says too little (a slow
   // link fills it too) to tell anyone what to change.
   if (!input.bottleneck || input.bottleneck === "memory") return null;
+  // One bad wire in a cable is enough for this, and "limited by the network" told nobody so. Not
+  // when the speed test got clearly more through: then the link can do it.
+  if (
+    input.bottleneck === "network" &&
+    inHundredBand(input.bytesPerSec) &&
+    (tested === null || tested <= HUNDRED_MAX_BPS * 1.2)
+  ) {
+    return { cause: "hundred", expectedBps: null };
+  }
   if (tested) {
     return input.bytesPerSec < tested * 0.4 ? { cause: input.bottleneck, expectedBps: tested } : null;
   }

@@ -4530,6 +4530,7 @@ home_health_some: "{count} चीज़ों पर ध्यान देन�
 "netdoctor.hint.dismiss": "खारिज करें",
 "netdoctor.hint.open": "जाँच करें",
 "netdoctor.hint.tested": "यह अपलोड {speed} पर चल रहा है, जो स्पीड टेस्ट में मापे गए {expected} से काफ़ी कम है, और इसे नेटवर्क रोक रहा है।",
+"netdoctor.hint.hundred": "यह अपलोड {speed} पर चल रहा है: 100 Mbit कनेक्शन बस इतना ही ले जा सकता है। ज़्यादातर वजह केबल होती है (Cat5e या बेहतर लें) या राउटर का कोई पुराना पोर्ट। Wi-Fi पर यह सिर्फ़ सिग्नल भी हो सकता है।",
 "netdoctor.hint.untested": "यह अपलोड {speed} पर चल रहा है, और इसे नेटवर्क रोक रहा है।",
 "netdoctor.host_link.container.detail": "जाँचा नहीं गया: यह इंजन एक कंटेनर में चलता है और सिर्फ़ कंटेनर का अपना वर्चुअल नेटवर्क देखता है, इस कंप्यूटर का नहीं।",
 "netdoctor.host_link.mobile.detail": "फ़ोन और टैबलेट पर जाँचा नहीं जाता।",
