@@ -104,6 +104,7 @@ const NATIVE_ONLY: Record<string, string> = {
   keep_awake_state: "native: OS power assertion",
   keep_awake_acquire: "native: OS power assertion",
   keep_awake_release: "native: OS power assertion",
+  computer_shutdown: "native: turns the computer the desktop app runs on off",
   update_check: "native: desktop self-update",
   update_download: "native: desktop self-update",
   update_install: "native: desktop self-update",
