@@ -5538,6 +5538,8 @@ gate_engine_down_body_v2: "This screen needs the app's engine, which is not answ
 "fpkg.image.verify_chunk_body": "After writing, the image is read back and checked. 8 MiB was fastest in measurement; try another if your disk disagrees. The check itself is the same at any size.",
 "fpkg.image.full_verify": "Full verification",
 "fpkg.image.full_verify_body": "Re-reads every byte of the output to check it. Takes longer",
+"fpkg.name_like_source": "Name the package like its source",
+"fpkg.name_like_source_body": "Off: it is named after the game's content ID.",
 "fpkg.image.verify_chunk_default": "{n} MiB (default)",
 "fpkg.image.verify_chunk_mib": "{n} MiB",
 "fpkg.delete_source": "Move the source to the Trash once the output is verified",

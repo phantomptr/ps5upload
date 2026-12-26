@@ -13,6 +13,7 @@ import { CompressionTiles } from "./CompressionTiles";
 import {
   AmprSection,
   FullVerifyOption,
+  PackageNameOption,
   ImageChoice,
   PackagePacks,
   type PackagePacksState,
@@ -329,6 +330,7 @@ export function OptionsCard(props: OptionsCardProps) {
           </div>
         )}
         {!ps4Package && <FullVerifyOption disabled={props.locked} />}
+        <PackageNameOption disabled={props.locked} />
         {props.children}
       </div>
     </Card>

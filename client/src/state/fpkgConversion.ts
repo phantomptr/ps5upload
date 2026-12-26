@@ -2,6 +2,7 @@
 // of the package it wrote — streamed from this computer, or uploaded to the PS5 first. The screen renders `pipeline`; every action here checks the
 // phase it is allowed from, so a stray click cannot act on the wrong package or reset a run.
 
+import { packageNameOf } from "../lib/packageName";
 import { installErrorLink } from "../lib/installErrorDoc";
 import { isTarArchiveName, stripTarSuffix } from "../lib/tarNames";
 import { create } from "zustand";
@@ -1422,7 +1423,12 @@ export const useFpkgConversion = create<ConversionState>((set, get) => ({
     const conn = useConnectionStore.getState();
     const kernel = host ? (conn.runtimeByHost[hostOf(host)]?.ps5Kernel ?? null) : conn.ps5Kernel;
     const consoleFirmware = parsePS5Firmware(kernel) ?? undefined;
-    const req = consoleFirmware && !startReq.consoleFirmware ? { ...startReq, consoleFirmware } : startReq;
+    const name = startReq.name ?? (useConvertPrefs.getState().nameLikeSource ? packageNameOf(startReq.source) : undefined);
+    const req = {
+      ...startReq,
+      ...(consoleFirmware && !startReq.consoleFirmware ? { consoleFirmware } : {}),
+      ...(name ? { name } : {}),
+    };
     const fullVerify = ownVerify ?? useConvertPrefs.getState().fullVerify;
     deleteAfterInstall = install && !!deleteAfter;
     if (needsPrep(req.source)) {

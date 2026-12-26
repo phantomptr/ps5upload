@@ -12,6 +12,7 @@ What's new in ps5upload, written for humans.
 - **Stop helper is under Payloads too (#1369),** at the top of **On the PS5**. Until now it was only on the PS5's card under **Connection**.
 - **Home shows the progress of all your PS5s (#1368).** Each upload, install or copy gets its own line with its PS5 and progress bar, instead of just "2 more".
 - **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for the uploads and installs too, and gives you a minute to cancel. Only in the desktop app.
+- **Name a package like its source (#1368).** A new switch in the **Workshop**'s options. Without it, a package is still named after the game's content ID.
 - **Eject a USB drive while something else is running (#1371).** An upload to the internal drive no longer blocks it. Only work that uses this very drive does, and a forced eject still waits for everything.
 - **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
 
