@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { hostOf } from "../lib/addr";
+import { setupKeptOn } from "../lib/consoleSetup";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { syncId } from "../lib/meshShare";
 import { consoleBusy } from "../lib/usePoll";
@@ -105,7 +106,7 @@ export function useMeshSync() {
       const mesh = useMeshStore.getState();
       const key = hostOf(conn.host);
       const supported = !!key && conn.payloadStatus === "up" && mesh.byHost[key]?.supported === true;
-      void dailyBackup(supported ? key : null, syncId(), backupLabel(mesh.me?.name));
+      void dailyBackup(supported && setupKeptOn(key) ? key : null, syncId(), backupLabel(mesh.me?.name));
     };
     const first = window.setTimeout(run, 60_000);
     const id = window.setInterval(run, BACKUP_CHECK_MS);

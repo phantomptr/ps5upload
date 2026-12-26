@@ -9,6 +9,8 @@ import { ChevronDown, History, HardDrive, Monitor, RotateCcw, Save } from "lucid
 import { Button } from "../../components";
 import { reloadWouldInterrupt } from "../../lib/reloadInterrupts";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { hostOf } from "../../lib/addr";
+import { useConsoleSetupStore } from "../../lib/consoleSetup";
 import { formatBytes } from "../../lib/format";
 import { syncId } from "../../lib/meshShare";
 import {
@@ -58,7 +60,8 @@ export function SettingsBackups() {
   const [onConsole, setOnConsole] = useState<ConsoleBackup[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const consoleOk = !!host && up && supported;
+  const kept = useConsoleSetupStore((s) => s.on.includes(hostOf(host)));
+  const consoleOk = !!host && up && supported && kept;
   const me = syncId();
   const label = backupLabel(engineName);
   const seq = useRef(0);
@@ -176,9 +179,9 @@ export function SettingsBackups() {
       {dialog}
       <p className="text-xs text-[var(--color-muted)]">
         {tr(
-          "backup_auto_hint_v2",
+          "backup_auto_hint_v3",
           undefined,
-          "Backed up daily and before a sync or restore. This app keeps its last 14; each console keeps every device's latest.",
+          "Backed up daily and before a sync or restore. This app keeps its last 14. A PS5 you keep your set-up on (Settings › This PS5) also keeps each device's latest.",
         )}
       </p>
       <Button size="sm" variant="secondary" loading={busy} leftIcon={<Save size={12} />} onClick={() => void backUpNow()}>
