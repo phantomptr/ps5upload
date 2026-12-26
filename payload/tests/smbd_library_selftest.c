@@ -683,6 +683,25 @@ int main(void) {
             CHECK(j && before && strcmp(j, before) == 0);
             CHECK(count_icons("share1-") == icons);
             free(j);
+            /* ... and at the very last read, of a file that is no package: which file comes last is
+             * up to the folder, so this one is alone in its own */
+            {
+                char root_was[sizeof g_root];
+                memcpy(root_was, g_root, sizeof root_was);
+                snprintf(g_root, sizeof g_root, "%s/onlybroken", base);
+                mkdir(g_root, 0777);
+                put("broken.pkg", "not a package, just text that is long enough to be read as one: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 160);
+                sh.lost_rc = XE_DISCONNECTED;
+                sh.open_ok = sh.read_ok = sh.opens = sh.reads = 0;
+                memset(&pr, 0, sizeof pr);
+                CHECK(lib_scan(&share, "share2", "", NULL, g_out, NULL, &pr) == 0);
+                sh.read_ok = sh.reads - 1;
+                CHECK(sh.read_ok >= 1);
+                sh.opens = sh.reads = 0;
+                memset(&pr, 0, sizeof pr);
+                CHECK(lib_scan(&share, "share2", "", NULL, g_out, NULL, &pr) == XE_DISCONNECTED);
+                memcpy(g_root, root_was, sizeof g_root);
+            }
             /* one file the server refuses on a share that still answers is passed over */
             sh.opens = sh.reads = 0;
             sh.open_ok = 1;
