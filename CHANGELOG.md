@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Covers larger than 2 MB show again (#1372).** They were cut off on the way from the PS5, so the game had no picture.
+- **An install that ended with 0x80B22410 no longer blames a full drive** when there is enough room. The app says what it most likely was: the PS5 couldn't get the package any more.
 - **Clean Up says "internal"** where it said "interna".
 - **Mesh Drive: two computers no longer get in each other's way.** If both looked at the same moment, one of them could wait for minutes before it sent its changes.
 

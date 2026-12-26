@@ -781,14 +781,16 @@ describe("withSpaceCause (0x80B21104 with a full install drive)", () => {
     expect(listVolumes).not.toHaveBeenCalled();
   });
 
-  // #1050: the PS5's own "not enough storage space".
-  it("explains 0x80B22410 as the PS5 saying there is no space, even with no size or drives", async () => {
+  // #1050: most likely our own 410 for an install that was stopped.
+  it("explains 0x80B22410 as a source that is gone, and offers to make room only for a short drive", async () => {
     vi.mocked(listVolumes).mockRejectedValue(new Error("offline"));
     const o = await withSpaceCause("192.168.1.2", failed(0x80b22410, 0), before);
-    expect(o.errMessage).toMatch(/^The PS5 says there isn't enough space to install this package \(0x80B22410\)/);
+    expect(o.errMessage).toMatch(/^The PS5 ended this install \(0x80B22410\)/);
+    expect(o.room).toBeUndefined();
     vi.mocked(listVolumes).mockResolvedValue([vol("/user", 340 * GB), vol("/mnt/ext1", 5.8 * GB)] as never);
     const named = await withSpaceCause("192.168.1.2", failed(0x80b22410, 221.6 * GB), before);
     expect(named.errMessage).toMatch(/Not enough on: M\.2 drive/);
+    expect(named.room).toBeDefined();
   });
 });
 

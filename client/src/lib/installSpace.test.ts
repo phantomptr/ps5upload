@@ -134,25 +134,27 @@ describe("installSpaceFailureText", () => {
   });
 });
 
-// #1050: a 286 GB game the PS5 refused with 0x80B22410 ("not enough storage space" on its own
+// #1050: a 286 GB game the PS5 refused with 0x80B22410 (and "not enough storage space" on its own
 // screen) while internal storage had 340 GB free and the M.2 drive 5.8 GB. Its param.json declared
 // appSizeInGib 320 (343.6 GB).
-describe("#1050: the PS5's own no-space code and the game's declared size", () => {
+describe("#1050: a source that is gone, a full drive, and the game's declared size", () => {
   const drives = installDrives([vol("/user", 340 * GB), vol("/mnt/ext1", 5.8 * GB)]);
   const pkg = 221.6 * GB;
 
-  it("explains 0x80B22410 as space, naming the short drive", () => {
+  it("names the short drive for 0x80B22410", () => {
     const t = installSpaceFailureText(0x80b22410, drives, pkg);
-    expect(t).toMatch(/^The PS5 says there isn't enough space to install this package \(0x80B22410\)/);
+    expect(t).toMatch(/^The PS5 would not install this package \(0x80B22410\), most likely for lack of space/);
     expect(t).toMatch(/Settings › Storage › Installation location/);
-    expect(t).toMatch(/Not enough on: M\.2 drive \(.+\)\.$/);
+    expect(t).toMatch(/Not enough on: M\.2 drive \(.+\)\./);
     expect(t).not.toMatch(/Internal storage/);
   });
 
-  it("explains 0x80B22410 even when no drive looks short to us, or the size is unknown", () => {
+  it("doesn't speak of lack of space when no drive is short, or the size is unknown", () => {
     const roomy = installDrives([vol("/user", 900 * GB)]);
-    expect(installSpaceFailureText(0x80b22410, roomy, pkg)).toMatch(/^The PS5 says there isn't enough space/);
-    expect(installSpaceFailureText(0x80b22410, [], 0)).not.toMatch(/Not enough on/);
+    for (const t of [installSpaceFailureText(0x80b22410, roomy, pkg), installSpaceFailureText(0x80b22410, [], 0)]) {
+      expect(t).toMatch(/^The PS5 ended this install \(0x80B22410\)\. Most likely it could no longer get the package/);
+      expect(t).not.toMatch(/Not enough on|lack of space/);
+    }
   });
 
   it("notes a declared size larger than a drive's free space", () => {
