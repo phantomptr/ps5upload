@@ -236,6 +236,29 @@ struct CheckedSink {
     landed: Mutex<Option<Manifest>>,
 }
 
+/// Every file of `m` under `base`, whole: the last look before a download may say it is done. A
+/// step that went wrong without an error (1.0.28: bytes written through a handle of a deleted
+/// file) would else end as "done" with a file missing.
+fn all_there(base: &Path, single: bool, m: &Manifest) -> io::Result<()> {
+    for e in m.entries.iter().filter(|e| e.kind == gen::ENTRY_FILE) {
+        let p = if single {
+            base.to_path_buf()
+        } else {
+            base.join(&e.path)
+        };
+        let why = match std::fs::symlink_metadata(&p) {
+            Ok(md) if md.len() == e.size => continue,
+            Ok(md) => format!("has {} of {} bytes", md.len(), e.size),
+            Err(e) => format!("is not there: {e}"),
+        };
+        return Err(io::Error::other(format!(
+            "{} {why}, though it had arrived; start the download again",
+            p.display()
+        )));
+    }
+    Ok(())
+}
+
 /// The PS5's modification times on the files just landed (#812): without them every
 /// download is dated when it arrived. Best effort: a time that cannot be set leaves the
 /// file as it is (the bytes are what matters).
@@ -532,8 +555,19 @@ impl Sink for CheckedSink {
         self.inner.resume_staged(journaled, all_done)
     }
     fn finish(&self) -> io::Result<()> {
+        let landed = self.landed.lock().unwrap();
+        if let Some(m) = landed.as_ref() {
+            // A new folder is still under its staging name here.
+            let staged = self.inner.resume_key().is_some_and(|(_, staged)| staged);
+            let base = if staged {
+                part_of(&self.root)
+            } else {
+                self.root.clone()
+            };
+            all_there(&base, self.single, m)?;
+        }
         self.inner.finish()?;
-        if let Some(m) = self.landed.lock().unwrap().as_ref() {
+        if let Some(m) = landed.as_ref() {
             stamp_mtimes(&self.root, self.single, m);
         }
         Ok(())
@@ -885,6 +919,20 @@ fn terminal(e: SendError) -> anyhow::Error {
 /// `JobOpen` and the job record agree); a later attempt exists only because the archive
 /// was started over, and hashes the id with the attempt so it gets a journal of its own.
 /// A resumed connection is the SAME attempt and keeps the id.
+/// What a download does when its connection dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    /// Starts over as a new job with a new sink.
+    FromZero,
+    /// Goes on from the journal. `new_sink`: with a sink that knows nothing of the time before.
+    /// A sink kept across the drop still has the files open: when the console's listing changed
+    /// meanwhile, the job starts over and deletes what was staged, but its bytes went on into the
+    /// deleted files, and the download ended as done with those files missing. The journal and
+    /// the disk hold all a new sink needs. The Stored zip keeps its sink: its writer is the
+    /// position.
+    Resumes { new_sink: bool },
+}
+
 /// Drops in a row after which an archive that restarts at each one, and never gets further, ends.
 const MAX_DROP_RESTARTS: u32 = 10;
 
@@ -915,7 +963,7 @@ fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
 /// One download, retried across connection loss. `make_sink` builds the sink for an
 /// attempt.
 ///
-/// `fresh_per_attempt` is the Deflate zip: a deflate stream cannot be seeked into, and the
+/// [`Restart::FromZero`] is the Deflate zip: a deflate stream cannot be seeked into, and the
 /// journal's ranges cannot reconstruct compressed bytes, so a dropped connection restarts
 /// the archive from byte zero as a NEW job with a new journal (a 40 GiB zip that drops at
 /// 90% pays for it again, which is why Stored is the default). The previous attempt's
@@ -923,7 +971,7 @@ fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
 /// part file) so two archives are never mixed, and the restart is logged with the attempt
 /// number and the bytes spent.
 ///
-/// With `fresh_per_attempt == false` a dropped connection resumes the same job id: the
+/// With [`Restart::Resumes`] a dropped connection resumes the same job id: the
 /// sink re-derives its position from the journal (`Sink::position`; the Stored zip resumes
 /// at the durable byte). A file the receiver asks to have re-sent (`ZipRestart`) starts
 /// the archive over under either setting, since a zip cannot rewrite what it holds.
@@ -934,7 +982,7 @@ fn run(
     src: &str,
     flags: u32,
     job_id: [u8; 16],
-    fresh_per_attempt: bool,
+    restart: Restart,
     make_sink: &dyn Fn() -> Arc<dyn Sink>,
     counters: &Counters,
     cancel: Option<Arc<AtomicBool>>,
@@ -945,7 +993,7 @@ fn run(
     ps5upload_core::clog!(
         Debug,
         "transfer",
-        "ava1 download {} from {console}:{src}: flags {flags:#x}, fresh per attempt {fresh_per_attempt}",
+        "ava1 download {} from {console}:{src}: flags {flags:#x}, {restart:?}",
         crate::upload::hex(&job_id)
     );
     let t0 = Instant::now();
@@ -1058,7 +1106,7 @@ fn run(
             // An archive that starts over at every drop spends bytes without getting further, which
             // the stall limit above takes for progress: only an attempt that got further than all
             // the ones before it counts.
-            if fresh_per_attempt && dropped {
+            if restart == Restart::FromZero && dropped {
                 if durable > best_attempt {
                     (best_attempt, drop_restarts) = (durable, 0);
                 } else {
@@ -1072,7 +1120,7 @@ fn run(
                     }
                 }
             }
-            if fresh_per_attempt || !dropped {
+            if restart == Restart::FromZero || !dropped {
                 let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                 base_bytes += durable;
                 base_files += progress.files_durable.load(Ordering::Relaxed);
@@ -1086,6 +1134,9 @@ fn run(
                 );
                 wait(&mut backoff, "restarting the archive").await;
             } else {
+                if restart == (Restart::Resumes { new_sink: true }) {
+                    drop(std::mem::replace(&mut sink, make_sink()));
+                }
                 wait(&mut backoff, &format!("{why} ({durable} bytes durable)")).await;
             }
         }
@@ -1281,21 +1332,23 @@ fn to_local_wanted(
         remove_path(&part);
     }
     let target_dir = target.clone();
-    let sink: Arc<dyn Sink> = Arc::new(CheckedSink {
-        inner: LocalSink::new(target.clone(), single),
-        root: target,
-        single,
-        escape_names,
-        landed: Mutex::new(None),
-    });
+    let make_sink = move || -> Arc<dyn Sink> {
+        Arc::new(CheckedSink {
+            inner: LocalSink::new(target.clone(), single),
+            root: target.clone(),
+            single,
+            escape_names,
+            landed: Mutex::new(None),
+        })
+    };
     let r = run(
         pool,
         console,
         src,
         flags,
         job_id,
-        false,
-        &move || sink.clone(),
+        Restart::Resumes { new_sink: true },
+        &make_sink,
         counters,
         cancel,
     );
@@ -1530,7 +1583,11 @@ pub fn to_zip_with_in(
         src,
         flags,
         job_id,
-        deflate,
+        if deflate {
+            Restart::FromZero
+        } else {
+            Restart::Resumes { new_sink: false }
+        },
         &move || -> Arc<dyn Sink> {
             match (deflate, single) {
                 (true, true) => Arc::new(ZipSink::single(dest.clone(), &name)),
@@ -2026,7 +2083,7 @@ mod tests {
             "G",
             0,
             [8; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &make,
             &Counters::default(),
             None,
@@ -2107,7 +2164,7 @@ mod tests {
             "G",
             flags,
             [9; 16],
-            true,
+            Restart::FromZero,
             &make,
             &Counters::default(),
             None,
@@ -2268,7 +2325,7 @@ mod tests {
             "G",
             gen::JF_ORDERED,
             [5; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &move || sink.clone(),
             &c,
             None,
@@ -2452,7 +2509,7 @@ mod tests {
             "G",
             gen::JF_ORDERED,
             [6; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &move || s2.clone(),
             &Counters::default(),
             None,
@@ -2864,6 +2921,37 @@ mod tests {
         assert!(!job.exists());
         assert_eq!(std::fs::read(target.join("big.bin")).unwrap(), b"old");
         assert!(target.join("other.ava-part").exists(), "not the job's");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_missing_or_short_file_never_passes_as_done() {
+        let d = crate::test_tmp::temp_path(format!("all-there-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let entry = |path: &str, size: u64, kind: u8| manifest::Entry {
+            path: path.into(),
+            size,
+            kind,
+            mtime: 1,
+            mode: 0o644,
+            root: None,
+        };
+        let m = Manifest {
+            entries: vec![
+                entry("a", 3, gen::ENTRY_FILE),
+                entry("sub", 0, gen::ENTRY_DIR),
+                entry("sub/b", 5, gen::ENTRY_FILE),
+            ],
+        };
+        std::fs::write(d.join("a"), b"abc").unwrap();
+        let e = all_there(&d, false, &m).unwrap_err().to_string();
+        assert!(e.contains("is not there"), "{e}");
+        std::fs::write(d.join("sub/b"), b"1234").unwrap();
+        let e = all_there(&d, false, &m).unwrap_err().to_string();
+        assert!(e.contains("has 4 of 5 bytes"), "{e}");
+        std::fs::write(d.join("sub/b"), b"12345").unwrap();
+        all_there(&d, false, &m).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -1791,3 +1791,146 @@ async fn another_download_into_the_same_place_never_mixes_with_a_kept_one() {
         files_of(&d.join("share/a/Game"))
     );
 }
+
+/// Downloads the folder `Game`; once a big file is under way the connection breaks, `change` is
+/// made on the console, and the console is back. The job must end with exactly what it has now.
+async fn folder_changed_in_a_break(tag: &str, into_existing: bool, change: fn(&Path)) {
+    let d = temp(tag);
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(game.join("sub")).unwrap();
+    std::fs::write(game.join("m_big.bin"), bytes_for(5, 12 << 20)).unwrap();
+    std::fs::write(game.join("n_big.bin"), bytes_for(6, 12 << 20)).unwrap();
+    for i in 0..5 {
+        std::fs::write(game.join(format!("sub/s{i}")), bytes_for(20 + i, 9_000)).unwrap();
+    }
+    let (mut flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    if into_existing {
+        std::fs::create_dir_all(out.join("Game")).unwrap();
+    }
+    let c = counters();
+    let bytes = c.bytes.clone();
+    let breaks = async {
+        while bytes.load(Ordering::Relaxed) < (5 << 20) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+        change(&game);
+        flaky.restart(&d).await;
+    };
+    let run = local(pool, "Game", DownloadKind::Folder, &out, c.clone(), 71);
+    let (r, ()) = tokio::join!(run, breaks);
+    r.unwrap();
+    let (got, want) = (files_of(&out.join("Game")), files_of(&game));
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        want.keys().collect::<Vec<_>>(),
+        "{tag}"
+    );
+    for (name, data) in &want {
+        assert!(got[name] == *data, "{tag}: {name} has other bytes");
+    }
+}
+
+fn one_more_line(game: &Path) {
+    use std::io::Write;
+    for f in ["m_big.bin", "n_big.bin"] {
+        let mut f = std::fs::File::options()
+            .append(true)
+            .open(game.join(f))
+            .unwrap();
+        f.write_all(b"one more line\n").unwrap();
+    }
+}
+
+/// A file before all the others: every id after it is another file's now.
+fn a_new_first_file(game: &Path) {
+    std::fs::write(game.join("a_new.bin"), bytes_for(7, 12 << 20)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_in_a_break_is_not_lost_from_a_new_folder() {
+    folder_changed_in_a_break("break-line", false, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_in_a_break_leaves_a_new_folder_whole() {
+    folder_changed_in_a_break("break-new", false, a_new_first_file).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_in_a_break_is_not_lost_from_an_existing_folder() {
+    folder_changed_in_a_break("break-line-in", true, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_in_a_break_never_lands_in_another_one() {
+    folder_changed_in_a_break("break-new-in", true, a_new_first_file).await;
+}
+
+/// The same into a .zip, whose names start with the folder's.
+async fn zip_changed_in_a_break(tag: &str, compression: ZipCompression, change: fn(&Path)) {
+    let d = temp(tag);
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("m_big.bin"), bytes_for(5, 12 << 20)).unwrap();
+    std::fs::write(game.join("n_big.bin"), bytes_for(6, 12 << 20)).unwrap();
+    let (mut flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let zip = d.join("g.zip");
+    let c = counters();
+    let bytes = c.bytes.clone();
+    let breaks = async {
+        while bytes.load(Ordering::Relaxed) < (5 << 20) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+        change(&game);
+        flaky.restart(&d).await;
+    };
+    let (z2, c2, kind) = (zip.clone(), c.clone(), DownloadKind::Folder);
+    let run = within(
+        90,
+        tokio::task::spawn_blocking(move || {
+            let id = [72; 16];
+            download::to_zip_with_in(
+                &pool,
+                "console",
+                "Game",
+                kind,
+                &z2,
+                false,
+                compression,
+                id,
+                &c2,
+                None,
+            )
+        }),
+    );
+    let (r, ()) = tokio::join!(run, breaks);
+    r.unwrap().unwrap();
+    let (got, want) = (zip_entries(&zip), files_of(&game));
+    assert_eq!(got.len(), want.len(), "{tag}: {:?}", got.keys());
+    for (name, data) in &want {
+        assert!(got[&format!("Game/{name}")] == *data, "{tag}: {name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_is_whole_when_a_file_changes_in_a_break() {
+    zip_changed_in_a_break("break-zip", ZipCompression::Stored, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_is_whole_when_a_file_comes_in_a_break() {
+    zip_changed_in_a_break("break-zip-new", ZipCompression::Stored, a_new_first_file).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deflated_zip_is_whole_when_a_file_changes_in_a_break() {
+    zip_changed_in_a_break("break-zip-d", ZipCompression::Deflate, one_more_line).await;
+}
