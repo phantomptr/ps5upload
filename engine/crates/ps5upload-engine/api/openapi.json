@@ -16376,7 +16376,7 @@
             "type": "integer"
           },
           "file": {
-            "description": "The zip, under `saves/<title_id>/`.",
+            "description": "The zip's name; it is in one of the folders under `saves/`.",
             "type": "string"
           },
           "path": {

@@ -103,7 +103,7 @@ pub struct SavedGame {
     pub user_id: u32,
     /// The save folder on the console it came from.
     pub path: String,
-    /// The zip's name. It is somewhere under `saves/` ([`find_zip`]).
+    /// The zip's name; it is in one of the folders under `saves/`.
     pub file: String,
     #[serde(default)]
     pub bytes: u64,
