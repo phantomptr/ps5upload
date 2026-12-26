@@ -122,6 +122,7 @@ export function helperKeptText(raw: string): string | null {
 const EXPLAINED = ["pkg.space_failed", "pkg.source_gone"];
 
 function alreadyExplained(raw: string): boolean {
+  if (!/0x80[0-9a-f]{6}/i.test(raw)) return false;
   return EXPLAINED.some((key) => {
     const start = te(key).split("{")[0];
     return start.length > 5 && raw.startsWith(start);

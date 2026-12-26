@@ -1566,7 +1566,7 @@ async fn kept(
 async fn broken_off(
     d: &Path,
     pool: &Arc<Pool>,
-    mut flaky: Flaky,
+    flaky: Flaky,
     src: &str,
     kind: DownloadKind,
     total: u64,

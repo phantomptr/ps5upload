@@ -7,11 +7,10 @@
 //! changes. The answer names the file in `Content-Disposition` and takes a `Range` (a browser that
 //! lost the connection continues a large file where it stopped). `ETag` marks the file as it was, so
 //! `If-Range` gets the whole file when it was replaced in between, never an old beginning with a
-//! new end; the same is checked inside one answer when a read had to be tried again. Folders are
+//! new end; the same is checked inside one answer before its last piece goes out. Folders are
 //! refused: the browser copies a folder with "Copy to the server…".
 
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -96,38 +95,82 @@ fn range_asked<'a>(headers: &'a HeaderMap, mark: Option<&str>) -> Option<&'a str
     text(header::RANGE)
 }
 
-/// Holds back the end of an answer until the file is known to be the one it started with.
-///
-/// Only when a read failed and was tried again (`broke`): the PS5 was away then, and the file may
-/// have been replaced. A file that just grows during a clean download, such as a log, is fine.
+/// How much of an answer's beginning is read again when the file grew.
+const HEAD: usize = 64 * 1024;
+
+/// Holds back the end of an answer until the file is known to be the one it started with: a file
+/// replaced on the way would else arrive as an old beginning with a new end, without any error.
+/// `check` gets the first bytes that went out.
 struct SameFile<R, C> {
     src: R,
     left: u64,
-    broke: Arc<AtomicBool>,
+    head: Vec<u8>,
     check: C,
 }
 
-impl<R: Read, C: FnMut() -> io::Result<()>> Read for SameFile<R, C> {
+impl<R: Read, C: FnMut(&[u8]) -> io::Result<()>> Read for SameFile<R, C> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.src.read(buf)?;
+        let more = n.min(HEAD - self.head.len());
+        self.head.extend_from_slice(&buf[..more]);
         self.left = self.left.saturating_sub(n as u64);
-        if n > 0 && self.left == 0 && self.broke.load(Ordering::Relaxed) {
-            (self.check)()?;
+        if n > 0 && self.left == 0 {
+            (self.check)(&self.head)?;
         }
         Ok(n)
     }
 }
 
-/// Looks up to three times whether the file still has this size and time.
-fn still_the_same(addr: &str, path: &str, size: u64, mtime: u64) -> io::Result<()> {
+/// How a file looks now, beside what it was when the answer began.
+#[derive(Debug, PartialEq, Eq)]
+enum Now {
+    Same,
+    /// Only longer: a log that is being written, or another file. Its beginning tells.
+    Grew,
+    Changed,
+}
+
+fn compare(was: (u64, u64), now: (u64, u64)) -> Now {
+    if now == was {
+        Now::Same
+    } else if now.0 > was.0 {
+        Now::Grew
+    } else {
+        Now::Changed
+    }
+}
+
+/// Looks up to three times whether this is still the file it `was` (size, time). `head` is what
+/// went out first, from `start` on.
+fn still_the_same(
+    addr: &str,
+    path: &str,
+    was: (u64, u64),
+    start: u64,
+    head: &[u8],
+) -> io::Result<()> {
+    let changed = || Err(io::Error::other("the file changed on the console"));
     let mut last = String::new();
-    for _ in 0..3 {
-        match fs_ops::fs_stat_with_timeout(addr, path, STAT_TIMEOUT) {
-            Ok(st) if st.size == size && st.mtime == mtime => return Ok(()),
-            Ok(_) => return Err(io::Error::other("the file changed on the console")),
-            Err(e) => last = format!("{e:#}"),
+    for n in 0..3 {
+        if n > 0 {
+            std::thread::sleep(Duration::from_secs(1));
         }
-        std::thread::sleep(Duration::from_secs(1));
+        let st = match fs_ops::fs_stat_with_timeout(addr, path, STAT_TIMEOUT) {
+            Ok(st) => st,
+            Err(e) => {
+                last = format!("{e:#}");
+                continue;
+            }
+        };
+        match compare(was, (st.size, st.mtime)) {
+            Now::Same => return Ok(()),
+            Now::Changed => return changed(),
+            Now::Grew => match fs_ops::fs_read(addr, path, start, head.len() as u64) {
+                Ok(b) if b == head => return Ok(()),
+                Ok(_) => return changed(),
+                Err(e) => last = format!("{e:#}"),
+            },
+        }
     }
     Err(io::Error::other(last))
 }
@@ -288,14 +331,11 @@ pub(crate) async fn handler(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(4);
     if len > 0 {
-        let broke = Arc::new(AtomicBool::new(false));
         let fetch: Fetch = {
-            let (addr, path, broke) = (addr.clone(), path.clone(), broke.clone());
+            let (addr, path) = (addr.clone(), path.clone());
             Arc::new(move |off, n| {
-                fs_ops::fs_read(&addr, &path, off, n).map_err(|e| {
-                    broke.store(true, Ordering::Relaxed);
-                    io::Error::other(format!("{e:#}"))
-                })
+                fs_ops::fs_read(&addr, &path, off, n)
+                    .map_err(|e| io::Error::other(format!("{e:#}")))
             })
         };
         tokio::task::spawn_blocking(move || {
@@ -307,8 +347,8 @@ pub(crate) async fn handler(
             let src = SameFile {
                 src: reader,
                 left: len,
-                broke,
-                check: || still_the_same(&addr, &path, size, mtime),
+                head: Vec::new(),
+                check: |head: &[u8]| still_the_same(&addr, &path, (size, mtime), start, head),
             };
             pump(src, len, tx);
         });
@@ -396,17 +436,18 @@ mod tests {
         assert_eq!(range_asked(&h, Some(&mark)), None);
     }
 
-    /// Sends 3 MiB through `SameFile`; what arrived, whether it failed, how often it looked.
-    fn sent(broke: bool, same: bool) -> (usize, bool, u32) {
-        let len = PIECE * 3;
-        let mut looked = 0;
+    /// Sends 3 MiB through `SameFile`; what arrived, whether it failed, and what the check got.
+    fn sent(same: bool) -> (usize, bool, Vec<Vec<u8>>) {
+        let data: Vec<u8> = (0..PIECE * 3).map(|i| (i % 251) as u8).collect();
+        let len = data.len() as u64;
+        let mut heads = Vec::new();
         let (tx, rx) = tokio::sync::mpsc::channel(64);
         let src = SameFile {
-            src: io::Cursor::new(vec![7u8; len]),
-            left: len as u64,
-            broke: Arc::new(AtomicBool::new(broke)),
-            check: || {
-                looked += 1;
+            src: io::Cursor::new(data),
+            left: len,
+            head: Vec::new(),
+            check: |head: &[u8]| {
+                heads.push(head.to_vec());
                 if same {
                     Ok(())
                 } else {
@@ -414,17 +455,27 @@ mod tests {
                 }
             },
         };
-        pump(src, len as u64, tx);
+        pump(src, len, tx);
         let (got, failed) = collect(rx);
-        (got.len(), failed, looked)
+        (got.len(), failed, heads)
     }
 
     #[test]
     fn the_end_waits_until_the_file_is_known_to_be_the_same() {
-        assert_eq!(sent(false, false), (PIECE * 3, false, 0));
-        assert_eq!(sent(true, true), (PIECE * 3, false, 1));
+        let head: Vec<u8> = (0..HEAD).map(|i| (i % 251) as u8).collect();
+        assert_eq!(sent(true), (PIECE * 3, false, vec![head.clone()]));
         // The last piece never goes out, so the browser sees a broken download.
-        assert_eq!(sent(true, false), (PIECE * 2, true, 1));
+        assert_eq!(sent(false), (PIECE * 2, true, vec![head]));
+    }
+
+    #[test]
+    fn a_file_replaced_on_the_way_is_told_from_a_log_that_grows() {
+        let was = (100, 7);
+        assert_eq!(compare(was, (100, 7)), Now::Same);
+        assert_eq!(compare(was, (100, 8)), Now::Changed);
+        assert_eq!(compare(was, (99, 8)), Now::Changed);
+        assert_eq!(compare(was, (101, 8)), Now::Grew);
+        assert_eq!(compare(was, (101, 7)), Now::Grew);
     }
 
     fn collect(mut rx: tokio::sync::mpsc::Receiver<io::Result<Bytes>>) -> (Vec<u8>, bool) {
