@@ -5209,7 +5209,8 @@
           "image_mounted",
           "reply_lost",
           "later_part",
-          "unfinished"
+          "unfinished",
+          "parts_on_console"
         ],
         "type": "string"
       },

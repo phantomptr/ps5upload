@@ -259,6 +259,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "This package isn't complete yet. Wait until its download or copy has finished, or do it again, then retry.",
     true,
   ],
+  parts_on_console: [
+    "pkg.reason.parts_on_ps5",
+    "This package is in parts on the PS5, and it can't be installed from here. Open its folder in Files and install the first part there.",
+    true,
+  ],
   later_part: [
     "pkg.reason.later_part",
     "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",

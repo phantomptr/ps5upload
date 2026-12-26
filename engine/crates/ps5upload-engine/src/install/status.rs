@@ -107,6 +107,9 @@ pub enum FailReason {
     /// The package's file is not whole: still being downloaded or copied, or cut short. Refused
     /// before the installer, which would first remove the game it replaces.
     Unfinished,
+    /// The first of several parts of a package on the PS5: this install would hand over that part
+    /// alone. `/api/pkg/install-parts` installs the set.
+    PartsOnConsole,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.

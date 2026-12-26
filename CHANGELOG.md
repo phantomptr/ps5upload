@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **An unfinished package is no longer sent to the PS5's installer.** If a package is still being downloaded or copied, or was cut short, the install now stops before anything happens to the game you already have, and says that the package isn't complete yet. Not tested on a real PS5 yet.
+- **A package in parts that is already on the PS5:** an install from the queue or an AI app now says at once that it has to be installed from **Files**, instead of waiting for minutes. **Files** installs such packages as before.
 - **Update the helper when port 9021 is closed (#1335, #1353).** Some autoloaders let nothing in from the network, so **Send helper** can't work there. The app now offers **Update for the next restart**: it replaces the helper file in your autoloader, keeps the old one beside it, and touches nothing that runs. Restart the PS5, and it starts the new helper. Not tested on a real PS5.
 - **Edits in an open save are kept.** If the game saved while you were editing, closing the save could delete your edit without a word on some firmware. It is kept now whenever there is any doubt. Needs the new helper; not tested on a real PS5.
 - **A folder an FTP server can't read** is no longer left out while the upload says "done". The upload now stops and names the folder.
