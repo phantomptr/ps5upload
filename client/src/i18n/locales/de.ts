@@ -11959,6 +11959,8 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "look_for_console_busy": "Suche läuft…",
 "look_for_console_found": "An einer neuen Adresse gefunden: Wechsle oben dorthin.",
 "look_for_console_none": "In diesem Netzwerk nicht gefunden. Prüfe, ob die PS5 an ist und im selben Netzwerk wie dieses Gerät.",
+"why_vpn": "Ein VPN ist im Weg ({name}): Es leitet die Verbindung an deinem Heimnetz vorbei. Schalte es aus oder erlaube darin das lokale Netzwerk und prüfe dann noch einmal.",
+"why_other_network": "Die Adresse der PS5 ({ps5}) liegt in einem anderen Netzwerk als PS5Upload ({own}). Verbinde beide mit demselben Router oder gib die Adresse ein, die die PS5 jetzt hat.",
 "cs_card_wake_not_set_up": "Wecke sie mit dem Controller. Sobald sie an ist, kannst du das Aufwecken hier einrichten.",
 "cs_wake_label": "Aus dem Ruhemodus wecken",
 "cs_wake_hint": "Schalte die PS5 von hier aus ein, auch für einen wartenden Upload. Einmal einrichten genügt.",

@@ -11962,6 +11962,8 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "look_for_console_busy": "찾는 중…",
 "look_for_console_found": "새 주소에서 찾았습니다. 위쪽에서 전환하세요.",
 "look_for_console_none": "이 네트워크에서 찾을 수 없습니다. PS5가 켜져 있고 이 기기와 같은 네트워크에 있는지 확인하세요.",
+"why_vpn": "VPN({name})이 중간에 있어 연결이 집 네트워크 밖으로 나갑니다. VPN을 끄거나 VPN에서 로컬 네트워크를 허용한 다음 다시 확인하세요.",
+"why_other_network": "PS5의 주소({ps5})가 PS5Upload({own})와 다른 네트워크에 있습니다. 둘을 같은 공유기에 연결하거나 PS5의 현재 주소를 입력하세요.",
 "cs_card_wake_not_set_up": "컨트롤러로 깨우세요. 켜진 뒤에 여기서 깨우기를 설정할 수 있습니다.",
 "cs_wake_label": "휴식 모드에서 깨우기",
 "cs_wake_hint": "대기 중인 업로드를 위해서도 여기서 PS5를 켤 수 있습니다. 한 번만 설정하면 됩니다.",

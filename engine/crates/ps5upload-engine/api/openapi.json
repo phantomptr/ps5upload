@@ -20460,6 +20460,38 @@
         ],
         "type": "string"
       },
+      "WayFacts": {
+        "description": "This computer's way to an address that doesn't answer: what the app says instead of \"check\nyour network\". A fact that couldn't be read is `null`, never a guess.",
+        "properties": {
+          "own": {
+            "description": "This computer's own address on the way there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "same_network": {
+            "description": "Whether the address is on one of this computer's own networks. `null` when that says\nnothing: a Tailscale or internet address, or an engine in a container, which sees only the\ncontainer's network.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "vpn": {
+            "description": "The VPN or tunnel the connection would go through.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "vpn",
+          "same_network",
+          "own"
+        ],
+        "type": "object"
+      },
       "What": {
         "description": "What a target can be told. The order is the one the settings show.",
         "enum": [
@@ -36388,6 +36420,68 @@
             "required": false
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/net/way": {
+      "get": {
+        "description": "GET /api/net/way?addr=IP\n\nThis computer's way to a console that doesn't answer: a VPN the connection would go through,\nwhether the address is on one of this computer's own networks, and its own address on the way.\n`null` for what can't be known. Sends nothing to the console.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WayFacts"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "health"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "struct"
         }
       }
     },

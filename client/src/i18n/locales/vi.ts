@@ -11948,6 +11948,8 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "look_for_console_busy": "Đang tìm…",
 "look_for_console_found": "Đã tìm thấy ở địa chỉ mới: chuyển sang địa chỉ đó ở phía trên.",
 "look_for_console_none": "Không tìm thấy trên mạng này. Hãy kiểm tra PS5 đang bật và cùng mạng với thiết bị này.",
+"why_vpn": "Có một VPN chắn đường ({name}): nó đưa kết nối ra khỏi mạng nhà bạn. Hãy tắt nó hoặc cho phép mạng cục bộ trong đó, rồi kiểm tra lại.",
+"why_other_network": "Địa chỉ của PS5 ({ps5}) nằm ở mạng khác với PS5Upload ({own}). Hãy nối cả hai vào cùng một bộ định tuyến, hoặc nhập địa chỉ hiện tại của PS5.",
 "cs_card_wake_not_set_up": "Đánh thức máy bằng tay cầm. Khi máy đã bật, bạn có thể thiết lập đánh thức tại đây.",
 "cs_wake_label": "Đánh thức từ chế độ nghỉ",
 "cs_wake_hint": "Bật PS5 từ đây, cả khi có lượt tải lên đang chờ. Chỉ cần thiết lập một lần.",

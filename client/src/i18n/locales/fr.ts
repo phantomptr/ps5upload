@@ -11961,6 +11961,8 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "look_for_console_busy": "Recherche…",
 "look_for_console_found": "Trouvée à une nouvelle adresse : passez-y en haut.",
 "look_for_console_none": "Introuvable sur ce réseau. Vérifiez que la PS5 est allumée et sur le même réseau que cet appareil.",
+"why_vpn": "Un VPN fait obstacle ({name}) : il détourne la connexion de votre réseau domestique. Désactivez-le ou autorisez-y le réseau local, puis vérifiez à nouveau.",
+"why_other_network": "L'adresse de la PS5 ({ps5}) est sur un autre réseau que PS5Upload ({own}). Connectez les deux au même routeur, ou saisissez l'adresse actuelle de la PS5.",
 "cs_card_wake_not_set_up": "Réveillez-la avec la manette. Une fois allumée, vous pourrez configurer le réveil ici.",
 "cs_wake_label": "Réveil du mode repos",
 "cs_wake_hint": "Allumez la PS5 d'ici, aussi pour un envoi en attente. À configurer une seule fois.",
