@@ -2609,6 +2609,7 @@ dependencies = [
  "ps5upload-pkg",
  "ps5upload-tailnet",
  "rcgen",
+ "ring",
  "russh",
  "russh-sftp",
  "rustls",

@@ -91,6 +91,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_assistant;
 mod home_restart_api;
+mod homebrew_catalog;
 mod host_guard;
 mod host_helper;
 mod https_serve;
@@ -16027,6 +16028,7 @@ fn build_app_and_mcp(
             remote_download::DownloadRegistry::default(),
         )))
         .merge(queue_api::router(queue.clone()))
+        .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
         .merge(ops_router);
 
     // Queue items call this same API in-process, as the MCP server does.
