@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.10
 
 - **"Skip these saves" skips them.** In Backup & Restore, saves of a user you had set to be skipped were restored all the same if that user is on the PS5.
 - **A restore always keeps the save it replaces.** Without a folder for save backups, the copy was deleted once the restore had worked. Now it stays in **before-restore** in the backup's folder.
