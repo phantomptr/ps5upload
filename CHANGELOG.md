@@ -11,6 +11,9 @@ What's new in ps5upload, written for humans.
 - **Export bundle** no longer contains the passes to Play Rooms and to your remembered devices.
 - **A download from a link that goes silent** now gives up after roughly a quarter of an hour. Before, it could take hours.
 - **When a saved server can't be read,** a folder upload now says why, for example that the server's key has changed or that it refused the password. Before, it said that the folder wasn't found.
+
+## 14.0.7
+
 - **An unfinished package is no longer sent to the PS5's installer.** If a package is still being downloaded or copied, or was cut short, the install now stops before anything happens to the game you already have, and says that the package isn't complete yet. Not tested on a real PS5 yet.
 - **A package in parts that is already on the PS5:** an install from the queue or an AI app now says at once that it has to be installed from **Files**, instead of waiting for minutes. **Files** installs such packages as before.
 - **FTP servers that allow only 2 or 3 connections, such as some routers and NAS boxes:** if a connection breaks, the upload now goes on instead of being refused because of the app's own old connections. Small files that wait behind a big one no longer give up after a minute, and neither does the next file after a very big one.
