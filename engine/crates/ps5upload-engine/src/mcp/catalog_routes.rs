@@ -431,6 +431,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/games/{id}/refresh"),
     ("GET", "/api/home-assistant"),
     ("PUT", "/api/home-assistant"),
+    ("GET", "/api/homebrew/apps/{id}"),
+    ("GET", "/api/homebrew/catalog"),
     ("POST", "/api/host-net/allow-firewall"),
     ("POST", "/api/host-net/open-settings"),
     ("POST", "/api/image/browse"),
@@ -527,6 +529,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/metrics"),
     ("GET", "/api/net/doctor"),
     ("GET", "/api/net/doctor/reply"),
+    ("GET", "/api/net/way"),
     ("GET", "/api/openapi.json"),
     ("GET", "/api/ops"),
     ("GET", "/api/ops/{id}"),
@@ -1118,6 +1121,10 @@ mod tests {
             "pub(crate) fn routes_with<",
         )));
         routes.extend(routes_in(function(
+            include_str!("../homebrew_catalog.rs"),
+            "pub(crate) fn routes<",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../console_tools_api.rs"),
             "pub fn router<",
         )));
@@ -1175,6 +1182,7 @@ mod tests {
             "browser_payload::router",
             "console_automation_api::router",
             "console_tools_api::router",
+            "homebrew_catalog::routes",
             "mcp::router",
             "ops_router",
             "payloads_api::router",

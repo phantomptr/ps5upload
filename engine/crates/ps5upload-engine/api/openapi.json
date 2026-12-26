@@ -20460,6 +20460,38 @@
         ],
         "type": "string"
       },
+      "WayFacts": {
+        "description": "This computer's way to an address that doesn't answer: what the app says instead of \"check\nyour network\". A fact that couldn't be read is `null`, never a guess.",
+        "properties": {
+          "own": {
+            "description": "This computer's own address on the way there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "same_network": {
+            "description": "Whether the address is on one of this computer's own networks. `null` when that says\nnothing: a Tailscale or internet address, or an engine in a container, which sees only the\ncontainer's network.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "vpn": {
+            "description": "The VPN or tunnel the connection would go through.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "vpn",
+          "same_network",
+          "own"
+        ],
+        "type": "object"
+      },
       "What": {
         "description": "What a target can be told. The order is the one the settings show.",
         "enum": [
@@ -30405,6 +30437,100 @@
         }
       }
     },
+    "/api/homebrew/apps/{id}": {
+      "get": {
+        "description": "`GET /api/homebrew/apps/{id}` → one app of the catalogue: what it is, its notes, its download\nand that file's SHA-256, checked against the signed list. 404 `app_not_listed`.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "One app of the catalogue: what it is, its notes, its download and that file's SHA-256, checked against the signed list",
+        "tags": [
+          "homebrew"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/homebrew/catalog": {
+      "get": {
+        "description": "`GET /api/homebrew/catalog[?refresh=1]` → `{apps, sequence, generated, checked_at, offline,\nproblem?}`: the public catalogue of PS5 homebrew, its signature checked. `offline` is the last\ngood copy when the site can't be asked. Reads the internet only, never a console.",
+        "parameters": [
+          {
+            "description": "`1`: ask the site now, unless it was asked in the last five minutes.",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{apps, sequence, generated, checked_at, offline, problem?}`: the public catalogue of PS5 homebrew, its signature checked",
+        "tags": [
+          "homebrew"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/host-net/allow-firewall": {
       "post": {
         "description": "POST /api/host-net/allow-firewall — adds an inbound rule for this engine on one network\nprofile through an elevated `netsh` (Windows asks for consent). Refused without `confirm`.",
@@ -36294,6 +36420,68 @@
             "required": false
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/net/way": {
+      "get": {
+        "description": "GET /api/net/way?addr=IP\n\nThis computer's way to a console that doesn't answer: a VPN the connection would go through,\nwhether the address is on one of this computer's own networks, and its own address on the way.\n`null` for what can't be known. Sends nothing to the console.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WayFacts"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "health"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "struct"
         }
       }
     },
@@ -69352,6 +69540,9 @@
     },
     {
       "name": "home-assistant"
+    },
+    {
+      "name": "homebrew"
     },
     {
       "description": "Package installs, and package links the console fetches.",

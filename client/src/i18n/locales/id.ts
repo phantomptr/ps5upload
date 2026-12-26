@@ -11955,6 +11955,8 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "look_for_console_busy": "Mencari…",
 "look_for_console_found": "Ditemukan di alamat baru: beralih ke sana di bagian atas.",
 "look_for_console_none": "Tidak ditemukan di jaringan ini. Periksa apakah PS5 menyala dan berada di jaringan yang sama dengan perangkat ini.",
+"why_vpn": "Ada VPN yang menghalangi ({name}): VPN membawa koneksi keluar dari jaringan rumah Anda. Matikan, atau izinkan jaringan lokal di dalamnya, lalu periksa lagi.",
+"why_other_network": "Alamat PS5 ({ps5}) ada di jaringan yang berbeda dengan PS5Upload ({own}). Hubungkan keduanya ke router yang sama, atau masukkan alamat PS5 yang sekarang.",
 "cs_card_wake_not_set_up": "Bangunkan dengan kontroler. Setelah menyala, Anda bisa menyiapkan cara membangunkannya di sini.",
 "cs_wake_label": "Bangunkan dari mode istirahat",
 "cs_wake_hint": "Nyalakan PS5 dari sini, juga untuk unggahan yang menunggu. Cukup disiapkan sekali.",

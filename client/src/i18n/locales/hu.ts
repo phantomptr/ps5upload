@@ -12238,6 +12238,8 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "look_for_console_busy": "Keresés folyamatban…",
 "look_for_console_found": "Új címen található: válts rá fent.",
 "look_for_console_none": "Nem található ezen a hálózaton. Nézd meg, hogy a PS5 be van-e kapcsolva, és ugyanazon a hálózaton van-e, mint ez az eszköz.",
+"why_vpn": "Egy VPN van az útban ({name}): elviszi a kapcsolatot az otthoni hálózatodról. Kapcsold ki, vagy engedélyezd benne a helyi hálózatot, majd ellenőrizd újra.",
+"why_other_network": "A PS5 címe ({ps5}) másik hálózaton van, mint a PS5Upload ({own}). Csatlakoztasd mindkettőt ugyanahhoz a routerhez, vagy írd be a PS5 mostani címét.",
 "cs_card_wake_not_set_up": "Ébreszd fel a kontrollerrel. Ha már be van kapcsolva, itt beállíthatod az ébresztést.",
 "cs_wake_label": "Ébresztés pihenő módból",
 "cs_wake_hint": "Kapcsold be innen a PS5-öt, várakozó feltöltéshez is. Elég egyszer beállítani.",

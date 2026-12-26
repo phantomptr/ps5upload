@@ -11917,6 +11917,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "look_for_console_busy": "正在查找…",
 "look_for_console_found": "已在新地址找到：请在顶部切换过去。",
 "look_for_console_none": "在此网络中未找到。请确认 PS5 已开机，并与这台设备在同一网络中。",
+"why_vpn": "有 VPN 挡在中间（{name}）：它把连接带出了你的家庭网络。请关闭它，或在其中允许本地网络，然后再检查一次。",
+"why_other_network": "PS5 的地址（{ps5}）与 PS5Upload（{own}）不在同一个网络。请把两者连接到同一台路由器，或输入 PS5 现在的地址。",
 "cs_card_wake_not_set_up": "请用手柄唤醒。开机后，可以在这里设置唤醒。",
 "cs_wake_label": "从待机模式唤醒",
 "cs_wake_hint": "可以从这里打开 PS5，有上传在等待时也一样。只需设置一次。",

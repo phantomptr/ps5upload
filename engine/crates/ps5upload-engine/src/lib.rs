@@ -91,6 +91,7 @@ mod helper_silence;
 mod helper_stop;
 mod home_assistant;
 mod home_restart_api;
+mod homebrew_catalog;
 mod host_guard;
 mod host_helper;
 mod https_serve;
@@ -8602,6 +8603,22 @@ async fn net_doctor_handler(
     }
 }
 
+/// GET /api/net/way?addr=IP
+///
+/// This computer's way to a console that doesn't answer: a VPN the connection would go through,
+/// whether the address is on one of this computer's own networks, and its own address on the way.
+/// `null` for what can't be known. Sends nothing to the console.
+async fn net_way_handler(
+    State(state): State<AppState>,
+    Query(q): Query<AddrQuery>,
+) -> impl IntoResponse {
+    let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
+    match tokio::task::spawn_blocking(move || net_doctor::way_to(&addr)).await {
+        Ok(facts) => (StatusCode::OK, Json(facts)).into_response(),
+        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    }
+}
+
 /// GET /api/net/doctor/reply?addr=IP
 ///
 /// Only the connection-open time, so the doctor can time it again while the speed test is
@@ -14839,6 +14856,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/health/scan", get(health_scan_handler))
         .route("/api/net/doctor", get(net_doctor_handler))
         .route("/api/net/doctor/reply", get(net_doctor_reply_handler))
+        .route("/api/net/way", get(net_way_handler))
         .route("/api/speed-test/prepare", post(speed_test_prepare_handler))
         .route("/api/speed-test/cleanup", post(speed_test_cleanup_handler))
         .route("/api/ps5/health/junk", get(health_junk_handler))
@@ -16033,6 +16051,7 @@ fn build_app_and_mcp(
             remote_download::DownloadRegistry::default(),
         )))
         .merge(queue_api::router(queue.clone()))
+        .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
         .merge(ops_router);
 
     // Queue items call this same API in-process, as the MCP server does.

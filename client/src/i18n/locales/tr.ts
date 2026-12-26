@@ -11953,6 +11953,8 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "look_for_console_busy": "Aranıyor…",
 "look_for_console_found": "Yeni bir adreste bulundu: yukarıdan ona geçin.",
 "look_for_console_none": "Bu ağda bulunamadı. PS5'in açık ve bu cihazla aynı ağda olduğunu kontrol edin.",
+"why_vpn": "Araya bir VPN giriyor ({name}): bağlantıyı ev ağınızın dışına taşıyor. Kapatın veya içinde yerel ağa izin verin, sonra yeniden denetleyin.",
+"why_other_network": "PS5'in adresi ({ps5}), PS5Upload'dan ({own}) farklı bir ağda. İkisini aynı yönlendiriciye bağlayın ya da PS5'in şimdiki adresini girin.",
 "cs_card_wake_not_set_up": "Kumandayla uyandırın. Açıldığında uyandırmayı buradan kurabilirsiniz.",
 "cs_wake_label": "Dinlenme modundan uyandırma",
 "cs_wake_hint": "PS5'i buradan açın, bekleyen bir yükleme için de. Bir kez kurmanız yeterli.",

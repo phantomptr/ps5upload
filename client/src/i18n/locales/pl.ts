@@ -12183,6 +12183,8 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "look_for_console_busy": "Szukanie…",
 "look_for_console_found": "Znaleziono pod nowym adresem: przełącz się na niego u góry.",
 "look_for_console_none": "Nie znaleziono w tej sieci. Sprawdź, czy PS5 jest włączona i w tej samej sieci co to urządzenie.",
+"why_vpn": "Na drodze stoi VPN ({name}): wyprowadza połączenie poza sieć domową. Wyłącz go albo zezwól w nim na sieć lokalną, a potem sprawdź ponownie.",
+"why_other_network": "Adres PS5 ({ps5}) jest w innej sieci niż PS5Upload ({own}). Podłącz oba do tego samego routera albo wpisz adres, który PS5 ma teraz.",
 "cs_card_wake_not_set_up": "Wybudź ją kontrolerem. Gdy będzie włączona, możesz tu skonfigurować wybudzanie.",
 "cs_wake_label": "Wybudzanie z trybu spoczynku",
 "cs_wake_hint": "Włączaj PS5 stąd, także dla oczekującego przesyłania. Konfigurujesz to raz.",

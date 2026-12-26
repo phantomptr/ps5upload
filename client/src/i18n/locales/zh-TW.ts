@@ -11911,6 +11911,8 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "look_for_console_busy": "正在尋找…",
 "look_for_console_found": "已在新位址找到：請在頂部切換過去。",
 "look_for_console_none": "在此網路中找不到。請確認 PS5 已開機，並與這台裝置在同一網路中。",
+"why_vpn": "有 VPN 擋在中間（{name}）：它把連線帶出了你的家用網路。請關閉它，或在其中允許區域網路，然後再檢查一次。",
+"why_other_network": "PS5 的位址（{ps5}）與 PS5Upload（{own}）不在同一個網路。請把兩者連接到同一台路由器，或輸入 PS5 現在的位址。",
 "cs_card_wake_not_set_up": "請用控制器喚醒。開機後，可以在這裡設定喚醒。",
 "cs_wake_label": "從待命模式喚醒",
 "cs_wake_hint": "可以從這裡打開 PS5，有上傳在等待時也一樣。只需設定一次。",

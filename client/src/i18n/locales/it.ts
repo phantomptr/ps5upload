@@ -11900,6 +11900,8 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "look_for_console_busy": "Ricerca…",
 "look_for_console_found": "Trovata a un nuovo indirizzo: passaci in alto.",
 "look_for_console_none": "Non trovata su questa rete. Controlla che la PS5 sia accesa e sulla stessa rete di questo dispositivo.",
+"why_vpn": "C'è una VPN di mezzo ({name}): porta la connessione fuori dalla rete di casa. Disattivala o consenti al suo interno la rete locale, poi controlla di nuovo.",
+"why_other_network": "L'indirizzo della PS5 ({ps5}) è su una rete diversa da PS5Upload ({own}). Collega entrambi allo stesso router oppure inserisci l'indirizzo che la PS5 ha adesso.",
 "cs_card_wake_not_set_up": "Riattivala con il controller. Quando è accesa puoi configurare la riattivazione qui.",
 "cs_wake_label": "Riattiva dalla modalità riposo",
 "cs_wake_hint": "Accendi la PS5 da qui, anche per un caricamento in attesa. Si configura una volta sola.",

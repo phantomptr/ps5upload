@@ -173,7 +173,7 @@ pub struct LocalAddr {
     pub prefix: u8,
 }
 
-fn same_network(a: Ipv4Addr, b: Ipv4Addr, prefix: u8) -> bool {
+pub(crate) fn same_network(a: Ipv4Addr, b: Ipv4Addr, prefix: u8) -> bool {
     let mask = match prefix {
         0 => 0,
         p if p >= 32 => u32::MAX,

@@ -11900,6 +11900,8 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "look_for_console_busy": "Buscando…",
 "look_for_console_found": "Encontrada en una dirección nueva: cambia a ella arriba.",
 "look_for_console_none": "No se encontró en esta red. Comprueba que la PS5 esté encendida y en la misma red que este dispositivo.",
+"why_vpn": "Hay una VPN en medio ({name}): se lleva la conexión fuera de tu red doméstica. Apágala o permite en ella la red local y comprueba de nuevo.",
+"why_other_network": "La dirección de la PS5 ({ps5}) está en otra red que PS5Upload ({own}). Conecta las dos al mismo router o escribe la dirección que la PS5 tiene ahora.",
 "cs_card_wake_not_set_up": "Despiértala con el mando. Cuando esté encendida, puedes configurar el encendido aquí.",
 "cs_wake_label": "Despertar del modo reposo",
 "cs_wake_hint": "Enciende la PS5 desde aquí, también para una subida en espera. Se configura una sola vez.",
