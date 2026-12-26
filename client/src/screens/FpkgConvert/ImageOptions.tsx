@@ -1030,6 +1030,22 @@ export function FullVerifyOption({
   );
 }
 
+/** A package takes the name of what it is made from, instead of the game's content ID (#1368). */
+export function PackageNameOption({ disabled }: { disabled?: boolean }) {
+  const tr = useTr();
+  const on = useConvertPrefs((s) => s.nameLikeSource);
+  const set = useConvertPrefs((s) => s.setNameLikeSource);
+  return (
+    <Toggle
+      checked={on}
+      onChange={set}
+      disabled={disabled}
+      label={tr("fpkg.name_like_source", undefined, "Name the package like its source")}
+      hint={tr("fpkg.name_like_source_body", undefined, "Off: it is named after the game's content ID.")}
+    />
+  );
+}
+
 /** How much the read-back check reads per call. Measured on a 10 GB image: 1–32 MiB are
  *  within 15% of each other once the reader fetches whole runs of clusters, and 8 MiB was
  *  fastest; the choice is here for anyone whose disk says otherwise. */

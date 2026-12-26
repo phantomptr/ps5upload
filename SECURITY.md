@@ -7,28 +7,44 @@ release** receives fixes. Please reproduce any issue on the most recent
 [release](https://github.com/phantomptr/ps5upload/releases) before
 reporting.
 
-## Reporting a vulnerability
+## Report a security problem
 
-**Please do not open a public issue for security vulnerabilities.**
+**Please don't write about it in public first:** no issue, no Discord message with details, no
+video. Others could use it before there is a fix.
 
-Report privately via GitHub's **[Report a
-vulnerability](https://github.com/phantomptr/ps5upload/security/advisories/new)**
-button (Security tab → Report a vulnerability). This opens a private
-advisory only you and the maintainer can see.
+**With a GitHub account (best):**
 
-If you can't use that, reach the maintainer on
-[UndefinedLab Discord](https://discord.gg/fzK3xddtrM) and ask for a private channel —
-don't post details publicly.
+1. Open **[Report a vulnerability](https://github.com/phantomptr/ps5upload/security/advisories/new)**. Or in the repository: **Security** tab ›
+   **Report a vulnerability**.
+2. Give it a short title, for example "The app sends X to Y".
+3. In the description, write:
+   - **What happens**, and what someone could do with it.
+   - **How to see it**, step by step.
+   - **Your versions:** PS5Upload, your system (Windows, macOS, Linux, Android, iPhone, Docker) and,
+     if it matters, the PS5's firmware.
+   - What you tested, and what you only suspect.
+4. Leave the fields you don't know empty and send it. Only you and the maintainers can see it.
 
-Please include:
+Please use made-up addresses and keys in examples, and never test on someone else's console without
+their yes.
 
-- what the issue is and its impact,
-- steps to reproduce (or a proof of concept),
-- affected version / platform.
+**Without a GitHub account:** write in **#ps5upload-bugs** on the
+[UndefinedLab Discord](https://discord.gg/fzK3xddtrM) only that you have a security problem to
+report, **without any details**. You then get a private way to send it.
 
-You'll get an acknowledgement as soon as practical. This is a free,
-volunteer-maintained project, so timelines are best-effort — but security
-reports are taken seriously and prioritized.
+**What happens next:** you get an answer in the report. We check it, fix it with priority, and tell
+you when the update is out. Then the report is published, with your name if you want that. This is a
+free project run in spare time, so there is no fixed deadline and no paid bounty.
+
+### Is it a security problem?
+
+| Report it privately | A normal [issue](https://github.com/phantomptr/ps5upload/issues/new/choose) is right |
+|---|---|
+| Someone can see, change or use something they shouldn't | Something doesn't work, crashes or looks wrong |
+| Keys, passwords, account IDs or private data end up in the wrong place | Your antivirus warns about the app ([what to do](https://ps5upload.phantomptr.com/faq/)) |
+| A way past a code, an invite or the check of who may connect | A question or an idea |
+
+Not sure? Report it privately. That is never wrong.
 
 ## Scope
 

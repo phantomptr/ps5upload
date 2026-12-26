@@ -60,8 +60,6 @@ pub enum PeripheralAction {
     Beep,
     /// Turn the front LED off.
     LedOff,
-    /// Hand the front LED back to the console.
-    LedOn,
     /// Front LED brightness; `port` is the level (0-2).
     LedDim,
 }
@@ -99,7 +97,6 @@ pub fn peripheral_control(
             PeripheralAction::UsbPortOn => "usb_port_on",
             PeripheralAction::Beep => "beep",
             PeripheralAction::LedOff => "led_off",
-            PeripheralAction::LedOn => "led_on",
             PeripheralAction::LedDim => "led_dim",
         },
         "port": port,

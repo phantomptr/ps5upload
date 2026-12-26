@@ -47,7 +47,7 @@ export function classifyAsset(name) {
   const n = String(name).toLowerCase();
   if (n === "latest.json" || n === "altstore.json" || n === "license") return "meta";
   if (/\.(sig|sha256|sha512|asc|json|txt|yml|yaml|blockmap|md)$/.test(n) || n === "sha256sums") return "meta";
-  if (n.startsWith("ps5upload-play-")) return "play";
+  if (n.startsWith("ps5upload-play-") || n.startsWith("play-for-")) return "play";
   if (n.startsWith("ps5upload-engine-")) return "engine";
   if (n.startsWith("ps5upload-unrar-")) return "unrar";
   if (/\.elf(\.gz)?$/.test(n)) return "helper";

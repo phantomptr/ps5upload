@@ -7832,9 +7832,7 @@ static int handle_peripheral_control(runtime_state_t *state, const char *body,
         /* The beeper and the front LED (indicator.c): `port` carries the pattern or level. */
         rc = indicator_beep(port);
     } else if (strcmp(action, "led_off") == 0) {
-        rc = indicator_led(0);
-    } else if (strcmp(action, "led_on") == 0) {
-        rc = indicator_led(1);
+        rc = indicator_led_off();
     } else if (strcmp(action, "led_dim") == 0) {
         rc = indicator_led_dim(port);
     } else {
@@ -8850,16 +8848,16 @@ static int handle_save_unmount(runtime_state_t *state, const char *body, uint64_
         char kesc[1200];
         json_escape_into(kept, kesc, sizeof kesc);
         n = snprintf(resp, sizeof resp,
+                     /* An error's text is cut at 200 bytes on its way, and the file's name comes last. */
                      "{\"ok\":false,\"err\":\"save_changed_since_open: the save changed on the console "
-                     "while it was open, so your edits were not written over it; the save is closed "
-                     "and the edits are kept as %s\"}",
+                     "meanwhile, so your edits were not written; they are kept as %s\"}",
                      kesc);
     } else if (urc == -3) {
         char kesc[1200];
         json_escape_into(kept, kesc, sizeof kesc);
         n = snprintf(resp, sizeof resp,
                      "{\"ok\":false,\"err\":\"save_writeback_failed: the edited copy could not be written "
-                     "over the save twice; the save is closed and the edits are kept as %s\"}",
+                     "over the save; your edits are kept as %s\"}",
                      kesc);
     } else if (urc == -2) {
         n = snprintf(resp, sizeof resp,

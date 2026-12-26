@@ -9,5 +9,8 @@
 	<!-- The same for the camera (Play Together's Scan QR), with NSCameraUsageDescription. -->
 	<key>com.apple.security.device.camera</key>
 	<true/>
+	<!-- Asking System Events to shut the Mac down, with NSAppleEventsUsageDescription. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
 </dict>
 </plist>

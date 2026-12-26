@@ -851,6 +851,11 @@ impl QueueState {
         let _ = self.0.api.set(api);
     }
 
+    /// Whether anything on the queue waits, runs or is paused, for any console.
+    fn unfinished(&self) -> bool {
+        self.book().items.iter().any(|i| !i.status.finished())
+    }
+
     /// The packages on the console at `addr` that an install item still has to read: its
     /// `source.console_path`, while the item waits (queued or paused) or runs. Console clean-up
     /// leaves them alone: nothing on the console knows this queue.
@@ -2103,8 +2108,26 @@ async fn release_handler(
     Json(json!({ "released": released, "console": console })).into_response()
 }
 
+/// GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever
+/// started it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are
+/// paused), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the
+/// computer down (#1368).
+async fn at_work(State(queue): State<QueueState>) -> Json<serde_json::Value> {
+    let why: Vec<&str> = [
+        ("work", crate::helper_mirror::engine_busy()),
+        ("queue", queue.unfinished()),
+        ("stream", crate::rp_stream_api::live_host().is_some()),
+        ("room", crate::join::together_open()),
+    ]
+    .into_iter()
+    .filter_map(|(what, is)| is.then_some(what))
+    .collect();
+    Json(serde_json::json!({ "busy": !why.is_empty(), "why": why }))
+}
+
 pub fn router<S: Clone + Send + Sync + 'static>(queue: QueueState) -> Router<S> {
     Router::new()
+        .route("/api/at-work", get(at_work))
         .route("/api/queue", get(list_handler).post(add_handler))
         .route("/api/queue/hold", post(hold_handler))
         .route("/api/queue/release", post(release_handler))

@@ -6,6 +6,27 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Backup & Restore brings your saves back again.** Since 13.0.7, a restore put back everything but the saves. The backups themselves are complete: update, then restore yours again. It also works on a PS5 you have reset, where the games have no saves yet. For a PS4 game, start it once and save first; the app tells you which ones.
+- **Trophies on a game's page.** For a PS5 game installed on the connected PS5: every trophy with its picture and grade, what each user has earned, and when. Hidden trophies stay hidden until you ask for them. It only looks, nothing on the PS5 changes. PS4 games have no list, because the PS5 keeps their progress encrypted.
+- **Can't connect? Check now finds the reason.** It looks for the PS5 by itself and names one cause: the PS5 has a new address, it is in rest mode, a VPN is in the way, or its address is on another network than yours.
+- **A slow upload names a slow cable.** At the speed a 100 Mbit connection has (about 11 MB/s), the app now says so, and that it is most likely the cable or an old port. Until now it only said "Limited by: network".
+- **About 280 texts that were only in English** are now in all 21 languages: among others **Something wrong?**, **Restore to home screen**, choosing files from an archive, and parts of Remote Play.
+- **Android devices that can't show the Remote Play picture, such as the PlayStation Portal (#1358):** the app now uses the device's own video chip there. Screenshots, clips and picture filters aren't available in that case. Tested on an Android emulator, not yet on a real Portal.
+- **Packages in several files (`…_0.pkg`, `…_1.pkg`):** if a part is missing, the app now says so instead of only "isn't complete yet". A later part is no longer sent on its own: it goes with the first one, and if you pick only a later part, the app tells you what to do.
+- **Payload Manager shows the right version (#1335)** after **Update for the next restart**. Before, it kept showing the old one.
+- **Stop helper is under Payloads too (#1369),** at the top of **On the PS5**. Until now it was only on the PS5's card under **Connection**.
+- **Home shows the progress of all your PS5s (#1368).** Up to five uploads, installs and copies are shown, each with its PS5 and progress bar, instead of just "2 more".
+- **Shut down the computer when everything is done (#1368).** A new switch in the **Workshop**'s queue. It waits for everything: conversions, uploads, installs, a running Remote Play or Play Room, and work another device started. Then it warns you for a minute, and you can cancel. Only in the desktop app. A Mac asks for permission when you turn it on.
+- **Name a package like its source (#1368).** A new switch in the **Workshop**'s options. Without it, a package is still named after the game's content ID.
+- **Eject a USB drive while something else is running (#1371).** In the app, an upload to the internal drive no longer blocks it, and neither does it block **Eject anyway**. Work that uses this drive, or may use it, still does, and so does a running game. Not tried on a real PS5 yet.
+- **Editing a save while the game saves too:** the message now shows the whole name of the file your edits are kept in. The end was cut off.
+- **"Light back to normal" is gone (Hardware).** The command behind it doesn't switch the light on: on some PS5s it turned the console's beep off, and it stayed off. If your PS5 no longer beeps, turn it on again on the PS5 under **Settings › System › Beep and Light**. **Light off** and the brightness buttons stay. (#840)
+- **MCP & API finds the Codex inside the ChatGPT app for Mac (#1367).** If you never installed the Codex command line program, it said "Not found on this computer".
+- **PS5Upload Play for the PS4** has a new file name among the downloads: `Play-for-PS4-FAKE99262-….pkg`. The app in it is the same.
+- **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
+
+## 14.0.8
+
 - **Your set-up stays with you. Please update all your devices.** The app kept your console list and settings on every PS5 you used it with, so that your devices share them. That isn't right for a friend's PS5, or for one you share. Now nothing is kept on a PS5 unless you turn on **Settings › This PS5 › Keep my set-up on this PS5**, and other PS5s are then listed there by name and address only. What earlier versions left on a PS5 is taken out when the app connects to it, so open each PS5 on your list once after the update.
 - **Your own devices no longer share settings and the console list by themselves.** To get that back, turn on **Keep my set-up on this PS5** on each device, for a PS5 only you use.
 - **Export bundle** no longer contains the passes to Play Rooms and to your remembered devices.

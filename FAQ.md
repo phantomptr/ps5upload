@@ -2535,9 +2535,10 @@ you trigger Unmount from a game's page or the Volumes screen.
 
 Press **Eject** on the drive in **Volumes** or in the File system's drive bar, or in Minion's
 Files page. It works for USB drives (`/mnt/usb0` to `/mnt/usb7`). The app refuses while an
-upload, file operation or install is running on that PS5, because cutting those off can damage
-files. The PS5's own services usually hold a drive open, so the app may then ask whether to eject
-anyway. That forced eject is refused while a game is running.
+upload, file operation or install is using that drive, because cutting those off can damage files
+(Minion refuses while any of them runs on the PS5). The PS5's own services usually hold a drive
+open, so the app may then ask whether to eject anyway. That forced eject is also refused while a
+game is running.
 
 An M.2 or extended storage drive (`/mnt/ext0`) has no Eject button: use **Storage** in the PS5's
 own Settings.
@@ -3218,6 +3219,14 @@ PS5 save is backed up before it is replaced, so you can put it back from the gam
 The PS4 is never written to, and no users, system files or trophies are changed. PS4-format saves
 on a PS5 have mixed reports: try one game first. Moving trophies is not offered: it needs
 renaming system folders and rebuilding the database, which can leave a user unusable.
+
+**Q: Where do I see a game's trophies?**
+Open a PS5 game under **Games**: when it is installed on the connected PS5 and has trophies, the
+**Trophies** card lists them with their grade, what was earned and when. With several PS5 users you
+choose whose. A hidden trophy shows its name only after **Show it anyway**.
+
+It only looks: the app can't unlock, change or move trophies. There is no card for PS4 games (the
+PS5 keeps their progress encrypted), or before a game was started once on that PS5.
 
 **Q: What can I do in Save Data?**
 Save Data shows one row per game and user, with a line saying when it was last backed up. What
@@ -4613,7 +4622,7 @@ unofficial.
 
 **Q: Is there PS5Upload Play for the PS4?**
 Yes (13.1.10): **PS5Upload Play PS4**, for a PS4 set up to install packages. Each release on GitHub
-has it as `PS5Upload-Play-PS4-FAKE99262-<version>.pkg`; install it like any other package on the
+has it as `Play-for-PS4-FAKE99262-<version>.pkg`; install it like any other package on the
 PS4. It joins rooms from the Rooms list or with a room code, on the same network or over the
 internet, with room voice, and plays as Player 2, 3 or 4 or watches. It can't host a room. Voice
 uses the same keys as on a PS5: TOUCHPAD + L1 for the mic, hold TOUCHPAD + R1 to talk. It refuses to run on a PS5, and don't install it on a PS5: on some PS5s,
@@ -4634,7 +4643,7 @@ time, PS5Upload asks you to let it finish first.
 
 **Q: Is there a .pkg of PS5Upload Play?**
 Yes: each release on GitHub has `PS5Upload-Play-PS5-FAKE99261-<version>.pkg`, the same app as
-a PS5 package, for consoles set up to install fake packages. (`PS5Upload-Play-PS4-...pkg` is the
+a PS5 package, for consoles set up to install fake packages. (`Play-for-PS4-...pkg` is the
 PS4 app: see "Is there PS5Upload Play for the PS4?") Install it like any other package
 (**Install a package**). ProsperoStore and PS5Upload's own install (above) stay the main way: they
 need no package support, and PS5Upload can update and remove that copy for you.
@@ -5361,7 +5370,8 @@ Check these, in order:
    goes over your home network.
 2. **A 100 Mbit port or cable.** About 11 MB/s means one link in the path runs at 100 Mbit: an old
    switch or router port, a powerline adapter, or a worn or thin cable. Use Cat5e or better and
-   gigabit ports all the way. **Health Check › Diagnose slow transfers** shows the link speed.
+   gigabit ports all the way. **Health Check › Diagnose slow transfers** shows the link speed, and
+   a running upload at this speed says so by itself.
 3. **Wi-Fi.** The PS5 on Wi-Fi gets about 30 MB/s, and a computer on Wi-Fi is held back the same
    way. A network cable to the PS5, and to the computer, helps most.
 4. **The source.** A USB hard drive, an SD card or a network share can be slower than your network.
@@ -5395,6 +5405,9 @@ The helper may have wedged on a Sony API call. Recovery:
 3. Send the helper again.
 
 **Q: Can't connect, or it connects and then drops within seconds.**
+- Press **Check** on the PS5's card under **Connection**. It looks for the PS5 on your network and
+  names the reason it doesn't answer: a new address, rest mode, a VPN in the way, or two different
+  networks.
 - Did you load the helper? It is gone after a reboot. It usually keeps running through rest mode;
   if the dot stays red after a wake, send it again from **Connection**.
 - Is your firewall blocking ports **9120** and **9021** to the PS5?
@@ -5437,7 +5450,7 @@ Open **Bug Report** in the sidebar (right under Home and Play, in every app and 
 Say what went wrong and what you were doing, fill in your setup (firmware, other payloads loaded:
 **Read them from the console** fills them in), pick **when it happened**, attach screenshots if
 you have them, then press **Create report**. The `.zip` is saved, and **Post to GitHub** or **Post
-to Discord** (the **#bugs-report** channel) opens the place to send it, with the text ready to
+to Discord** (the **#ps5upload-bugs** channel) opens the place to send it, with the text ready to
 paste. On GitHub, the "Remote Play, Play Room or PS5Upload Play problem" form asks the useful
 questions for those; for a Play Room, make the report on the computer or phone that hosts the room. The app can't attach the zip for you: drag it in yourself before you submit (on GitHub, into
 the issue's **Bug report zip** box; **Show in folder** finds it). Both are read. A report with logs is worth ten "it doesn't work"
@@ -5476,6 +5489,15 @@ Bug Report page says whether the extra detail is in it.
 Yes. Every report has IP addresses, serial numbers, home folders and keys removed before it is
 saved (an address becomes `<ip-1>` and the like, the same everywhere in the zip), and it doesn't
 copy the Remote Play wake keys or the token part of saved links.
+
+**Q: I found a security problem. Where do I report it?**
+Privately, so that nobody can use it before there is a fix: open
+[Report a vulnerability](https://github.com/phantomptr/ps5upload/security/advisories/new) on
+GitHub, and write what happens, how to see it step by step, and your PS5Upload version. Only you and
+the maintainers can read it. In the app, **Bug Report › Security problem** opens the same page.
+Without a GitHub account, write in **#ps5upload-bugs** on Discord that you have a security problem
+to report, without any details. Please never post the details in a public issue or chat. A warning
+from your antivirus is something else: see "Why is my anti-virus flagging the app?".
 
 **Q: Where are the logs kept, and do they fill my disk?**
 `~/.ps5upload/logs/` (one file per day). They're capped — files older

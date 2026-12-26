@@ -64,6 +64,7 @@ export const SHARED_KEYS: readonly string[] = [
   "ps5upload.convert.image_compress",
   "ps5upload.convert.image_format",
   "ps5upload.convert.image_level",
+  "ps5upload.convert.name_like_source",
   "ps5upload.convert.make",
   "ps5upload.convert.output_dir",
   "ps5upload.convert.verify_chunk_kib",

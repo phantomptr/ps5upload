@@ -12,7 +12,6 @@ describe("PeripheralPanel", () => {
     for (const label of [
       "Front light and beeper",
       "Light off",
-      "Light back to normal",
       "Brightness 1",
       "Brightness 2",
       "Brightness 3",
@@ -20,5 +19,8 @@ describe("PeripheralPanel", () => {
       expect(html).toContain(label);
     }
     expect(html).toContain("On some consoles the light doesn");
+    // The button that muted the console's beeper is gone, and the way back is named.
+    expect(html).not.toContain("Light back to normal");
+    expect(html).toContain("Beep and Light");
   });
 });

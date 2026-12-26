@@ -107,6 +107,8 @@ pub enum FailReason {
     /// The package's file is not whole: still being downloaded or copied, or cut short. Refused
     /// before the installer, which would first remove the game it replaces.
     Unfinished,
+    /// The first part of a package in parts, without the part that has to follow it in its folder.
+    PartMissing,
     /// The first of several parts of a package on the PS5: this install would hand over that part
     /// alone. `/api/pkg/install-parts` installs the set.
     PartsOnConsole,
@@ -209,6 +211,10 @@ pub struct InstallStatus {
     /// everywhere, e.g. session `created_at_unix`); the client formats it.
     pub started_at: u64,
     pub updated_at: u64,
+    /// The package is a file on the PS5's own drives, whichever way it gets to the installer: a
+    /// streamed one is read back from there. Only for the engine (`JobStore::reads_the_console`).
+    #[serde(skip)]
+    pub console_source: bool,
 }
 
 impl InstallStatus {
@@ -245,6 +251,7 @@ impl InstallStatus {
             rename_error: None,
             started_at: now,
             updated_at: now,
+            console_source: false,
         }
     }
 }
@@ -311,6 +318,7 @@ mod tests {
             rename_error: None,
             started_at: 1_790_000_000,
             updated_at: 1_790_000_001,
+            console_source: true,
         };
         let v: serde_json::Value = serde_json::to_value(&s).unwrap();
         assert_eq!(v["phase"], "deliver");

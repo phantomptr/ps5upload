@@ -7,6 +7,7 @@ import {
   expectedCeiling,
   latencyBalloons,
   rate,
+  HINT_AFTER_MS,
   slowTransferHint,
   type DoctorFacts,
   type DoctorInput,
@@ -205,6 +206,20 @@ describe("slowTransferHint", () => {
     speedTestUploadBps: null,
     bandwidthCapMbps: 0,
   };
+
+  it("names a 100 Mbit link at the speed one has, also at its very top", () => {
+    const at = { bottleneck: "network" as const, sustainedMs: HINT_AFTER_MS, speedTestUploadBps: null, bandwidthCapMbps: 0 };
+    for (const mb of [10, 11, 11.8]) {
+      expect(slowTransferHint({ ...at, bytesPerSec: mb * 1e6 })).toEqual({ cause: "hundred", expectedBps: null });
+    }
+    // The speed test ran into the same wall: still that.
+    expect(slowTransferHint({ ...at, bytesPerSec: 11e6, speedTestUploadBps: 11.6e6 })?.cause).toBe("hundred");
+    // The link has shown it can do more, or something else holds the upload back.
+    expect(slowTransferHint({ ...at, bytesPerSec: 11e6, speedTestUploadBps: 100e6 })?.cause).toBe("network");
+    expect(slowTransferHint({ ...at, bytesPerSec: 11e6, bottleneck: "source" })?.cause).toBe("source");
+    expect(slowTransferHint({ ...at, bytesPerSec: 11e6, sustainedMs: 5_000 })).toBeNull();
+    expect(slowTransferHint({ ...at, bytesPerSec: 14e6 })).toBeNull();
+  });
 
   it("needs a measured cause, for half a minute", () => {
     expect(slowTransferHint(base)).toEqual({ cause: "network", expectedBps: null });

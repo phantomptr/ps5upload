@@ -93,6 +93,7 @@ import { installedKindOf } from "./installedKind";
 import { useSmpState } from "./SmpNeeded";
 import { ConvertBuildsCard, NextStep } from "./NextStep";
 import { TraceCard } from "./TraceCard";
+import { TrophiesCard } from "./TrophiesCard";
 import {
   playFor,
   useConsolePlayTime,
@@ -664,6 +665,11 @@ export default function GameHubScreen() {
                   titleId={title_id.toUpperCase()}
                   name={game?.name ?? title_id}
                 />
+              </SectionErrorBoundary>
+            )}
+            {connectedHost && title_id && /^PPSA\d{5}$/i.test(title_id) && (installedHere || connectedEntry?.installed) && (
+              <SectionErrorBoundary logName="trophies card" resetKey={`${connectedHost}/${title_id}`}>
+                <TrophiesCard key={`${connectedHost}/${title_id}`} host={connectedHost} titleId={title_id.toUpperCase()} />
               </SectionErrorBoundary>
             )}
             {connectedHost && (

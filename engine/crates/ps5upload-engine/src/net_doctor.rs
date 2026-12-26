@@ -77,6 +77,71 @@ pub(crate) struct DoctorFacts {
     pub reply_samples: usize,
 }
 
+/// This computer's way to an address that doesn't answer: what the app says instead of "check
+/// your network". A fact that couldn't be read is `null`, never a guess.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct WayFacts {
+    /// The VPN or tunnel the connection would go through.
+    pub vpn: Option<String>,
+    /// Whether the address is on one of this computer's own networks. `null` when that says
+    /// nothing: a Tailscale or internet address, or an engine in a container, which sees only the
+    /// container's network.
+    pub same_network: Option<bool>,
+    /// This computer's own address on the way there.
+    pub own: Option<String>,
+}
+
+pub(crate) fn way_to(addr: &str) -> WayFacts {
+    let host = crate::pkg_install::strip_host_port(addr);
+    let Some(IpAddr::V4(ip)) = resolve(&host, 1).map(|a| a.ip()) else {
+        return WayFacts {
+            vpn: None,
+            same_network: None,
+            own: None,
+        };
+    };
+    let in_container = crate::pkg_install::in_container();
+    // Asks the system which address it would send from; nothing is sent.
+    let own = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| s.connect((ip, 9)).and_then(|()| s.local_addr()))
+        .ok()
+        .map(|a| a.ip().to_string())
+        .filter(|_| !in_container);
+    let link = host_link_toward(ip);
+    WayFacts {
+        vpn: vpn_in_the_way(&link, ip),
+        same_network: if in_container {
+            None
+        } else {
+            on_own_network(ip, &crate::install::reach::local_addrs())
+        },
+        own,
+    }
+}
+
+/// A tunnel on the way to a home address. On the way to a Tailscale address it is the way.
+fn vpn_in_the_way(link: &Link, ip: Ipv4Addr) -> Option<String> {
+    (link.kind == LinkKind::Vpn && ip.is_private())
+        .then(|| link.iface.clone())
+        .flatten()
+}
+
+fn on_own_network(ip: Ipv4Addr, own: &[crate::install::reach::LocalAddr]) -> Option<bool> {
+    if !ip.is_private() {
+        return None;
+    }
+    // A /32 is a tunnel's end, not a network.
+    let nets: Vec<_> = own
+        .iter()
+        .filter(|l| !l.ip.is_loopback() && !l.ip.is_link_local() && l.prefix < 32)
+        .collect();
+    // No address at all (the list couldn't be read, or no network): nothing to compare with.
+    (!nets.is_empty()).then(|| {
+        nets.iter()
+            .any(|l| crate::install::reach::same_network(l.ip, ip, l.prefix))
+    })
+}
+
 /// Times opening a connection to the console's helper port, a few times, and returns the middle
 /// time and how many opened. A connection opens in the console's network stack, not in the
 /// helper, so this is the network's round trip even while the helper is busy with a transfer.
@@ -580,6 +645,48 @@ mod tests {
             mtu,
             flags: 0,
         }
+    }
+
+    #[test]
+    fn a_home_address_is_on_our_network_or_not_and_others_say_nothing() {
+        use crate::install::reach::LocalAddr;
+        let own = [
+            LocalAddr {
+                ip: Ipv4Addr::LOCALHOST,
+                prefix: 8,
+            },
+            LocalAddr {
+                ip: Ipv4Addr::new(192, 168, 0, 20),
+                prefix: 24,
+            },
+            // A VPN's own end: 10.x is not our network because of it.
+            LocalAddr {
+                ip: Ipv4Addr::new(10, 8, 0, 2),
+                prefix: 32,
+            },
+        ];
+        let on = |a, b, c, d| on_own_network(Ipv4Addr::new(a, b, c, d), &own);
+        assert_eq!(on(192, 168, 0, 50), Some(true));
+        assert_eq!(on(192, 168, 86, 5), Some(false));
+        assert_eq!(on(10, 8, 0, 2), Some(false));
+        assert_eq!(on(100, 101, 1, 2), None, "Tailscale");
+        assert_eq!(on(203, 0, 113, 5), None, "the internet");
+        assert_eq!(
+            on_own_network(Ipv4Addr::new(192, 168, 0, 50), &own[..1]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_tunnel_is_in_the_way_of_a_home_address_only() {
+        let mut l = Link::skipped("", "");
+        l.kind = LinkKind::Vpn;
+        l.iface = Some("wg0".into());
+        let home = Ipv4Addr::new(192, 168, 0, 50);
+        assert_eq!(vpn_in_the_way(&l, home).as_deref(), Some("wg0"));
+        assert_eq!(vpn_in_the_way(&l, Ipv4Addr::new(100, 101, 1, 2)), None);
+        l.kind = LinkKind::Wired;
+        assert_eq!(vpn_in_the_way(&l, home), None);
     }
 
     #[test]

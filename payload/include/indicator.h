@@ -4,7 +4,7 @@
 /* The console's front LED and beeper, as two shell built-ins:
  *
  *   beep [0-3]        sound the beeper once (pattern 0-3, default 1)
- *   led off | on      turn the front LED off, or hand it back to the console
+ *   led off           turn the front LED off
  *   led dim <0-2>     LED brightness (the console keeps it across restarts)
  *
  * Only the scalar controls are offered. The LED's colours live in a 130-byte per-channel
@@ -24,7 +24,7 @@ int indicator_shell(int argc, char *argv[], char **out_text, int *out_exit);
 #define INDICATOR_UNAVAILABLE (-1000)
 #define INDICATOR_BAD_VALUE   (-1001)
 int indicator_beep(int pattern);  /* 0-3 */
-int indicator_led(int on);        /* 0 = off, 1 = back to the console */
+int indicator_led_off(void);
 int indicator_led_dim(int level); /* 0-2 */
 
 #endif

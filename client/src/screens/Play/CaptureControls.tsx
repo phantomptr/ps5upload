@@ -23,12 +23,16 @@ function useCapture() {
   const saveReplay = useRpCaptureStore((s) => s.saveReplay);
   const replaying = useRpCaptureStore((s) => s.replaying);
   const replayOn = useRemotePlayStore((s) => s.prefs.replayS > 0);
-  const canRecord = useMemo(() => canRecordClips(), []);
+  // A picture the Android device draws itself (lib/androidVideo) never reaches the page.
+  const canShot = useRemotePlayStore((s) => !s.stream?.byDevice);
+  const recorder = useMemo(() => canRecordClips(), []);
+  const canRecord = recorder && canShot;
   const recording = recordingSince !== null;
   return {
     tr,
     recording,
     saving,
+    canShot,
     canRecord,
     replayOn,
     replaying,
@@ -55,20 +59,22 @@ export function CaptureBarButtons() {
     }`;
   return (
     <>
-      <button
-        type="button"
-        aria-label={c.shotLabel}
-        title={c.shotLabel}
-        onClick={(e) => {
-          e.stopPropagation();
-          c.screenshot();
-        }}
-        {...keep}
-        className={round(false)}
-        data-testid="rp-screenshot"
-      >
-        <Camera size={16} />
-      </button>
+      {c.canShot && (
+        <button
+          type="button"
+          aria-label={c.shotLabel}
+          title={c.shotLabel}
+          onClick={(e) => {
+            e.stopPropagation();
+            c.screenshot();
+          }}
+          {...keep}
+          className={round(false)}
+          data-testid="rp-screenshot"
+        >
+          <Camera size={16} />
+        </button>
+      )}
       {c.canRecord && (
         <button
           type="button"
@@ -120,20 +126,22 @@ export function CaptureRow({ onDone, icons }: { onDone?: () => void; icons?: boo
       }`;
     return (
       <>
-        <button
-          type="button"
-          aria-label={c.shotLabel}
-          onClick={(e) => {
-            e.stopPropagation();
-            onDone?.();
-            c.screenshot();
-          }}
-          {...keep}
-          className={round(false)}
-          data-testid="rp-screenshot"
-        >
-          <Camera size={16} />
-        </button>
+        {c.canShot && (
+          <button
+            type="button"
+            aria-label={c.shotLabel}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDone?.();
+              c.screenshot();
+            }}
+            {...keep}
+            className={round(false)}
+            data-testid="rp-screenshot"
+          >
+            <Camera size={16} />
+          </button>
+        )}
         {c.canRecord && (
           <button
             type="button"
@@ -172,27 +180,30 @@ export function CaptureRow({ onDone, icons }: { onDone?: () => void; icons?: boo
       </>
     );
   }
+  if (!c.canShot) return null;
   const pill = (rec: boolean) =>
     `flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium text-white transition-colors disabled:opacity-50 ${
       rec ? "bg-[var(--color-danger,#dc2626)] hover:brightness-110" : "hover:bg-white/15"
     }`;
   return (
     <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1" data-testid="rp-menu-capture">
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          // The menu goes first, out of the way of what comes next.
-          onDone?.();
-          c.screenshot();
-        }}
-        {...keep}
-        className={pill(false)}
-        data-testid="rp-screenshot"
-      >
-        <Camera size={16} className="shrink-0" />
-        <span className="truncate">{c.shotLabel}</span>
-      </button>
+      {c.canShot && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            // The menu goes first, out of the way of what comes next.
+            onDone?.();
+            c.screenshot();
+          }}
+          {...keep}
+          className={pill(false)}
+          data-testid="rp-screenshot"
+        >
+          <Camera size={16} className="shrink-0" />
+          <span className="truncate">{c.shotLabel}</span>
+        </button>
+      )}
       {c.canRecord && (
         <button
           type="button"

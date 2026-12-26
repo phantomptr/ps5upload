@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hasInstallable, planBulkInstall } from "./bulkPkgInstall";
-import { isFirstOfParts, partsErrorText } from "./pkgParts";
+import { isFirstOfParts, isPartOf, namedAsLaterPart, partsErrorText } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 const f = (...names: string[]) => names.map((name) => ({ name }));
@@ -61,4 +61,31 @@ describe("a package in parts on the PS5 (#1317)", () => {
     });
     expect(partsErrorText("pkg_install_stalled")).toBeNull();
   });
+});
+
+describe("later parts by name", () => {
+  it.each([
+    ["Game_1.pkg", true],
+    ["Game_01.pkg", true],
+    ["Game.pkg.0", true],
+    ["Game.pkg.002", true],
+    ["Game_0.pkg", false],
+    ["Game.pkg.001", false],
+    ["Game.pkg.000", false],
+    ["Game.pkg", false],
+    ["Game.zip", false],
+  ])("%s: %s", (name, later) => expect(namedAsLaterPart(name)).toBe(later));
+
+  it.each([
+    ["/d/G_1.pkg", "/d/G_0.pkg", 2, true],
+    ["C:\\d\\g_01.PKG", "C:\\d\\G_00.pkg", 3, true],
+    ["/d/G.pkg.0", "/d/G.pkg", 2, true],
+    ["/d/G.pkg.002", "/d/G.pkg.001", 2, true],
+    ["/d/G_2.pkg", "/d/G_0.pkg", 2, false],
+    ["/e/G_1.pkg", "/d/G_0.pkg", 2, false],
+    ["/d/H_1.pkg", "/d/G_0.pkg", 2, false],
+    ["/d/G_0.pkg", "/d/G_0.pkg", 2, false],
+    ["/d/G_1.pkg", "/d/G_0.pkg", 1, false],
+    ["/d/G_2.pkg", "/d/G_1.pkg", 2, false],
+  ])("%s with %s of %d: %s", (path, first, parts, yes) => expect(isPartOf(path, first, parts)).toBe(yes));
 });

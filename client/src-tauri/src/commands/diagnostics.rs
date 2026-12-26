@@ -45,13 +45,8 @@ pub async fn peripheral_beep(addr: String, pattern: i32) -> Result<JsonValue, St
     invoke_periph(addr, PeripheralAction::Beep, pattern).await
 }
 #[tauri::command]
-pub async fn peripheral_led(addr: String, on: bool) -> Result<JsonValue, String> {
-    let action = if on {
-        PeripheralAction::LedOn
-    } else {
-        PeripheralAction::LedOff
-    };
-    invoke_periph(addr, action, 0).await
+pub async fn peripheral_led_off(addr: String) -> Result<JsonValue, String> {
+    invoke_periph(addr, PeripheralAction::LedOff, 0).await
 }
 #[tauri::command]
 pub async fn peripheral_led_dim(addr: String, level: i32) -> Result<JsonValue, String> {

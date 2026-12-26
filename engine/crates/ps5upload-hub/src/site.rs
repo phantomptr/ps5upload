@@ -33,16 +33,21 @@ pub const PAGES: [&str; 4] = ["/", "/faq/", "/rooms/", "other"];
 
 /// The homepage's pages, by path. A post that is not named here is `/blog/other`, anything else
 /// is `other`.
-pub const HOME_PAGES: [&str; 11] = [
+pub const HOME_PAGES: [&str; 16] = [
     "/",
     "/now/",
     "/uses/",
     "/notes/",
+    "/play/",
+    "/tools/",
     "/blog/",
     "/blog/usb-adapter/",
     "/blog/how-long-is-a-press/",
     "/blog/inside-ava1/",
     "/blog/linux-on-a-ps5/",
+    "/blog/ps4-in-a-day/",
+    "/blog/how-a-friend-joins/",
+    "/blog/2026-in-review/",
     "/blog/other",
     "other",
 ];
@@ -458,6 +463,9 @@ mod tests {
         assert_eq!(page("/now"), "/now/");
         assert_eq!(page("/blog/"), "/blog/");
         assert_eq!(page("/blog/usb-adapter"), "/blog/usb-adapter/");
+        assert_eq!(page("/play"), "/play/");
+        assert_eq!(page("/tools/"), "/tools/");
+        assert_eq!(page("/blog/2026-in-review"), "/blog/2026-in-review/");
         assert_eq!(page("/blog/a-visitor-typed-this"), "/blog/other");
         assert_eq!(page("/blog/other"), "/blog/other");
         assert_eq!(page("/a-visitor-typed-this"), "other");

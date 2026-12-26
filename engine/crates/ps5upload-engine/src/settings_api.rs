@@ -266,6 +266,13 @@ const SETTINGS: &[Setting] = &[
         description: "Re-read every byte of the output to check it.",
     },
     Setting {
+        name: "convert_name_like_source",
+        key: "ps5upload.convert.name_like_source",
+        kind: ONE_ZERO,
+        default: Default_::Bool(false),
+        description: "Name a package like its source, not after the game's content ID.",
+    },
+    Setting {
         name: "convert_image_format",
         key: "ps5upload.convert.image_format",
         kind: Kind::Choice(&["ffpkg", "exfat", "ffpfs"]),

@@ -11,6 +11,10 @@ export const DISCORD_REPORT_URL =
 export const GITHUB_ISSUES_URL =
   "https://github.com/phantomptr/ps5upload/issues";
 
+/** A security problem: a private report only the maintainers can read. */
+export const SECURITY_REPORT_URL =
+  "https://github.com/phantomptr/ps5upload/security/advisories/new";
+
 export interface ReportResult {
   /** true = a zip was written and Discord opened. */
   ok: boolean;

@@ -66,6 +66,15 @@ export async function checkConsole(
     : { kind: "no-loader", error: loader.error };
 }
 
+/** Whether the system keeps this app off the local network, as far as a failed probe shows it
+ *  (Android says so; on a Mac or an iPhone it is what "no route to host" at once means). */
+export function systemBlocks(
+  error: string | null,
+  userAgent: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): boolean {
+  return localNetworkBlocked() || !!localNetworkHintFor(error, userAgent, isIOS(), isTauriEnv());
+}
+
 /** What a failed check says: where to look when nothing answered, what to load when only the
  *  loader is missing. */
 export function closedPortText(

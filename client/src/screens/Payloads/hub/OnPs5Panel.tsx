@@ -33,6 +33,7 @@ import { useConnectionStore } from "../../../state/connection";
 import { useTr } from "../../../state/lang";
 import { log } from "../../../state/logs";
 import { killChecked, killPrompt } from "../../Processes/killPrompt";
+import { StopHelperButton } from "../../Connection/StopHelper";
 import NanoDnsScreen from "../../NanoDns";
 import SmpPanel from "./SmpPanel";
 import PayloadManagerPanel, { type PmRunning } from "../PayloadManagerPanel";
@@ -637,6 +638,8 @@ function OnPs5Body() {
         </Button>
       </div>
 
+      {procs.some((p) => p.is_self) && <HelperRow host={host} />}
+
       {error && (
         <ErrorCard
           title={tr("hub_error", undefined, "Couldn't read what is running on the PS5")}
@@ -780,6 +783,41 @@ function IntegrationPanel({
   if (id === "shadowmountplus") return <SmpPanel mgmtAddr={host.trim() ? mgmtAddr(host.trim()) : null} />;
   if (id === "nanodns") return <NanoDnsScreen />;
   return null;
+}
+
+/** The helper itself, which is no card of the list: asked to end, as on Connection, never killed (#1369). */
+function HelperRow({ host }: { host: string }) {
+  const tr = useTr();
+  const version = useConnectionStore((s) => s.payloadVersion);
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-3 py-2.5 shadow-[var(--edge-highlight),var(--shadow-1)] sm:px-4"
+      data-testid="hub-helper"
+    >
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--color-surface-3)]">
+        <Cpu size={17} className="text-[var(--color-muted)]" />
+      </div>
+      <div className="min-w-[min(100%,12rem)] flex-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="truncate font-medium">PS5Upload</span>
+          <Badge tone="good" dot>
+            {tr("hub_state_running", undefined, "Running")}
+          </Badge>
+          {version && (
+            <Badge tone="neutral" variant="outline">
+              {version.startsWith("v") ? version : `v${version}`}
+            </Badge>
+          )}
+        </div>
+        <div className="mt-0.5 text-xs text-[var(--color-muted)]">
+          {tr("hub_origin_ours", undefined, "PS5Upload's own helper")}
+        </div>
+      </div>
+      <div className="ms-auto">
+        <StopHelperButton host={host} size="sm" />
+      </div>
+    </div>
+  );
 }
 
 function HubCardView({

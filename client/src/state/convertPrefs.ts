@@ -15,6 +15,7 @@ const KEY_PLACE = "ps5upload.convert.output_place";
 const KEY_LEVEL = "ps5upload.convert.compression";
 const KEY_VERIFY_CHUNK = "ps5upload.convert.verify_chunk_kib";
 const KEY_FULL_VERIFY = "ps5upload.convert.full_verify";
+const KEY_NAME_LIKE_SOURCE = "ps5upload.convert.name_like_source";
 const KEY_ADD_AMPR_EMU = "ps5upload.convert.add_ampr_emu";
 const KEY_AMPR_EMU_BUILD = "ps5upload.convert.ampr_emu_build";
 const KEY_MAKE = "ps5upload.convert.make";
@@ -78,6 +79,9 @@ interface ConvertPrefs {
   setCompression: (c: FpkgCompression) => void;
   setVerifyChunkKib: (kib: number) => void;
   setFullVerify: (full: boolean) => void;
+  /** A package is named like its source; off (the default), after the game's content ID. */
+  nameLikeSource: boolean;
+  setNameLikeSource: (on: boolean) => void;
   setAddAmprEmu: (on: boolean) => void;
   setAmprEmuBuild: (build: AmprEmuBuild) => void;
   /** Which ampr-emu-ng goes into a zstd-packed game: the newest release (checked against the
@@ -149,6 +153,7 @@ export const useConvertPrefs = create<ConvertPrefs>((set) => ({
   compression: storedLevel(),
   verifyChunkKib: parseVerifyChunkKib(safeGetItem(KEY_VERIFY_CHUNK)),
   fullVerify: parseFullVerify(safeGetItem(KEY_FULL_VERIFY)),
+  nameLikeSource: safeGetItem(KEY_NAME_LIKE_SOURCE) === "1",
   addAmprEmu: safeGetItem(KEY_ADD_AMPR_EMU) !== "0",
   amprEmuBuild: parseAmprEmuBuild(safeGetItem(KEY_AMPR_EMU_BUILD)),
   make: parseMake(safeGetItem(KEY_MAKE)),
@@ -196,6 +201,10 @@ export const useConvertPrefs = create<ConvertPrefs>((set) => ({
     safeSetItem(KEY_FULL_VERIFY, full ? "1" : "0");
     set({ fullVerify: full });
   },
+  setNameLikeSource: (on) => {
+    safeSetItem(KEY_NAME_LIKE_SOURCE, on ? "1" : "0");
+    set({ nameLikeSource: on });
+  },
   setAmprEmuBuild: (build) => {
     safeSetItem(KEY_AMPR_EMU_BUILD, build);
     set({ amprEmuBuild: build });
@@ -229,6 +238,7 @@ registerSettingReload(
       compression: storedLevel(),
       verifyChunkKib: parseVerifyChunkKib(safeGetItem(KEY_VERIFY_CHUNK)),
       fullVerify: parseFullVerify(safeGetItem(KEY_FULL_VERIFY)),
+      nameLikeSource: safeGetItem(KEY_NAME_LIKE_SOURCE) === "1",
       addAmprEmu: safeGetItem(KEY_ADD_AMPR_EMU) !== "0",
       amprEmuBuild: parseAmprEmuBuild(safeGetItem(KEY_AMPR_EMU_BUILD)),
       make: parseMake(safeGetItem(KEY_MAKE)),

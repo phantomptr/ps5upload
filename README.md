@@ -1,38 +1,94 @@
-# ps5upload
+# PS5Upload
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="branding/png/lockup-horizontal-white.png" />
-    <img src="logo.png" alt="PS5Upload" width="440" />
-  </picture>
+  <a href="https://ps5upload.phantomptr.com/"><img src="site/assets/og.jpg" alt="Your PS5, on every screen: one game on a TV, a phone and a laptop." width="100%" /></a>
+</p>
+
+<h3 align="center">Play your PS5 from any screen, and manage everything on it from one app.</h3>
+
+<p align="center">
+  Free and open source, for a jailbroken PS5. On macOS, Windows, Linux, Android, iPhone or in any browser. In 21 languages.
 </p>
 
 <p align="center">
-  PS5Upload gets your games, apps and homebrew onto a jailbroken PS5 quickly and reliably: uploads resume after a dropped connection, installs pick the route that works, and you can browse files, manage the console and run cheats from your computer, phone or browser. Play your PS5 from anywhere, and open a Play Room so friends join your game from a browser, the app, or their own PS5 or PS4 with PS5Upload Play.
-</p>
-
-<p align="center">
-  <a href="#undefinedlab"><img src="branding/undefinedlab/undefinedlab-256.png" alt="UndefinedLab" width="28" align="absmiddle" /></a>
-  An <a href="#undefinedlab"><b>UndefinedLab</b></a> project · help and news on the <a href="https://discord.gg/fzK3xddtrM">UndefinedLab Discord</a>
+  <a href="https://github.com/phantomptr/ps5upload/releases/latest"><img alt="Download" height="36" src="https://img.shields.io/badge/⬇_Download-0b72ec?style=for-the-badge&logo=github&logoColor=white" /></a>
+  <a href="https://ps5upload.phantomptr.com/"><img alt="Website" height="36" src="https://img.shields.io/badge/Website-ff5c7a?style=for-the-badge&logo=safari&logoColor=white" /></a>
+  <a href="https://discord.gg/fzK3xddtrM"><img alt="Discord" height="36" src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" /></a>
+  <a href="https://ps5upload.phantomptr.com/faq/"><img alt="Help" height="36" src="https://img.shields.io/badge/Help-8a7dff?style=for-the-badge&logo=readthedocs&logoColor=white" /></a>
+  <a href="https://ps5upload.phantomptr.com/rooms/"><img alt="Play Rooms" height="36" src="https://img.shields.io/badge/Play_Rooms-f59e0b?style=for-the-badge&logo=gamejolt&logoColor=white" /></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="release" src="https://img.shields.io/github/v/release/phantomptr/ps5upload?display_name=tag&sort=semver&color=blue" /></a>
+  <a href="https://github.com/phantomptr/ps5upload/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/phantomptr/ps5upload/total?color=blue" /></a>
+  <a href="https://github.com/phantomptr/ps5upload/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/phantomptr/ps5upload?color=f5b301" /></a>
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-GPL--3-green" /></a>
-  <img alt="platforms" src="https://img.shields.io/badge/platforms-macOS_·_Linux_·_Windows_·_Android_·_iPhone_·_Web-lightgrey" />
   <img alt="firmware" src="https://img.shields.io/badge/PS5_firmware-1.00_–_14.42_supported_•_5.10,_9.60_&_13.60_tested-brightgreen" />
-  <a href="https://discord.gg/fzK3xddtrM"><img alt="UndefinedLab on Discord" src="https://img.shields.io/badge/discord-UndefinedLab-5865F2?logo=discord&logoColor=white" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/phantomptr/ps5upload"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/phantomptr/ps5upload/badge" /></a>
 </p>
 
-<p align="center">
-  <b>Looking for a game to join?</b> See the open Play Rooms at
-  <a href="https://ps5upload.phantomptr.com/rooms/">ps5upload.phantomptr.com/rooms</a>, from any browser.
-</p>
-
----
-
 ## What it does
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/play-light.webp" />
+        <img src="site/assets/shots/play-dark.webp" alt="Play: a PS5 game streaming in the app, with the stream's controls on the picture." width="100%" />
+      </picture>
+      <h4>🎮 Play anywhere</h4>
+      Stream your PS5 to a computer, phone or browser, with a controller, keyboard or touch.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/together-net-light.webp" />
+        <img src="site/assets/shots/together-net-dark.webp" alt="Play Room: friends joining a game from a link or a QR code." width="100%" />
+      </picture>
+      <h4>👥 Friends join from a link</h4>
+      Open a Play Room, and up to three friends play along on your PS5, from anywhere.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/games-light.webp" />
+        <img src="site/assets/shots/games-dark.webp" alt="Games: a grid of game covers with their sizes and where they are." width="100%" />
+      </picture>
+      <h4>📚 All your games in one place</h4>
+      Covers, sizes, updates and DLC, from every drive and folder. Play, move or back up with a click.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/files-light.webp" />
+        <img src="site/assets/shots/files-dark.webp" alt="Files: the folders on the PS5 with everything you can do with them." width="100%" />
+      </picture>
+      <h4>📤 Uploads that don't start over</h4>
+      Games, folders and archives, checked file by file. If the connection drops, it goes on where it stopped.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/home-light.webp" />
+        <img src="site/assets/shots/home-dark.webp" alt="Home: a PS5's state, temperatures and shortcuts." width="100%" />
+      </picture>
+      <h4>🩺 Your PS5 at a glance</h4>
+      Temperatures, storage, running work and what needs your attention, for every PS5 you have.
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="site/assets/shots/connection-light.webp" />
+        <img src="site/assets/shots/connection-dark.webp" alt="Connection: a PS5 and its set-up steps." width="100%" />
+      </picture>
+      <h4>🔌 Set up in minutes</h4>
+      It finds your PS5 on the network and ticks off each step with you.
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Everything it does, in detail</b></summary>
+<br />
 
 - **Fast, resumable uploads** of games, folders, disk images and `.zip` / `.7z` / `.rar` / tar
   (`.tar`, `.tar.zst`, `.tar.gz`, `.tar.xz`, `.tar.bz2`) / `.zst` archives (unpacked on the way with nothing extracted to your disk, or sent as they are: a
@@ -57,7 +113,7 @@
   a NAS, scanned in place) grouped with their updates and DLC, what each PS5 has installed (at
   its real version, a PS4 game's update included), and the games on its drives. Play (or close) an installed game right from its card. Each game's
   page holds everything you can do with it: install, play, mount, add to the home screen, move,
-  back up, convert, dump. Organize, de-duplicate and clean up the
+  back up, convert, dump, and see its trophies. Organize, de-duplicate and clean up the
   drives.
 - **Convert games (Workshop).** Build an installable package from a decrypted game folder or an
   image, or write a game folder as a game image (`.exfat`, `.ffpkg`, `.ffpfs`, or the smaller
@@ -145,7 +201,7 @@
     (`PS5Upload-Play-PS5-FAKE99261-<version>.pkg`) for consoles that install fake packages;
     ProsperoStore and PS5Upload's own install stay the main way.
   - **PS5Upload Play PS4:** the same app for a PS4 that installs packages
-    (`PS5Upload-Play-PS4-FAKE99262-<version>.pkg` in each release). It joins rooms from the Rooms
+    (`Play-for-PS4-FAKE99262-<version>.pkg` in each release). It joins rooms from the Rooms
     list or with a room code, on the same network or over the internet, with room voice, and plays
     as Player 2, 3 or 4 or watches. It can't host a room. It refuses to run on a PS5; don't install
     it on one. Not tested on a PS4 yet.
@@ -214,6 +270,8 @@
   Docker web UI ([compose file](engine/compose.yaml), see
   [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui)). 21 languages.
 
+</details>
+
 ## What it doesn't do
 
 - **System package patches** (NPXS Store or Settings updates). Use the PS5's own
@@ -221,11 +279,14 @@
 - **Re-sign retail packages.** The packages Workshop builds are fake packages, and they need
   fake-package support (kstuff) running on the console.
 
-## A quick look
+## Start in three steps
 
-<img width="1080" alt="Play: a PS5 game streaming in the app, with the stream's controls on the picture." src="site/assets/shots/play-dark.webp" />
-<img width="1080" alt="Play Room: friends joining a game from a link or a QR code." src="site/assets/shots/together-net-dark.webp" />
-<img width="1080" alt="Games: a grid of game covers with their sizes and where they are." src="site/assets/shots/games-dark.webp" />
+1. **Jailbreak your PS5** and keep an ELF loader running on port **9021**.
+2. **[Download PS5Upload](https://github.com/phantomptr/ps5upload/releases/latest)**, open **Connection** and press **Add a PS5**.
+3. Press **Check**, then **Send helper**. That's it: play, upload and manage.
+
+More about each step is in [Quick start](#quick-start). Stuck? The [help](https://ps5upload.phantomptr.com/faq/) has hundreds of answers, and on
+[Discord](https://discord.gg/fzK3xddtrM) you get a first one within a minute.
 
 ## Install
 
@@ -244,7 +305,7 @@ Pre-built downloads land on the
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
 | iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
 | PS5Upload Play PS5 (on the PS5) | `PS5Upload-Play-PS5-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
-| PS5Upload Play PS4 (on a PS4) | `PS5Upload-Play-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
+| PS5Upload Play PS4 (on a PS4) | `Play-for-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
 
 ### NixOS
@@ -663,7 +724,8 @@ acknowledge and accept that:
   unlocks nothing, creates no obligation and isn't refundable.
 - **Contact.** Legal questions and copyright or takedown requests:
   phantomptr@gmail.com or a [GitHub issue](https://github.com/phantomptr/ps5upload/issues).
-  Security problems: [SECURITY.md](SECURITY.md).
+  Security problems: [report them privately](https://github.com/phantomptr/ps5upload/security/advisories/new), never in a
+  public issue. [SECURITY.md](SECURITY.md) explains how.
 
 This section and [DISCLAIMER.md](DISCLAIMER.md) are a plain-language
 summary, not legal advice.
@@ -802,9 +864,10 @@ PS5Upload is not affiliated with or endorsed by any of them.
 PS5Upload is made at **UndefinedLab**, PhantomPtr's home for console homebrew tools. The
 [UndefinedLab Discord](https://discord.gg/fzK3xddtrM) is where to go for:
 
-* **Help**: ask in `#ps5upload-chat`; other users and the author answer there.
+* **Help**: open a post in `#ps5upload-help`. A bot answers within a minute with the help pages that fit, then people do. Or type `/faq` and a few words.
 * **Bug reports**: `#ps5upload-bugs` for a quick question, [GitHub issues](https://github.com/phantomptr/ps5upload/issues) with a Bug Report zip for anything that needs a fix.
-* **News**: release announcements and what's being worked on.
+* **News**: every new version lands in `#releases` by itself.
+* **Ideas**: one post per idea in `#ideas`; a 👍 counts as a vote.
 
 Also from UndefinedLab:
 
@@ -824,6 +887,9 @@ If you find this tool useful, consider buying me a coffee!
 
 * Join UndefinedLab on Discord: [https://discord.gg/fzK3xddtrM](https://discord.gg/fzK3xddtrM)
 * Support me on Ko-fi: [https://ko-fi.com/B0B81S0WUA](https://ko-fi.com/B0B81S0WUA)
+* More from the maker of PS5Upload: [phantomptr.com](https://phantomptr.com/), with the stories behind it, like
+  [a 10G adapter that was stuck at 220 MB/s](https://phantomptr.com/blog/usb-adapter) and
+  [how a friend ends up on your PS5](https://phantomptr.com/blog/how-a-friend-joins)
 
 [![Support me on Ko-fi](https://storage.ko-fi.com/cdn/kofi3.png?v=3)](https://ko-fi.com/B0B81S0WUA)
 

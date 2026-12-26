@@ -14,14 +14,50 @@ import { useUploadSettingsStore } from "../../state/uploadSettings";
 
 /**
  * What runs right now, first on Home while something does (14.0.0): the job in front with its
- * game's art, how far it is in one large number, and the rest as short lines. Nothing at all when
- * nothing runs.
+ * game's art, how far it is in one large number, and the rest as one line each, whichever PS5 they
+ * are on (#1368). Nothing at all when nothing runs.
  */
 export function NowCard() {
   const { summary } = useActivitySummary();
   const first = summary.primary ?? summary.running[0] ?? null;
   if (!first) return null;
   return <Now first={first} rest={summary.running.filter((r) => r.id !== first.id)} waiting={summary.queued.length} />;
+}
+
+/** So many other jobs get a line of their own; the panel has the rest. */
+const LINES = 4;
+
+function NowLine({ row }: { row: ActivityRow }) {
+  const tr = useTr();
+  const navigate = useNavigate();
+  const game = useWorkGame(row.task);
+  const { task, pct } = row;
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => navigate(routeForTask(task))}
+        title={tr("activity_open_owner", undefined, "Open its screen")}
+        className="block w-full rounded-xl bg-[var(--color-surface-3)] px-3 py-2 text-start text-sm"
+        data-testid="home-now-line"
+      >
+        <span className="flex items-center gap-2">
+          <KindIcon kind={task.kind} size={14} />
+          <span className="min-w-0 flex-1 truncate font-medium">{game?.title ?? task.label}</span>
+          <ConsoleChip addr={task.consoleId} />
+          {pct != null && <span className="shrink-0 tabular-nums text-[var(--color-muted)]">{Math.floor(pct)}%</span>}
+        </span>
+        {pct != null && (
+          <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-[var(--color-border)]" aria-hidden>
+            <span
+              className="block h-full rounded-full bg-[var(--color-accent)]"
+              style={{ width: `${Math.max(1, Math.min(100, pct))}%` }}
+            />
+          </span>
+        )}
+      </button>
+    </li>
+  );
 }
 
 function Now({ first, rest, waiting }: { first: ActivityRow; rest: ActivityRow[]; waiting: number }) {
@@ -31,6 +67,7 @@ function Now({ first, rest, waiting }: { first: ActivityRow; rest: ActivityRow[]
   const cap = useUploadSettingsStore((s) => s.bandwidthCapMbps);
   const { task, pct } = first;
   const game = useWorkGame(task);
+  const more = Math.max(0, rest.length - LINES);
   const kind = tr(shortLabelKey(task.kind), undefined, shortLabel(task.kind));
   // The large number says the percentage; the line under it says the rest.
   const figures = rowFigures(first, tr, true, cap).filter((f) => !/^\d+%$/.test(f));
@@ -76,7 +113,14 @@ function Now({ first, rest, waiting }: { first: ActivityRow; rest: ActivityRow[]
             {figures.join(" · ")}
           </span>
         </div>
-        {(rest.length > 0 || waiting > 0) && (
+        {rest.length > 0 && (
+          <ul className="mt-3 flex flex-col gap-1.5">
+            {rest.slice(0, LINES).map((r) => (
+              <NowLine key={r.id} row={r} />
+            ))}
+          </ul>
+        )}
+        {(more > 0 || waiting > 0) && (
           <button
             type="button"
             onClick={openPanel}
@@ -85,7 +129,7 @@ function Now({ first, rest, waiting }: { first: ActivityRow; rest: ActivityRow[]
           >
             <span className="truncate">
               {[
-                rest.length > 0 && tr("activity_others", { count: rest.length }, `${rest.length} more`),
+                more > 0 && tr("activity_others", { count: more }, `${more} more`),
                 waiting > 0 && tr("activity_waiting_count", { count: waiting }, `${waiting} waiting`),
               ]
                 .filter(Boolean)

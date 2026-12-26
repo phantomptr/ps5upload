@@ -313,6 +313,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ampr/trace/start"),
     ("POST", "/api/ampr/trace/stop"),
     ("POST", "/api/archive/entries"),
+    ("GET", "/api/at-work"),
     ("GET", "/api/automations"),
     ("POST", "/api/automations"),
     ("DELETE", "/api/automations/{id}"),
@@ -431,6 +432,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/games/{id}/refresh"),
     ("GET", "/api/home-assistant"),
     ("PUT", "/api/home-assistant"),
+    ("GET", "/api/homebrew/apps/{id}"),
+    ("GET", "/api/homebrew/catalog"),
     ("POST", "/api/host-net/allow-firewall"),
     ("POST", "/api/host-net/open-settings"),
     ("POST", "/api/image/browse"),
@@ -527,6 +530,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/metrics"),
     ("GET", "/api/net/doctor"),
     ("GET", "/api/net/doctor/reply"),
+    ("GET", "/api/net/way"),
     ("GET", "/api/openapi.json"),
     ("GET", "/api/ops"),
     ("GET", "/api/ops/{id}"),
@@ -829,6 +833,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/time/sync"),
     ("GET", "/api/ps5/title-sdk-pair"),
     ("POST", "/api/ps5/toast"),
+    ("GET", "/api/ps5/trophies"),
+    ("GET", "/api/ps5/trophies/icon"),
     ("GET", "/api/ps5/ui/state"),
     ("POST", "/api/ps5/usb/eject"),
     ("GET", "/api/ps5/usbnet"),
@@ -1118,6 +1124,10 @@ mod tests {
             "pub(crate) fn routes_with<",
         )));
         routes.extend(routes_in(function(
+            include_str!("../homebrew_catalog.rs"),
+            "pub(crate) fn routes<",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../console_tools_api.rs"),
             "pub fn router<",
         )));
@@ -1175,6 +1185,7 @@ mod tests {
             "browser_payload::router",
             "console_automation_api::router",
             "console_tools_api::router",
+            "homebrew_catalog::routes",
             "mcp::router",
             "ops_router",
             "payloads_api::router",

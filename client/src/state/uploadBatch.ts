@@ -25,9 +25,10 @@ import {
 } from "../lib/archiveParts";
 import { invoke } from "../lib/invokeLogged";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
+import { isPartOf, namedAsLaterPart } from "../lib/pkgParts";
 import { loadPkgChoice, savePkgChoice, type PkgChoice } from "../lib/pkgUploadChoice";
 import { isRemotePath } from "../lib/remotePath";
-import { archiveFormat, isImagePath, useUploadStore, type PickedSource } from "./upload";
+import { archiveFormat, isImagePath, isSplitPkg, laterPartText, useUploadStore, type PickedSource } from "./upload";
 import { platformFromTitleId, titleIdFromContentId } from "./pkgLibrary";
 
 export type BatchStatus = "inspecting" | "ready" | "needs-password" | "error";
@@ -98,6 +99,7 @@ export async function inspectSource(
       total_size?: number;
     };
     const cid = meta.head?.content_id ?? "";
+    if (!cid && namedAsLaterPart(path.split(/[/\\]/).pop() ?? path)) throw new Error(laterPartText());
     return {
       ...base,
       kind: "pkg",
@@ -127,6 +129,16 @@ export async function inspectSource(
     return { ...base, kind: "archive", zipInfo };
   }
   return { ...base, kind: isImagePath(path) ? "image" : "file" };
+}
+
+/** The rows without the later parts of a package whose first part is on the list too: they are sent
+ *  with it, and one of them alone can't be installed. */
+function withoutPkgParts(rows: BatchRow[]): BatchRow[] {
+  const sets = rows.filter((r) => isSplitPkg(r.source));
+  if (!sets.length) return rows;
+  return rows.filter(
+    (r) => r.pkgChoice === "copy" || !sets.some((s) => isPartOf(r.path, s.path, s.source?.pkgInfo?.parts ?? 1)),
+  );
 }
 
 let inspector: Inspector = inspectSource;
@@ -212,6 +224,7 @@ export const useUploadBatch = create<BatchState>((set, get) => {
             archiveChoice:
               source.kind === "archive" ? chosen ?? archiveDefault(source.zipInfo) : null,
           });
+          if (source.kind === "pkg") set({ rows: withoutPkgParts(get().rows) });
           if (source.kind === "archive" || source.kind === "file") {
             void archiveSetIssue(row.path).then((setIssue) => {
               if (setIssue && generation.get(id) === gen) patch(id, { setIssue });
@@ -266,8 +279,8 @@ export const useUploadBatch = create<BatchState>((set, get) => {
         });
       }
       if (!fresh.length) return;
-      set({ rows: [...get().rows, ...fresh] });
-      for (const r of fresh) inspect(r.id);
+      set({ rows: withoutPkgParts([...get().rows, ...fresh]) });
+      for (const r of fresh) if (get().rows.includes(r)) inspect(r.id);
     },
     remove: (id) => {
       generation.set(id, (generation.get(id) ?? 0) + 1);

@@ -77,7 +77,7 @@ export function SlowTransferHint({
   const speed = rate(bytesPerSec);
   const expected = hint.expectedBps ? rate(hint.expectedBps) : null;
   const lead =
-    hint.cause === "network"
+    hint.cause === "network" || hint.cause === "hundred"
       ? null
       : expected
         ? tr(
@@ -91,7 +91,13 @@ export function SlowTransferHint({
             "This upload runs at {speed}.",
           );
   const because =
-    hint.cause === "network"
+    hint.cause === "hundred"
+      ? tr(
+          "netdoctor.hint.hundred",
+          { speed },
+          "This upload runs at {speed}: that is all a 100 Mbit connection can carry. Most often it is the cable (use Cat5e or better) or an old port on the router. On Wi-Fi it can simply be the signal.",
+        )
+      : hint.cause === "network"
       ? expected
         ? tr(
             "netdoctor.hint.tested",

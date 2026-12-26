@@ -8,7 +8,7 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Send, SlidersHorizontal, X } from "lucide-react";
 
-import { Button, Card } from "../../components";
+import { Button, Card, Checkbox } from "../../components";
 import {
   buildExtension,
   queueTags,
@@ -18,6 +18,7 @@ import {
 } from "../../state/convertQueue";
 import { isArchivePasswordError } from "../../state/fpkgConversion";
 import { useTr } from "../../state/lang";
+import { canShutDown, useShutdownAfter } from "../../state/shutdownAfter";
 import { QueueItemOptions } from "./QueueItemOptions";
 
 export interface QueueCardProps {
@@ -91,6 +92,7 @@ export function QueueCard(p: QueueCardProps) {
   const tr = useTr();
   // The waiting game whose choices are open.
   const [editing, setEditing] = useState<string | null>(null);
+  const armed = useShutdownAfter((s) => s.armed);
   const statusText: Record<ConvertItem["status"], string> = {
     pending: tr("cq_pending", undefined, "Waiting"),
     running: tr("cq_running", undefined, "Converting"),
@@ -128,7 +130,8 @@ export function QueueCard(p: QueueCardProps) {
   );
   const sent = p.items.some((i) => i.status === "handed" || i.status === "installing");
   // Nothing queued: no card. ① says how games get here.
-  if (p.items.length === 0) return null;
+  // Except while the computer is to shut down: the switch must stay in reach.
+  if (p.items.length === 0 && !armed) return null;
   const send = tr("send_title_v2", undefined, "Upload & Install");
   return (
     <Card padded={false} className="p-3.5 sm:p-4">
@@ -183,6 +186,19 @@ export function QueueCard(p: QueueCardProps) {
             )}
           </div>
         ) : null}
+
+        {canShutDown() && (p.running || pending > 0 || armed) && (
+          <Checkbox
+            checked={armed}
+            onChange={(on) => useShutdownAfter.getState().arm(on)}
+            label={tr("shutdown_after", undefined, "Shut down this computer when everything is done")}
+            hint={tr(
+              "shutdown_after_hint",
+              undefined,
+              "This once. It waits for the uploads and installs too, and you get a minute to cancel.",
+            )}
+          />
+        )}
 
         {sent && (
           <div>

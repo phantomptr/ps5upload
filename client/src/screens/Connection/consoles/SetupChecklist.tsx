@@ -6,7 +6,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Circle, Moon, Send, XCircle } 
 
 import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
-import { checkConsole, closedPortText, payloadManagerReadyText, type ConsoleCheck } from "../../../lib/consoleCheck";
+import { checkConsole, closedPortText, payloadManagerReadyText, systemBlocks, type ConsoleCheck } from "../../../lib/consoleCheck";
 import { useConnectionStore } from "../../../state/connection";
 import { LookForConsole } from "../../../components/LookForConsole";
 import { HelperSendStatus, useHelperSend } from "../../../components/HelperSendStatus";
@@ -18,6 +18,9 @@ import { profileForHost } from "../../../state/consoleSettings";
 import { usePayloadPlaylistsStore } from "../../../state/payloadPlaylists";
 import { useRosterStore } from "../../../state/roster";
 import { isTauriEnv } from "../../../lib/tauriEnv";
+import { lookForConsole } from "../../../state/movedConsole";
+import { wayTo } from "../../../api/netWay";
+import { whyUnreachable, type WhyUnreachable } from "../../../lib/whyUnreachable";
 import { hostOf } from "../../../lib/addr";
 import { useHelperReplaceGuard } from "../useHelperReplaceGuard";
 import PathCheck from "../PathCheck";
@@ -145,6 +148,39 @@ function checkText(
   }
 }
 
+/** Why nothing answered, in words. `closed` is the check's own text, which already names what a
+ *  system that blocks the app wants done, and what a PS5 without a loader needs. */
+export function whyText(tr: ReturnType<typeof useTr>, target: string, why: WhyUnreachable, closed: string): string {
+  switch (why.cause) {
+    case "blocked":
+      return closed;
+    case "moved":
+      return tr("look_for_console_found", undefined, "Found it at a new address: switch to it at the top.");
+    case "asleep":
+      return tr("connection_rest_mode", undefined, "Your PS5 is in rest mode. Wake it, then check again.");
+    case "no_loader":
+      return tr("look_for_console_on", undefined, "It is on, at its address. Its helper isn't running, or isn't reached yet.");
+    case "vpn":
+      return tr(
+        "why_vpn",
+        { name: why.name },
+        "A VPN is in the way ({name}): it carries the connection away from your home network. Turn it off, or allow the local network in it, then check again.",
+      );
+    case "other_network":
+      return tr(
+        "why_other_network",
+        { ps5: hostOf(target), own: why.own },
+        "The PS5's address ({ps5}) is on another network than PS5Upload ({own}). Connect both to the same router, or enter the address the PS5 has now.",
+      );
+    case "not_found":
+      return tr(
+        "look_for_console_none",
+        undefined,
+        "Not found on this network. Check that the PS5 is on, and on the same network as this device.",
+      );
+  }
+}
+
 /** What step 2 asks for, by what the status check already knows of the PS5's loader. */
 export function loaderHint(tr: ReturnType<typeof useTr>, s: Pick<CardStatus, "loader">): string {
   switch (s.loader) {
@@ -218,7 +254,20 @@ export function SetupChecklist({
     setChecking(true);
     const c = await checkConsole(target);
     if (c.kind === "rest") useConnectionStore.getState().setHostStatus(target, { power: "rest" });
-    setCheck(checkText(tr, target, c));
+    const text = checkText(tr, target, c);
+    if (c.kind === "unreachable") {
+      // Nothing answered: find out why, instead of listing what it could be.
+      const [look, way] = await Promise.all([lookForConsole(target, true).catch(() => null), wayTo(target)]);
+      const why = whyUnreachable({ blocked: systemBlocks(c.error), look: look === "busy" ? null : look, way });
+      const said = whyText(tr, target, why, text.text);
+      // Not found is what a wrong name looks like too: the check's own reason stays with it (#272).
+      // Where the network couldn't be searched, "not found on it" would claim too much.
+      if (why.cause !== "not_found") text.text = said;
+      else if (look === "not-found") text.text = c.error ? `${said} (${c.error})` : said;
+      text.rest = why.cause === "asleep";
+      text.elfldr = why.cause === "no_loader";
+    }
+    setCheck(text);
     setPathNonce((n) => n + 1);
     setChecking(false);
   };

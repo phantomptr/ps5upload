@@ -8,7 +8,7 @@ vi.mock("../../../lib/tauriEnv", () => ({ isTauriEnv: () => true }));
 import { EMPTY_HOST_RUNTIME, useConnectionStore } from "../../../state/connection";
 import { usePayloadPlaylistsStore } from "../../../state/payloadPlaylists";
 import { cardStatus } from "./model";
-import { SetupChecklist } from "./SetupChecklist";
+import { SetupChecklist, whyText } from "./SetupChecklist";
 
 const HOST = "192.168.1.100";
 const conn = useConnectionStore.getInitialState();
@@ -62,5 +62,21 @@ describe("step 2 has one main button", () => {
   it("the loader note shows only when no loader runs", () => {
     expect(view("up")).not.toContain("consoles-elfldr");
     expect(view("down")).toContain("consoles-elfldr");
+  });
+});
+
+describe("why a PS5 doesn't answer", () => {
+  const tr = ((_k: string, vars?: Record<string, string>, text?: string) =>
+    (text ?? "").replace(/\{(\w+)\}/g, (_m, k: string) => vars?.[k] ?? "")) as unknown as Parameters<typeof whyText>[0];
+
+  it("names the VPN, and the two networks", () => {
+    expect(whyText(tr, HOST, { cause: "vpn", name: "utun4" }, "closed")).toContain("(utun4)");
+    const other = whyText(tr, `${HOST}:9120`, { cause: "other_network", own: "192.168.1.20" }, "closed");
+    expect(other).toContain(`(${HOST})`);
+    expect(other).toContain("(192.168.1.20)");
+  });
+
+  it("keeps the system's own instructions when the system blocks the app", () => {
+    expect(whyText(tr, HOST, { cause: "blocked" }, "Tap Allow at the top")).toBe("Tap Allow at the top");
   });
 });

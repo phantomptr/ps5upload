@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Bug, ExternalLink, FileArchive, Image as ImageIcon, MessageSquare, MessageSquareWarning, Monitor, ScrollText, Send } from "lucide-react";
+import {
+  Bug,
+  ExternalLink,
+  FileArchive,
+  Image as ImageIcon,
+  MessageSquare,
+  MessageSquareWarning,
+  Monitor,
+  ScrollText,
+  Send,
+  ShieldAlert,
+} from "lucide-react";
 
 import { PageHeader, Button, Card, ErrorCard } from "../../components";
 import { useTr } from "../../state/lang";
@@ -12,7 +23,7 @@ import { EVENT_CATS } from "../../lib/eventRecord";
 import { buildReport, SOURCE_IDS, type BuiltReport } from "../../lib/reportBuilder";
 import { saveReport, type SavedReport } from "../../lib/saveReport";
 import { fetchTimeline } from "../../lib/reportTimeline";
-import { DISCORD_REPORT_URL, GITHUB_ISSUES_URL } from "../../lib/reportProblem";
+import { DISCORD_REPORT_URL, GITHUB_ISSUES_URL, SECURITY_REPORT_URL } from "../../lib/reportProblem";
 import { openExternalUrl } from "../../lib/openExternalUrl";
 import { humanizePs5Error } from "../../lib/humanizeError";
 import { log } from "../../state/logs";
@@ -211,7 +222,14 @@ function BugReportPage({ host }: { host: string }) {
                 {tr(
                   "br_where_body",
                   undefined,
-                  "Fill this in and create the report. You can then post it as a GitHub issue or in the Discord #bugs-report channel. Both are read.",
+                  "Fill this in and create the report. You can then post it as a GitHub issue or in the Discord #ps5upload-bugs channel. Both are read.",
+                )}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">
+                {tr(
+                  "br_where_security_hint",
+                  undefined,
+                  "Security problems go to a private page on GitHub that only the maintainers can read. Please don't post them in public.",
                 )}
               </p>
             </div>
@@ -220,7 +238,10 @@ function BugReportPage({ host }: { host: string }) {
                 {tr("br_where_github", undefined, "GitHub issues")}
               </Button>
               <Button size="sm" variant="secondary" leftIcon={<MessageSquare size={14} />} onClick={() => void openExternalUrl(DISCORD_REPORT_URL)}>
-                {tr("br_where_discord", undefined, "Discord #bugs-report")}
+                {tr("br_where_discord", undefined, "Discord #ps5upload-bugs")}
+              </Button>
+              <Button size="sm" variant="secondary" leftIcon={<ShieldAlert size={14} />} onClick={() => void openExternalUrl(SECURITY_REPORT_URL)}>
+                {tr("br_where_security", undefined, "Security problem")}
               </Button>
             </div>
           </div>

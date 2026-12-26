@@ -167,6 +167,18 @@ impl JobStore {
         lock(&self.active).contains_key(&slot_key(ps5_addr))
     }
 
+    /// Whether an install running on `ps5_addr` may read its package from the console's own
+    /// drives: any that is not known to come from this computer.
+    pub fn reads_the_console(&self, ps5_addr: &str) -> bool {
+        let slot = slot_key(ps5_addr);
+        let Some(job) = lock(&self.active).get(&slot).cloned() else {
+            return false;
+        };
+        lock(&self.jobs)
+            .get(&job)
+            .is_none_or(|st| st.console_source || st.route != Some(Route::Stream))
+    }
+
     /// Whether any console has an install running.
     pub fn any_active(&self) -> bool {
         !lock(&self.active).is_empty()
@@ -1684,6 +1696,8 @@ pub async fn install_handler(
                 .into_response()
         }
     };
+    let from_console = matches!(req.source, Source::ConsolePath(_));
+    state.jobs.update(&job, |s| s.console_source = from_console);
     let st = state.clone();
     let job2 = job.clone();
     tokio::spawn(async move {
@@ -3895,9 +3909,11 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
 }
 
 /// Why the file an install names is not a package the installer can be given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum NotWhole {
     Unfinished(ps5upload_pkg::Unfinished),
+    /// Named as the first of several parts, and this one, the next, is not in its folder.
+    PartMissing(String),
     /// The first part of a set on the PS5, with every other part beside it.
     PartsOnConsole,
 }
@@ -3906,6 +3922,13 @@ impl NotWhole {
     fn refusal(self) -> (FailReason, String) {
         match self {
             NotWhole::Unfinished(how) => (FailReason::Unfinished, unfinished_hint(how)),
+            NotWhole::PartMissing(next) => (
+                FailReason::PartMissing,
+                format!(
+                    "This package is in several parts, and the next one, {next}, is not in the \
+                     same folder. Put all the parts in one folder, then install the first one."
+                ),
+            ),
             NotWhole::PartsOnConsole => (
                 FailReason::PartsOnConsole,
                 "This package is in parts on the PS5: install it with /api/pkg/install-parts \
@@ -3931,6 +3954,25 @@ fn unfinished_hint(how: ps5upload_pkg::Unfinished) -> String {
     format!("This package isn't complete, so it was not sent to the installer: {what}.")
 }
 
+/// The part that has to follow, when a package that is too short is named as a first part
+/// (`Game_0.pkg`, `Game.pkg.001`) and the parts found (`sizes`, in order) are all as big as the
+/// first: only the last part of a set is smaller, so one is missing rather than cut short.
+fn missing_part(name: &str, sizes: &[u64]) -> Option<String> {
+    use crate::collection::split::{named_part, suffix_part};
+    if sizes.is_empty() || sizes.iter().any(|s| *s != sizes[0]) {
+        return None;
+    }
+    let next = sizes.len() as u32;
+    if let Some((stem, 0)) = named_part(name) {
+        let digits = name.len() - stem.len() - "_.pkg".len();
+        let ending = &name[name.len() - ".pkg".len()..];
+        return Some(format!("{stem}_{next:0digits$}{ending}"));
+    }
+    let (lead, first) = suffix_part(name).filter(|(_, first)| *first <= 1)?;
+    let digits = name.len() - lead.len() - 1;
+    (digits >= 2).then(|| format!("{lead}.{:0digits$}", first + next))
+}
+
 /// Whether the package file is still being downloaded or copied, or was cut short, for a file on
 /// this computer or on the PS5. What can't be read refuses nothing.
 async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
@@ -3939,8 +3981,15 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
         Source::HostFile(path) if !path.contains("://") => {
             let mut f = std::fs::File::open(&path).ok()?;
             let size = f.metadata().ok()?.len();
-            let whole = host_split_set(&path).map_or(size, |set| set.total_size);
-            ps5upload_pkg::unfinished_from(&mut f, size, whole).map(NotWhole::Unfinished)
+            let (whole, sizes) = host_split_set(&path)
+                .map_or((size, vec![size]), |set| (set.total_size, set.part_sizes));
+            let how = ps5upload_pkg::unfinished_from(&mut f, size, whole)?;
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+            Some(match how {
+                ps5upload_pkg::Unfinished::Short { .. } => missing_part(name, &sizes)
+                    .map_or(NotWhole::Unfinished(how), NotWhole::PartMissing),
+                _ => NotWhole::Unfinished(how),
+            })
         }
         Source::ConsolePath(path) => {
             let size = ps5upload_core::fs_ops::fs_stat(&mgmt, &path).ok()?.size;
@@ -3955,7 +4004,12 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
             // Short on its own: it may be the first of several parts.
             let whole = console_set_size(&mgmt, &path, size)?;
             if whole == size {
-                return Some(NotWhole::Unfinished(short));
+                let name = path.rsplit('/').next().unwrap_or(&path);
+                return Some(
+                    missing_part(name, &[size])
+                        .filter(|_| matches!(short, ps5upload_pkg::Unfinished::Short { .. }))
+                        .map_or(NotWhole::Unfinished(short), NotWhole::PartMissing),
+                );
             }
             Some(
                 ps5upload_pkg::unfinished_from(&mut f, size, whole)
@@ -4073,7 +4127,7 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
 
 #[cfg(test)]
 mod unfinished_tests {
-    use super::{unfinished_file, unfinished_hint, NotWhole, Source};
+    use super::{missing_part, unfinished_file, unfinished_hint, NotWhole, Source};
     use ps5upload_pkg::Unfinished;
 
     /// A PS4 package's start that says it is `need` bytes long.
@@ -4082,6 +4136,23 @@ mod unfinished_tests {
         pkg[..4].copy_from_slice(b"\x7fCNT");
         pkg[0x430..0x438].copy_from_slice(&need.to_be_bytes());
         pkg
+    }
+
+    #[test]
+    fn the_missing_part_is_named_as_its_set_is() {
+        let next = |name: &str, sizes: &[u64]| missing_part(name, sizes);
+        assert_eq!(
+            next("G-V0100_0.pkg", &[4]).as_deref(),
+            Some("G-V0100_1.pkg")
+        );
+        assert_eq!(next("G_00.PKG", &[4, 4]).as_deref(), Some("G_02.PKG"));
+        assert_eq!(next("G.pkg.001", &[4]).as_deref(), Some("G.pkg.002"));
+        assert_eq!(next("G.pkg.000", &[4, 4]).as_deref(), Some("G.pkg.002"));
+        // A smaller last part is the last one: it was cut short.
+        assert_eq!(next("G_0.pkg", &[4, 3]), None);
+        for name in ["G.pkg", "G_1.pkg", "G.pkg.0", "_.pkg", "0.pkg"] {
+            assert_eq!(next(name, &[4]), None, "{name}");
+        }
     }
 
     #[tokio::test]
@@ -4097,8 +4168,13 @@ mod unfinished_tests {
         assert_eq!(how, Some(NotWhole::Unfinished(short)));
         assert!(unfinished_hint(short).contains("isn't complete"));
 
-        // The first of two parts: judged by both together.
+        // The first of two parts: judged by both together, and alone it lacks the second.
         std::fs::write(dir.join("Set_0.pkg"), start_of(need)).unwrap();
+        let alone = unfinished_file(&ask("Set_0.pkg"), "").await.unwrap();
+        assert_eq!(alone, NotWhole::PartMissing("Set_1.pkg".into()));
+        let (reason, hint) = alone.refusal();
+        assert_eq!(reason, super::FailReason::PartMissing);
+        assert!(hint.contains("Set_1.pkg"), "{hint}");
         std::fs::write(dir.join("Set_1.pkg"), vec![1u8; 0x1800]).unwrap();
         let have = 0x2800;
         assert_eq!(
