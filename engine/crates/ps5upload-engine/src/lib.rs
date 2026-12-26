@@ -198,6 +198,7 @@ mod title_meta_api;
 mod title_restore_api;
 mod tls_provider;
 mod together_guard;
+mod trophies_api;
 mod trophy_fix_routes;
 mod unfinished_api;
 mod uninstall_source;
@@ -14857,6 +14858,8 @@ fn build_app_and_mcp(
         .route("/api/net/doctor", get(net_doctor_handler))
         .route("/api/net/doctor/reply", get(net_doctor_reply_handler))
         .route("/api/net/way", get(net_way_handler))
+        .route("/api/ps5/trophies", get(trophies_api::trophies_handler))
+        .route("/api/ps5/trophies/icon", get(trophies_api::icon_handler))
         .route("/api/speed-test/prepare", post(speed_test_prepare_handler))
         .route("/api/speed-test/cleanup", post(speed_test_cleanup_handler))
         .route("/api/ps5/health/junk", get(health_junk_handler))

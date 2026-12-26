@@ -19800,6 +19800,47 @@
         ],
         "type": "object"
       },
+      "Trophy": {
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "earned": {
+            "type": "boolean"
+          },
+          "earned_at": {
+            "description": "When it was earned (Unix seconds); `null` when the console kept no time.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "grade": {
+            "description": "`platinum`, `gold`, `silver`, `bronze`, or what the file says for anything else.",
+            "type": "string"
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "grade",
+          "hidden",
+          "name",
+          "detail",
+          "earned",
+          "earned_at"
+        ],
+        "type": "object"
+      },
       "TrophyBackup": {
         "description": "One backup the trophy fix kept on the console.",
         "properties": {
@@ -19860,6 +19901,68 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "TrophySet": {
+        "properties": {
+          "earned": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "progress_known": {
+            "description": "`false`: the user's progress could not be read, so nothing counts as earned or not.",
+            "type": "boolean"
+          },
+          "set": {
+            "type": "string"
+          },
+          "trophies": {
+            "items": {
+              "$ref": "#/components/schemas/Trophy"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "set",
+          "name",
+          "trophies",
+          "earned",
+          "progress_known"
+        ],
+        "type": "object"
+      },
+      "TrophyView": {
+        "properties": {
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/TrophySet"
+            },
+            "type": "array"
+          },
+          "user": {
+            "description": "Whose progress this is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "users": {
+            "description": "The users with progress in this game, as the console names their folders (8 hex digits).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sets",
+          "users",
+          "user"
+        ],
         "type": "object"
       },
       "UnblockBody": {
@@ -59357,6 +59460,193 @@
             "required": true
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/trophies": {
+      "get": {
+        "description": "GET /api/ps5/trophies?addr=&title_id=[&user=][&lang=]\n\nA PS5 game's trophies and what a user earned: `{sets, users, user}`. `sets` is empty for a game\nwithout trophies, one the console hasn't set up yet, and a PS4 game (its progress is\nencrypted). Only reads.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "in": "query",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A user's folder on the console, 8 hex digits; left out: whoever earned a trophy last.",
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The app's language (`de`, `pt-BR`); left out, or not in the game: the game's own.",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrophyView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/trophies/icon": {
+      "get": {
+        "description": "GET /api/ps5/trophies/icon?addr=&set=&id=\n\nOne trophy's picture (PNG). The browser keeps it: a set's pictures don't change.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "in": "query",
+            "name": "set",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "contentEncoding": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "binary"
         }
       }
     },
