@@ -888,6 +888,18 @@ fn terminal(e: SendError) -> anyhow::Error {
 /// Drops in a row after which an archive that restarts at each one, and never gets further, ends.
 const MAX_DROP_RESTARTS: u32 = 10;
 
+/// [`STALL_LIMIT`], shorter in tests that wait for it.
+static STALL_MS: AtomicU64 = AtomicU64::new(STALL_LIMIT.as_millis() as u64);
+
+fn stall_limit() -> Duration {
+    Duration::from_millis(STALL_MS.load(Ordering::Relaxed))
+}
+
+#[doc(hidden)]
+pub fn set_stall_limit_for_tests(d: Duration) {
+    STALL_MS.store(d.as_millis() as u64, Ordering::Relaxed);
+}
+
 fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
     if attempt == 0 {
         return job_id;
@@ -957,11 +969,11 @@ fn run(
             let work = base_bytes + progress.bytes_durable.load(Ordering::Relaxed);
             if work > last_work {
                 (last_at, last_work) = (Instant::now(), work);
-            } else if last_at.elapsed() > STALL_LIMIT {
+            } else if last_at.elapsed() > stall_limit() {
                 return Err(SessionGate::stalled(
                     pool,
                     console,
-                    format!("no durable progress for {STALL_LIMIT:?}; giving up"),
+                    format!("no durable progress for {:?}; giving up", stall_limit()),
                 ));
             }
             // As an upload does: a session left on a path the router no longer picks (the
@@ -1140,6 +1152,101 @@ pub fn to_local_with_in(
     counters: &Counters,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<u64> {
+    let what = Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names,
+        keep: false,
+    };
+    to_local_wanted(pool, console, &what, job_id, counters, cancel)
+}
+
+/// `to_local_in`, for a download a person asked for: when the connection to the console is lost
+/// for good, what arrived stays, and the same download goes on from there instead of starting
+/// over (`kept.rs`). Anything else that ends it leaves nothing, as ever.
+#[allow(clippy::too_many_arguments)]
+pub fn to_local_kept_in(
+    pool: &Pool,
+    console: &str,
+    src: &str,
+    kind: DownloadKind,
+    dest_dir: &Path,
+    unsafe_read: bool,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    let what = Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names: false,
+        keep: true,
+    };
+    to_local_wanted(pool, console, &what, job_id, counters, cancel)
+}
+
+/// What to download, and where to.
+struct Wanted<'a> {
+    src: &'a str,
+    kind: DownloadKind,
+    dest_dir: &'a Path,
+    unsafe_read: bool,
+    escape_names: bool,
+    /// Keep what arrived when the connection is lost, for the next try.
+    keep: bool,
+}
+
+/// The reasons of a download that the same request can go on with: the console was away.
+fn connection_lost(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>().is_some_and(|f| {
+        matches!(
+            f.reason.as_str(),
+            crate::upload::NO_PROGRESS
+                | "console_rest_mode"
+                | "ava1_unreachable"
+                | "ava1_busy"
+                | "ava1_open_timeout"
+        )
+    })
+}
+
+/// `<target>.ava-part`: the staging folder of a new folder, the part file of a single file.
+fn part_of(target: &Path) -> PathBuf {
+    let mut p = target.to_path_buf().into_os_string();
+    p.push(".ava-part");
+    PathBuf::from(p)
+}
+
+fn drop_kept(journal: &Path, key: &crate::kept::Key) {
+    let part = part_of(&key.target);
+    cleanup_after_failure(journal, &part, &key.target, key.single, false);
+}
+
+/// Deletes what broken-off downloads received and nobody came back for ([`crate::kept::KEEP_S`]).
+pub(crate) fn sweep_kept(pool: &Pool, now_unix: u64) -> usize {
+    crate::kept::sweep(pool, now_unix, drop_kept)
+}
+
+fn to_local_wanted(
+    pool: &Pool,
+    console: &str,
+    what: &Wanted,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    let Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names,
+        keep,
+    } = *what;
     // The manifest's paths are root-relative, so the landing root is
     // `dest_dir/<basename>` for both kinds; for a file that root is the file's own path.
     // Not `dest_dir` (loses the basename) and not a stripped component (double-nests).
@@ -1151,12 +1258,19 @@ pub fn to_local_with_in(
     if unsafe_read {
         flags |= gen::JF_UNSAFE_READ;
     }
-    // The staging path every kind of landing uses (`<root>.ava-part`: the staging
-    // folder of a new folder, the part file of a single file).
-    let part = {
-        let mut p = target.clone().into_os_string();
-        p.push(".ava-part");
-        PathBuf::from(p)
+    // The staging path every kind of landing uses.
+    let part = part_of(&target);
+    let (job_id, _running) = if keep {
+        let key = crate::kept::Key {
+            console: console.to_string(),
+            src: src.trim_end_matches('/').to_string(),
+            single,
+            unsafe_read,
+            target: std::path::absolute(&target).unwrap_or_else(|_| target.clone()),
+        };
+        crate::kept::begin(pool, &key, job_id, drop_kept)
+    } else {
+        (job_id, pool.live_job(&job_id))
     };
     let job_dir = journal::job_dir(&pool.ava_dir().join("jobs"), &job_id);
     // A fresh job (no journal records) cannot own what is already in the staging path:
@@ -1185,14 +1299,20 @@ pub fn to_local_with_in(
         counters,
         cancel,
     );
-    if r.is_err() {
-        cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names);
+    match &r {
+        // The next try of the same download goes on with it.
+        Err(e) if keep && connection_lost(e) && !journal_is_empty(&job_dir) => return r,
+        Err(_) => cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names),
+        Ok(_) => {}
+    }
+    if keep {
+        crate::kept::forget(pool, &job_id);
     }
     r
 }
 
-/// What a failed download leaves behind: nothing. Every download has an id of its own, so no later
-/// one resumes it, whatever ended it. A full disk used to keep the journal and the staged bytes "for
+/// What a failed download leaves behind: nothing, unless the same request can go on with it
+/// (`kept.rs`: only the connection was lost). A full disk used to keep the journal and the staged bytes "for
 /// the next run": they stayed on that full disk until someone found them.
 ///
 /// A folder downloaded into a folder that already exists is not staged: each large file is written
@@ -1264,6 +1384,31 @@ fn remove_path(p: &Path) {
         }
         Err(_) => {}
     }
+}
+
+/// [`to_local_kept_in`] with the engine's own pool.
+#[allow(clippy::too_many_arguments)]
+pub fn to_local_kept(
+    console: &str,
+    src: &str,
+    kind: DownloadKind,
+    dest_dir: &Path,
+    unsafe_read: bool,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    to_local_kept_in(
+        pool(),
+        console,
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        job_id,
+        counters,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

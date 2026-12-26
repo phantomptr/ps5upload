@@ -13185,7 +13185,7 @@ fn start_ava1_download(
             &progress_files,
             ready,
             || match &target {
-                Ava1DownloadTarget::Folder(dir, false) => ps5upload_ava1::download::to_local(
+                Ava1DownloadTarget::Folder(dir, false) => ps5upload_ava1::download::to_local_kept(
                     &addr,
                     &src,
                     kind,
