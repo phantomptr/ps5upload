@@ -4139,7 +4139,10 @@ mod unfinished_tests {
     #[test]
     fn the_missing_part_is_named_as_its_set_is() {
         let next = |name: &str, sizes: &[u64]| missing_part(name, sizes);
-        assert_eq!(next("G-V0100_0.pkg", &[4]).as_deref(), Some("G-V0100_1.pkg"));
+        assert_eq!(
+            next("G-V0100_0.pkg", &[4]).as_deref(),
+            Some("G-V0100_1.pkg")
+        );
         assert_eq!(next("G_00.PKG", &[4, 4]).as_deref(), Some("G_02.PKG"));
         assert_eq!(next("G.pkg.001", &[4]).as_deref(), Some("G.pkg.002"));
         assert_eq!(next("G.pkg.000", &[4, 4]).as_deref(), Some("G.pkg.002"));

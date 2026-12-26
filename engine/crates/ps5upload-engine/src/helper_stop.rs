@@ -98,8 +98,11 @@ pub(crate) fn is_busy_on(addr: &str, mount: &str) -> bool {
     let c = consoles();
     c.stopping.contains(&k)
         || c.busy.get(&k).is_some_and(|jobs| {
-            jobs.iter()
-                .any(|j| j.paths.as_ref().is_none_or(|paths| paths.iter().any(on_drive)))
+            jobs.iter().any(|j| {
+                j.paths
+                    .as_ref()
+                    .is_none_or(|paths| paths.iter().any(on_drive))
+            })
         })
 }
 

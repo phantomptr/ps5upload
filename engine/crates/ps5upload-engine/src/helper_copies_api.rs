@@ -895,7 +895,8 @@ mod tests {
             Ok(())
         }
         fn read_text(&self, p: &str) -> Option<String> {
-            self.get(p).map(|b| String::from_utf8_lossy(&b).into_owned())
+            self.get(p)
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
         }
         fn rename(&self, _: &str, _: &str) -> Result<(), String> {
             Ok(())
