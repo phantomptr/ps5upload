@@ -21,6 +21,7 @@ import {
   usersWithSaves,
   type BackupGroupId,
   type BackupManifest,
+  type BackupOutcome,
   type BackupStatus,
 } from "../../api/consoleBackup";
 import { mgmtAddr } from "../../lib/addr";
@@ -32,6 +33,7 @@ import { useTr } from "../../state/lang";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ResetGuide } from "./Guide";
 import { MatchPane } from "./MatchPane";
+import { useSaveGameName } from "../Saves/gameNames";
 import { restoreAfterConfirm, restoreConfirmOptions } from "./restoreConfirm";
 
 type Tr = ReturnType<typeof useTr>;
@@ -141,6 +143,17 @@ function Progress({ status, onCancel }: { status: BackupStatus; onCancel: () => 
   );
 }
 
+/** What an outcome is about: a game by its name (and ID, two editions can share the name), or a
+ *  folder by its path. */
+function OutcomeName({ outcome }: { outcome: BackupOutcome }) {
+  return outcome.group === "saves" ? <GameName id={outcome.item} /> : <>{outcome.item}</>;
+}
+
+function GameName({ id }: { id: string }) {
+  const { name } = useSaveGameName(id);
+  return <>{name && name !== id ? `${name} (${id})` : id}</>;
+}
+
 function Results({ status }: { status: BackupStatus }) {
   const tr = useTr();
   const failed = status.outcomes.filter((o) => o.result === "failed");
@@ -170,7 +183,14 @@ function Results({ status }: { status: BackupStatus }) {
           )}
           detail={
             <>
-              <span className="block break-words">{waiting.map((o) => o.item).join(", ")}</span>
+              <span className="block break-words">
+                {waiting.map((o, i) => (
+                  <span key={`${i}-${o.item}`}>
+                    {i > 0 && ", "}
+                    <OutcomeName outcome={o} />
+                  </span>
+                ))}
+              </span>
               {tr(
                 "cb_needs_save_hint",
                 undefined,
@@ -185,7 +205,7 @@ function Results({ status }: { status: BackupStatus }) {
           title={tr(
             "cb_changing",
             { n: changing.reduce((n, o) => n + (o.detail ?? "").split(", ").length, 0) },
-            "{n} files were being written while they were copied",
+            "Files written to while they were being copied: {n}",
           )}
           detail={
             <>
@@ -212,7 +232,7 @@ function Results({ status }: { status: BackupStatus }) {
               {/* One game can fail twice (two users' saves, #729): the key is the position. */}
               {failed.map((o, i) => (
                 <li key={`${i}-${o.item}`} className="break-words">
-                  {o.item}: {o.detail ? humanizePs5Error(o.detail) : ""}
+                  <OutcomeName outcome={o} />: {o.detail ? humanizePs5Error(o.detail) : ""}
                 </li>
               ))}
             </ul>

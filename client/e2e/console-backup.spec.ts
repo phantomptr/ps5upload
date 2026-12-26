@@ -55,6 +55,35 @@ test("a save waiting on its game is told apart from a failure", async ({ page })
   await expect(results).toContainText("/data/etaHEN");
 });
 
+test("a backup names the save it doesn't have, and the files that never held still", async ({ page }) => {
+  await seedConsole(page);
+  await routeEngine(page, (path) =>
+    path === "/api/console-backup/status"
+      ? status({
+          kind: "backing_up",
+          outcomes: [
+            {
+              group: "saves",
+              item: "CUSA90021",
+              result: "failed",
+              detail: "save_keeps_changing: the game kept writing to this save while it was copied (sdimg_A); nothing was backed up",
+            },
+            { group: "homebrew", item: "/data/homebrew", result: "done", detail: "mine/log.txt" },
+            { group: "settings", item: "/data/shadowmount", result: "done" },
+          ],
+        })
+      : {},
+  );
+  await page.goto("/console-backup", { waitUntil: "domcontentloaded" });
+  const results = page.getByTestId("cb-results");
+  await expect(results).toContainText("CUSA90021", { timeout: 30_000 });
+  await expect(results).toContainText("The game kept writing to this save");
+  await expect(results).toContainText("Files written to while they were being copied: 1");
+  await expect(results).toContainText("/data/homebrew: mine/log.txt");
+  await expect(results).not.toContainText("/data/shadowmount");
+  await expect(results).not.toContainText("All done");
+});
+
 test("the guide puts the steps that erase nothing first", async ({ page }) => {
   await seedConsole(page);
   await routeEngine(page, (path) => (path === "/api/console-backup/status" ? status() : {}));
