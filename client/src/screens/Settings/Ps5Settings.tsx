@@ -3,6 +3,8 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router";
 
 import { Button, Callout, Select, Toggle } from "../../components";
+import { hostOf } from "../../lib/addr";
+import { useConsoleSetupStore } from "../../lib/consoleSetup";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { setConsoleSetting, useConsoleSettings } from "../../state/consoleSettings";
@@ -106,6 +108,7 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
   const id = profile.id;
   const host = profile.host.trim();
   const s = useConsoleSettings(id);
+  const setupKept = useConsoleSetupStore((x) => x.on.includes(hostOf(host)));
   const show = settingsVisibility({ tauri: isTauriEnv(), mobile: isMobile() });
   // The other screens act on the selected console: select this one first.
   const openFor = (to: string) => {
@@ -293,6 +296,19 @@ function Ps5SettingsBody({ profile }: { profile: PS5Profile }) {
             label={tr("settings_ps5_connection_link", undefined, "Connection and wake")}
           />
         </div>
+      </Section>
+
+      <Section title={tr("setup_keep_title", undefined, "Your other devices")} full>
+        <Toggle
+          checked={setupKept}
+          onChange={(on) => useConsoleSetupStore.getState().set(host, on)}
+          label={tr("setup_keep_label", undefined, "Keep my set-up on this PS5")}
+          hint={tr(
+            "setup_keep_hint",
+            undefined,
+            "For a PS5 only you use, if you have PS5Upload on more than one device. Every device where you turn this on gets the same settings and console list. This PS5 then keeps your settings, its own pairing keys, and the names and addresses of your other PS5s. Anyone who can connect to it can read them, so leave this off for a friend's PS5 and for one you share. Off by default.",
+          )}
+        />
       </Section>
 
       <Section title={tr("remove_ps5u_title", undefined, "Remove PS5Upload from this PS5")} full>

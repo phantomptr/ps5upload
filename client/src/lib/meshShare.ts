@@ -19,16 +19,22 @@
  * converge.
  *
  * A console with a helper from before 8.0.0 has no documents: nothing is shared through it.
+ *
+ * Every device a console lets in can read its document, a friend's too. So only a console the
+ * person chose keeps one (lib/consoleSetup, off by default), and other consoles are in it by name
+ * and address only, never with their keys, users or notes (`forHost`). From any other console this
+ * device takes back what an earlier version wrote there (`withdraw`).
  */
 import { meshDocGet, meshDocPut } from "../api/mesh";
 import { useConnectionStore } from "../state/connection";
 import { meshFor, useMeshStore } from "../state/mesh";
 import { useRosterStore, type PS5Profile } from "../state/roster";
 import { hostOf } from "./addr";
+import { setupKeptOn, useConsoleSetupStore } from "./consoleSetup";
 import { asMap, Clock, maxHlc, merge, pruneTombstones, sameMap, type Hlc, type LwwMap } from "./meshCrdt";
 import { onStorageWrite, safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
 import { reloadSettings } from "./liveSettings";
-import { backupBeforeChange } from "./settingsBackup";
+import { backupBeforeChange, removeConsoleBackup } from "./settingsBackup";
 import { MESH_KEYS } from "./sharedPrefs";
 
 const STATE_KEY = "ps5upload.mesh_state.v2";
@@ -87,6 +93,22 @@ export function fieldKey(host: string, field: string) {
   return `${C}${hostOf(host)}:${field}`;
 }
 const isConsoleKey = (k: string) => k.startsWith(C) && !k.slice(C.length).includes(":");
+
+/** What a console's document may say about the other consoles. */
+const PUBLIC_FIELDS = new Set(["name", "host"]);
+
+/** Whether the document on the console at `host` may hold `key`. */
+export function mayKeep(key: string, host: string): boolean {
+  if (!key.startsWith(C)) return true;
+  const rest = key.slice(C.length);
+  const i = rest.indexOf(":");
+  return i < 0 || rest.slice(0, i) === hostOf(host) || PUBLIC_FIELDS.has(rest.slice(i + 1));
+}
+
+/** The part of a map that belongs in the document on the console at `host`. */
+export function forHost(m: LwwMap, host: string): LwwMap {
+  return Object.fromEntries(Object.entries(m).filter(([k]) => mayKeep(k, host)));
+}
 
 /** What this device has now, for every shared key it holds. */
 export function localView(profiles: readonly PS5Profile[], read: (k: string) => string | null): Map<string, unknown> {
@@ -271,13 +293,47 @@ export function adoptBaseline(local: LwwMap, remote: LwwMap): LwwMap {
   return out;
 }
 
-/** One sync with `host`. Returns the settings it changed here. */
+/** Empties the 8.0.0 documents: nothing reads them any more, and "consoles" is a list with keys. */
+async function clearLegacy(host: string): Promise<void> {
+  const consoles = await meshDocGet(host, "consoles");
+  const list = consoles.supported ? consoles.doc?.profiles : null;
+  if (consoles.supported && Array.isArray(list) && list.length > 0)
+    await meshDocPut(host, "consoles", consoles.rev, { v: 1, profiles: [] });
+  const prefs = await meshDocGet(host, "prefs");
+  const keys = prefs.supported ? prefs.doc?.keys : null;
+  if (prefs.supported && keys && typeof keys === "object" && Object.keys(keys).length > 0)
+    await meshDocPut(host, "prefs", prefs.rev, { v: 1, keys: {} });
+}
+
+/** Takes this device's part out of a console that is not to keep it: everything this device wrote,
+ *  and whatever anyone wrote about other consoles that no document may hold. What the console's
+ *  owner keeps there for their own devices stays. Nothing here changes. */
+export async function withdraw(host: string): Promise<void> {
+  const me = syncId();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const got = await meshDocGet(host, DOC);
+    if (!got.supported) return;
+    const now = asMap((got.doc as { m?: unknown } | null)?.m);
+    const kept = Object.fromEntries(Object.entries(forHost(now, host)).filter(([, r]) => r.h.d !== me));
+    if (sameMap(kept, now)) break;
+    const put = await meshDocPut(host, DOC, got.rev, { v: 2, m: kept });
+    if (!put.supported) return;
+    if (put.saved) break;
+  }
+  await clearLegacy(host);
+  await removeConsoleBackup(host, me);
+}
+
+/** One sync with `host`, when the person keeps their set-up there. Returns the settings it changed
+ *  here. */
 export async function syncWith(host: string): Promise<string[]> {
+  if (!setupKeptOn(host)) return [];
   const got = await meshDocGet(host, DOC);
   if (!got.supported) return [];
   let rev = got.rev;
-  let remote = asMap((got.doc as { m?: unknown } | null)?.m);
-  if (rev === 0) remote = merge(await legacy(host), remote);
+  // As stored, to see whether it has to be written; `remote` is what of it counts.
+  let stored = asMap((got.doc as { m?: unknown } | null)?.m);
+  let remote = forHost(rev === 0 ? merge(await legacy(host), stored) : stored, host);
   const written: string[] = [];
   for (let attempt = 0; attempt < 4; attempt++) {
     // Stamped after every wait, never before: a change made while a request was out is part of
@@ -309,12 +365,15 @@ export async function syncWith(host: string): Promise<string[]> {
       applying = false;
     }
     saveState({ device: st.device, clock: clock.last, m: merged });
-    if (sameMap(merged, remote)) return written;
-    const put = await meshDocPut(host, DOC, rev, { v: 2, m: merged });
-    if (!put.supported || put.saved) return written;
+    const out = forHost(merged, host);
+    if (sameMap(out, stored)) break;
+    const put = await meshDocPut(host, DOC, rev, { v: 2, m: out });
+    if (!put.supported) return written;
+    if (put.saved) break;
     // Another device wrote in between: merge theirs in too and try again.
     rev = put.rev;
-    remote = asMap((put.doc as { m?: unknown } | null)?.m);
+    stored = asMap((put.doc as { m?: unknown } | null)?.m);
+    remote = forHost(stored, host);
   }
   return written;
 }
@@ -334,6 +393,8 @@ export function startMeshShare(
   // seen), so a change made from here on is stamped as a change.
   stampNow(true);
   let running: Promise<void> = Promise.resolve();
+  // Consoles this start has cleared the old documents of, or taken its part out of.
+  const cleared = new Set<string>();
   const run = () => {
     running = running
       .then(async () => {
@@ -342,7 +403,18 @@ export function startMeshShare(
           stampNow(); // keep the change's real time for when a console is reachable
           return;
         }
+        if (!setupKeptOn(host)) {
+          stampNow();
+          if (cleared.has(host)) return;
+          await withdraw(host);
+          cleared.add(host);
+          return;
+        }
         const written = await syncWith(host);
+        if (!cleared.has(host)) {
+          await clearLegacy(host);
+          cleared.add(host);
+        }
         if (!written.length) return;
         // Every loaded store re-reads what changed, so the app follows at once with nothing to
         // reload; a store not loaded yet reads the new value when it is.
@@ -374,6 +446,11 @@ export function startMeshShare(
     lastHost = host;
     if (host) run();
   };
+  // The switch for a console was turned: sync with it now, or take this device's part out.
+  const unsubSetup = useConsoleSetupStore.subscribe(() => {
+    cleared.clear();
+    run();
+  });
   const unsubMesh = useMeshStore.subscribe(onMesh);
   const unsubConn = useConnectionStore.subscribe(onMesh);
   onMesh();
@@ -385,6 +462,7 @@ export function startMeshShare(
   return () => {
     stopWrites();
     unsubRoster();
+    unsubSetup();
     unsubMesh();
     unsubConn();
     window.clearTimeout(timer);

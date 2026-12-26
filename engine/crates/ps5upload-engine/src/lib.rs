@@ -1288,6 +1288,19 @@ fn walk_plan_until(
     (total, out)
 }
 
+/// Whether `path` on a saved server is a folder. Only "not there" is no; a server that is off, refuses
+/// the sign-in or shows another key says so, with what to do about it.
+fn server_folder(
+    fs: &dyn ps5upload_core::source_fs::SourceFs,
+    path: &std::path::Path,
+) -> Result<bool, String> {
+    match fs.metadata(path) {
+        Ok(m) => Ok(m.is_dir),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(remote::api::with_hint(e.to_string())),
+    }
+}
+
 /// `walk_plan` over any source (a saved server): one listing per folder, sizes from the listing.
 /// A folder that cannot be listed fails the plan — over a network that is a dropped connection
 /// or a permission problem, and skipping it would upload an incomplete game and call it done.
@@ -8867,9 +8880,9 @@ async fn ps5_readiness(
         .into_response()
 }
 
-/// Consecutive console stalls (36 s each) a link download rides out with nothing made
-/// durable in between: twelve minutes of a host delivering nothing.
-const LINK_STALL_TRIES: u32 = 20;
+/// How long a link download rides out a host that delivers nothing, over as many console stalls
+/// as that takes: the console ends each after 36 s, or 3 minutes with a helper from 14.0.8 on.
+const LINK_QUIET_MAX: std::time::Duration = std::time::Duration::from_secs(12 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
 enum LinkStall {
@@ -8877,24 +8890,19 @@ enum LinkStall {
     Done,
 }
 
-/// What a link download does with one attempt's result: a console stall is retried while
-/// the host still makes progress (or has not yet used up its tries); anything else, a
+/// What a link download does with one attempt's result: a console stall is retried until nothing
+/// was made durable for [`LINK_QUIET_MAX`] (`quiet`: how long that is by now); anything else, a
 /// cancel included, is the job's result.
 fn link_stall_verdict<T>(
     r: &anyhow::Result<T>,
     cancelled: bool,
-    progressed: bool,
-    stalls: &mut u32,
+    quiet: std::time::Duration,
 ) -> LinkStall {
     let stalled = r.as_ref().err().is_some_and(|e| {
         e.downcast_ref::<ps5upload_ava1::upload::UploadFailure>()
             .is_some_and(|f| f.reason == "ava1_stalled")
     });
-    if !stalled || cancelled {
-        return LinkStall::Done;
-    }
-    *stalls = if progressed { 1 } else { *stalls + 1 };
-    if *stalls > LINK_STALL_TRIES {
+    if !stalled || cancelled || quiet >= LINK_QUIET_MAX {
         LinkStall::Done
     } else {
         LinkStall::Retry
@@ -8993,7 +9001,11 @@ async fn transfer_file_handler(
         Ok(Err(e)) => {
             return json_err(
                 StatusCode::BAD_REQUEST,
-                format!("cannot read source {}: {e}", req.src),
+                format!(
+                    "cannot read source {}: {}",
+                    req.src,
+                    remote::api::with_hint(e.to_string())
+                ),
             )
             .into_response();
         }
@@ -9302,8 +9314,26 @@ async fn transfer_dir_handler(
             (None, std::path::PathBuf::from(&req.src_dir))
         };
         let is_dir = match &source_fs {
-            Some(fs) => fs.metadata(&src_path).map(|m| m.is_dir).unwrap_or(false),
-            None => src_path.is_dir(),
+            Some(fs) => server_folder(fs.as_ref(), &src_path),
+            None => Ok(src_path.is_dir()),
+        };
+        let is_dir = match is_dir {
+            Ok(is_dir) => is_dir,
+            Err(why) => {
+                let completed_at_ms = now_ms();
+                set_job(
+                    &jobs,
+                    &events_tx,
+                    job_id,
+                    job_failed_from_err(
+                        started_at_ms,
+                        completed_at_ms,
+                        &anyhow::anyhow!("cannot read source: {why}"),
+                    ),
+                );
+                fail_guard.mark_succeeded();
+                return;
+            }
         };
         if !is_dir {
             let completed_at_ms = now_ms();
@@ -12619,13 +12649,13 @@ async fn link_download_handler(
             .and_then(|manifest| {
                 // `dest` is the full path: JF_SINGLE_FILE writes `<dest>.ava-part` and
                 // renames it (the same contract `upload_file_in` follows).
-                // The console ends a job whose sender delivers nothing for 36 s
+                // The console ends a job whose sender delivers nothing for a while
                 // (ERR_STALLED). For a file on disk that means a wedged read; for a link
                 // it is an ordinary slow host: the first byte is only handed over once a
                 // whole download window has arrived. The download keeps running here in
                 // the meantime and the console keeps the job, so open it again and carry
                 // on, until the host has delivered nothing durable for too long.
-                let mut stalls = 0u32;
+                let mut moved_at = std::time::Instant::now();
                 let mut durable_seen = progress_bytes_finalized.load(Ordering::Relaxed);
                 loop {
                     let mut opts = ava1::send::SendOptions::upload(&dest_path);
@@ -12644,11 +12674,17 @@ async fn link_download_handler(
                         .cancel
                         .as_ref()
                         .is_some_and(|c| c.load(Ordering::Relaxed));
-                    match link_stall_verdict(&r, cancelled, durable > durable_seen, &mut stalls) {
+                    if durable > durable_seen {
+                        durable_seen = durable;
+                        moved_at = std::time::Instant::now();
+                    }
+                    let quiet = moved_at.elapsed();
+                    match link_stall_verdict(&r, cancelled, quiet) {
                         LinkStall::Retry => {
-                            durable_seen = durable;
                             crate::log_info!(
-                                "link_download: job={job_id} the host delivered no data in time (stall {stalls}/{LINK_STALL_TRIES}); reopening the job"
+                                "link_download: job={job_id} the host delivered no data in time ({} of {} s without any); reopening the job",
+                                quiet.as_secs(),
+                                LINK_QUIET_MAX.as_secs()
                             );
                             std::thread::sleep(std::time::Duration::from_secs(1));
                         }
@@ -17135,6 +17171,52 @@ mod cancel_registry_tests {
 mod helpers_tests {
     use super::*;
 
+    /// A server that shows another key, is off or refuses the sign-in was "not found".
+    #[test]
+    fn a_server_that_cannot_be_read_says_why() {
+        use ps5upload_core::source_fs::{ReadSeek, SourceFs, SourceMeta};
+        use std::io::{Error, ErrorKind};
+        use std::path::{Path, PathBuf};
+        #[derive(Debug)]
+        struct Answers(fn() -> std::io::Result<SourceMeta>);
+        impl SourceFs for Answers {
+            fn open(&self, _: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
+                unreachable!()
+            }
+            fn metadata(&self, _: &Path) -> std::io::Result<SourceMeta> {
+                (self.0)()
+            }
+            fn mtime(&self, _: &Path) -> Option<u64> {
+                None
+            }
+            fn read_dir(&self, _: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
+                unreachable!()
+            }
+        }
+        let ask = |answer| server_folder(&Answers(answer), Path::new("/g"));
+        assert_eq!(ask(|| Err(ErrorKind::NotFound.into())), Ok(false));
+        assert_eq!(
+            ask(|| Ok(SourceMeta {
+                len: 0,
+                is_dir: true,
+                is_file: false
+            })),
+            Ok(true)
+        );
+        let key = crate::remote::RemoteError::HostKey {
+            fingerprint: "SHA256:x".into(),
+            changed: true,
+        };
+        assert!(key.to_string().contains("key has changed"));
+        let why = ask(|| {
+            Err(Error::other(
+                "Sign-in failed: the server's key has changed since you last connected",
+            ))
+        })
+        .unwrap_err();
+        assert!(why.contains("key has changed"), "{why}");
+    }
+
     /// A pattern naming a folder that also occurs ABOVE the source (`data`, `Games`) must only
     /// match inside it, as the transfer does: it emptied the plan, and the job then read
     /// "N bytes of 0" while the whole tree was sent.
@@ -18023,41 +18105,22 @@ mod helpers_tests {
             }
             .into())
         };
-        // The host is slow: the console gave up waiting, the download did not.
-        let mut n = 0;
+        // The host is slow: the console gave up waiting, the download did not, however often.
+        let zero = std::time::Duration::ZERO;
+        let almost = LINK_QUIET_MAX - std::time::Duration::from_secs(1);
+        for quiet in [zero, almost] {
+            assert_eq!(link_stall_verdict(&stall(), false, quiet), LinkStall::Retry);
+        }
+        // Nothing durable for all that time: the failure is the result.
         assert_eq!(
-            link_stall_verdict(&stall(), false, false, &mut n),
-            LinkStall::Retry
-        );
-        // Progress since the last stall starts the count again.
-        n = LINK_STALL_TRIES;
-        assert_eq!(
-            link_stall_verdict(&stall(), false, true, &mut n),
-            LinkStall::Retry
-        );
-        assert_eq!(n, 1);
-        // Nothing durable for every try: the failure is the result.
-        n = LINK_STALL_TRIES;
-        assert_eq!(
-            link_stall_verdict(&stall(), false, false, &mut n),
+            link_stall_verdict(&stall(), false, LINK_QUIET_MAX),
             LinkStall::Done
         );
         // A cancel, a success and any other failure are never retried.
-        let mut n = 0;
-        assert_eq!(
-            link_stall_verdict(&stall(), true, false, &mut n),
-            LinkStall::Done
-        );
-        assert_eq!(
-            link_stall_verdict(&Ok(()), false, false, &mut n),
-            LinkStall::Done
-        );
+        assert_eq!(link_stall_verdict(&stall(), true, zero), LinkStall::Done);
+        assert_eq!(link_stall_verdict(&Ok(()), false, zero), LinkStall::Done);
         let other: anyhow::Result<()> = Err(anyhow::anyhow!("no route to host"));
-        assert_eq!(
-            link_stall_verdict(&other, false, false, &mut n),
-            LinkStall::Done
-        );
-        assert_eq!(n, 0);
+        assert_eq!(link_stall_verdict(&other, false, zero), LinkStall::Done);
     }
 
     #[test]

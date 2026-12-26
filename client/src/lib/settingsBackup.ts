@@ -2,14 +2,16 @@
 // Settings › Export bundle saves). Copies are kept in two places so either can bring a device back:
 //  * the engine (`/api/settings-backup`, its data folder; Docker's volume for the web UI): the
 //    newest 14, one a day plus one before a sync or a restore changes several settings at once;
-//  * the console: each app's latest, trimmed to fit, so a device whose disk was wiped gets its
-//    set-up back from any console it used. An index document ("backups") hands out a fixed set of
+//  * a console the person keeps their set-up on (lib/consoleSetup): each app's latest, trimmed to
+//    fit, so a device whose disk was wiped gets its set-up back from it. An index document ("backups") hands out a fixed set of
 //    slots (`backup-01`...), keyed by each app's own sync id: browsers sharing one Docker engine
 //    are separate apps with separate copies, and the console never holds more than SLOTS of them.
 
 import { meshDocGet, meshDocPut } from "../api/mesh";
 import { getEngineUrl } from "../state/engine";
 import { hostOf } from "./addr";
+import { SETUP_KEY } from "./consoleSetup";
+import { MESH_KEYS } from "./sharedPrefs";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
 
 export const NS_PREFIX = "ps5upload.";
@@ -28,6 +30,7 @@ const OWN_KEYS = new Set([
   LAST_CONSOLE_KEY,
   RESTORED_KEY,
   "ps5upload.mesh_state.v2",
+  SETUP_KEY,
   "ps5upload.shared_prefs.meta.v1",
   "ps5upload.mesh_prefs.meta.v1",
   "ps5upload.mesh.client",
@@ -115,23 +118,59 @@ export function keepLiveWakeKeys(restored: string, live: string | null): string 
       from.profiles.find((l) => sameConsole(l.host, p.host));
     if (!mine) continue;
     for (const f of PAIRING_FIELDS) if (!p[f] && mine[f]) p[f] = mine[f];
+    // A console's own copy has the other consoles by name and address only.
+    for (const f of ["notes", "settings"]) if (!(f in p) && mine[f]) p[f] = mine[f];
   }
   return JSON.stringify(to.doc);
 }
 
-/** The bundle for a console's own copy: only that console's keys. Who can read its documents
- *  already controls that console, but not the others on the roster. */
+/** What lets a holder in somewhere as this device: a room it joined, the engine that remembers it.
+ *  Kept by the engine's own copies; never in a file or on a console. */
+const isAccessKey = (k: string) =>
+  k === "ps5upload.self.v1" ||
+  k === "ps5upload.rooms.passes" ||
+  k === "ps5upload.join.last" ||
+  k === "ps5upload.join.device" ||
+  k === "ps5upload.pad.device" ||
+  k.startsWith("ps5upload.join.token.");
+
+/** What a console's own copy holds: the settings every device shares, the look and the controls, and
+ *  the console list (narrowed below). A list of what may go, not of what may not: a console's
+ *  documents are read by every device it lets in, and the rest of this app's storage has account
+ *  ids, recent links, notifications and passes to rooms in it. */
+const CONSOLE_COPY_KEYS: ReadonlySet<string> = new Set([
+  ...MESH_KEYS,
+  "ps5upload.theme",
+  "ps5upload.theme.pair",
+  "ps5upload.lang",
+  "ps5upload.uiScale",
+  "ps5upload.accessibility",
+  "ps5upload.rp_keymap.v1",
+  "ps5upload.rp_kbm.v1",
+  "ps5upload.rp_kbm_keys.v1",
+  "ps5upload.rp_pad_profiles.v1",
+  "ps5upload.rp_pad_deadzones.v1",
+  "ps5upload.keyLayouts",
+]);
+
+/** What a console's own copy says about the other consoles. */
+const OTHER_CONSOLE_FIELDS = new Set(["id", "name", "host"]);
+
+/** The bundle for a console's own copy: only that console's keys, and the others by name and address
+ *  only. Who can read its documents already controls that console, but not the others on the
+ *  roster. */
 export function forConsole(b: Bundle, host: string): Bundle {
   const text = b.local_storage[ROSTER_KEY];
-  if (typeof text !== "string") return b;
+  const local_storage = Object.fromEntries(Object.entries(b.local_storage).filter(([k]) => CONSOLE_COPY_KEYS.has(k)));
+  if (typeof text !== "string") return { ...b, local_storage };
   const roster = parseProfiles(text);
-  const local_storage = { ...b.local_storage };
   if (!roster) {
     delete local_storage[ROSTER_KEY];
     return { ...b, local_storage };
   }
   for (const p of roster.profiles) {
-    if (!sameConsole(p.host, host)) for (const f of PAIRING_FIELDS) delete p[f];
+    if (sameConsole(p.host, host)) continue;
+    for (const f of Object.keys(p)) if (!OTHER_CONSOLE_FIELDS.has(f)) delete p[f];
   }
   local_storage[ROSTER_KEY] = JSON.stringify(roster.doc);
   return { ...b, local_storage };
@@ -159,9 +198,11 @@ function collectBundle(reason: string, device: string, roster: (text: string) =>
   };
 }
 
-/** The bundle for a file: no pairing keys. */
+/** The bundle for a file: no pairing keys, and nothing that lets its holder in as this device. */
 export function buildBundle(reason = "manual", device = ""): Bundle {
-  return collectBundle(reason, device, withoutPairing);
+  const b = collectBundle(reason, device, withoutPairing);
+  for (const k of Object.keys(b.local_storage)) if (isAccessKey(k)) delete b.local_storage[k];
+  return b;
 }
 
 /** The bundle for the backup copies: with the pairing keys, which the engine seals and
@@ -335,6 +376,36 @@ export async function saveConsoleBackup(host: string, app: string, name: string,
     if (put.saved) return true;
   }
   return false;
+}
+
+/** Takes this app's copy off a console that is not to keep it. */
+export async function removeConsoleBackup(host: string, app: string): Promise<void> {
+  try {
+    const last = JSON.parse(safeGetItem(LAST_CONSOLE_KEY) ?? "{}") as Record<string, number> | null;
+    if (last && host in last) {
+      delete last[host];
+      safeSetItem(LAST_CONSOLE_KEY, JSON.stringify(last));
+    }
+  } catch {
+    // Only says when the next copy is due.
+  }
+  for (let i = 0; i < 4; i++) {
+    const idx = await meshDocGet(host, INDEX_DOC);
+    if (!idx.supported) return;
+    const list = readIndex(idx.doc);
+    const mine = list.find((e) => e.app === app);
+    if (!mine) return;
+    // The copy first: while the index still names it, a try that breaks off is made again.
+    const got = await meshDocGet(host, slotDoc(mine.slot));
+    if (got.supported && got.doc?.app === app) {
+      const put = await meshDocPut(host, slotDoc(mine.slot), got.rev, { app: "", local_storage: {} });
+      if (!put.supported) return;
+      if (!put.saved) continue;
+    }
+    const next = list.filter((e) => e.app !== app);
+    const put = await meshDocPut(host, INDEX_DOC, idx.rev, { v: 1, list: next });
+    if (!put.supported || put.saved) return;
+  }
 }
 
 /** Every app's copy on this console, newest first. A slot whose document belongs to another app

@@ -5069,10 +5069,21 @@ Update this app instead of sending its helper. Sending an older helper would tak
 fixes away from every device.
 
 **Q: Do my settings follow me to a new device?**
-Yes. Your consoles, sidebar pins and upload, install, convert and link settings are shared through
-each console. A new device picks them up the first time it connects, and they apply at once. Theme,
-language, text size, the save folder and the bandwidth cap stay per
-device.
+If you want them to, and only through a PS5 that nobody else uses (from 14.0.8; before that it
+happened by itself). On each of your devices, open **Settings › This PS5**, pick that PS5, and turn
+on **Keep my set-up on this PS5**. Your consoles, sidebar pins and upload, install, convert and link
+settings then stay the same on all of them. Theme, language, text size, the save folder and the
+bandwidth cap stay per device. Pairings go with the PS5 they belong to: turn the switch on for each
+of your own PS5s whose pairing should be on every device.
+
+**Q: What does a PS5 know about my other PS5s?**
+Nothing, unless you turned on **Keep my set-up on this PS5** for it. With it on, that PS5 keeps their
+names and addresses, never their pairing keys, users or notes. Everyone who can connect to a PS5
+can read what is kept there, so leave the switch off for a friend's PS5 and for one you share.
+
+Versions 8.0.0 to 14.0.7 kept the console list on every PS5 they were used with. 14.0.8 takes out what your app wrote as soon as it connects to that PS5, so open each PS5
+on your list once after the update, and update PS5Upload on all your devices: an older one writes the
+list again. If you used a PS5 together with someone else, their app may still have a copy.
 
 **Q: Two devices changed the same setting. Which one wins?**
 The later change, on every device, whichever syncs first (8.0.1: each change carries a hybrid
@@ -5083,7 +5094,7 @@ your other devices already agreed on: it takes theirs.
 **Q: Are my settings backed up?**
 Yes (8.0.1). Once a day, and before a sync from your other devices or a restore changes several
 settings at once, the app saves a copy. The engine keeps the last 14 (in Docker, in its `/data`
-volume); each console you use keeps every app's latest copy. Open **Settings › Backup / restore** to
+volume). A PS5 with **Keep my set-up on this PS5** turned on also keeps every device's latest copy. Open **Settings › Backup / restore** to
 see both lists, press **Back up now**, or **Restore** one: the app keeps a copy of the settings
 it replaces first, then reloads. Each list is grouped by the device that made the copies;
 back-to-back copies that are alike fold into one row (Restore uses the newest), and the newest
