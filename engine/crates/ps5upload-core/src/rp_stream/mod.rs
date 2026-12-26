@@ -258,11 +258,10 @@ fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
         );
         return Ok(a);
     }
-    (host, port)
+    let found = (host, port)
         .to_socket_addrs()
-        .with_context(|| format!("resolving {host}"))?
-        .next()
-        .ok_or_else(|| anyhow!("{host} did not resolve"))
+        .with_context(|| format!("resolving {host}"))?;
+    crate::net::ipv4_first(found).ok_or_else(|| anyhow!("{host} did not resolve"))
 }
 
 fn ctrl_open(

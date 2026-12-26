@@ -81,6 +81,15 @@ pub(crate) fn resolve_connect_targets(addr: &str) -> Result<Vec<SocketAddr>> {
     Ok(out)
 }
 
+/// The one address to use where only one is tried (UDP: waking, Remote Play): the first IPv4 one,
+/// else the first. Some networks put an IPv6 address of their own before the real one (a phone's
+/// hotspot on Windows: 64:ff9b::…), and nothing was sent at all (#1376).
+pub(crate) fn ipv4_first(found: impl IntoIterator<Item = SocketAddr>) -> Option<SocketAddr> {
+    let found: Vec<SocketAddr> = found.into_iter().collect();
+    let ipv4 = found.iter().find(|a| a.is_ipv4());
+    ipv4.or(found.first()).copied()
+}
+
 /// A socket read that ran out of time. Rust gives a read timeout (`set_read_timeout`) as
 /// `WouldBlock` on Unix, which prints as "Try again (os error 11)" on Android, "Resource
 /// temporarily unavailable (os error 11)" on Linux and "(os error 35)" on macOS and iOS, and as
@@ -288,5 +297,20 @@ mod addr_resolution_tests {
             msg.contains("no-such-host.invalid:9020"),
             "error must name the address the user typed: {msg}"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_address_that_is_tried_alone_is_the_ipv4_one() {
+        let a = |s: &str| s.parse::<SocketAddr>().unwrap();
+        let (nat64, home) = (a("[64:ff9b::cb00:7105]:9302"), a("203.0.113.5:9302"));
+        assert_eq!(ipv4_first([nat64, home]), Some(home));
+        assert_eq!(ipv4_first([home, nat64]), Some(home));
+        assert_eq!(ipv4_first([nat64]), Some(nat64));
+        assert_eq!(ipv4_first([]), None);
     }
 }
