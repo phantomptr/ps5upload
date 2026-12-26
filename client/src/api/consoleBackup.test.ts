@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupsInBackup, matchUser, usersWithSaves, type BackupManifest } from "./consoleBackup";
+import { groupsInBackup, LEAVE_OUT, matchUser, restoreUsers, usersWithSaves, type BackupManifest } from "./consoleBackup";
 
 const manifest: BackupManifest = {
   format: 1,
@@ -29,6 +29,13 @@ describe("what a backup holds", () => {
       { uid: 5, name: "Ann" },
       { uid: 6, name: "" },
     ]);
+  });
+});
+
+describe("what a restore asks for", () => {
+  it("names the users to skip, so that the engine doesn't go by their number", () => {
+    expect(restoreUsers([{ uid: 5 }, { uid: 6 }], { "5": 9 })).toEqual({ "5": 9, "6": LEAVE_OUT });
+    expect(restoreUsers([{ uid: 5 }], {})).toEqual({ "5": LEAVE_OUT });
   });
 });
 

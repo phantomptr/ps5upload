@@ -99,6 +99,15 @@ export function usersWithSaves(m: BackupManifest): { uid: number; name: string }
 /** In a restore's `users`: leave this user's saves out. */
 export const LEAVE_OUT = 0;
 
+/** A restore's `users` for what the screen shows: every user with saves is named, since the engine
+ *  goes by a missing one's number and would restore the saves of someone who was left out. */
+export function restoreUsers(
+  from: readonly { uid: number }[],
+  goesTo: Readonly<Record<string, number>>,
+): Record<string, number> {
+  return Object.fromEntries(from.map((u) => [String(u.uid), goesTo[String(u.uid)] ?? LEAVE_OUT]));
+}
+
 /** First guess at who a backup's user is here: the same number under the same name, then the same
  *  name. Never the number under another name: a reset PS5 may have given it to someone else, whose
  *  saves the restore would write over. */
