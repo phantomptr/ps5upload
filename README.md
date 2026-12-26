@@ -113,7 +113,7 @@
   a NAS, scanned in place) grouped with their updates and DLC, what each PS5 has installed (at
   its real version, a PS4 game's update included), and the games on its drives. Play (or close) an installed game right from its card. Each game's
   page holds everything you can do with it: install, play, mount, add to the home screen, move,
-  back up, convert, dump. Organize, de-duplicate and clean up the
+  back up, convert, dump, and see its trophies. Organize, de-duplicate and clean up the
   drives.
 - **Convert games (Workshop).** Build an installable package from a decrypted game folder or an
   image, or write a game folder as a game image (`.exfat`, `.ffpkg`, `.ffpfs`, or the smaller

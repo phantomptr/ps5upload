@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Trophies on a game's page.** For a PS5 game installed on the connected PS5: every trophy with its picture and grade, what each user has earned, and when. Hidden trophies stay hidden until you ask for them. It only looks, nothing on the PS5 changes. PS4 games have no list, because the PS5 keeps their progress encrypted.
+- **Can't connect? Check now finds the reason.** It looks for the PS5 by itself and names one cause: the PS5 has a new address, it is in rest mode, a VPN is in the way, or its address is on another network than yours.
+- **A slow upload names a slow cable.** At the speed a 100 Mbit connection has (about 11 MB/s), the app now says so, and that it is most likely the cable or an old port. Until now it only said "Limited by: network".
+- **About 280 texts that were only in English** are now in all 21 languages: among others **Something wrong?**, **Restore to home screen**, choosing files from an archive, and parts of Remote Play.
 - **Android devices that can't show the Remote Play picture, such as the PlayStation Portal (#1358):** the app now uses the device's own video chip there. Screenshots, clips and picture filters aren't available in that case. Tested on an Android emulator, not yet on a real Portal.
 - **Packages in several files (`…_0.pkg`, `…_1.pkg`):** if a part is missing, the app now says so instead of only "isn't complete yet". A later part is no longer sent on its own: it goes with the first one, and if you pick only a later part, the app tells you what to do.
 - **Payload Manager shows the right version (#1335)** after **Update for the next restart**. Before, it kept showing the old one.

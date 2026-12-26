@@ -806,6 +806,34 @@ mod tests {
         assert!(view(&f, GAME, None, "en").is_err());
     }
 
+    /// Files copied from a console, `<folder>/<set>/{TROPHY.UCP,TRPTITLE.DAT}`:
+    /// `TROPHY_FILES=<folder> cargo nextest run --run-ignored only real_files --no-capture`.
+    #[test]
+    #[ignore = "needs files from a console"]
+    fn real_files() {
+        let dir = std::env::var("TROPHY_FILES").unwrap();
+        for e in std::fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let set = e.file_name().into_string().unwrap();
+            let read = |n: &str| std::fs::read(e.path().join(n)).unwrap();
+            let mut f = Fake::default();
+            f.0.insert(format!("{CONF}/{set}/TROPHY.UCP"), read("TROPHY.UCP"));
+            let p = progress_of(&read("TRPTITLE.DAT")).expect("progress");
+            for lang in ["en", "de", "zh-CN", "ja", ""] {
+                let s = read_set(&f, &set, lang, Some(&p)).unwrap().unwrap();
+                assert_eq!(s.earned, p.len(), "{set}");
+                assert!(
+                    s.trophies.iter().all(|t| !t.name.is_empty()),
+                    "{set} {lang}"
+                );
+                assert!(s.trophies.iter().filter(|t| t.grade == "platinum").count() <= 1);
+                if lang == "de" {
+                    println!("{}: {} of {}", s.name, s.earned, s.trophies.len());
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_real_ids_become_paths() {
         assert!(is_set_id(SET) && is_title_id(GAME) && is_user("1234abcd"));

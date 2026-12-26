@@ -3219,6 +3219,14 @@ The PS4 is never written to, and no users, system files or trophies are changed.
 on a PS5 have mixed reports: try one game first. Moving trophies is not offered: it needs
 renaming system folders and rebuilding the database, which can leave a user unusable.
 
+**Q: Where do I see a game's trophies?**
+Open a PS5 game under **Games**: when it is installed on the connected PS5 and has trophies, the
+**Trophies** card lists them with their grade, what was earned and when. With several PS5 users you
+choose whose. A hidden trophy shows its name only after **Show it anyway**.
+
+It only looks: the app can't unlock, change or move trophies. There is no card for PS4 games (the
+PS5 keeps their progress encrypted), or before a game was started once on that PS5.
+
 **Q: What can I do in Save Data?**
 Save Data shows one row per game and user, with a line saying when it was last backed up. What
 people do there, most common first:
@@ -5361,7 +5369,8 @@ Check these, in order:
    goes over your home network.
 2. **A 100 Mbit port or cable.** About 11 MB/s means one link in the path runs at 100 Mbit: an old
    switch or router port, a powerline adapter, or a worn or thin cable. Use Cat5e or better and
-   gigabit ports all the way. **Health Check › Diagnose slow transfers** shows the link speed.
+   gigabit ports all the way. **Health Check › Diagnose slow transfers** shows the link speed, and
+   a running upload at this speed says so by itself.
 3. **Wi-Fi.** The PS5 on Wi-Fi gets about 30 MB/s, and a computer on Wi-Fi is held back the same
    way. A network cable to the PS5, and to the computer, helps most.
 4. **The source.** A USB hard drive, an SD card or a network share can be slower than your network.
@@ -5395,6 +5404,9 @@ The helper may have wedged on a Sony API call. Recovery:
 3. Send the helper again.
 
 **Q: Can't connect, or it connects and then drops within seconds.**
+- Press **Check** on the PS5's card under **Connection**. It looks for the PS5 on your network and
+  names the reason it doesn't answer: a new address, rest mode, a VPN in the way, or two different
+  networks.
 - Did you load the helper? It is gone after a reboot. It usually keeps running through rest mode;
   if the dot stays red after a wake, send it again from **Connection**.
 - Is your firewall blocking ports **9120** and **9021** to the PS5?
