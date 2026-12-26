@@ -2068,6 +2068,13 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             crate::pkg_install::open_remote_package(&at).await
         })
         .await;
+        if matches!(&head, Some(Err(why)) if why == crate::pkg_install::NO_PACKAGE_HEADER) {
+            unfinished =
+                unless_stopped(&state, &job, crate::pkg_install::remote_unfinished(&remote))
+                    .await
+                    .flatten()
+                    .map(NotWhole::Unfinished);
+        }
         if let Some(Ok(opened)) = head {
             let (pkg, size) = (opened.0.clone(), opened.1);
             unfinished = unless_stopped(
