@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        🔒 **A security problem?** Please don't post it here, issues are public. [Report it privately](https://github.com/phantomptr/ps5upload/security/advisories/new) instead.
+
         We can only look into reports that have **the bug report zip, a screenshot, or log lines**, plus your **PS5Upload version**. A report without them is **closed automatically** with a note on what to add, and **reopens by itself** once you add any of them in a comment: nobody has judged the bug yet. Make the zip right after it failed. Please don't attach game files or links to them.
 
         **How to get the bug report zip** (it has the logs and your setup, and nothing private: no keys or passwords):

@@ -5437,7 +5437,7 @@ Open **Bug Report** in the sidebar (right under Home and Play, in every app and 
 Say what went wrong and what you were doing, fill in your setup (firmware, other payloads loaded:
 **Read them from the console** fills them in), pick **when it happened**, attach screenshots if
 you have them, then press **Create report**. The `.zip` is saved, and **Post to GitHub** or **Post
-to Discord** (the **#bugs-report** channel) opens the place to send it, with the text ready to
+to Discord** (the **#ps5upload-bugs** channel) opens the place to send it, with the text ready to
 paste. On GitHub, the "Remote Play, Play Room or PS5Upload Play problem" form asks the useful
 questions for those; for a Play Room, make the report on the computer or phone that hosts the room. The app can't attach the zip for you: drag it in yourself before you submit (on GitHub, into
 the issue's **Bug report zip** box; **Show in folder** finds it). Both are read. A report with logs is worth ten "it doesn't work"
@@ -5476,6 +5476,15 @@ Bug Report page says whether the extra detail is in it.
 Yes. Every report has IP addresses, serial numbers, home folders and keys removed before it is
 saved (an address becomes `<ip-1>` and the like, the same everywhere in the zip), and it doesn't
 copy the Remote Play wake keys or the token part of saved links.
+
+**Q: I found a security problem. Where do I report it?**
+Privately, so that nobody can use it before there is a fix: open
+[Report a vulnerability](https://github.com/phantomptr/ps5upload/security/advisories/new) on
+GitHub, and write what happens, how to see it step by step, and your PS5Upload version. Only you and
+the maintainers can read it. In the app, **Bug Report › Security problem** opens the same page.
+Without a GitHub account, write in **#ps5upload-bugs** on Discord that you have a security problem
+to report, without any details. Please never post the details in a public issue or chat. A warning
+from your antivirus is something else: see "Why is my anti-virus flagging the app?".
 
 **Q: Where are the logs kept, and do they fill my disk?**
 `~/.ps5upload/logs/` (one file per day). They're capped — files older

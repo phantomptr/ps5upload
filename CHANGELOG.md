@@ -6,6 +6,7 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Security problems have their own private way now:** **Bug Report › Security problem** opens a page on GitHub that only the maintainers can read. The help explains how to report one.
 - **Your set-up stays with you. Please update all your devices.** The app kept your console list and settings on every PS5 you used it with, so that your devices share them. That isn't right for a friend's PS5, or for one you share. Now nothing is kept on a PS5 unless you turn on **Settings › This PS5 › Keep my set-up on this PS5**, and other PS5s are then listed there by name and address only. What earlier versions left on a PS5 is taken out when the app connects to it, so open each PS5 on your list once after the update.
 - **Your own devices no longer share settings and the console list by themselves.** To get that back, turn on **Keep my set-up on this PS5** on each device, for a PS5 only you use.
 - **Export bundle** no longer contains the passes to Play Rooms and to your remembered devices.

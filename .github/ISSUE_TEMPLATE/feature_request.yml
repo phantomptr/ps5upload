@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        🔒 **A security problem?** Please don't post it here, issues are public. [Report it privately](https://github.com/phantomptr/ps5upload/security/advisories/new) instead.
+
         Thanks for the idea! Please note: PS5Upload focuses on bug fixes and improvements that help many users.
         Requests that only fit one setup, one game or a rare workflow may be declined, even when they are good ideas,
         so that time goes where it helps the most people. Telling us who else would use it helps.

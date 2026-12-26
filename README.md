@@ -663,7 +663,8 @@ acknowledge and accept that:
   unlocks nothing, creates no obligation and isn't refundable.
 - **Contact.** Legal questions and copyright or takedown requests:
   phantomptr@gmail.com or a [GitHub issue](https://github.com/phantomptr/ps5upload/issues).
-  Security problems: [SECURITY.md](SECURITY.md).
+  Security problems: [report them privately](https://github.com/phantomptr/ps5upload/security/advisories/new), never in a
+  public issue. [SECURITY.md](SECURITY.md) explains how.
 
 This section and [DISCLAIMER.md](DISCLAIMER.md) are a plain-language
 summary, not legal advice.

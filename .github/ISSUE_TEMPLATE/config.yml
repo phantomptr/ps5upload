@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Security problem (private)
+    url: https://github.com/phantomptr/ps5upload/security/advisories/new
+    about: Keys, private data or access ending up with the wrong person? Report it here, not in a public issue. Only the maintainers can see it.
   - name: Questions and help
     url: https://discord.gg/fzK3xddtrM
     about: Ask on the UndefinedLab Discord.
