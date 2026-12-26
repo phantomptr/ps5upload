@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.9
 
 - **Backup & Restore brings your saves back again.** Since 13.0.7, a restore put back everything but the saves. The backups themselves are complete: update, then restore yours again. It also works on a PS5 you have reset, where the games have no saves yet. For a PS4 game, start it once and save first; the app tells you which ones.
 - **Trophies on a game's page.** For a PS5 game installed on the connected PS5: every trophy with its picture and grade, what each user has earned, and when. Hidden trophies stay hidden until you ask for them. It only looks, nothing on the PS5 changes. PS4 games have no list, because the PS5 keeps their progress encrypted.
