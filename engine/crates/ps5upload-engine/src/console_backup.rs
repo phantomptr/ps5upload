@@ -750,7 +750,10 @@ fn restore_save(
         // Their own save, so this only comes up when the PS5 has none of the game: said as what to
         // do about it.
         .map_err(|e| match e == save_copy::PS4_NOT_MADE_THEIRS {
-            true => save_copy::no_target_save(&s.title_id),
+            true => format!(
+                "This user has no save of {} yet. Start the game once and save, then restore again.",
+                s.title_id
+            ),
             false => e,
         })
     } else {
@@ -1084,6 +1087,9 @@ mod tests {
             Err("The other user has no save of PPSA1 yet. Start the game once.".into()),
         );
         assert_eq!(o.result, "needs_save");
+        assert!(needs_a_save(
+            "This user has no save of CUSA1 yet. Start the game once and save, then restore again."
+        ));
         // A user who never saved anything on a reset PS5.
         assert!(needs_a_save(
             "That user has no saved data on this PS5 yet, so a save can't be added for them."

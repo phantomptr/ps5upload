@@ -936,7 +936,7 @@ pub(crate) const PS4_NOT_MADE_THEIRS: &str =
     "This backup is a PS4 save: only a PS5 save can be made another user's.";
 
 /// The error when the user a save goes to has none of the game yet.
-pub(crate) fn no_target_save(title_id: &str) -> String {
+fn no_target_save(title_id: &str) -> String {
     format!(
         "The other user has no save of {title_id} yet. Start the game once as that user and save, then try again."
     )
