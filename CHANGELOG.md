@@ -6,6 +6,15 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A download goes on where it stopped.** When the connection to the PS5 was lost for good, or the app was closed in the middle, start the same download into the same folder again: it continues from what had already arrived. If the file changed on the PS5, it starts over. What you don't come back for is deleted after a week. This is for files and folders saved to your computer, not for .zip downloads.
+- **A transfer that gets nothing through for 10 minutes explains itself.** It used to end with "no durable progress for 600s; giving up". Now it says that the connection probably keeps breaking, and what to check.
+- **Downloads in a browser never mix two versions of a file.** If a file was replaced on the PS5 while the browser continued a download, you could get the old beginning with the new end.
+- **Waking a PS5 you added by name works on more networks (#1376).** Some phone hotspots answer with an address that leads nowhere first. The app now takes the normal one, also for pairing and Remote Play.
+- **A refused install shows its real reason.** In the queue it was hidden behind "Send the latest helper", which didn't help.
+- **The search for games on a network folder notices a lost connection** at the very last file too, and doesn't take the list for complete.
+
+## 14.0.10
+
 - **"Skip these saves" skips them.** In Backup & Restore, saves of a user you had set to be skipped were restored all the same if that user is on the PS5.
 - **A restore always keeps the save it replaces.** Without a folder for save backups, the copy was deleted once the restore had worked. Now it stays in **before-restore** in the backup's folder.
 - **A restore no longer mixes people up.** On a PS5 you reset, someone else can have the number a user had before. The app now goes by the name too, and asks when it isn't sure.

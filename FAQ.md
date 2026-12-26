@@ -5215,6 +5215,17 @@ stays in the drive's trash for 30 days.
 They stop syncing it on their next pass and free their folder for another drive. No files are
 deleted anywhere.
 
+**Q: My download from the PS5 stopped. Do I have to start from the beginning?**
+Not for a file or folder saved to your computer with the desktop app. If the connection was lost
+for good, or the app was closed in the middle, start the same download into the same folder again:
+it checks what has already arrived and continues from there. While it waits, that part is in the
+folder as a file or folder ending in `.ava-part`. If the file changed on the PS5 meanwhile, it
+starts over. A part you don't come back for is deleted after a week; pressing Cancel deletes it at
+once. A download as .zip, or to a saved server, starts over.
+
+If downloads stop again and again at different places, it's usually the network between the PS5 and
+the computer. Try a cable on both sides, and a different port or cable.
+
 **Q: Can I download from the PS5 straight to my NAS?**
 Yes (8.0.0). Save the NAS under **Shared Folders** (SMB, FTP, FTPS, SFTP or WebDAV). Then, in **Files**,
 open a file or folder's menu and choose **Download to <your NAS>**, and pick the folder on it.
