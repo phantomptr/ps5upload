@@ -702,6 +702,36 @@ pub fn parse_pkg(path: &Path) -> Result<PkgMetadata, PkgError> {
     parse_pkg_from(&mut f, size, path)
 }
 
+/// Why a package's file is not whole yet: see [`unfinished_from`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unfinished {
+    /// Shorter than its own header says it has to be.
+    Short { have: u64, need: u64 },
+    /// As long as it has to be, with nothing yet where its metadata belongs: a download that
+    /// reserves the whole file first.
+    Empty,
+}
+
+/// Whether the package in `f` (`size` bytes, `whole` with every part of a split set) is still
+/// being downloaded or copied, or was cut short. `None` for a whole one, for a file that is no
+/// package, and when it can't be read: only what is certain is an answer.
+pub fn unfinished_from<R: Read + Seek>(f: &mut R, size: u64, whole: u64) -> Option<Unfinished> {
+    if let Some(need) = declared_size_from(f, size).filter(|need| *need > whole) {
+        return Some(Unfinished::Short { have: whole, need });
+    }
+    let head = bytes_at(f, size, 0, 0xA0)?;
+    if head.iter().all(|&b| b == 0) {
+        return Some(Unfinished::Empty);
+    }
+    let cnt_at = if head[..4] == PKG_MAGIC_FIH.to_be_bytes() {
+        u64::from_le_bytes(head[0x58..0x60].try_into().unwrap())
+    } else {
+        lih_regions(&head)?.1
+    };
+    let cnt = bytes_at(f, size, cnt_at, 0xA0)?;
+    cnt.iter().all(|&b| b == 0).then_some(Unfinished::Empty)
+}
+
 /// `len` bytes at `at`, when the `size`-byte file holds them all.
 fn bytes_at<R: Read + Seek>(f: &mut R, size: u64, at: u64, len: usize) -> Option<Vec<u8>> {
     if at.checked_add(len as u64)? > size {
@@ -2313,6 +2343,41 @@ mod tests {
         assert!(read(&pkg[..cnt_base]).contains("embedded CNT offset out of range"));
         pkg[cnt_base + 0x20] = 1;
         assert!(read(&pkg).contains("embedded CNT magic mismatch"));
+    }
+
+    #[test]
+    fn a_package_that_is_not_whole_yet_is_seen_and_a_whole_one_is_not() {
+        let look = |bytes: &[u8], whole: u64| {
+            unfinished_from(&mut std::io::Cursor::new(bytes), bytes.len() as u64, whole)
+        };
+        // PS4: cut short, whole, and whole over the parts of a split set.
+        let need = 0x9000u64;
+        let mut ps4 = ps4_declaring(need);
+        let have = ps4.len() as u64;
+        assert_eq!(look(&ps4, have), Some(Unfinished::Short { have, need }));
+        assert_eq!(look(&ps4, need), None);
+        ps4.resize(need as usize, 0);
+        assert_eq!(look(&ps4, need), None);
+
+        // PS5: reserved in full, its metadata not there yet; then there.
+        let cnt_at = 0x1000usize;
+        let mut ps5 = vec![0u8; cnt_at + 0x200];
+        ps5[0..4].copy_from_slice(&PKG_MAGIC_FIH.to_be_bytes());
+        ps5[0x06..0x08].copy_from_slice(&3u16.to_le_bytes());
+        ps5[0x58..0x60].copy_from_slice(&(cnt_at as u64).to_le_bytes());
+        let size = ps5.len() as u64;
+        assert_eq!(look(&ps5, size), Some(Unfinished::Empty));
+        ps5[cnt_at..cnt_at + 4].copy_from_slice(&PKG_MAGIC.to_be_bytes());
+        assert_eq!(look(&ps5, size), None);
+        assert!(matches!(
+            look(&ps5[..cnt_at], cnt_at as u64),
+            Some(Unfinished::Short { .. })
+        ));
+
+        // Nothing written at all yet, and files that say nothing.
+        assert_eq!(look(&[0u8; 0x1000], 0x1000), Some(Unfinished::Empty));
+        assert_eq!(look(&[7u8; 0x1000], 0x1000), None);
+        assert_eq!(look(b"PK", 2), None);
     }
 
     /// #1232: an update can be a `\x7FLIH` package, which holds only what it changed. Its first

@@ -2060,6 +2060,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // again cost a second sign-in, open and sampled read of a file on a server.
     let mut remote_title: Option<String> = None;
     let mut remote_opened = None;
+    let mut unfinished = None;
     if let Source::Remote { connection, path } = &req.source {
         let remote = format!("remote://{connection}/{path}");
         let at = remote.clone();
@@ -2068,6 +2069,18 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         })
         .await;
         if let Some(Ok(opened)) = head {
+            let (pkg, size) = (opened.0.clone(), opened.1);
+            unfinished = unless_stopped(
+                &state,
+                &job,
+                tokio::task::spawn_blocking(move || {
+                    let mut f = crate::pkg_install::RemotePkgReader::new(pkg, size);
+                    ps5upload_pkg::unfinished_from(&mut f, size, size)
+                }),
+            )
+            .await
+            .and_then(Result::ok)
+            .flatten();
             let h = &opened.2;
             fill_from_header(
                 &mut req,
@@ -2227,12 +2240,22 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     if ended_by_stop(&state, &job, &req, started, None).await {
         return;
     }
+    if unfinished.is_none() {
+        unfinished = unless_stopped(&state, &job, unfinished_file(&req.source, &mgmt))
+            .await
+            .flatten();
+    }
+    if ended_by_stop(&state, &job, &req, started, None).await {
+        return;
+    }
     let refusal = if is_bare_later_part(&req.source, &mgmt).await {
         Some((
             FailReason::LaterPart,
             "This file is a later part of a package. Install the first part instead, with all the parts in one folder."
                 .to_string(),
         ))
+    } else if let Some(how) = unfinished {
+        Some((FailReason::Unfinished, unfinished_hint(how)))
     } else if let Some(t) = &title_id {
         refusal_before_delivery(&req, &category, t, platform, &mgmt).await
     } else {
@@ -3863,6 +3886,88 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// What an install of a package that is not whole says (the app has its own words for it).
+fn unfinished_hint(how: ps5upload_pkg::Unfinished) -> String {
+    let what = match how {
+        ps5upload_pkg::Unfinished::Short { have, need } => {
+            crate::collection::identify::cut_short_reason(have, need)
+        }
+        ps5upload_pkg::Unfinished::Empty => {
+            "nothing is written yet where the package keeps its details: still being copied or \
+             downloaded"
+                .to_string()
+        }
+    };
+    format!("This package isn't complete, so it was not sent to the installer: {what}.")
+}
+
+/// Whether the package file is still being downloaded or copied, or was cut short, for a file on
+/// this computer or on the PS5. What can't be read refuses nothing.
+async fn unfinished_file(source: &Source, mgmt: &str) -> Option<ps5upload_pkg::Unfinished> {
+    let (source, mgmt) = (source.clone(), mgmt.to_string());
+    tokio::task::spawn_blocking(move || match source {
+        Source::HostFile(path) if !path.contains("://") => {
+            let mut f = std::fs::File::open(&path).ok()?;
+            let size = f.metadata().ok()?.len();
+            let whole = host_split_set(&path).map_or(size, |set| set.total_size);
+            ps5upload_pkg::unfinished_from(&mut f, size, whole)
+        }
+        Source::ConsolePath(path) => {
+            let size = ps5upload_core::fs_ops::fs_stat(&mgmt, &path).ok()?.size;
+            let file = crate::pkg_install::ConsoleFile {
+                mgmt: mgmt.clone(),
+                path: path.clone(),
+                size,
+            };
+            let file = std::sync::Arc::new(crate::pkg_install::RemotePkg::Console(file));
+            let mut f = crate::pkg_install::RemotePkgReader::new(file, size);
+            let short = ps5upload_pkg::unfinished_from(&mut f, size, size)?;
+            // Short on its own: it may be the first of several parts.
+            let whole = console_set_size(&mgmt, &path, size)?;
+            if whole == size {
+                return Some(short);
+            }
+            ps5upload_pkg::unfinished_from(&mut f, size, whole)
+        }
+        _ => None,
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The bytes of the package at `path` on the PS5 with all its later parts beside it: `size` for
+/// one on its own. `None` when its folder can't be listed whole.
+fn console_set_size(mgmt: &str, path: &str, size: u64) -> Option<u64> {
+    use ps5upload_core::fs_ops::{fs_read, list_dir, ListDirOptions};
+    let (dir, name) = path.rsplit_once('/')?;
+    let mut files = std::collections::HashMap::new();
+    let mut offset = 0;
+    loop {
+        let page = list_dir(mgmt, dir, ListDirOptions { offset, limit: 256 }).ok()?;
+        let got = page.entries.len() as u64;
+        offset += got;
+        files.extend(page.entries.into_iter().map(|e| (e.name, e.size)));
+        if got == 0 || (!page.truncated && got < 256) {
+            break;
+        }
+    }
+    let names: Vec<&str> = files.keys().map(String::as_str).collect();
+    let mut is_package = |n: &str| {
+        fs_read(mgmt, &format!("{dir}/{n}"), 0, 4)
+            .ok()
+            .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
+            .is_some_and(ps5upload_pkg::is_package_magic)
+    };
+    let later: u64 = crate::collection::split::split_sets(&names, &mut is_package)
+        .iter()
+        .filter(|set| set.lead == name)
+        .flat_map(|set| set.parts.iter())
+        .filter_map(|(part, _)| files.get(part))
+        .sum();
+    Some(size.saturating_add(later))
+}
+
 /// A package file on this computer's header, for what the caller did not say about it.
 fn read_host_header(path: &str) -> Option<ps5upload_pkg::ReaderMetadata> {
     use std::io::{Read, Seek, SeekFrom};
@@ -3918,6 +4023,42 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
                 == ps5upload_pkg::kind::Kind::Base
         }
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod unfinished_tests {
+    use super::{unfinished_file, unfinished_hint, Source};
+    use ps5upload_pkg::Unfinished;
+
+    /// A PS4 package's start that says it is `need` bytes long.
+    fn start_of(need: u64) -> Vec<u8> {
+        let mut pkg = vec![0u8; 0x1000];
+        pkg[..4].copy_from_slice(b"\x7fCNT");
+        pkg[0x430..0x438].copy_from_slice(&need.to_be_bytes());
+        pkg
+    }
+
+    #[tokio::test]
+    async fn a_file_here_is_judged_with_all_its_parts() {
+        let dir = std::env::temp_dir().join(format!("ps5u-unfinished-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ask = |name: &str| Source::HostFile(dir.join(name).to_string_lossy().into_owned());
+        let need = 0x3000u64;
+
+        std::fs::write(dir.join("Cut.pkg"), start_of(need)).unwrap();
+        let how = unfinished_file(&ask("Cut.pkg"), "").await;
+        assert_eq!(how, Some(Unfinished::Short { have: 0x1000, need }));
+        assert!(unfinished_hint(how.unwrap()).contains("isn't complete"));
+
+        let mut whole = start_of(need);
+        whole.resize(need as usize, 1);
+        std::fs::write(dir.join("Whole.pkg"), &whole).unwrap();
+        assert_eq!(unfinished_file(&ask("Whole.pkg"), "").await, None);
+
+        // Not there: the install says what is wrong with it.
+        assert_eq!(unfinished_file(&ask("Gone.pkg"), "").await, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

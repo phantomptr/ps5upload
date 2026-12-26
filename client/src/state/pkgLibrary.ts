@@ -254,6 +254,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "The installer rejected the request.",
     false,
   ],
+  unfinished: [
+    "err_pkg_unfinished",
+    "This package isn't complete yet. Wait until its download or copy has finished, or do it again, then retry.",
+    true,
+  ],
   later_part: [
     "pkg.reason.later_part",
     "This file is a later part of a package and can't be installed on its own. Put all the parts in one folder and install the first one.",

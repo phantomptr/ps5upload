@@ -104,6 +104,9 @@ pub enum FailReason {
     /// A later file of a package in parts, sent on its own: it has no package header, so the
     /// console can only refuse it (#1325). The first part installs them all.
     LaterPart,
+    /// The package's file is not whole: still being downloaded or copied, or cut short. Refused
+    /// before the installer, which would first remove the game it replaces.
+    Unfinished,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.

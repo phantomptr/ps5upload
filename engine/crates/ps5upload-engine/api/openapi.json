@@ -5208,7 +5208,8 @@
           "busy",
           "image_mounted",
           "reply_lost",
-          "later_part"
+          "later_part",
+          "unfinished"
         ],
         "type": "string"
       },

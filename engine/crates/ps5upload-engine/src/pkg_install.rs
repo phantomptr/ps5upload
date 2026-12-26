@@ -158,10 +158,20 @@ impl RemotePkg {
 }
 
 /// A [`RemotePkg`] as a seekable reader, for the package code.
-struct RemotePkgReader {
+pub(crate) struct RemotePkgReader {
     inner: Arc<RemotePkg>,
     size: u64,
     pos: u64,
+}
+
+impl RemotePkgReader {
+    pub(crate) fn new(inner: Arc<RemotePkg>, size: u64) -> Self {
+        Self {
+            inner,
+            size,
+            pos: 0,
+        }
+    }
 }
 
 impl std::io::Read for RemotePkgReader {
