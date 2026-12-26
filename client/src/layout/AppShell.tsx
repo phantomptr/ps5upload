@@ -14,6 +14,7 @@ import LinkDropBanner from "./LinkDropBanner";
 import HelperUpdatePromptHost from "./HelperUpdatePrompt";
 import { InstallAskHost } from "../components/InstallAskHost";
 import { PairingDialog } from "../screens/Connection/PairingDialog";
+import { ShutdownCountdown } from "./ShutdownCountdown";
 import { ConsoleSwitcherBar } from "./ConsoleSwitcher";
 import ActivityBar from "./ActivityBar";
 import { WhatsNewOnLaunch } from "./UpdateToast";
@@ -2060,6 +2061,7 @@ export default function AppShell() {
       <RemotePlayHost />
       <SelfPlayWatch />
       <PairingDialog />
+      <ShutdownCountdown />
       <InstallAskHost />
     </div>
   );
