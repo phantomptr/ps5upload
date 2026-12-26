@@ -158,10 +158,20 @@ impl RemotePkg {
 }
 
 /// A [`RemotePkg`] as a seekable reader, for the package code.
-struct RemotePkgReader {
+pub(crate) struct RemotePkgReader {
     inner: Arc<RemotePkg>,
     size: u64,
     pos: u64,
+}
+
+impl RemotePkgReader {
+    pub(crate) fn new(inner: Arc<RemotePkg>, size: u64) -> Self {
+        Self {
+            inner,
+            size,
+            pos: 0,
+        }
+    }
 }
 
 impl std::io::Read for RemotePkgReader {
@@ -4085,17 +4095,41 @@ pub(crate) type OpenedRemote = (
     String,
 );
 
-/// Open a package on a saved server and read its header through ranges.
-pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemote, String> {
+/// [`open_remote_package`]'s answer for a file whose header can't be read.
+pub(crate) const NO_PACKAGE_HEADER: &str =
+    "that file does not look like a PS4/PS5 package (no readable PKG header)";
+
+async fn open_on_server(
+    remote_path: &str,
+) -> Result<crate::remote::range::RemoteRangeSource, String> {
     let r = crate::remote::pool::global().map_err(|e| e.to_string())?;
-    let source = crate::remote::range::RemoteRangeSource::open(
+    crate::remote::range::RemoteRangeSource::open(
         Arc::clone(&r.pool),
         Arc::clone(&r.store),
         remote_path,
         crate::remote::pool::Backoff::standard(),
     )
     .await
-    .map_err(|e| format!("could not open the package on the server: {e}"))?;
+    .map_err(|e| format!("could not open the package on the server: {e}"))
+}
+
+/// Whether the file on a saved server that [`open_remote_package`] found no header in is a
+/// package that is not whole yet.
+pub(crate) async fn remote_unfinished(remote_path: &str) -> Option<ps5upload_pkg::Unfinished> {
+    let source = open_on_server(remote_path).await.ok()?;
+    let size = source.total_size();
+    tokio::task::spawn_blocking(move || {
+        let mut f = RemotePkgReader::new(Arc::new(RemotePkg::Remote(source)), size);
+        ps5upload_pkg::unfinished_from(&mut f, size, size)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Open a package on a saved server and read its header through ranges.
+pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemote, String> {
+    let source = open_on_server(remote_path).await?;
     let total_size = source.total_size();
     // Server host only; the path can name a user's folders.
     crate::log_at!(
@@ -4114,9 +4148,8 @@ pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemot
             }
             probe.read_range(offset, offset + len - 1).ok()
         };
-        let head = ps5upload_pkg::metadata_from_reader(read_at).ok_or_else(|| {
-            "that file does not look like a PS4/PS5 package (no readable PKG header)".to_string()
-        })?;
+        let head = ps5upload_pkg::metadata_from_reader(read_at)
+            .ok_or_else(|| NO_PACKAGE_HEADER.to_string())?;
         let fingerprint = ps5upload_pkg::package_fingerprint_from_reader(total_size, &read_at)
             .unwrap_or_default();
         Ok::<_, String>((head, fingerprint))

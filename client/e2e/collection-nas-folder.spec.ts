@@ -37,7 +37,8 @@ test("a phone adds a folder on a saved NAS to Games from the empty grid", async 
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
   });
   await page.goto("/games", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "Add the folder that holds your games" })).toBeVisible();
+  // The first page of a run also waits for the dev server to build it.
+  await expect(page.getByRole("heading", { name: "Add the folder that holds your games" })).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("button", { name: "Browse a server" }).first().click();
   const menu = page.getByRole("menu");

@@ -50,7 +50,8 @@ async function open(page: Page) {
       return queue();
     }
     if (path === "/api/ps5/folder-sizes/queue") return queue();
-    if (path.startsWith("/api/ps5/fs/")) {
+    // Only what changes something: a move that takes a moment is also asked how far it is (a GET).
+    if (path.startsWith("/api/ps5/fs/") && req.method() === "POST") {
       const b = req.postDataJSON() as { path?: string; to?: string };
       calls.push(`${path.split("/").pop()} ${b.path ?? b.to}`);
     }

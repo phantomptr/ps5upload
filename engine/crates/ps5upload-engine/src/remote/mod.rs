@@ -152,6 +152,16 @@ pub trait RemoteFs: Send + Sync {
     fn login_dir(&self) -> Option<String> {
         None
     }
+    /// Whether this session still answers, asked after a file on it failed: a protocol that has
+    /// one connection per transfer (FTP) loses that one and keeps the others. `false` where a
+    /// failed read means the session is gone, or nothing can tell.
+    async fn works(&self) -> bool {
+        false
+    }
+    /// Closes what this session keeps open and nobody uses right now, before a new sign-in takes
+    /// its place: a server that allows two connections counts the old ones too. Who still holds
+    /// the session can go on with it.
+    async fn let_go(&self) {}
     async fn list(&self, path: &str, cursor: Option<String>) -> Result<Page, RemoteError>;
     /// Whether the connection can really be used from `start` (the Test button).
     async fn check(&self, start: &str) -> Result<(), RemoteError> {

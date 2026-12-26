@@ -63,6 +63,8 @@ describe("what a finished install says", () => {
       ["busy", /Another install/],
       ["base_missing", /base game/],
       ["image_mounted", /image/],
+      ["unfinished", /isn't complete yet/],
+      ["parts_on_console", /first part there/],
       ["reply_lost", /never came back/],
       ["loader_unreachable", /rest mode/],
     ] as const) {

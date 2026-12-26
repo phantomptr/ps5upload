@@ -136,13 +136,12 @@ impl SftpFs {
             accepted: conn.host_key.clone(),
             seen: Arc::clone(&seen),
         };
-        let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(300)),
-            // A session waits while a big file comes off the console: without these it ended after
-            // the five minutes above, and the file was then written to nothing.
-            keepalive_interval: Some(Duration::from_secs(60)),
-            ..Default::default()
-        });
+        let mut config = client::Config::default();
+        config.inactivity_timeout = Some(Duration::from_secs(300));
+        // A session waits while a big file comes off the console: without these it ended after
+        // the five minutes above, and the file was then written to nothing.
+        config.keepalive_interval = Some(Duration::from_secs(60));
+        let config = Arc::new(config);
         let connected = tokio::time::timeout(STEP, client::connect(config, addr.as_str(), handler))
             .await
             .map_err(|_| RemoteError::Unreachable(format!("{addr}: no answer after 30 s")))?;

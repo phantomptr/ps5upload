@@ -118,6 +118,14 @@ impl Pool {
         self.connects.load(Ordering::SeqCst)
     }
 
+    /// Makes the session of `id` one that was last used too long ago.
+    #[cfg(test)]
+    pub fn age(&self, id: &str) {
+        if let Some((_, used)) = self.lock().get_mut(id) {
+            *used = Instant::now().checked_sub(IDLE).unwrap();
+        }
+    }
+
     /// The session for connection `id`, signing in if there is none (or it went idle).
     pub async fn fs(&self, store: &Store, id: &str) -> Result<Arc<dyn RemoteFs>, RemoteError> {
         if store.get(id).is_none() {
@@ -137,6 +145,18 @@ impl Pool {
         }
         // Read after the wait: the connection may have been edited or deleted meanwhile.
         let started = self.generation.load(Ordering::SeqCst);
+        // One that went idle: a file of its own kept it busy, or the server closed it.
+        let idle = self.lock().remove(id).map(|(fs, _)| fs);
+        if let Some(old) = idle {
+            if old.works().await {
+                let mut entries = self.lock();
+                if self.generation.load(Ordering::SeqCst) == started {
+                    entries.insert(id.to_string(), (Arc::clone(&old), Instant::now()));
+                    return Ok(old);
+                }
+            }
+            old.let_go().await;
+        }
         let Some((conn, secret)) = store.get(id) else {
             return Err(RemoteError::UnknownConnection(id.to_string()));
         };
@@ -154,12 +174,16 @@ impl Pool {
         Ok(fs)
     }
 
-    /// The session for `id` when there is one that did not go idle.
+    /// The session for `id` when there is one that did not go idle. An idle one stays for
+    /// [`Pool::fs`], which asks it first; those of other connections are closed.
     fn signed_in(&self, id: &str) -> Option<Arc<dyn RemoteFs>> {
         let mut entries = self.lock();
         let now = Instant::now();
-        entries.retain(|_, (_, used)| now.duration_since(*used) < IDLE);
+        entries.retain(|k, (_, used)| k == id || now.duration_since(*used) < IDLE);
         let (fs, used) = entries.get_mut(id)?;
+        if now.duration_since(*used) >= IDLE {
+            return None;
+        }
         *used = now;
         Some(Arc::clone(fs))
     }
@@ -169,16 +193,41 @@ impl Pool {
         self.lock().get(id).map(|(fs, _)| Arc::downgrade(fs))
     }
 
-    /// The session `which` of `id` broke: forgotten, unless a new one has taken its place already
-    /// (another reader saw it break first).
-    fn broke(&self, id: &str, which: Option<&Weak<dyn RemoteFs>>) {
-        let newer = match (self.held(id), which) {
+    /// The session `which` of `id` broke: closed and forgotten, unless a new one has taken its
+    /// place already (another reader saw it break first).
+    async fn broke(&self, id: &str, which: Option<&Weak<dyn RemoteFs>>) {
+        let replaced = match (self.held(id), which) {
             (Some(now), Some(was)) => !Weak::ptr_eq(&now, was),
+            // Forgotten already, and perhaps being signed in to again right now: that one stays.
+            (None, Some(_)) => true,
             _ => false,
         };
-        if !newer {
+        if !replaced {
             self.invalidate(id);
         }
+        // Also when somebody else forgot it: a file or an upload that still holds it keeps its
+        // connections open.
+        if let Some(old) = which.and_then(Weak::upgrade) {
+            old.let_go().await;
+        }
+    }
+
+    /// The session that took the place of `which`, when there is one.
+    fn newer(&self, id: &str, which: Option<&Weak<dyn RemoteFs>>) -> Option<Arc<dyn RemoteFs>> {
+        let now = self.lock().get(id).map(|(fs, _)| Arc::clone(fs))?;
+        let other = which.is_some_and(|was| !Weak::ptr_eq(&Arc::downgrade(&now), was));
+        other.then_some(now)
+    }
+
+    /// The session `which` when it is still the one `id` has, and answers.
+    async fn still_works(
+        &self,
+        id: &str,
+        which: Option<&Weak<dyn RemoteFs>>,
+    ) -> Option<Arc<dyn RemoteFs>> {
+        let now = self.lock().get(id).map(|(fs, _)| Arc::clone(fs))?;
+        let same = which.is_some_and(|was| Weak::ptr_eq(&Arc::downgrade(&now), was));
+        (same && now.works().await).then_some(now)
     }
 
     /// Run `f` on the session for `id`. If it fails the way a dropped connection does, the
@@ -194,7 +243,7 @@ impl Pool {
         match f(fs).await {
             // A stop the user asked for reads like a lost connection; it is neither.
             Err(e) if is_transient(&e) && e.to_string() != "cancelled" => {
-                self.broke(id, Some(&which));
+                self.broke(id, Some(&which)).await;
                 let fs = self.fs(store, id).await?;
                 f(fs).await
             }
@@ -272,6 +321,28 @@ impl Retrying {
     fn current(&self) -> Opened {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// Opens the file again, on `fs`, for this read and those after it.
+    async fn reopen(&self, fs: Arc<dyn RemoteFs>) -> Result<Arc<dyn RemoteFile>, RemoteError> {
+        let f = fs.open(&self.path).await?;
+        *self.inner.lock().unwrap_or_else(|e| e.into_inner()) =
+            (Arc::clone(&f), Some(Arc::downgrade(&fs)));
+        Ok(f)
+    }
+
+    /// The file is read as the one that was opened: a different size after a reconnect is a
+    /// different file, and its bytes do not belong after the first's.
+    fn changed(&self, f: &Arc<dyn RemoteFile>) -> Result<(), RemoteError> {
+        if f.size() == self.size {
+            return Ok(());
+        }
+        Err(RemoteError::Io(format!(
+            "{} changed on the server while it was being read ({} bytes, now {})",
+            self.path,
+            self.size,
+            f.size()
+        )))
+    }
 }
 
 #[async_trait::async_trait]
@@ -281,38 +352,51 @@ impl RemoteFile for Retrying {
     }
 
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
-        let (file, mut which) = self.current();
+        // `which` is the session last tried, also when the file did not open on it: that is the
+        // one to give up next.
+        let (mut file, mut which) = self.current();
+        // Another file saw this one's session break: this one moves to the new session too,
+        // rather than open connections of the old one next to it.
+        if let Some(newer) = self.pool.newer(&self.id, which.as_ref()) {
+            which = Some(Arc::downgrade(&newer));
+            if let Ok(f) = self.reopen(newer).await {
+                self.changed(&f)?;
+                file = f;
+            }
+        }
         let mut last = match file.read_at(offset, len).await {
             Ok(b) => return Ok(b),
             Err(e) => e,
         };
-        for delay in &self.backoff.0 {
+        for (n, delay) in self.backoff.0.iter().enumerate() {
             if !is_transient(&last) {
                 return Err(last);
             }
             tokio::time::sleep(*delay).await;
-            self.pool.broke(&self.id, which.as_ref());
-            let reopened = match self.pool.fs(&self.store, &self.id).await {
+            // First on the same session when that still answers: only this file's transfer broke,
+            // and a server that allows few connections has none to spare for a new sign-in.
+            let same = if n == 0 {
+                self.pool.still_works(&self.id, which.as_ref()).await
+            } else {
+                None
+            };
+            let session = match same {
+                Some(fs) => Ok(fs),
+                None => {
+                    self.pool.broke(&self.id, which.as_ref()).await;
+                    self.pool.fs(&self.store, &self.id).await
+                }
+            };
+            let reopened = match session {
                 Ok(fs) => {
                     which = Some(Arc::downgrade(&fs));
-                    fs.open(&self.path).await
+                    self.reopen(fs).await
                 }
                 Err(e) => Err(e),
             };
             match reopened {
-                // The file is read as the one that was opened: a different size after the
-                // reconnect is a different file, and its bytes do not belong after the first's.
-                Ok(f) if f.size() != self.size => {
-                    return Err(RemoteError::Io(format!(
-                        "{} changed on the server while it was being read ({} bytes, now {})",
-                        self.path,
-                        self.size,
-                        f.size()
-                    )));
-                }
                 Ok(f) => {
-                    *self.inner.lock().unwrap_or_else(|e| e.into_inner()) =
-                        (Arc::clone(&f), which.clone());
+                    self.changed(&f)?;
                     match f.read_at(offset, len).await {
                         Ok(b) => return Ok(b),
                         Err(e) => last = e,

@@ -36,9 +36,13 @@ const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_secs(45);
 const CONTROL_IDLE: std::time::Duration = std::time::Duration::from_millis(300);
 /// Longest wait for a server to answer `ABOR` and the `NOOP` after it.
 const RECLAIM: std::time::Duration = std::time::Duration::from_secs(10);
-/// A file read waits this long for one of the connection's sessions once the server has said that it
-/// takes no more.
+/// How long a read waits for one of the connection's sessions when the server takes no more of them
+/// and none of those gets a byte. While one does, it is waited for: with two connections, the files
+/// behind a big one were given up after a minute.
+#[cfg(not(test))]
 const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(test)]
+const SESSION_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
 /// A server counts a connection for a moment after we have closed it: a refusal is asked about again
 /// for this long before it is believed.
 const ROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -49,6 +53,8 @@ const ROOM_ASK: std::time::Duration = std::time::Duration::from_millis(200);
 const CONTROL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Longest wait for a server to confirm a file once all of it was sent.
 const PUT_COMMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long a session that is closed to make room waits for the server's goodbye.
+const GOODBYE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// `fut`, or an error once the server has been silent for [`STEP`].
 async fn timed<T>(
@@ -694,6 +700,11 @@ pub struct FtpFs {
     session: Mutex<SignedIn>,
     /// When the control session was last used ([`FtpFs::awake`]).
     used: std::sync::Mutex<std::time::Instant>,
+    /// The control session was closed to make room ([`RemoteFs::let_go`]): who still holds this
+    /// signs in again for the next command.
+    closed: std::sync::atomic::AtomicBool,
+    /// Another session took this one's place: its read sessions are closed when a read ends.
+    replaced: Arc<std::sync::atomic::AtomicBool>,
     pages: super::Pages,
 }
 
@@ -768,7 +779,16 @@ impl FtpFs {
             secret: secret.clone(),
             tls,
         };
-        let mut session = sign_in(&target).await?;
+        // The server may not have seen yet that the session this one replaces is closed.
+        let since = std::time::Instant::now();
+        let mut session = loop {
+            match sign_in(&target).await {
+                Err(e) if too_many(&e) && since.elapsed() < ROOM_WAIT => {
+                    tokio::time::sleep(ROOM_ASK).await;
+                }
+                other => break other?,
+            }
+        };
         let host = addr_of(conn);
         // Both answers are waited for no longer than any other step: a server that takes the
         // sign-in and then says nothing held "Test connection" open for good.
@@ -805,6 +825,8 @@ impl FtpFs {
             mlsd,
             session: Mutex::new(session),
             used: std::sync::Mutex::new(std::time::Instant::now()),
+            closed: Default::default(),
+            replaced: Default::default(),
             pages: Default::default(),
         })
     }
@@ -836,10 +858,18 @@ impl FtpFs {
             let mut used = self.used.lock().unwrap_or_else(|e| e.into_inner());
             std::mem::replace(&mut *used, std::time::Instant::now()).elapsed()
         };
-        if idle < CONTROL_IDLE || matches!(tokio::time::timeout(STEP, s.noop()).await, Ok(Ok(()))) {
+        let closed = self.closed.load(std::sync::atomic::Ordering::SeqCst);
+        if !closed
+            && (idle < CONTROL_IDLE
+                || matches!(tokio::time::timeout(STEP, s.noop()).await, Ok(Ok(()))))
+        {
             return Ok(());
         }
         *s = self.sign_in_again().await?;
+        self.closed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.replaced
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
@@ -1127,6 +1157,8 @@ impl Drop for Live {
 struct Turns {
     reads: tokio::sync::Semaphore,
     sessions: std::sync::atomic::AtomicUsize,
+    /// Counts up whenever a read gets bytes: a read that waits for a session sees the others work.
+    moved: std::sync::atomic::AtomicU64,
 }
 
 impl Default for Turns {
@@ -1134,6 +1166,7 @@ impl Default for Turns {
         Self {
             reads: tokio::sync::Semaphore::new(READ_SESSIONS),
             sessions: READ_SESSIONS.into(),
+            moved: 0.into(),
         }
     }
 }
@@ -1159,6 +1192,8 @@ struct FtpFile {
     /// The connection's read sessions signed in now.
     live: Arc<std::sync::atomic::AtomicUsize>,
     turns: Arc<Turns>,
+    /// See [`FtpFs::replaced`].
+    replaced: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Ends the transfer `s` has parked and gives the session back ready for the next command, or
@@ -1187,7 +1222,9 @@ impl FtpFile {
     /// ([`take_back`]) instead of being closed and signed in to again: that was a sign-in for
     /// almost every range, each a TCP connection, a TLS handshake on FTPS and a login, which
     /// some servers answer slowly and some count against a limit.
-    async fn session_at(&self, offset: u64) -> Result<Session, RemoteError> {
+    ///
+    /// `None` without `ask`, when the server has said that it takes no more than those in use now.
+    async fn session_at(&self, offset: u64, ask: bool) -> Result<Option<Session>, RemoteError> {
         use std::sync::atomic::Ordering::Relaxed;
         let parked = {
             let mut idle = self.idle.lock().await;
@@ -1196,24 +1233,27 @@ impl FtpFile {
                     .as_ref()
                     .is_some_and(|(_, p, at)| *p == self.path && *at == offset)
             }) {
-                return Ok(idle.swap_remove(i));
+                return Ok(Some(idle.swap_remove(i)));
             }
             if let Some(i) = idle.iter().position(|s| s.open.is_none()) {
-                return Ok(idle.swap_remove(i));
+                return Ok(Some(idle.swap_remove(i)));
             }
             // As many sessions as a file keeps are signed in (reading or idle): the oldest
             // idle one, parked elsewhere, is taken back rather than one more signed in to.
-            let full = self.live.load(std::sync::atomic::Ordering::SeqCst)
-                >= self
-                    .turns
-                    .sessions
-                    .load(std::sync::atomic::Ordering::SeqCst);
+            let most = self
+                .turns
+                .sessions
+                .load(std::sync::atomic::Ordering::SeqCst);
+            let full = self.live.load(std::sync::atomic::Ordering::SeqCst) >= most;
+            if full && idle.is_empty() && most < READ_SESSIONS && !ask {
+                return Ok(None);
+            }
             (full && !idle.is_empty()).then(|| idle.remove(0))
         };
         if let Some(parked) = parked {
             if !self.no_abort.load(Relaxed) {
                 match take_back(parked).await {
-                    Some(s) => return Ok(s),
+                    Some(s) => return Ok(Some(s)),
                     None => {
                         crate::log_at!(
                             Info,
@@ -1231,37 +1271,52 @@ impl FtpFile {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         // Counted before the sign-in: reads that start together see each other's.
         let live = Live::new(&self.live);
-        Ok(Session {
+        Ok(Some(Session {
             ftp: sign_in(&self.target).await?,
             open: None,
             _live: live,
-        })
+        }))
     }
 
     /// [`FtpFile::session_at`], for a server that takes fewer sessions than a file keeps: from the
     /// first refusal on, the connection makes do with those it has, and this read waits for one.
     async fn session(&self, offset: u64) -> Result<Session, RemoteError> {
         use std::sync::atomic::Ordering::SeqCst;
-        let since = std::time::Instant::now();
+        let mut since = std::time::Instant::now();
+        let mut moved = self.turns.moved.load(SeqCst);
+        // When the server was last asked for one more session, and what it said.
+        let mut asked: Option<(std::time::Instant, RemoteError)> = None;
         loop {
-            let refused = match self.session_at(offset).await {
-                Err(e) if too_many(&e) => e,
-                other => return other,
-            };
+            let ask = asked
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= ROOM_WAIT);
+            match self.session_at(offset, ask).await {
+                Ok(Some(s)) => return Ok(s),
+                Ok(None) => {}
+                Err(e) if too_many(&e) => {
+                    asked = Some((std::time::Instant::now(), e));
+                    let live = self.live.load(SeqCst).max(1);
+                    if live < self.turns.sessions.fetch_min(live, SeqCst) {
+                        crate::log_info!(
+                            "remote ftp: {} takes no more connections; reading with {live} at once",
+                            self.host
+                        );
+                    }
+                }
+                Err(e) => return Err(e),
+            }
             let live = self.live.load(SeqCst);
-            let kept = self.turns.sessions.fetch_min(live.max(1), SeqCst);
-            if live.max(1) < kept {
-                crate::log_info!(
-                    "remote ftp: {} takes no more connections; reading with {} at once",
-                    self.host,
-                    live.max(1)
-                );
+            let now = self.turns.moved.load(SeqCst);
+            if now != std::mem::replace(&mut moved, now) {
+                since = std::time::Instant::now();
             }
             // None of ours is there to wait for: the server is full of somebody else's, or has not
             // seen yet that ours is closed.
             let wait = if live == 0 { ROOM_WAIT } else { SESSION_WAIT };
             if since.elapsed() >= wait {
-                return Err(refused);
+                if let Some((_, refused)) = asked {
+                    return Err(refused);
+                }
             }
             tokio::time::sleep(ROOM_ASK).await;
         }
@@ -1317,6 +1372,9 @@ impl RemoteFile for FtpFile {
                 break;
             }
             got += n;
+            self.turns
+                .moved
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         out.truncate(got);
         let at = offset + got as u64;
@@ -1336,7 +1394,7 @@ impl RemoteFile for FtpFile {
             s.open = Some((stream, self.path.clone(), at));
         }
         let mut idle = self.idle.lock().await;
-        if idle.len() < READ_SESSIONS {
+        if idle.len() < READ_SESSIONS && !self.replaced.load(std::sync::atomic::Ordering::SeqCst) {
             idle.push(s);
         }
         Ok(out)
@@ -1347,6 +1405,30 @@ impl RemoteFile for FtpFile {
 impl RemoteFs for FtpFs {
     fn login_dir(&self) -> Option<String> {
         Some(self.login.clone())
+    }
+
+    async fn works(&self) -> bool {
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        let answer = tokio::time::timeout(RECLAIM, async {
+            self.session.lock().await.noop().await.is_ok()
+        })
+        .await;
+        answer.unwrap_or(false)
+    }
+
+    async fn let_go(&self) {
+        self.replaced
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.readers.lock().await.clear();
+        // Busy with somebody's command: in use, and theirs to end.
+        if let Ok(mut s) = self.session.try_lock() {
+            let was = self.closed.swap(true, std::sync::atomic::Ordering::SeqCst);
+            if !was {
+                let _ = tokio::time::timeout(GOODBYE, s.quit()).await;
+            }
+        }
     }
 
     async fn list(&self, path: &str, cursor: Option<String>) -> Result<Page, RemoteError> {
@@ -1417,6 +1499,7 @@ impl RemoteFs for FtpFs {
             no_abort: Arc::clone(&self.no_abort),
             live: Arc::clone(&self.live),
             turns: Arc::clone(&self.turns),
+            replaced: Arc::clone(&self.replaced),
         }))
     }
 
@@ -2565,6 +2648,22 @@ mod tests {
         Arc<std::sync::atomic::AtomicUsize>,
         Arc<std::sync::atomic::AtomicUsize>,
     ) {
+        breaking_server(odd_abort, limit, Arc::default(), false, 0).await
+    }
+
+    /// [`limited_server`] whose next `breaks` transfers end with a reset 1 MiB in; with `all`, every
+    /// connection it has goes with them. It waits `pause_ms` after every 64 KiB.
+    async fn breaking_server(
+        odd_abort: bool,
+        limit: usize,
+        breaks: Arc<std::sync::atomic::AtomicUsize>,
+        all: bool,
+        pause_ms: u64,
+    ) -> (
+        u16,
+        Arc<std::sync::atomic::AtomicUsize>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let ctl = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2574,6 +2673,7 @@ mod tests {
         let refused = Arc::new(AtomicUsize::new(0));
         let turned_away = Arc::clone(&refused);
         let here = Arc::new(AtomicUsize::new(0));
+        let everyone = tokio::sync::watch::Sender::new(());
         tokio::spawn(async move {
             while let Ok((mut sock, _)) = ctl.accept().await {
                 if here.load(Ordering::SeqCst) >= limit {
@@ -2586,6 +2686,8 @@ mod tests {
                 here.fetch_add(1, Ordering::SeqCst);
                 let here = Arc::clone(&here);
                 let abors = Arc::clone(&seen);
+                let (breaks, everyone) = (Arc::clone(&breaks), everyone.clone());
+                let mut out = everyone.subscribe();
                 tokio::spawn(async move {
                     let (rd, wr) = sock.into_split();
                     let wr = Arc::new(Mutex::new(wr));
@@ -2596,7 +2698,14 @@ mod tests {
                     let mut sending: Option<(tokio::task::JoinHandle<()>, Arc<AtomicUsize>)> = None;
                     wr.lock().await.write_all(b"220 ready\r\n").await.ok();
                     let mut line = String::new();
-                    while matches!(rd.read_line(&mut line).await, Ok(n) if n > 0) {
+                    loop {
+                        let read = tokio::select! {
+                            _ = out.changed() => break,
+                            n = rd.read_line(&mut line) => n,
+                        };
+                        if !matches!(read, Ok(n) if n > 0) {
+                            break;
+                        }
                         let l = line.trim_end_matches(['\r', '\n']).to_string();
                         line.clear();
                         let (cmd, arg) = l.split_once(' ').unwrap_or((l.as_str(), ""));
@@ -2638,9 +2747,26 @@ mod tests {
                                 let from = std::mem::take(&mut rest);
                                 let done = Arc::new(AtomicUsize::new(0));
                                 let (ended, ctl) = (Arc::clone(&done), Arc::clone(&wr));
+                                let (breaks, everyone) = (Arc::clone(&breaks), everyone.clone());
                                 let task = tokio::spawn(async move {
                                     let mut at = from;
                                     while at < RANGED_SIZE {
+                                        let due = at >= from + (1 << 20)
+                                            && breaks
+                                                .try_update(
+                                                    Ordering::SeqCst,
+                                                    Ordering::SeqCst,
+                                                    |n| n.checked_sub(1),
+                                                )
+                                                .is_ok();
+                                        if due {
+                                            let _ = d.set_zero_linger();
+                                            drop(d);
+                                            if all {
+                                                everyone.send_replace(());
+                                            }
+                                            return;
+                                        }
                                         let n = (RANGED_SIZE - at).min(64 << 10);
                                         let chunk: Vec<u8> =
                                             (at..at + n).map(ranged_byte).collect();
@@ -2648,6 +2774,12 @@ mod tests {
                                             return;
                                         }
                                         at += n;
+                                        if pause_ms > 0 {
+                                            tokio::time::sleep(std::time::Duration::from_millis(
+                                                pause_ms,
+                                            ))
+                                            .await;
+                                        }
                                     }
                                     drop(d);
                                     ended.store(1, Ordering::SeqCst);
@@ -2735,6 +2867,165 @@ mod tests {
             // The control session still works, and so does a second one next to the reads.
             assert!(matches!(fs.probe("/0.bin").await, Probe::Present(Some(_))));
             assert!(fs.side_session().await.is_ok(), "with {limit}");
+        }
+    }
+
+    /// A pool and a saved connection to the server at `port`.
+    fn pooled(
+        port: u16,
+    ) -> (
+        Arc<super::super::pool::Pool>,
+        Arc<super::super::store::Store>,
+        String,
+    ) {
+        use super::super::{pool, store};
+        let store = Arc::new(store::Store::open(&store::test_dir()).unwrap());
+        let mut conn = store::conn("t", store::Protocol::Ftp);
+        conn.host = "127.0.0.1".into();
+        conn.port = port;
+        conn.user = "t".into();
+        let secret = Secret::Password {
+            password: "t".into(),
+        };
+        let id = store.add(conn, secret).unwrap().conn.id;
+        let pool = Arc::new(pool::Pool::new(Box::new(pool::RealConnector)));
+        (pool, store, id)
+    }
+
+    type SourceFile = Box<dyn ps5upload_core::source_fs::ReadSeek>;
+
+    /// `/big.bin` opened as an upload does, and the source that holds its session as one does.
+    async fn upload_opens(
+        pool: &Arc<super::super::pool::Pool>,
+        store: &Arc<super::super::store::Store>,
+        id: &str,
+    ) -> (SourceFile, Arc<super::super::source_fs::RemoteSourceFs>) {
+        use ps5upload_core::source_fs::SourceFs;
+        let source = Arc::new(
+            super::super::source_fs::RemoteSourceFs::new(Arc::clone(pool), Arc::clone(store), id)
+                .await
+                .unwrap(),
+        );
+        let held = Arc::clone(&source);
+        let file =
+            tokio::task::spawn_blocking(move || source.open(std::path::Path::new("/big.bin")))
+                .await
+                .unwrap()
+                .unwrap();
+        (file, held)
+    }
+
+    /// Reads all of it and checks every byte.
+    async fn upload_reads(mut file: SourceFile) -> std::io::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut got = Vec::new();
+            file.read_to_end(&mut got)?;
+            assert_eq!(got.len() as u64, RANGED_SIZE);
+            assert!(got
+                .iter()
+                .enumerate()
+                .all(|(i, &b)| b == ranged_byte(i as u64)));
+            Ok(())
+        })
+        .await
+        .unwrap()
+    }
+
+    /// A server that takes two connections, and a transfer that breaks: the upload signed in anew
+    /// while its own old connections were still open, and was refused until it gave up.
+    #[tokio::test]
+    async fn a_broken_transfer_goes_on_when_the_server_has_no_connection_to_spare() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        for all in [false, true] {
+            for breaks in [1, 2] {
+                let left = Arc::new(AtomicUsize::new(breaks));
+                let (port, _, _) = breaking_server(false, 2, Arc::clone(&left), all, 0).await;
+                let (pool, store, id) = pooled(port);
+                let (file, _held) = upload_opens(&pool, &store, &id).await;
+                let read = upload_reads(file).await;
+                assert!(read.is_ok(), "all={all} breaks={breaks}: {read:?}");
+                assert_eq!(left.load(SeqCst), 0, "nothing broke");
+                if !all && breaks == 1 {
+                    assert_eq!(pool.connects(), 1, "the control session still worked");
+                }
+            }
+        }
+    }
+
+    /// Three files side by side on a server that takes three connections, all of which break at
+    /// once: every file goes on, on one new session.
+    #[tokio::test]
+    async fn files_side_by_side_move_to_the_new_session_together() {
+        let left = Arc::new(std::sync::atomic::AtomicUsize::new(2));
+        let (port, _, _) = breaking_server(false, 3, Arc::clone(&left), true, 0).await;
+        let (pool, store, id) = pooled(port);
+        let (mut files, mut held) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            let (file, source) = upload_opens(&pool, &store, &id).await;
+            files.push(file);
+            held.push(source);
+        }
+        let reads = futures_util::future::join_all(files.into_iter().map(upload_reads));
+        for read in reads.await {
+            assert!(read.is_ok(), "{read:?}");
+        }
+        assert_eq!(left.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// With two connections, a file behind a big one waits for as long as the big one moves, and
+    /// does not keep asking the full server.
+    #[tokio::test]
+    async fn a_file_behind_a_big_one_waits_while_the_big_one_moves() {
+        let (port, _, refused) = breaking_server(false, 2, Arc::default(), false, 70).await;
+        let fs = ranged_fs(port).await;
+        let big = fs.open("/big.bin").await.unwrap();
+        let next = fs.open("/next.bin").await.unwrap();
+        let since = std::time::Instant::now();
+        let (big, next) = tokio::join!(big.read_at(0, 8 << 20), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            next.read_at(0, 1000).await
+        });
+        assert_eq!(big.unwrap().len(), 8 << 20);
+        assert_eq!(next.unwrap().len(), 1000);
+        assert!(since.elapsed() > SESSION_WAIT, "the big one was too fast");
+        let refused = refused.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(refused <= 4, "asked {refused} times too often");
+    }
+
+    /// The control session of a long upload goes idle: the next file goes on with it, or signs in
+    /// in its place, never next to it.
+    #[tokio::test]
+    async fn a_session_that_went_idle_is_not_left_open_next_to_a_new_one() {
+        for all in [false, true] {
+            let (port, _, _) = breaking_server(
+                false,
+                2,
+                Arc::new(std::sync::atomic::AtomicUsize::new(usize::from(all))),
+                all,
+                0,
+            )
+            .await;
+            let (pool, store, id) = pooled(port);
+            let held = pool.fs(&store, &id).await.unwrap();
+            let file = held.open("/big.bin").await.unwrap();
+            // With `all` the server closes everything during this read.
+            let read = file.read_at(0, 8 << 20).await;
+            assert_eq!(read.is_err(), all, "{:?}", read.err());
+            pool.age(&id);
+            let again = pool.fs(&store, &id).await.unwrap();
+            assert_eq!(pool.connects(), if all { 2 } else { 1 });
+            assert!(again
+                .open("/next.bin")
+                .await
+                .unwrap()
+                .read_at(0, 9)
+                .await
+                .is_ok());
+            // Who held the old one can go on with it, once the server has room again.
+            drop(again);
+            pool.invalidate(&id);
+            assert!(held.open("/big.bin").await.is_ok());
         }
     }
 

@@ -3624,6 +3624,7 @@ library_mount_tooltip_smp: "이 이미지를 ShadowMount+에 넘깁니다. 마�
 "pkg.stopped_watch_place": "다시 같은 곳에서 멈추면 패키지 파일이 원인일 가능성이 높습니다.",
 "pkg.reason.bad_request": "설치 프로그램이 요청을 거부했습니다.",
 "pkg.reason.later_part": "이 파일은 나뉜 패키지의 뒷부분이라 따로 설치할 수 없습니다. 모든 파일을 한 폴더에 넣고 첫 번째 파일을 설치하세요.",
+"pkg.reason.parts_on_ps5": "이 패키지는 PS5에 여러 파일로 나뉘어 있어 여기서는 설치할 수 없습니다. 파일에서 해당 폴더를 열고 첫 번째 파일을 설치하세요.",
 "pkg.reason.sony_refused": "PS5가 설치를 거부했습니다.",
 "pkg.reason.stream_unreachable": "PS5가 패키지를 가져오기 위해 이 컴퓨터에 한 번도 연결하지 못했습니다. 이 컴퓨터의 방화벽에서 ps5upload를 허용하고(Windows에서는 개인 및 공용 네트워크 모두), 컴퓨터와 PS5를 VPN 없이 같은 네트워크에 두고, PS5의 프록시 서버를 '사용 안 함'으로 설정하세요. 업로드 후 설치는 이 연결 없이 동작합니다.",
 "pkg.reason.stream_proxy": "PS5의 프록시 설정이 스트림을 차단했습니다. PS5 네트워크 고급 설정에서 프록시 서버를 '사용 안 함'으로 설정하거나, PS5 로컬 저장소에서 패키지를 읽는 업로드 후 설치를 사용하세요.",
