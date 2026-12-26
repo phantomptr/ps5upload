@@ -2908,10 +2908,17 @@ class NativeVideo(
     lastPlace = intArrayOf(x, y, w, h)
   }
 
-  /** Black around the picture (over the whole window), or the page's own colour. */
+  /** A picture is on: the page stays see-through whatever colour its theme takes. */
+  val showing: Boolean
+    get() = synchronized(lock) { opened }
+
+  private fun around(color: Int) = activity.window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color))
+
+  /** Black around the picture (over the whole window), or the page's own colour. The window's
+   *  background: one on the page's parent is drawn over the picture (seen on Android 13). */
   @JavascriptInterface
   fun black(on: Boolean) {
-    activity.runOnUiThread { (web.parent as? View)?.setBackgroundColor(if (on) Color.BLACK else Color.TRANSPARENT) }
+    activity.runOnUiThread { around(if (on) Color.BLACK else pageColor()) }
   }
 
   @JavascriptInterface
@@ -2955,10 +2962,8 @@ class NativeVideo(
   private fun detach() {
     val v = view ?: return
     view = null
-    (v.parent as? ViewGroup)?.apply {
-      removeView(v)
-      setBackgroundColor(Color.TRANSPARENT)
-    }
+    (v.parent as? ViewGroup)?.removeView(v)
+    around(pageColor())
     web.setBackgroundColor(pageColor())
   }
 
@@ -3138,6 +3143,10 @@ if anchor not in src or src.count(gone) != 1 or "private fun windowColor()" not 
 src = src.replace(anchor, anchor + '''    // Remote Play decoded by the device itself, behind the page (step 18, NativeVideo.kt).
     nativeVideo = NativeVideo(this, webView) { windowColor() }.also { webView.addJavascriptInterface(it, "PS5UploadVideo") }
 ''', 1)
+theme = "          webView.setBackgroundColor(c)\n"
+if src.count(theme) != 1:
+    sys.exit("::error::PS5UploadTheme's setBackgroundColor not found in MainActivity.kt (step 3 must run first)")
+src = src.replace(theme, "          if (nativeVideo?.showing != true) webView.setBackgroundColor(c)\n")
 src = src.replace(gone, gone + "    nativeVideo?.destroy()\n    nativeVideo = null\n", 1)
 brace = src.index("{", src.index("class MainActivity"))
 src = src[:brace + 1] + "\n  // Remote Play decoded by the device itself (step 18).\n  private var nativeVideo: NativeVideo? = null\n" + src[brace + 1:]
