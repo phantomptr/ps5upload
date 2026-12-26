@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.7
 
 - **An unfinished package is no longer sent to the PS5's installer.** If a package is still being downloaded or copied, or was cut short, the install now stops before anything happens to the game you already have, and says that the package isn't complete yet. Not tested on a real PS5 yet.
 - **A package in parts that is already on the PS5:** an install from the queue or an AI app now says at once that it has to be installed from **Files**, instead of waiting for minutes. **Files** installs such packages as before.
