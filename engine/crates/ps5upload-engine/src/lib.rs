@@ -6832,6 +6832,31 @@ async fn fetch_icon(
         .and_then(|inner| inner)
 }
 
+/// The largest cover read from a console: far above the largest seen (2.7 MB), and it is held in
+/// memory.
+const MAX_PICTURE: u64 = 16 << 20;
+
+/// A whole picture through `read(offset, length)`. The helper answers at most 2 MiB at once, and a
+/// larger cover came back cut off there: no program could open it, so the game had none (#1372).
+/// An error when it is larger than [`MAX_PICTURE`]: half a picture is none.
+fn read_picture(
+    mut read: impl FnMut(u64, u64) -> Result<Vec<u8>, anyhow::Error>,
+) -> Result<Vec<u8>, anyhow::Error> {
+    const PIECE: u64 = 1 << 20;
+    let mut out = Vec::new();
+    loop {
+        let piece = read(out.len() as u64, PIECE)?;
+        let last = (piece.len() as u64) < PIECE;
+        out.extend_from_slice(&piece);
+        if last {
+            return Ok(out);
+        }
+        if out.len() as u64 >= MAX_PICTURE {
+            anyhow::bail!("the picture is larger than {MAX_PICTURE} bytes");
+        }
+    }
+}
+
 /// [`fetch_icon`] on the calling (blocking) thread.
 fn fetch_icon_blocking(
     addr: &str,
@@ -6841,7 +6866,7 @@ fn fetch_icon_blocking(
 ) -> Result<Option<Vec<u8>>, anyhow::Error> {
     let mut transport_err = None;
     for p in remote_paths {
-        match fs_read(addr, p, 0, 2 * 1024 * 1024) {
+        match read_picture(|at, len| fs_read(addr, p, at, len)) {
             Ok(bytes) if !bytes.is_empty() => {
                 icon_cache::put(addr, kind, identity, &bytes);
                 return Ok(Some(bytes));
@@ -17953,6 +17978,30 @@ mod helpers_tests {
             file_list_paths(&req),
             ["/data/x/", "/mnt/usb0/y/c.bin", "/data/xy/d.bin"]
         );
+    }
+
+    #[test]
+    fn a_picture_larger_than_one_answer_comes_whole() {
+        let file: Vec<u8> = (0..2_741_306u32).map(|i| i as u8).collect();
+        let from = |file: &[u8]| {
+            let file = file.to_vec();
+            // As the helper: at most 2 MiB, and less at the end.
+            read_picture(move |at, len| {
+                let at = (at as usize).min(file.len());
+                let end = file.len().min(at + len.min(2 << 20) as usize);
+                Ok(file[at..end].to_vec())
+            })
+        };
+        assert_eq!(from(&file).unwrap(), file);
+        assert_eq!(from(&file[..2 << 20]).unwrap().len(), 2 << 20);
+        assert_eq!(from(&file[..300]).unwrap().len(), 300);
+        assert!(from(&[]).unwrap().is_empty());
+        assert!(from(&vec![7; MAX_PICTURE as usize + 1]).is_err());
+        assert!(read_picture(|at, _| match at {
+            0 => Ok(vec![1; 1 << 20]),
+            _ => anyhow::bail!("the connection dropped"),
+        })
+        .is_err());
     }
 
     /// With two consoles, a request that names none used to act on the default one with a 200.

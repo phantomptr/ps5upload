@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Covers larger than 2 MB show again (#1372).** They were cut off on the way from the PS5, so the game had no picture.
+- **Clean Up says "internal"** where it said "interna".
+- **Mesh Drive: two computers no longer get in each other's way.** If both looked at the same moment, one of them could wait for minutes before it sent its changes.
+
+## 14.0.9
+
 - **Backup & Restore brings your saves back again.** Since 13.0.7, a restore put back everything but the saves. The backups themselves are complete: update, then restore yours again. It also works on a PS5 you have reset, where the games have no saves yet. For a PS4 game, start it once and save first; the app tells you which ones.
 - **Trophies on a game's page.** For a PS5 game installed on the connected PS5: every trophy with its picture and grade, what each user has earned, and when. Hidden trophies stay hidden until you ask for them. It only looks, nothing on the PS5 changes. PS4 games have no list, because the PS5 keeps their progress encrypted.
 - **Can't connect? Check now finds the reason.** It looks for the PS5 by itself and names one cause: the PS5 has a new address, it is in rest mode, a VPN is in the way, or its address is on another network than yours.

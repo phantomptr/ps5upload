@@ -2899,6 +2899,21 @@ fn lock_taken() -> Said {
     )
 }
 
+/// Tries for a drive's lock in one round. Every device's rounds are equally long, so two that start
+/// at the same moment stay in step, and one of them would find the lock taken every time.
+const LOCK_TRIES: u32 = 3;
+
+/// One to three seconds, by chance: what brings two devices out of step.
+fn lock_pause() -> Duration {
+    let by_chance = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) * 2000 / 255;
+    let pause = Duration::from_millis(1000 + by_chance);
+    if cfg!(test) {
+        pause / 100
+    } else {
+        pause
+    }
+}
+
 /// Takes `drive:<id>` on `addr` for one pass. None (and a "waiting" status unless it was in sync)
 /// when another job of this engine has it, or another engine holds it.
 fn take_drive_lock(addr: &str, drive: &Drive, member_id: &str) -> Result<Option<DriveClaim>> {
@@ -2913,16 +2928,18 @@ fn take_drive_lock(addr: &str, drive: &Drive, member_id: &str) -> Result<Option<
     };
     let lock_name = format!("drive:{}", drive.id);
     let label = format!("Syncing Mesh Drive {}", drive.name);
-    let took = crate::mesh_api::call(addr, || {
-        mesh::lock(addr, "take", &lock_name, LOCK_TTL_S, false, &label, "")
-    })?;
-    if took
-        .as_ref()
-        .and_then(|v| v.get("got"))
-        .and_then(Value::as_bool)
-        == Some(true)
-    {
-        return Ok(Some(claim));
+    let mut took = None;
+    for again in 0..LOCK_TRIES {
+        if again > 0 {
+            std::thread::sleep(lock_pause());
+        }
+        took = crate::mesh_api::call(addr, || {
+            mesh::lock(addr, "take", &lock_name, LOCK_TTL_S, false, &label, "")
+        })?;
+        let got = took.as_ref().and_then(|v| v.get("got"));
+        if got.and_then(Value::as_bool) == Some(true) {
+            return Ok(Some(claim));
+        }
     }
     set_status(member_id, |s| {
         // In sync and another device is passing through: still in sync, nothing to say.

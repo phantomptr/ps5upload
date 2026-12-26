@@ -84,7 +84,7 @@ typedef struct {
     char kind[8];
     char version[16];
     char inst_version[16];
-    char game_drive[8];
+    char game_drive[12]; /* "internal" */
     uint64_t bytes, alloc;
     uint32_t files;
     int64_t mtime;
