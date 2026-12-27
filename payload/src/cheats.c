@@ -2343,6 +2343,10 @@ static int apply_mod_locked(pid_t pid, intptr_t base, cheat_mod_t *mod, int turn
             char why[160] = "";
             int transient = 0;
             if (!phys_write_allowed(pid, l->addr, (size_t)l->len, why, sizeof(why), &transient)) {
+                if (!write_on && !transient) { /* never written there: nothing to put back */
+                    free(locs);
+                    return 0;
+                }
                 if (err) snprintf(err, err_cap,
                                   "location %d (0x%lx) is not the game's own memory (%s); "
                                   "nothing was written",
@@ -2372,7 +2376,7 @@ static int apply_mod_locked(pid_t pid, intptr_t base, cheat_mod_t *mod, int turn
         rc = -1;
     }
 
-    if (rc == 0) {
+    if (rc == 0 && (write_on || !cheat_absent(locs, n))) {
         game_mem_ctx_t ctx = { .pid = pid };
         cheat_mem_ops_t ops = { .ctx = &ctx, .write = game_mem_write, .alive = game_alive };
         hook_before_write(hk);
@@ -3665,9 +3669,12 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
 
     /* Resolve module base */
     intptr_t mod_base = base;
+    int absent = 0; /* off, and its module is not in the game: only the switch is saved */
     if (mod->module_name[0]) {
         mod_base = resolve_module_base(pid, mod->module_name);
-        if (!mod_base) {
+        if (!mod_base && !turn_on && strcmp(mod->type, "button") != 0) {
+            absent = 1;
+        } else if (!mod_base) {
             if (err) snprintf(err, err_cap,
                               "module \"%s\" is not loaded in the target process",
                               mod->module_name);
@@ -3705,7 +3712,7 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
-    if (rc == 0 && !turn_on && !locked_out) {
+    if (rc == 0 && !turn_on && !locked_out && !absent) {
         keep = (cheat_range_t *)calloc(KEEP_RANGES_MAX, sizeof(cheat_range_t));
         n_keep = keep ? collect_enabled_ranges(pid, base, title_id, mod_index, keep,
                                                KEEP_RANGES_MAX)
@@ -3717,10 +3724,17 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
-    if (rc == 0 && !locked_out) {
+    if (rc == 0 && !locked_out && !absent) {
         g_code_locked = 0;
         rc = apply_mod_locked(pid, mod_base, mod, turn_on, keep, n_keep, NULL, err, err_cap);
-        if (rc != 0) code_locked_reason(NULL, err, err_cap);
+        if (rc != 0 && g_code_locked && !turn_on && !is_button) {
+            /* Left on from before firmware 14: it can't have been written, so off only saves the
+             * switch. Refused, it would be tried again at every start of the game. */
+            rc = 0;
+            if (err && err_cap) err[0] = '\0';
+        } else if (rc != 0) {
+            code_locked_reason(NULL, err, err_cap);
+        }
     }
     int save_failed = 0;
     if (rc == 0 && strcmp(mod->type, "button") != 0) {

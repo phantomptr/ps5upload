@@ -75,6 +75,11 @@ int cheat_loc_split(const char *offset, const char *on, const char *off, cheat_s
 /* Which state a location is in, from the bytes read before writing. */
 int cheat_loc_state(const cheat_loc_t *l);
 
+/* 1 when nothing of the cheat is in the game (cur read): no location holds its cheat bytes, and at
+ * least one holds bytes that are neither (another version of the game). Turning it off has nothing
+ * to put back then, and must not fail: the switch would stay on for good. */
+int cheat_absent(const cheat_loc_t *locs, int n);
+
 /* A code cave: the original bytes are all int3 (0xCC) or all zero padding, so nothing in the
  * game runs there until the cheat's own jump sends it there. */
 int cheat_loc_is_cave(const cheat_loc_t *l);

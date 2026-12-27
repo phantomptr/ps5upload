@@ -117,6 +117,16 @@ int cheat_loc_state(const cheat_loc_t *l) {
     return CHEAT_LOC_MISMATCH;
 }
 
+int cheat_absent(const cheat_loc_t *locs, int n) {
+    int other = 0;
+    for (int i = 0; i < n; i++) {
+        int st = cheat_loc_state(&locs[i]);
+        if (st == CHEAT_LOC_ON) return 0;
+        if (st == CHEAT_LOC_MISMATCH) other = 1;
+    }
+    return other;
+}
+
 int cheat_loc_is_cave(const cheat_loc_t *l) {
     if (l->len <= 0) return 0;
     uint8_t first = l->off[0];
