@@ -7,7 +7,9 @@
 //! title that is not mounted is started first and given a moment to settle. Progress and cancel
 //! go through `op-status` / `op-cancel` with `op_id`, like an archive extract. 200 with the
 //! result; 409 cancelled; 502 with the helper's cause (`dump_exists`, `dump_no_space`,
-//! `dump_not_running`, …).
+//! `dump_not_running`, …). A dump that was cut off or stopped goes on where it was when the same
+//! request comes again; the helper decides what of it is whole and whether it is the same dump
+//! (payload/include/app_dump.h, "Going on").
 //!
 //! With `to_computer` (a folder on the computer the engine runs on, #1263), nothing as big as
 //! the game is written on the console: the helper makes a light dump in a staging folder on

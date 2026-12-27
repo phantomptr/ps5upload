@@ -99,6 +99,16 @@ export function useTitleDumpJobs(host: string, titleId: string): DumpJob[] {
   );
 }
 
+/** That a dump which was cut off or stopped goes on from what is in `folder`. */
+function DumpKept({ folder }: { folder: string }) {
+  const tr = useTr();
+  return (
+    <p className="break-words text-xs" data-testid="dump-kept">
+      {tr("dump_kept", { folder }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
+    </p>
+  );
+}
+
 /** One dump: its state, progress while it runs, what it made once done, why it stopped. */
 export function DumpJobRow({ job }: { job: DumpJob }) {
   const tr = useTr();
@@ -107,7 +117,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
   const dismiss = useAppDumpStore((s) => s.dismiss);
   const frac = job.total > 0 ? job.done / job.total : null;
   const err = job.error ? dumpErrorKey(job.error) : null;
-  const kept = dumpKeptIn(job.error);
+  const kept = dumpKeptIn(job.error) ?? job.keptOn;
   const live = job.state === "running" || job.state === "waiting";
   return (
     <div
@@ -247,11 +257,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
           </span>
         </p>
       )}
-      {err && kept && (
-        <p className="break-words text-xs" data-testid="dump-kept">
-          {tr("dump_kept", { folder: kept }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
-        </p>
-      )}
+      {!live && kept && <DumpKept folder={kept} />}
     </div>
   );
 }
@@ -261,7 +267,8 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
  * (with why that is riskier: the helper briefly points a pager the whole kernel uses at its own
  * while it reads each one, and a game reading files right then could freeze the console). A
  * plain copy is the default. Starting puts it in the console's dump queue (state/appDump), whose
- * progress shows in the task list too. Says when this drive already holds a dump of it.
+ * progress shows in the task list too. Says when this drive already holds a dump of it, and whether
+ * starting it again goes on where that one stopped.
  */
 export function DumpOptions({
   host,
@@ -336,7 +343,8 @@ export function DumpOptions({
   useEffect(() => {
     if (!drive && drives[0]) setDrive(drives[0].path);
   }, [drive, drives]);
-  // A dump of this game already on that drive: the helper refuses to overwrite it.
+  // A dump of this game already on that drive: the helper refuses to overwrite it, unless it was cut
+  // off and can go on.
   useEffect(() => {
     if (!root) return;
     let live = true;
@@ -407,7 +415,8 @@ export function DumpOptions({
             : []),
         ]}
       />
-      {needs !== null && (
+      {/* One that goes on needs less than the whole: the helper counts what is missing. */}
+      {needs !== null && !existing?.goesOn && (
         <p
           data-testid="dump-needs"
           className={`text-xs ${freeOn && freeOn.free_bytes < needs ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`}
@@ -471,9 +480,13 @@ export function DumpOptions({
             "This drive already has a dump of this game",
           )}
         >
-          <span className="break-words font-mono text-xs">
-            {existing.folder}
-          </span>
+          {existing.goesOn ? (
+            <DumpKept folder={existing.folder} />
+          ) : (
+            <span className="break-words font-mono text-xs">
+              {existing.folder}
+            </span>
+          )}
           {existing.incomplete && (
             <span className="ms-2">
               <Badge tone="warn">
@@ -490,13 +503,15 @@ export function DumpOptions({
             >
               {tr("dump_open", undefined, "Open in Files")}
             </Button>
-            <span className="text-xs text-[var(--color-muted)]">
-              {tr(
-                "dump_exists_hint",
-                undefined,
-                "Delete or rename it there to dump again.",
-              )}
-            </span>
+            {!existing.goesOn && (
+              <span className="text-xs text-[var(--color-muted)]">
+                {tr(
+                  "dump_exists_hint",
+                  undefined,
+                  "Delete or rename it there to dump again.",
+                )}
+              </span>
+            )}
           </div>
         </Callout>
       )}
@@ -561,7 +576,7 @@ export function DumpOptions({
         variant="primary"
         size="sm"
         leftIcon={<HardDriveDownload size={14} />}
-        disabled={toComputer ? !localDir : !root || !!existing}
+        disabled={toComputer ? !localDir : !root || (!!existing && !existing.goesOn)}
         onClick={start}
         data-testid="dump-start"
       >

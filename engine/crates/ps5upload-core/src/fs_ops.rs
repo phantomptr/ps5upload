@@ -831,7 +831,8 @@ fn is_zero(n: &u64) -> bool {
 /// the sce_sys extras of its package and appmeta, its DLC, optionally decrypted. Refused (the
 /// payload's token as cause): `dump_not_running` (not mounted: launch it first), `dump_exists`,
 /// `dump_no_space`. `op_id` keys `/api/ps5/fs/op-status` and `op-cancel`; a stopped dump leaves
-/// its partial folder with a `dump-incomplete.txt` in it.
+/// its partial folder with a `dump-incomplete.txt` in it, and the same request again goes on there
+/// (or starts over when the game or the options changed).
 pub fn app_dump(
     addr: &str,
     req: &AppDumpRequest,

@@ -1,6 +1,6 @@
 import { getEngineUrl } from "../state/engine";
 import { mgmtAddr } from "../lib/addr";
-import { fsListDir, fsReadPreview } from "./ps5";
+import { fsListDir, fsPathExists, fsReadPreview } from "./ps5";
 
 /** What to dump and how (POST /api/ps5/dump). */
 export interface AppDumpRequest {
@@ -71,6 +71,27 @@ export interface DumpRecord extends Partial<AppDumpResult> {
   /** Seconds since the epoch. */
   time?: number;
   incomplete?: boolean;
+  /** Cut off or stopped, and the helper goes on with it when the same dump is started again. */
+  goesOn?: boolean;
+}
+
+/** What the helper keeps in a dump's folder until the dump is finished (AD_JOURNAL in
+ *  payload/include/app_dump_int.h). An older helper doesn't, and can't go on. */
+const DUMP_JOURNAL = ".ps5u-dump-journal";
+
+/** Whether the helper can go on with the dump in `folder` (`<root>/<ID>-app`, or `<ID>` for a PS4
+ *  game): it was cut off itself, or one of its add-ons beside it was. `false` when the PS5 doesn't
+ *  answer. */
+export async function dumpGoesOn(transferAddr: string, folder: string, siblings?: string[]): Promise<boolean> {
+  const cut = folder.lastIndexOf("/");
+  const root = folder.slice(0, cut);
+  const id = folder.slice(cut + 1, cut + 10);
+  const names =
+    siblings ??
+    (await fsListDir(transferAddr, root).catch(() => [])).filter((e) => e.kind === "dir").map((e) => e.name);
+  const addons = names.filter((n) => n.includes(`-${id}_00-`) && n.endsWith("-ac")).map((n) => `${root}/${n}`);
+  for (const f of [folder, ...addons]) if (await fsPathExists(transferAddr, `${f}/${DUMP_JOURNAL}`)) return true;
+  return false;
 }
 
 /** The dumps in `root` (each `<ID>-app` folder, with its dump-info.json when it has one). */
@@ -81,17 +102,20 @@ export async function listDumps(transferAddr: string, root: string): Promise<Dum
   } catch {
     return [];
   }
-  const dirs = entries.filter((e) => e.kind === "dir" && /^[A-Z]{4}\d{5}/.test(e.name));
+  const all = entries.filter((e) => e.kind === "dir");
+  const names = all.map((e) => e.name);
+  const dirs = all.filter((e) => /^[A-Z]{4}\d{5}/.test(e.name));
   return Promise.all(
     dirs.map(async (d): Promise<DumpRecord> => {
       const folder = `${root}/${d.name}`;
+      const goesOn = await dumpGoesOn(transferAddr, folder, names);
       try {
         const r = await fsReadPreview(transferAddr, `${folder}/dump-info.json`, 16 * 1024);
         const info = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0))));
-        return { ...info, folder };
+        return { ...info, folder, incomplete: goesOn, goesOn };
       } catch {
         // No record: stopped before it finished, or made by another tool.
-        return { folder, title_id: d.name.slice(0, 9), incomplete: true, time: d.mtime };
+        return { folder, title_id: d.name.slice(0, 9), incomplete: true, goesOn, time: d.mtime };
       }
     }),
   );

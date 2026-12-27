@@ -402,11 +402,14 @@ static int pfs_dir(pfs_t *p, uint64_t ino, int level, const char *path) {
                     (*p->files)++;
                     *p->bytes += f.size;
                 } else {
-                    rc = ad_copy_range(p->fd, (uint64_t)p->hdr.blocksz * f.db[0], f.size, full, p->h, 1);
+                    uint64_t at = (uint64_t)p->hdr.blocksz * f.db[0];
+                    int have = ad_have(full, p->fd, at, f.size);
+                    rc = have ? 0 : ad_copy_range(p->fd, at, f.size, full, p->h, 1);
                     if (rc != 0) return rc;
+                    if (!have && ad_arrived(full, p->fd, at, f.size) != 0) return -1;
                     (*p->files)++;
                     *p->bytes += f.size;
-                    ad_add(p->h, 1, 0);
+                    if (have != AD_HAVE_COUNTED) ad_add(p->h, 1, have ? f.size : 0);
                 }
             } else if (ent.type == 3) {
                 /* A folder that is this one or one above it is a cycle: never walked again. */

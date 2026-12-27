@@ -47,6 +47,9 @@ const char *app_dump_root = "";
 /* sce_sys extras (package entries, appmeta, trophies) on top of the counted trees. */
 #define AD_SPACE_MARGIN (64ull * 1024 * 1024)
 #define AD_PART ".ps5u-part"
+#define INCOMPLETE "dump-incomplete.txt"
+#define MISSING "dump-missing.txt"
+#define INFO "dump-info.json"
 
 /* ---- shared helpers (app_dump_int.h) ---- */
 
@@ -61,6 +64,8 @@ void ad_buf_release(void) {
     free(g_buf);
     g_buf = NULL;
 }
+
+void (*ad_sync)(void) = sync;
 
 int ad_cancelled(const app_dump_hooks_t *h) { return h && h->cancelled && h->cancelled(h->arg); }
 
@@ -377,7 +382,7 @@ int app_dump_write_info(const app_dump_args_t *a, const app_dump_result_t *r, lo
     int n, rc = -1;
     if (!body) return -1;
     n = app_dump_result_json(r, a->title_id, finished, 1, body, 16384 - 1);
-    if (n >= 0 && join(path, sizeof path, r->path, "dump-info.json") == 0) {
+    if (n >= 0 && join(path, sizeof path, r->path, INFO) == 0) {
         body[n++] = '\n';
         rc = write_text(path, body, (size_t)n);
     }
@@ -413,7 +418,7 @@ static int fail_io(dump_t *d, const char *what, const char *path) {
     return -1;
 }
 
-static int is_self_name(const char *name) {
+int ad_is_self_name(const char *name) {
     const char *ext = strrchr(name, '.');
     return ext && (!strcasecmp(ext, ".elf") || !strcasecmp(ext, ".self") || !strcasecmp(ext, ".prx") ||
                    !strcasecmp(ext, ".sprx") || !strcasecmp(ext, ".bin"));
@@ -422,11 +427,30 @@ static int is_self_name(const char *name) {
 typedef struct {
     uint64_t files, bytes, self_files, self_bytes;
     uint64_t missing, missing_bytes; /* not in the numbers above */
+    uint64_t fp;                     /* stands for every file's name, size and date */
 } sizes_t;
 
-/* Files and bytes under `dir` (and the SELF candidates among them). 0, -1 too deep/unreadable
- * entries are simply not counted, -2 cancelled. */
-static int size_tree(const app_dump_hooks_t *h, const char *dir, int depth, sizes_t *s) {
+static void sizes_add(sizes_t *to, const sizes_t *s) {
+    to->files += s->files;
+    to->bytes += s->bytes;
+    to->self_files += s->self_files;
+    to->self_bytes += s->self_bytes;
+    to->missing += s->missing;
+    to->missing_bytes += s->missing_bytes;
+    to->fp = ad_hash(to->fp, &s->fp, sizeof s->fp);
+}
+
+/* One file in sizes_t.fp. Added up, so that the order the files are listed in does not matter. */
+static uint64_t file_fp(const char *rel, const struct stat *st, int gone) {
+    uint64_t v[3] = {(uint64_t)st->st_size, (uint64_t)st->st_mtime, (uint64_t)gone};
+    uint64_t h = ad_hash(ad_hash(AD_HASH_START, rel, strlen(rel) + 1), v, sizeof v);
+    h = (h ^ h >> 33) * 0xff51afd7ed558ccdull;
+    return h ^ h >> 33;
+}
+
+/* Files and bytes under `dir` (and the SELF candidates among them). `root`: the length of the folder's
+ * path the walk began at. 0, -1 too deep/unreadable entries are simply not counted, -2 cancelled. */
+static int size_tree(const app_dump_hooks_t *h, const char *dir, size_t root, int depth, sizes_t *s) {
     char path[APP_DUMP_PATH_MAX];
     DIR *dp;
     struct dirent *e;
@@ -441,16 +465,18 @@ static int size_tree(const app_dump_hooks_t *h, const char *dir, int depth, size
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         if (join(path, sizeof path, dir, e->d_name) != 0 || stat(path, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-            if ((rc = size_tree(h, path, depth + 1, s)) != 0) break;
+            if ((rc = size_tree(h, path, root, depth + 1, s)) != 0) break;
         } else if (S_ISREG(st.st_mode)) {
-            if (app_dump_absent(path, (uint64_t)st.st_size)) {
+            int gone = app_dump_absent(path, (uint64_t)st.st_size);
+            s->fp += file_fp(path + root, &st, gone);
+            if (gone) {
                 s->missing++;
                 s->missing_bytes += (uint64_t)st.st_size;
                 continue;
             }
             s->files++;
             s->bytes += (uint64_t)st.st_size;
-            if (is_self_name(e->d_name)) {
+            if (ad_is_self_name(e->d_name)) {
                 s->self_files++;
                 s->self_bytes += (uint64_t)st.st_size;
             }
@@ -503,7 +529,7 @@ static int write_missing(dump_t *d, const char *src, const char *out) {
     int fd, rc, empty;
     d->list_out = out;
     if (!d->r->missing) return 0;
-    if (join(path, sizeof path, out, "dump-missing.txt") != 0) return fail_io(d, "path", out);
+    if (join(path, sizeof path, out, MISSING) != 0) return fail_io(d, "path", out);
     if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
     if (!(f = fdopen(fd, "a"))) {
         close(fd);
@@ -525,7 +551,7 @@ static int left_out_late(dump_t *d, const char *src, const char *dst, uint64_t s
     FILE *f;
     int fd, bad;
     (void)unlink(dst);
-    if (join(path, sizeof path, d->list_out, "dump-missing.txt") != 0) return fail_io(d, "path", dst);
+    if (join(path, sizeof path, d->list_out, MISSING) != 0) return fail_io(d, "path", dst);
     if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644)) < 0) return fail_io(d, "open", path);
     if (!(f = fdopen(fd, "a"))) {
         close(fd);
@@ -544,10 +570,11 @@ static int under(const char *path, const char *dir) {
     return !strncmp(path, dir, n) && path[n] == '/' && path[n + 1];
 }
 
-/* One file. 0, -1 (cause set), -2 cancelled. */
+/* One file, unless it is there from an earlier try (track: the title's own files, the only ones that are
+ * kept). 0, -1 (cause set), -2 cancelled. */
 static int copy_file(dump_t *d, const char *src, const char *dst, int track) {
     struct stat st;
-    int fd = open(src, O_RDONLY), rc;
+    int fd = open(src, O_RDONLY), rc, have;
     if (fd < 0) return fail_io(d, "open", src);
     if (fstat(fd, &st) != 0) {
         close(fd);
@@ -558,18 +585,24 @@ static int copy_file(dump_t *d, const char *src, const char *dst, int track) {
         errno = EINVAL;
         return fail_io(d, "stat", src);
     }
-    rc = ad_copy_range(fd, 0, (uint64_t)st.st_size, dst, d->h, track);
+    have = track ? ad_have(dst, fd, 0, (uint64_t)st.st_size) : AD_HAVE_NOT;
+    rc = have ? 0 : ad_copy_range(fd, 0, (uint64_t)st.st_size, dst, d->h, track);
     if (rc == -1 && errno == AD_ENOBLK && track && d->list_out && under(dst, d->list_out)) {
         close(fd);
         ad_add(d->h, 1, 0);
         return left_out_late(d, src, dst, (uint64_t)st.st_size);
     }
-    close(fd);
+    if (rc == 0 && track && !have) rc = ad_arrived(dst, fd, 0, (uint64_t)st.st_size);
+    {
+        int e = errno;
+        close(fd);
+        errno = e;
+    }
     if (rc == -1) return fail_io(d, "copy", dst);
     if (rc == 0) {
         d->r->files++;
         d->r->bytes += (uint64_t)st.st_size;
-        if (track) ad_add(d->h, 1, 0);
+        if (track && have != AD_HAVE_COUNTED) ad_add(d->h, 1, have ? (uint64_t)st.st_size : 0);
     }
     return rc;
 }
@@ -668,7 +701,14 @@ static int decrypt_file(dump_t *d, const char *in_path, const char *out_path) {
     if (close(out) != 0 && rc == APP_DUMP_SELF_OK) rc = APP_DUMP_SELF_FAILED;
     /* rename() only within one folder: never across mounts. */
     if (rc == APP_DUMP_SELF_OK && rename(part, dec) != 0) rc = APP_DUMP_SELF_FAILED;
-    if (rc != APP_DUMP_SELF_OK) (void)unlink(part);
+    if (rc != APP_DUMP_SELF_OK) {
+        (void)unlink(part);
+        /* An earlier try can have been cut off a step further. */
+        if (d->fself_on) {
+            snprintf(fpart, sizeof fpart, "%s" AD_PART, out_path);
+            (void)unlink(fpart);
+        }
+    }
     switch (rc) {
     case APP_DUMP_SELF_OK:
         d->r->decrypted++;
@@ -738,7 +778,7 @@ static int decrypt_tree(dump_t *d, const char *src, const char *dst, int depth) 
         if (stat(sp, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
             rc = decrypt_tree(d, sp, dp_, depth + 1);
-        } else if (S_ISREG(st.st_mode) && is_self_name(e->d_name) && !left_out(d, sp, &st)) {
+        } else if (S_ISREG(st.st_mode) && ad_is_self_name(e->d_name) && !left_out(d, sp, &st)) {
             rc = decrypt_file(d, sp, dp_);
             if (rc == 1) {
                 d->decrypt_on = 0;
@@ -967,6 +1007,8 @@ static int ps4_dump(dump_t *d, const char *out) {
     char npbind[APP_DUMP_PATH_MAX], npwr[32], src[APP_DUMP_PATH_MAX], dst[APP_DUMP_PATH_MAX];
     int rc, found, patched;
     if ((rc = ps4_block(d, out, k_app_pkgs, "app0", &found)) != 0) return rc;
+    if (ad_jn_flush() != 0) return fail_io(d, "copy", out);
+    ad_jn_section(1);
     if ((rc = ps4_block(d, out, k_patch_pkgs, "patch0", &patched)) != 0) return rc;
     /* The update's files went over the game's, its sce_sys too: the param.sfo now says "gp" (an
      * update) though the folder is the whole game. It says "gd" again; APP_VER stays the update's. */
@@ -1017,8 +1059,6 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
 
 /* ---- the run ---- */
 
-#define INCOMPLETE "dump-incomplete.txt"
-
 static void mark_incomplete(const char *out, const char *why) {
     char path[APP_DUMP_PATH_MAX + 32], text[400];
     int n, fd;
@@ -1031,7 +1071,7 @@ static void mark_incomplete(const char *out, const char *why) {
     }
     /* On the drive now: the one written at the start is for a console that goes off. */
     if ((fd = open(path, O_RDONLY)) >= 0) {
-        (void)fsync(fd);
+        (void)ad_fsync(fd);
         close(fd);
     }
 }
@@ -1048,12 +1088,214 @@ static void mark_done(const char *out) {
     if (unlink(path) != 0 && errno != ENOENT) fprintf(stderr, "app_dump: could not remove %s\n", path);
 }
 
-int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r) {
-    char sand[APP_DUMP_PATH_MAX], dlcs[APP_DUMP_MAX_DLC][96], path[APP_DUMP_PATH_MAX];
-    unsigned ndlc = 0, i;
-    int ps4 = app_dump_is_ps4(a->title_id), rc = 0, status, main_done = 0;
-    uint32_t fw;
+/* A folder of an earlier try that did not finish: a real folder with the mark in it. */
+static int unfinished(const char *out) {
+    char path[APP_DUMP_PATH_MAX + 32];
+    struct stat st;
+    return lstat(out, &st) == 0 && S_ISDIR(st.st_mode) && join(path, sizeof path, out, INCOMPLETE) == 0 &&
+           lstat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* What was copied goes to the drive before the mark goes, and the journal goes after it: a dump with
+ * neither is a finished one, and one with the mark alone starts over. */
+static void finish_folder(const dump_t *d, const char *out) {
+    char path[APP_DUMP_PATH_MAX + 64];
+    int fd;
+    if (!d->a->lite) ad_sync();
+    mark_done(out);
+    if (d->a->lite || join(path, sizeof path, out, AD_JOURNAL) != 0) return;
+    if ((fd = open(out, O_RDONLY)) >= 0) {
+        (void)ad_fsync(fd);
+        close(fd);
+    }
+    if (unlink(path) != 0 && errno != ENOENT) fprintf(stderr, "app_dump: could not remove %s\n", path);
+}
+
+/* A finished folder whose journal stayed because the end of finish_folder was cut off. */
+static void drop_journal(const char *out) {
+    char path[APP_DUMP_PATH_MAX + 64];
+    if (join(path, sizeof path, out, AD_JOURNAL) == 0) (void)unlink(path);
+}
+
+/* Empties `dir` but for `keep` (a name, or NULL). 0, -1 (cause set), -2 cancelled. */
+static int clear_dir(dump_t *d, const char *dir, const char *keep, int depth) {
+    char path[APP_DUMP_PATH_MAX];
+    struct stat st, top;
+    int left = 1;
+    if (depth > AD_MAX_DEPTH) {
+        errno = ELOOP;
+        return fail_io(d, "remove", dir);
+    }
+    if (lstat(dir, &top) != 0) return errno == ENOENT ? 0 : fail_io(d, "remove", dir);
+    if (!S_ISDIR(top.st_mode)) { /* a link would lead out of the dump */
+        errno = ENOTDIR;
+        return fail_io(d, "remove", dir);
+    }
+    while (left) { /* again until nothing is listed: names can be passed over while others go */
+        DIR *dp = opendir(dir);
+        struct dirent *e;
+        int rc = 0;
+        if (!dp) return fail_io(d, "remove", dir);
+        left = 0;
+        while (rc == 0 && (e = readdir(dp)) != NULL) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (keep && !strcmp(e->d_name, keep))) continue;
+            left = 1;
+            if (ad_cancelled(d->h)) {
+                rc = -2;
+            } else if (join(path, sizeof path, dir, e->d_name) != 0 || lstat(path, &st) != 0) {
+                rc = fail_io(d, "remove", path);
+            } else if (!S_ISDIR(st.st_mode)) {
+                if (unlink(path) != 0) rc = fail_io(d, "remove", path);
+            } else if (st.st_dev != top.st_dev) { /* something is mounted there: not ours */
+                errno = EXDEV;
+                rc = fail_io(d, "remove", path);
+            } else if ((rc = clear_dir(d, path, NULL, depth + 1)) == 0 && rmdir(path) != 0) {
+                rc = fail_io(d, "remove", path);
+            }
+        }
+        closedir(dp);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+/* The bytes of the files under `dir`: what a try that goes on, or starts over, does not need anew. */
+static uint64_t tree_bytes(const char *dir, int depth) {
+    char path[APP_DUMP_PATH_MAX];
+    DIR *dp;
+    struct dirent *e;
+    struct stat st;
+    uint64_t n = 0;
+    if (depth > AD_MAX_DEPTH || !(dp = opendir(dir))) return 0;
+    while ((e = readdir(dp)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (join(path, sizeof path, dir, e->d_name) != 0 || lstat(path, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) n += tree_bytes(path, depth + 1);
+        else if (S_ISREG(st.st_mode)) n += (uint64_t)st.st_size;
+    }
+    closedir(dp);
+    return n;
+}
+
+/* A folder of this dump. */
+enum {
+    F_NEW = 0,
+    F_REDO, /* an unfinished one that does not go with this dump: emptied first */
+    F_GO,   /* an unfinished one of this very dump */
+    F_DONE, /* finished by the try that goes on now */
+    F_LEFT, /* there already, by another dump: left alone */
+};
+
+typedef struct {
+    char name[96];
+    int st;
     sizes_t sz;
+} dlc_t;
+
+/* `out` made ready for its files: marked as unfinished, with its journal open. 0, -1, -2. */
+static int begin_folder(dump_t *d, const char *out, int st, uint64_t job, uint64_t fp, const ad_base_t *base) {
+    static const char *const made_again[] = {INFO, MISSING};
+    char path[APP_DUMP_PATH_MAX + 64];
+    uint64_t files, bytes;
+    unsigned i;
+    int rc;
+    if (ad_mkdirs(out) != 0) return fail_io(d, "mkdir", out);
+    mark_begun(out);
+    if (d->a->lite) return 0;
+    if (st == F_REDO) {
+        note(d->h, "removing an unfinished dump that this one cannot go on with");
+        fprintf(stderr, "app_dump: %s: not the same dump, or nothing says what arrived: from the start\n", out);
+        drop_journal(out);
+        if ((rc = clear_dir(d, out, INCOMPLETE, 0)) != 0) return rc;
+    } else if (st == F_GO) {
+        note(d->h, "going on where the dump stopped");
+        for (i = 0; i < 2; i++)
+            if (join(path, sizeof path, out, made_again[i]) == 0) (void)unlink(path);
+        /* Several sources go here one over the other, and the decrypted copies are made from the
+         * start: neither is kept. */
+        if (join(path, sizeof path, out, "sce_sys") == 0 && (rc = clear_dir(d, path, NULL, 0)) != 0) return rc;
+        if (d->fself_on && join(path, sizeof path, out, "decrypted") == 0 && (rc = clear_dir(d, path, NULL, 0)) != 0)
+            return rc;
+    }
+    /* Only the title is decrypted, not its add-ons. */
+    ad_jn_open(out, job, fp, base, st == F_GO, d->decrypt_on && out == d->root_out, &files, &bytes);
+    if (st == F_GO)
+        fprintf(stderr, "app_dump: %s: going on; %llu files (%llu MiB) have arrived\n", out, (unsigned long long)files,
+                (unsigned long long)(bytes >> 20));
+    ad_add(d->h, files, bytes);
+    return 0;
+}
+
+/* The game info of the title mounted at `mnt`, in a fingerprint: the version is in it. */
+static uint64_t hash_params(uint64_t h, const char *mnt) {
+    static const char *const names[] = {"sce_sys/param.json", "sce_sys/param.sfo"};
+    char path[APP_DUMP_PATH_MAX], buf[4096];
+    unsigned i;
+    for (i = 0; i < 2; i++) {
+        ssize_t n;
+        int fd;
+        if (join(path, sizeof path, mnt, names[i]) != 0 || (fd = open(path, O_RDONLY)) < 0) continue;
+        while ((n = read(fd, buf, sizeof buf)) > 0) h = ad_hash(h, buf, (size_t)n);
+        close(fd);
+    }
+    return h;
+}
+
+/* The title is finished, and an add-on after it was cut off: whether that is this very dump. The add-ons
+ * finished before it become F_DONE, the one that was cut off F_GO, *base what they came to. */
+static int goes_on_with_dlc(const app_dump_args_t *a, dlc_t *dlcs, unsigned ndlc, uint64_t job, ad_base_t *base) {
+    ad_base_t *b = malloc(sizeof *b);
+    unsigned i, k, n, at = ndlc;
+    for (i = 0; b && i < ndlc; i++) {
+        char od[APP_DUMP_PATH_MAX];
+        if (dlcs[i].st != F_REDO || join(od, sizeof od, a->dest, dlcs[i].name) != 0 ||
+            !ad_jn_is(od, job, dlcs[i].sz.fp, b))
+            continue;
+        for (k = 0; k < b->ndone; k++) {
+            for (n = 0; n < ndlc; n++)
+                if (!strcmp(dlcs[n].name, b->done[k])) break;
+            if (n == ndlc || dlcs[n].st != F_LEFT || dlcs[n].sz.fp != b->done_fp[k]) break;
+        }
+        /* Two are open when it was cut off between them: the earlier one has fewer behind it. */
+        if (k < b->ndone || (at < ndlc && base->ndone <= b->ndone)) continue;
+        at = i;
+        *base = *b;
+    }
+    free(b);
+    if (at == ndlc) return 0;
+    dlcs[at].st = F_GO;
+    for (k = 0; k < base->ndone; k++)
+        for (n = 0; n < ndlc; n++)
+            if (!strcmp(dlcs[n].name, base->done[k])) dlcs[n].st = F_DONE;
+    return 1;
+}
+
+/* What the run came to so far, for the journal of the next add-on's folder. */
+static void base_now(const app_dump_result_t *r, const sizes_t *sz, ad_base_t *b) {
+    b->files = r->files;
+    b->bytes = r->bytes;
+    b->decrypted = r->decrypted;
+    b->decrypt_failed = r->decrypt_failed;
+    b->late = r->missing - sz->missing;
+    b->late_bytes = r->missing_bytes - sz->missing_bytes;
+    b->skipped = r->decrypt_skipped[0] != 0;
+}
+
+static int exists_already(app_dump_result_t *r) {
+    snprintf(r->cause, sizeof r->cause, "dump_exists");
+    return APP_DUMP_E_EXISTS;
+}
+
+/* dlcs (APP_DUMP_MAX_DLC of them) and base come zeroed. */
+static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r, dlc_t *dlcs,
+               ad_base_t *base) {
+    char sand[APP_DUMP_PATH_MAX], path[APP_DUMP_PATH_MAX], last[APP_DUMP_PATH_MAX];
+    unsigned ndlc = 0, todo = 0, i;
+    int ps4 = app_dump_is_ps4(a->title_id), rc = 0, status, main_done = 0, main_st = F_NEW, begun = 0;
+    uint32_t fw;
+    uint64_t job, there = 0, need;
+    sizes_t sz, all;
+    struct stat mst;
     struct statvfs sv;
     dump_t d;
 
@@ -1083,12 +1325,12 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         snprintf(r->cause, sizeof r->cause, "dump_io_failed: the destination path is too long");
         return APP_DUMP_E_IO;
     }
-    {
-        struct stat st;
-        if (lstat(r->path, &st) == 0) {
-            snprintf(r->cause, sizeof r->cause, "dump_exists");
-            return APP_DUMP_E_EXISTS;
-        }
+    /* A finished dump is never touched. (It may still have an add-on to go on with, below.) */
+    if (lstat(r->path, &mst) == 0) {
+        if (a->lite || !S_ISDIR(mst.st_mode)) return exists_already(r);
+        main_done = !unfinished(r->path);
+        if (main_done) drop_journal(r->path);
+        else main_st = F_REDO;
     }
 
     if (a->decrypt) {
@@ -1099,7 +1341,7 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
     d.root_out = r->path;
 
     /* The DLC mounted with the title (app_scan.c's app_find_dlc, by the folder listing). One whose
-     * folder exists in dest already is left alone. */
+     * folder exists in dest already is left alone, unless its dump did not finish. */
     if (a->dlc && cpath(path, sizeof path, "/mnt/sandbox/pfsmnt") == 0) {
         DIR *dp = opendir(path);
         struct dirent *e;
@@ -1107,18 +1349,23 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
             char od[APP_DUMP_PATH_MAX];
             struct stat st;
             unsigned k;
-            int dup = 0;
+            int dup = 0, s = F_NEW;
             if (!app_dump_dlc_name_ok(e->d_name, a->title_id)) continue;
-            for (k = 0; k < ndlc; k++) dup |= strcmp(dlcs[k], e->d_name) == 0;
+            for (k = 0; k < ndlc; k++) dup |= strcmp(dlcs[k].name, e->d_name) == 0;
             if (dup || snprintf(od, sizeof od, "%s/%s", a->dest, e->d_name) >= (int)sizeof od) continue;
-            if (lstat(od, &st) == 0) {
+            if (lstat(od, &st) == 0) s = !a->lite && unfinished(od) ? F_REDO : F_LEFT;
+            if (s == F_REDO) todo++;
+            if (s == F_LEFT && !a->lite) drop_journal(od);
+            if (s == F_LEFT && !main_done) {
                 fprintf(stderr, "app_dump: %s exists; that DLC is not dumped again\n", od);
                 continue;
             }
-            fmt_cut(dlcs[ndlc++], sizeof dlcs[0], "%s", e->d_name); /* app_dump_dlc_name_ok: < 96 */
+            dlcs[ndlc].st = s;
+            fmt_cut(dlcs[ndlc++].name, sizeof dlcs[0].name, "%s", e->d_name); /* app_dump_dlc_name_ok: < 96 */
         }
         if (dp) closedir(dp);
     }
+    if (main_done && !todo) return exists_already(r);
 
     /* What it takes, before anything is written. */
     note(h, "counting");
@@ -1126,62 +1373,90 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         static const char *const sfx[] = {"app0", "patch0"};
         for (i = 0; i < 2 && rc == 0; i++) {
             char img[APP_DUMP_PATH_MAX], mnt[APP_DUMP_PATH_MAX];
+            struct stat st;
             sizes_t ss;
             memset(&ss, 0, sizeof ss);
             if (cpath(img, sizeof img, "/mnt/sandbox/pfsmnt/%s-%s-nest/pfs_image.dat", a->title_id, sfx[i]) != 0 ||
                 cpath(mnt, sizeof mnt, "/mnt/sandbox/pfsmnt/%s-%s", a->title_id, sfx[i]) != 0)
                 continue;
-            if (is_file(img)) {
-                rc = app_dump_unpfs(img, NULL, 1, h, &sz.files, &sz.bytes);
+            if (stat(img, &st) == 0 && S_ISREG(st.st_mode)) {
+                sizes_t dec;
+                memset(&dec, 0, sizeof dec);
+                rc = app_dump_unpfs(img, NULL, 1, h, &ss.files, &ss.bytes);
                 if (rc == -1) rc = 0; /* an unreadable image fails at the copy, with its cause */
-                if (rc == 0 && d.decrypt_on) rc = size_tree(h, mnt, 0, &ss);
+                if (rc == 0 && d.decrypt_on) rc = size_tree(h, mnt, strlen(mnt), 0, &dec);
+                ss.self_files = dec.self_files;
+                ss.self_bytes = dec.self_bytes;
+                ss.fp = dec.fp + file_fp("pfs_image.dat", &st, 0);
             } else {
-                rc = size_tree(h, mnt, 0, &ss);
-                sz.files += ss.files;
-                sz.bytes += ss.bytes;
-                sz.missing += ss.missing;
-                sz.missing_bytes += ss.missing_bytes;
+                rc = size_tree(h, mnt, strlen(mnt), 0, &ss);
             }
-            sz.self_files += ss.self_files;
-            sz.self_bytes += ss.self_bytes;
+            sizes_add(&sz, &ss);
         }
     } else {
-        rc = size_tree(h, sand, 0, &sz);
+        rc = size_tree(h, sand, strlen(sand), 0, &sz);
     }
-    for (i = 0; i < ndlc && rc == 0; i++) {
-        sizes_t ss;
-        memset(&ss, 0, sizeof ss);
-        if (cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s", dlcs[i]) == 0) rc = size_tree(h, path, 0, &ss);
-        sz.files += ss.files;
-        sz.bytes += ss.bytes;
-        sz.missing += ss.missing;
-        sz.missing_bytes += ss.missing_bytes;
-    }
+    for (i = 0; i < ndlc && rc == 0; i++)
+        if (cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s", dlcs[i].name) == 0) {
+            rc = size_tree(h, path, strlen(path), 0, &dlcs[i].sz);
+            dlcs[i].sz.self_files = dlcs[i].sz.self_bytes = 0; /* never decrypted */
+        }
     if (rc == -2) {
         snprintf(r->cause, sizeof r->cause, "dump_cancelled");
         return APP_DUMP_E_CANCELLED;
     }
-    r->missing = sz.missing;
-    r->missing_bytes = sz.missing_bytes;
+    if (!d.decrypt_on) sz.self_files = sz.self_bytes = 0;
+
+    /* The very same dump as the one that was cut off: the title, its version, the options, and every
+     * file's name, size and date. Anything else starts over. */
+    {
+        uint64_t v[] = {sz.fp,
+                        sz.files,
+                        sz.bytes,
+                        sz.missing,
+                        sz.missing_bytes,
+                        (uint64_t)(!!a->decrypt | !!d.decrypt_on << 1 | !!d.fself_on << 2 | !!a->dlc << 3)};
+        job = ad_hash(ad_hash(AD_HASH_START, a->title_id, strlen(a->title_id)), v, sizeof v);
+        job = hash_params(job, sand);
+        if (ps4 && cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s-patch0", a->title_id) == 0)
+            job = hash_params(job, path);
+    }
+    if (main_st == F_REDO && ad_jn_is(r->path, job, sz.fp, NULL)) main_st = F_GO;
+    if (main_done && !goes_on_with_dlc(a, dlcs, ndlc, job, base)) return exists_already(r);
+
+    all = sz;
+    for (i = 0; i < ndlc; i++)
+        if (dlcs[i].st != F_LEFT) sizes_add(&all, &dlcs[i].sz);
+    r->missing = all.missing + base->late;
+    r->missing_bytes = all.missing_bytes + base->late_bytes;
     if (r->missing)
         fprintf(stderr, "app_dump: %s: %llu files (%llu MiB) are not on this console and are left out\n", a->title_id,
                 (unsigned long long)r->missing, (unsigned long long)(r->missing_bytes >> 20));
-    if (!d.decrypt_on) sz.self_files = sz.self_bytes = 0;
     if (a->lite) {
         /* Only what is made here is written here: the decrypted executables (twice with fself), and
          * the package entries and appmeta within the margin. */
-        r->source_bytes = sz.bytes;
-        sz.files = sz.bytes = 0;
+        r->source_bytes = all.bytes;
+        all.files = all.bytes = 0;
     }
 
     if (ad_mkdirs(a->dest) != 0) {
         fail_io(&d, "mkdir", a->dest);
         return APP_DUMP_E_IO;
     }
+    /* Room for what is still to come: a finished folder is not written again, and what an unfinished
+     * one holds is kept, or goes before its place is needed. With lite, the decrypted executables are
+     * new files here, not written over copies. */
+    need = all.bytes + (a->lite ? sz.self_bytes : 0) + (d.fself_on ? sz.self_bytes : 0);
+    if (main_done) there += sz.bytes + (d.fself_on ? sz.self_bytes : 0);
+    else if (main_st != F_NEW) there += tree_bytes(r->path, 0);
+    for (i = 0; i < ndlc; i++) {
+        if (dlcs[i].st == F_DONE) there += dlcs[i].sz.bytes;
+        else if ((dlcs[i].st == F_GO || dlcs[i].st == F_REDO) && join(path, sizeof path, a->dest, dlcs[i].name) == 0)
+            there += tree_bytes(path, 0);
+    }
+    need = (need > there ? need - there : 0) + AD_SPACE_MARGIN;
     if (statvfs(a->dest, &sv) == 0) {
         uint64_t avail = statvfs_avail_bytes(&sv);
-        /* lite: the decrypted executables are new files here, not written over copies. */
-        uint64_t need = sz.bytes + (a->lite ? sz.self_bytes : 0) + (d.fself_on ? sz.self_bytes : 0) + AD_SPACE_MARGIN;
         if (need > avail) {
             fprintf(stderr, "app_dump: %s needs %llu MiB, %s has %llu MiB free\n", a->title_id,
                     (unsigned long long)(need >> 20), a->dest, (unsigned long long)(avail >> 20));
@@ -1189,31 +1464,54 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
             return APP_DUMP_E_NO_SPACE;
         }
     }
-    if (h && h->set_total) h->set_total(h->arg, sz.files + sz.self_files, sz.bytes + sz.self_bytes);
+    if (h && h->set_total) h->set_total(h->arg, all.files + sz.self_files, all.bytes + sz.self_bytes);
 
-    if (ad_mkdirs(r->path) != 0) {
-        fail_io(&d, "mkdir", r->path);
-        return APP_DUMP_E_IO;
+    if (main_done) {
+        /* The title and its first add-ons are finished: their numbers, and on to the rest. */
+        r->files = base->files;
+        r->bytes = base->bytes;
+        r->decrypted = base->decrypted;
+        r->decrypt_failed = base->decrypt_failed;
+        if (base->skipped) snprintf(r->decrypt_skipped, sizeof r->decrypt_skipped, "dump_decrypt_unsupported_fw");
+        for (i = 0; i < base->ndone; i++) fmt_cut(r->dlc[r->dlc_count++], sizeof r->dlc[0], "%s", base->done[i]);
+        ad_add(h, sz.files + sz.self_files, sz.bytes + sz.self_bytes);
+        for (i = 0; i < ndlc; i++)
+            if (dlcs[i].st == F_DONE) ad_add(h, dlcs[i].sz.files, dlcs[i].sz.bytes);
+        last[0] = '\0';
+    } else {
+        rc = begin_folder(&d, r->path, main_st, job, sz.fp, base);
+        if (rc == 0) rc = ps4 ? ps4_dump(&d, r->path) : ps5_dump(&d, r->path);
+        if (ad_jn_close() != 0 && rc == 0) rc = fail_io(&d, "copy", r->path);
+        /* The title is complete before its DLC start: a later stop or failure leaves it described. */
+        if (rc == 0 && app_dump_write_info(a, r, (long long)time(NULL)) != 0)
+            fprintf(stderr, "app_dump: could not write %s/%s\n", r->path, INFO);
+        main_done = rc == 0;
+        fmt_cut(last, sizeof last, "%s", r->path);
     }
-    mark_begun(r->path);
-    rc = ps4 ? ps4_dump(&d, r->path) : ps5_dump(&d, r->path);
-    /* The title is complete before its DLC start: a later stop or failure leaves it described. */
-    if (rc == 0 && app_dump_write_info(a, r, (long long)time(NULL)) != 0)
-        fprintf(stderr, "app_dump: could not write %s/dump-info.json\n", r->path);
-    main_done = rc == 0;
-    if (main_done) mark_done(r->path);
     for (i = 0; i < ndlc && rc == 0; i++) {
         char od[APP_DUMP_PATH_MAX];
-        if (join(od, sizeof od, a->dest, dlcs[i]) != 0) continue;
-        if (ad_mkdirs(od) == 0) mark_begun(od);
-        if ((rc = dlc_dump(&d, dlcs[i], od)) == 0) {
-            fmt_cut(r->dlc[r->dlc_count++], sizeof r->dlc[0], "%s", dlcs[i]);
-            mark_done(od);
+        if (dlcs[i].st == F_DONE || dlcs[i].st == F_LEFT || join(od, sizeof od, a->dest, dlcs[i].name) != 0) continue;
+        begun = 1;
+        base_now(r, &all, base);
+        rc = begin_folder(&d, od, dlcs[i].st, job, dlcs[i].sz.fp, base);
+        /* Only now, so that at every moment one unfinished folder says how far the dump is. */
+        if (last[0]) finish_folder(&d, last);
+        last[0] = '\0';
+        if (rc == 0) rc = dlc_dump(&d, dlcs[i].name, od);
+        if (ad_jn_close() != 0 && rc == 0) rc = fail_io(&d, "copy", od);
+        if (rc == 0) {
+            fmt_cut(r->dlc[r->dlc_count++], sizeof r->dlc[0], "%s", dlcs[i].name);
+            base->done_fp[base->ndone] = dlcs[i].sz.fp;
+            fmt_cut(base->done[base->ndone++], sizeof base->done[0], "%s", dlcs[i].name);
+            fmt_cut(last, sizeof last, "%s", od);
         } else {
             mark_incomplete(od, rc == -2 ? "stopped" : r->cause);
         }
     }
-    ad_buf_release();
+    /* What the title and its add-ons came to, before the last of them is finished. */
+    if (rc == 0 && begun && app_dump_write_info(a, r, (long long)time(NULL)) != 0)
+        fprintf(stderr, "app_dump: could not write %s/%s\n", r->path, INFO);
+    if (rc == 0 && last[0]) finish_folder(&d, last);
 
     if (rc == -2) {
         snprintf(r->cause, sizeof r->cause, "dump_cancelled");
@@ -1225,8 +1523,22 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         status = APP_DUMP_E_IO;
     } else {
         status = APP_DUMP_OK;
-        if (ndlc && app_dump_write_info(a, r, (long long)time(NULL)) != 0)
-            fprintf(stderr, "app_dump: could not write %s/dump-info.json\n", r->path);
     }
+    return status;
+}
+
+int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r) {
+    dlc_t *dlcs = calloc(APP_DUMP_MAX_DLC, sizeof *dlcs);
+    ad_base_t *base = calloc(1, sizeof *base);
+    int status = APP_DUMP_E_IO;
+    if (dlcs && base) {
+        status = run(a, h, r, dlcs, base);
+    } else {
+        memset(r, 0, sizeof *r);
+        snprintf(r->cause, sizeof r->cause, "dump_io_failed: out of memory");
+    }
+    ad_buf_release();
+    free(dlcs);
+    free(base);
     return status;
 }
