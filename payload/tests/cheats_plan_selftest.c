@@ -152,6 +152,16 @@ static void test_order_mc4_zero_cave(void) {
     CHECK(locs[1].addr + locs[1].len <= 0x6324000);
 }
 
+static void test_page_locked(void) {
+    const uint64_t present = 0x1234567000ull | 0x7, nx = 1ull << 63, xo = 1ull << 58;
+    CHECK(cheat_page_locked(0x1400, present));           /* code */
+    CHECK(cheat_page_locked(0x1442, present | xo));      /* execute-only code */
+    CHECK(cheat_page_locked(0x1442, present | xo | nx)); /* execute-only wins */
+    CHECK(!cheat_page_locked(0x1442, present | nx));     /* data stays open to cheats */
+    CHECK(!cheat_page_locked(0x1360, present));          /* older firmware: as before */
+    CHECK(!cheat_page_locked(0x1360, present | xo));
+}
+
 static void test_module_is_game(void) {
     CHECK(cheat_module_is_game(0, "/app0/eboot.bin"));
     CHECK(cheat_module_is_game(0, "/system_ex/app/PPSA01234/eboot.bin"));
@@ -576,6 +586,7 @@ int main(void) {
     test_order_max_resources();
     test_order_mc4_zero_cave();
     test_addr_ok();
+    test_page_locked();
     test_module_is_game();
     test_patch_base_ok();
     test_exe_base_pick();

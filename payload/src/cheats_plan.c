@@ -148,6 +148,11 @@ int cheat_addr_ok(intptr_t addr, int len) {
     return a >= 0x10000ULL && end > a && end <= 0x800000000000ULL;
 }
 
+int cheat_page_locked(int fw, uint64_t pte) {
+    const uint64_t execute_only = 1ull << 58, no_execute = 1ull << 63;
+    return fw >= 0x1400 && ((pte & execute_only) || !(pte & no_execute));
+}
+
 int cheat_module_is_game(uint64_t handle, const char *path) {
     if (!path) path = "";
     if (strstr(path, "/app0/") != NULL) return 1;

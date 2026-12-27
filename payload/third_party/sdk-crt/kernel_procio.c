@@ -28,9 +28,10 @@ along with this program; see the file COPYING. If not, see
  * Walk the page table hierarchy (9 bit indices in 4 levels) to find the
  * entry of the physical address mapped to the vaddr of the given process.
  **/
+/* ps5upload: also hands out the entry itself (its flags say whether the page is code). */
 int
-kernel_proc_getpaddr(int pid, unsigned long vaddr, unsigned long* paddr,
-		     unsigned long* plen) {
+kernel_proc_getpte(int pid, unsigned long vaddr, unsigned long* paddr,
+		   unsigned long* plen, unsigned long* entry) {
   unsigned long table_offset;
   unsigned long table_index;
   unsigned long vmspace;
@@ -80,11 +81,20 @@ kernel_proc_getpaddr(int pid, unsigned long vaddr, unsigned long* paddr,
       *paddr &= (1ul << 52) - (1ul << bitpos);
       *paddr |= vaddr & ((1ul << bitpos) - 1);
       *plen = (*paddr | ((1ul << bitpos) - 1)) + 1 - *paddr;
+      *entry = pte;
       return 0;
     }
   }
 
   return -1;
+}
+
+
+int
+kernel_proc_getpaddr(int pid, unsigned long vaddr, unsigned long* paddr,
+		     unsigned long* plen) {
+  unsigned long entry;
+  return kernel_proc_getpte(pid, vaddr, paddr, plen, &entry);
 }
 
 

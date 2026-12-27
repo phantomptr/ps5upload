@@ -9087,6 +9087,13 @@
             "description": "Only meaningful for origin==\"registered\": backed by a mounted\ndisk image (.exfat/.ffpkg) vs a plain folder registration.",
             "type": "boolean"
           },
+          "installed_at": {
+            "description": "When it was put on the PS5 (Unix seconds, #1377): the date of its folder in an app root,\nwhich the listing gives anyway. Asking the PS5's own records takes a request per title.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "origin": {
             "description": "\"registered\" | \"pkg\" | \"system\" — see module comment above.",
             "type": "string"
@@ -10864,6 +10871,10 @@
       "LocalInventoryEntry": {
         "description": "A file in the local cache.",
         "properties": {
+          "file_name": {
+            "description": "The release file it was downloaded as (`kstuff-14xx.elf`), so a release with several files\nshows which one is here (#1379). Empty when not known.",
+            "type": "string"
+          },
           "mtime": {
             "description": "File mtime, seconds since the Unix epoch.",
             "type": "integer"
@@ -10887,6 +10898,7 @@
         "required": [
           "payload_id",
           "version",
+          "file_name",
           "path",
           "size",
           "mtime"

@@ -104,6 +104,12 @@ int cheat_plan_apply(cheat_loc_t *locs, int n, int turn_on,
  * canonical user limit, and not wrapping. */
 int cheat_addr_ok(intptr_t addr, int len);
 
+/* Whether the page behind page-table entry `pte` must be left alone on firmware `fw` (0x1442 for
+ * 14.42): program code on 14.00 and later. The hypervisor keeps those pages execute-only there,
+ * and the PS5 crashes as soon as one is read or written, through the kernel's direct map too
+ * (#1337). Code is a page without the no-execute bit, or with the execute-only one. */
+int cheat_page_locked(int fw, uint64_t pte);
+
 /* Whether a loaded module of the game's process may take a physical write: one of the game's
  * own. A module loaded from its /app0, or dynlib handle 0 when that is its executable (a path
  * ending in eboot.bin, or a path that could not be read, as handle 0 always was), or a module

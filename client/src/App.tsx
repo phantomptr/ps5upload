@@ -12,6 +12,7 @@ import { payloadCardLink, RUNNING_LINK } from "./screens/Payloads/payloadTabs";
 import { lazyWithReload } from "./lib/lazyWithReload";
 import { startWarmingScreens } from "./lib/warmScreens";
 import AppShell from "./layout/AppShell";
+import { SelectSheet } from "./components/SelectSheet";
 import { AndroidPipPicture, RemotePlayMini } from "./layout/RemotePlayMini";
 import { ConsoleAsks } from "./screens/Connection/consoles/ConsoleAsks";
 import { SaveSyncPrompt } from "./screens/Saves/SaveSyncPrompt";
@@ -256,6 +257,7 @@ export default function App() {
         <SaveSyncPrompt />
       </div>
       <AndroidPipPicture />
+      <SelectSheet />
     </>
   );
 }

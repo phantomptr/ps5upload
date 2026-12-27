@@ -2552,6 +2552,8 @@ export interface PayloadReleaseInfo {
 export interface PayloadLocalEntry {
   payload_id: string;
   version: string;
+  /** The release file it was downloaded as; "" or absent when not known. */
+  file_name?: string;
   path: string;
   size: number;
   mtime: number;
@@ -4448,6 +4450,8 @@ export interface InstalledTitle {
   saveTitleId?: string;
   /** It says it is an app, not a game (#1233). */
   app?: boolean;
+  /** When it was put on the PS5 (Unix seconds); absent when the PS5 did not say. */
+  installedAt?: number;
 }
 
 export interface InstalledAppsResult {
@@ -4477,6 +4481,7 @@ export async function appsInstalled(
       system?: boolean;
       save_title_id?: string;
       app?: boolean;
+      installed_at?: number;
     }>;
     registered_unavailable?: boolean;
     incomplete?: boolean;
@@ -4493,6 +4498,7 @@ export async function appsInstalled(
       system: !!t.system,
       ...(t.save_title_id ? { saveTitleId: t.save_title_id.toUpperCase() } : {}),
       ...(t.app ? { app: true } : {}),
+      ...(t.installed_at ? { installedAt: t.installed_at } : {}),
     }));
   return {
     titles,

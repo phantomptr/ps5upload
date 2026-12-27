@@ -14,6 +14,7 @@
 import { create } from "zustand";
 
 import { useRemotePlayStore, type RpPrefs } from "../state/remotePlay";
+import { isPlayStationPortal } from "./platform";
 
 /** The activity's JavaScript interface (MainActivity, step 12 of android-postinit-patch.sh). */
 export interface AndroidPipBridge {
@@ -30,8 +31,9 @@ export const PIP_EVENT = "ps5upload-pip";
 /** Android allows shapes between 1:2.39 and 2.39:1. */
 const MAX_SHAPE = 2.39;
 
+/** Null on a PlayStation Portal too: the app never gets the screen back there (#1358). */
 export function androidPipBridge(): AndroidPipBridge | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || isPlayStationPortal()) return null;
   const b = (window as unknown as { PS5UploadPip?: AndroidPipBridge }).PS5UploadPip;
   return b && typeof b.setActive === "function" ? b : null;
 }

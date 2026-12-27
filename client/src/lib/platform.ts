@@ -25,6 +25,14 @@ export function isAndroid(): boolean {
   return /android/i.test(ua());
 }
 
+/** A PlayStation Portal: Android under its board's name, with a build named after its firmware
+ *  ("Android 13; Bengal for arm64 Build/7.3.0-..."). Its system parts have gaps of their own:
+ *  coming back from picture in picture never works, and opening a drop-down list closes the app
+ *  (#1358). */
+export function isPlayStationPortal(): boolean {
+  return isAndroid() && /Bengal for arm64 Build\/\d+\.\d+\.\d+-/i.test(ua());
+}
+
 export function isWindows(): boolean {
   return /windows/i.test(ua());
 }

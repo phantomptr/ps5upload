@@ -3515,6 +3515,12 @@ helper stops during those 30 seconds, the helper pauses that game's cheats and s
 a cheat that crashes a game can't do it again on every start. Switch any of that game's cheats to
 resume.
 
+**Q: Why does the app refuse a cheat on firmware 14?**
+Most cheats change a game's program code. On firmware 14.00 and later the PS5 crashes as soon as
+that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why the cheat
+wasn't switched on. Cheats that only change values in the game's memory, such as money or health,
+can still work. Older firmware isn't affected.
+
 **Q: My cheat is On but doesn't seem to work.**
 Look at the small line under its switch (Cheats, the game's page, Play's Game panel, Minion ›
 Cheats); it shows what happened in the running game, not only the saved switch. From 10.7.2:

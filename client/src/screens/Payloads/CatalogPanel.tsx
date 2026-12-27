@@ -954,7 +954,7 @@ function PayloadRow({
       {open && (
         <div id={detailsId} className="space-y-3 px-4 pb-3 ps-[2.625rem]">
           <p className="max-w-3xl text-xs leading-relaxed">{text.description}</p>
-          {downloadable && <PayloadVersions id={info.id} have={local?.version ?? null} busy={busy} onDownload={onDownload} />}
+          {downloadable && <PayloadVersions id={info.id} have={local?.version ?? null} haveFile={local?.file_name} busy={busy} onDownload={onDownload} />}
         </div>
       )}
       {error && (
@@ -974,12 +974,15 @@ const VERSIONS_SHOWN = 5;
 function PayloadVersions({
   id,
   have,
+  haveFile,
   busy,
   onDownload,
 }: {
   id: string;
   /** The version on this computer, if any. */
   have: string | null;
+  /** Which of that release's files it is, when known. */
+  haveFile?: string;
   busy: boolean;
   onDownload: (tag: string, file?: string) => void;
 }) {
@@ -1011,6 +1014,10 @@ function PayloadVersions({
     return <p className="text-xs text-[var(--color-muted)]">{tr("payloads_versions_none", undefined, "Its project lists no file to download.")}</p>;
   }
   const shown = all ? list : list.slice(0, VERSIONS_SHOWN);
+  // The file here, by its own name: a release can have one per firmware (#1379). A copy from before
+  // its name was kept is the usual one, the first.
+  const hereOf = (v: PayloadVersion) =>
+    haveFile ? v.files.find((f) => f.name === haveFile) : v.files[0];
   return (
     <div data-testid={`payload-versions-${id}`}>
       <h3 className="mb-1 text-xs font-semibold">{tr("payloads_versions", undefined, "Versions")}</h3>
@@ -1031,9 +1038,10 @@ function PayloadVersions({
                 <span className="inline-flex items-center gap-1 text-[var(--color-good)]">
                   <CheckCircle2 size={11} aria-hidden />
                   {tr("payloads_on_this_computer", undefined, "On this computer")}
+                  {v.files.length > 1 && hereOf(v)?.name && <span>· {hereOf(v)?.name}</span>}
                 </span>
               )}
-              {(v.tag === have ? v.files.slice(1) : v.files).map((f) => (
+              {v.files.filter((f) => v.tag !== have || f !== hereOf(v)).map((f) => (
                 <Button
                   key={f.name}
                   variant="ghost"

@@ -57,7 +57,7 @@ const updateRow = (id: string, installed: string, latest: string, newer: boolean
 
 async function open(page: Page) {
   const calls: string[] = [];
-  let here = [local("shadowmountplus", "1.7beta11", "shadowmountplus.elf"), local("nanodns", "0.4", "nanodns.elf")];
+  let here = [local("shadowmountplus", "1.7beta11", "shadowmountplus.elf"), { ...local("nanodns", "0.4", "nanodns.elf"), file_name: "nanodns-14xx.elf" }];
   let smp = "1.7beta11";
   let stored = ["shadowmountplus.elf", "mine.elf"];
   let boot = ["local/shadowmountplus"];
@@ -86,7 +86,8 @@ async function open(page: Page) {
         published_at: `2026-0${8 - i}-04T00:00:00Z`,
         html_url: "https://github.com/x",
         prerelease: i === 0,
-        files: [{ name: "nanodns.elf", size: 129_000 }],
+        // One release with a build per firmware (#1379); the copy here is the second.
+        files: [{ name: "nanodns.elf", size: 129_000 }, ...(tag === "0.4" ? [{ name: "nanodns-14xx.elf", size: 131_000 }] : [])],
       }));
     const dl = /^\/api\/payloads\/([^/]+)\/download$/.exec(path);
     if (dl) {
@@ -160,6 +161,9 @@ for (const [name, size] of [["desktop", { width: 1280, height: 900 }], ["phone",
       const versions = root(page).getByTestId("payload-versions-nanodns");
       await expect(versions.getByText("Pre-release")).toHaveCount(1);
       await expect(versions.getByText("On this computer")).toHaveCount(1);
+      await expect(versions.getByText("· nanodns-14xx.elf")).toBeVisible();
+      await expect(versions.getByRole("button", { name: "nanodns.elf", exact: true })).toBeVisible();
+      await expect(versions.getByRole("button", { name: "nanodns-14xx.elf" })).toHaveCount(0);
       if (SHOTS) await page.screenshot({ path: `${SHOTS}/versions-${name}.png` });
       await versions.getByRole("button", { name: "Show all 6" }).click();
       await versions.getByRole("button", { name: "Download" }).first().click();

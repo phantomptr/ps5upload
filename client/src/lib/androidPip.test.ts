@@ -16,6 +16,7 @@ import { useRemotePlayStore } from "../state/remotePlay";
 import {
   PIP_EVENT,
   androidPipAvailable,
+  androidPipBridge,
   aspectOf,
   installAndroidPip,
   pipRequest,
@@ -126,5 +127,19 @@ describe("installAndroidPip", () => {
     const undo = installAndroidPip();
     expect(useAndroidPipStore.getState().inPip).toBe(true);
     undo();
+  });
+});
+
+describe("a PlayStation Portal (#1358)", () => {
+  const PORTAL =
+    "Mozilla/5.0 (Linux; Android 13; Bengal for arm64 Build/7.3.0-20261002.r1-rel; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.123 Safari/537.36";
+  afterEach(() => vi.unstubAllGlobals());
+  it("has no picture in picture: the app never gets the screen back from it there", () => {
+    vi.stubGlobal("window", { PS5UploadPip: { setActive: () => {} } });
+    vi.stubGlobal("navigator", { userAgent: PORTAL });
+    expect(androidPipBridge()).toBeNull();
+    expect(androidPipAvailable()).toBe(false);
+    vi.stubGlobal("navigator", { userAgent: PORTAL.replace("Bengal for arm64 Build/7.3.0-20261002.r1-rel", "Pixel 9 Build/BP2A.250605.031") });
+    expect(androidPipBridge()).not.toBeNull();
   });
 });

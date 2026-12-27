@@ -143,6 +143,9 @@ unsigned long kernel_get_proc(int pid);
 int kernel_proc_getpaddr(int pid, unsigned long vaddr,
 			 unsigned long *paddr, unsigned long *plen);
 
+int kernel_proc_getpte(int pid, unsigned long vaddr, unsigned long *paddr,
+		       unsigned long *plen, unsigned long *entry);
+
 
 unsigned long kernel_get_ucred_authid(int pid);
 int           kernel_set_ucred_authid(int pid, unsigned long authid);

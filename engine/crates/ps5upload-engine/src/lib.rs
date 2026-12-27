@@ -7109,6 +7109,10 @@ struct InstalledApp {
     /// `CATEGORY`, #1233). Only when the listing read either.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     app: bool,
+    /// When it was put on the PS5 (Unix seconds, #1377): the date of its folder in an app root,
+    /// which the listing gives anyway. Asking the PS5's own records takes a request per title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installed_at: Option<i64>,
 }
 
 /// What `/user/appmeta` says about an installed title.
@@ -7414,6 +7418,7 @@ async fn ps5_apps_installed(
                         )
                     };
                     titles.push(InstalledApp {
+installed_at: None,
                         app,
                         save_title_id,
                         title_id: tid.clone(),
@@ -7427,6 +7432,7 @@ async fn ps5_apps_installed(
                     let m = appmeta_title_meta(&addr, &tid, &mut appdb);
                     let name = m.name.unwrap_or_else(|| tid.clone());
                     titles.push(InstalledApp {
+installed_at: None,
                         app: m.app,
                         save_title_id: m.save_title_id,
                         title_id: tid.clone(),
@@ -7458,6 +7464,8 @@ async fn ps5_apps_installed(
             // Whether the list below is the console's whole installed set.
             let mut complete = listing_whole;
             let mut app_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut folder_dates: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
             // Whether the internal drive's listing was read whole: None when it could not be
             // read at all.
             let mut internal_whole: Option<bool> = None;
@@ -7466,7 +7474,13 @@ async fn ps5_apps_installed(
                     if root == "/user/app" {
                         internal_whole = Some(whole);
                     }
-                    app_dirs.extend(entries.into_iter().map(|e| e.name));
+                    for e in entries {
+                        if e.mtime > 0 {
+                            let at = folder_dates.entry(e.name.clone()).or_insert(e.mtime);
+                            *at = e.mtime.max(*at);
+                        }
+                        app_dirs.insert(e.name);
+                    }
                 }
             }
             complete = complete
@@ -7519,6 +7533,7 @@ async fn ps5_apps_installed(
                             None => ("pkg", false, String::new()),
                         };
                         titles.push(InstalledApp {
+installed_at: None,
                             app: false,
                             save_title_id: None,
                             title_id: tid,
@@ -7553,6 +7568,7 @@ async fn ps5_apps_installed(
                         reg.title_name.clone()
                     };
                     titles.push(InstalledApp {
+installed_at: None,
                         app: false,
                         save_title_id: None,
                         system: false,
@@ -7581,6 +7597,9 @@ async fn ps5_apps_installed(
                 });
             }
 
+            for t in &mut titles {
+                t.installed_at = folder_dates.get(&t.title_id).copied();
+            }
             // Stable order: registered first, then package installs; within
             // packages, system-flagged (dangerous) titles sort last; alpha
             // within each tier so the grid doesn't reshuffle between refreshes.
