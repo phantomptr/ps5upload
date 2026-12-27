@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Queue, QueueItem } from "../queue/queue";
 import { failText, itemLine, waitText } from "../queue/QueueList";
 import { t } from "../strings";
-import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
+import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, nameEntry, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
 import { LibraryRowView, rowGames } from "./LibraryRow";
 import { groupEntries } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
@@ -204,6 +204,20 @@ describe("Games grid model (#1073)", () => {
     expect(text).toContain("01.020.000");
     // the package size once (no staging copy on the way)
     expect(text).toContain(t("cw_lib_confirm_where", { size: "1.2 KB" }).slice(0, 10));
+  });
+
+  it("asks about add-ons by name, never as a game and its update (#1388)", () => {
+    const [game] = installPlan(mergeStore(GROUPS, new Map()).find((s) => s.titleId === "PPSA01650")!).map((p) => p.entry);
+    const addons = (n: number) => Array.from({ length: n }, (_, i) => ({ ...game, key: `d${i}`, at: `/d${i}.pkg`, type: "dlc" as const, fake: true, title: `Add-on ${i}` }));
+    const two = installConfirmText(addons(2));
+    expect(two).toMatch(/^Add-on 0, Add-on 1\. /);
+    const many = installConfirmText(addons(246));
+    expect(many).toMatch(/^Add-on 0, Add-on 1, Add-on 2, .*243.*\. /);
+    for (const text of [two, many]) expect(text).not.toContain("update");
+    // One name can't be for all of them; a single add-on keeps the offer.
+    expect(nameEntry(addons(2))).toBeNull();
+    expect(nameEntry(addons(246))).toBeNull();
+    expect(nameEntry(addons(1))?.key).toBe("d0");
   });
 
   it("scans by itself what is a day old or never scanned, never a share an install reads from", () => {

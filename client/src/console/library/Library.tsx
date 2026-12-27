@@ -436,16 +436,22 @@ export function DrivePicker({ e, p, onClose, onPick }: { e: Entry; p: LibraryVie
   );
 }
 
+/** Install all DLC asks about add-ons; every other list is a game, or a game and its update. */
+const areAddons = (entries: readonly Entry[]) => entries.length > 2 || (entries.length > 1 && entries.some((e) => e.type === "dlc"));
+
 /**
  * What the confirm before Install says (#1073): each package's name, version and size, in the
- * order they install, and where it goes. The console installs where its own install location is
+ * order they install (of several add-ons a few names, #1388), and where it goes. The console installs where its own install location is
  * set, and needs about the package's size free there (no copy is kept on the way).
  */
 export function installConfirmText(entries: readonly Entry[]): string {
   const one = (e: Entry) =>
     t("cw_lib_confirm_item", { name: displayName(e), version: e.version || "?", size: e.size > 0 ? formatBytes(e.size) : "?" });
-  const what =
-    entries.length > 1 ? t("cw_lib_confirm_two", { base: one(entries[0]), update: one(entries[1]) }) : t("cw_lib_confirm_one", { item: one(entries[0]) });
+  const what = areAddons(entries)
+    ? t("cw_lib_confirm_one", { item: someNames(entries.map(displayName)) })
+    : entries.length > 1
+      ? t("cw_lib_confirm_two", { base: one(entries[0]), update: one(entries[1]) })
+      : t("cw_lib_confirm_one", { item: one(entries[0]) });
   const total = entries.reduce((n, e) => n + (e.size > 0 ? e.size : 0), 0);
   return `${what} ${t("cw_lib_confirm_where", { size: formatBytes(total) })}`;
 }
@@ -480,8 +486,10 @@ export interface ShareRename {
 
 /** The package whose name Install offers to change (#1140): the first fake PS5 package, or PS4 one
  *  (#1170: the package itself says whether its name can change). The game's before an update's: an
- *  update is offered when no game is installed with it (#1318, a backport has a name of its own). */
+ *  update is offered when no game is installed with it (#1318, a backport has a name of its own).
+ *  Of several add-ons none: one name can't be for all of them (#1388). */
 export function nameEntry(entries: readonly Entry[]): Entry | null {
+  if (areAddons(entries)) return null;
   const named = entries.filter((e) => e.kind === "pkg" && (e.platform === "ps4" || (e.platform === "ps5" && e.fake)));
   return named.find((e) => e.type !== "patch") ?? named[0] ?? null;
 }
