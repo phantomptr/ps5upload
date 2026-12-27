@@ -35,6 +35,7 @@ fn is_junk(name: &str) -> bool {
             | ".trashes"
             | "__macosx"
     ) || name.starts_with("._")
+        || name.starts_with(".ps5u-dump-journal")
 }
 
 fn has_junk(path: &str) -> bool {

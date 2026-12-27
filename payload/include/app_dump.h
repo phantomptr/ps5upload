@@ -9,7 +9,8 @@
  *   "fself":false,"dlc":true}
  *   The title must be mounted (running): <sandbox>/<ID>-app0, else "dump_not_running". It is written
  *   to <dest>/<ID>-app (PS5) or <dest>/<ID> (PS4, the app and its patch merged as ps5-app-dumper's
- *   unsplit layout does); an existing folder is "dump_exists", a drive without room "dump_no_space".
+ *   unsplit layout does); an existing folder is "dump_exists" (unless it is one to go on with, below), a
+ *   drive without room for what is still missing "dump_no_space".
  *   PS5: the package's sce_sys entries, the mounted app0, the appmeta (user and system), trophy and
  *   UDS files. PS4: the package's and the patch package's sce_sys entries, the nested PFS images (or
  *   the mounted tree), nptitle/npbind and the trophy. With "dlc", each mounted DLC (<...>-ac) goes
@@ -19,6 +20,14 @@
  *   "dump_decrypt_unsupported_fw"); with "fself" too, each decrypted ELF is kept under
  *   <out>/decrypted/ and the dump gets a fake-signed SELF in its place.
  *   Stop: the partial folder stays, with dump-incomplete.txt in it ("dump_cancelled").
+ *   Going on: the same request again goes on with a folder that has dump-incomplete.txt in it (the PS5
+ *   switched off, the helper ended, an error, a stop). Files that arrived whole stay, the rest is
+ *   copied, and the end is what a dump in one go makes; the job's total stays the whole dump and its
+ *   progress begins at what is there. It has to be the very same dump: the title, its game info (so its
+ *   version), the options, and the name, size and date of every file. If not, or when nothing says what
+ *   arrived, the unfinished folder is emptied and the dump starts over. How a file is known to be whole:
+ *   app_dump_journal.c, whose .ps5u-dump-journal is in the folder until the dump is finished. A finished
+ *   dump is never touched: when an add-on after it was cut off, only the add-ons go on.
  *   Result: {"path","files","bytes","decrypted","decrypt_failed","decrypt_skipped","dlc":[..],"fw"},
  *   also written to <out>/dump-info.json with "title_id" and "finished" (unix seconds).
  *   One dump at a time ("dump_busy").
@@ -27,9 +36,10 @@
  *   nothing the computer can read from the mounted title itself is copied: <out> holds only what
  *   is made on the console (the package's sce_sys entries that the mounted title does not have,
  *   the appmeta, trophy and UDS files, and the decrypted executables, with decrypted/ for "fself"),
- *   the same for each DLC. The engine copies the mounted title (<sandbox>/<ID>-app0, each DLC's
- *   mount) to the computer and lays <out> over it: the same files, by the same precedence, as a
- *   dump on a drive. The result adds "source_bytes", the size of what the engine copies itself.
+ *   the same for each DLC. It never goes on: an existing <out> is "dump_exists". The engine copies the
+ *   mounted title (<sandbox>/<ID>-app0, each DLC's mount) to the computer and lays <out> over it: the
+ *   same files, by the same precedence, as a dump on a drive. The result adds "source_bytes", the size
+ *   of what the engine copies itself.
  *
  *   A mounted title lists every file of its package, also those of parts that are not on this
  *   console (PlayGo chunks for the other PS5 model or another language, or still downloading);

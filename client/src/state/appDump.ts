@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { appDump, type AppDumpRequest, type AppDumpResult } from "../api/appDump";
+import { appDump, dumpGoesOn, type AppDumpRequest, type AppDumpResult } from "../api/appDump";
 import { fsOpCancel, fsOpStatus } from "../api/ps5";
 import { transferAddr } from "../lib/addr";
 import { beginTask } from "./trackTask";
@@ -22,6 +22,8 @@ export interface DumpJob {
   silentMs?: number;
   result?: AppDumpResult;
   error?: string;
+  /** The folder on the PS5 of a dump that was cut off or stopped, when the next try goes on there. */
+  keptOn?: string;
   stopping?: boolean;
 }
 
@@ -75,6 +77,9 @@ async function runNext(host: string): Promise<void> {
     patch(job.id, { state: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : msg });
     if (cancelled) task.done();
     else task.fail(e);
+    const folder = job.req.toComputer ? "" : dumpFolder(job.req);
+    // Not waited for: a PS5 that is off takes a while not to answer.
+    if (folder) void dumpGoesOn(addr, folder).then((on) => on && patch(job.id, { keptOn: folder }));
   } finally {
     finished = true;
     await poller;
@@ -109,6 +114,11 @@ export const useAppDumpStore = create<DumpStore>(() => ({
     }));
   },
 }));
+
+/** The folder on the PS5 a dump goes to (app_dump_out_path in payload/src/app_dump_core.c). */
+export function dumpFolder(req: Pick<AppDumpRequest, "dest" | "titleId">): string {
+  return `${req.dest.replace(/\/+$/, "")}/${req.titleId}${req.titleId.startsWith("CUSA") ? "" : "-app"}`;
+}
 
 /** The folder on this computer that holds what a cut-off dump had copied, when it can go on. */
 export function dumpKeptIn(error: string | undefined): string | null {

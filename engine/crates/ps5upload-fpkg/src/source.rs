@@ -377,6 +377,8 @@ pub(crate) fn is_junk(name: &str) -> bool {
         || lower == ".spotlight-v100"
         || lower == ".trashes"
         || name.starts_with("._")
+        // What an unfinished dump has got so far (payload/src/app_dump_journal.c).
+        || name.starts_with(".ps5u-dump-journal")
 }
 
 /// How errors name the directory a walk is in, from its `prefix` (its path and a `/`, or
@@ -1826,6 +1828,8 @@ mod tests {
         std::fs::write(dir.join("sce_sys/about/right.sprx"), [0u8; 5]).unwrap();
         std::fs::write(dir.join(".DS_Store"), [0u8; 3]).unwrap();
         std::fs::write(dir.join("._eboot.bin"), [0u8; 3]).unwrap();
+        std::fs::write(dir.join(".ps5u-dump-journal"), [0u8; 3]).unwrap();
+        std::fs::write(dir.join(".ps5u-dump-journal.ps5u-part"), [0u8; 3]).unwrap();
         std::fs::create_dir_all(dir.join(".Spotlight-V100")).unwrap();
         std::fs::write(dir.join(".Spotlight-V100/x"), [0u8; 3]).unwrap();
         std::fs::create_dir_all(dir.join(".Trashes/501")).unwrap();
