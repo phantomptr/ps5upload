@@ -760,6 +760,14 @@ impl Pool {
         LiveJob { pool: self, name }
     }
 
+    /// Whether the job with this id is running here ([`Pool::live_job`]).
+    pub(crate) fn is_live(&self, id: &[u8; 16]) -> bool {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&ava1::hex::encode(id))
+    }
+
     /// SPEC.md §14.3: removes job directories under `<ava dir>/jobs` (receiver journals) and
     /// `<ava dir>/send` (sender outboards) idle for more than `max_age_s` as of `now_unix`,
     /// except jobs running in this process. Returns how many were removed. Blocking file I/O:
@@ -768,6 +776,8 @@ impl Pool {
         if self.dir.as_os_str().is_empty() {
             return 0; // an unavailable pool has no directory
         }
+        // First the downloads that wait for a next try: their received bytes go with the journal.
+        crate::download::sweep_kept(self, now_unix);
         let live = |name: &str| {
             self.live
                 .lock()

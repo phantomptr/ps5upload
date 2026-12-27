@@ -153,6 +153,8 @@ pub struct Outcome {
     pub item: String,
     /// `done`, `failed`, or `needs_save`: that user has no save of the game to put it in yet.
     pub result: String,
+    /// Why it failed; with `done`, the files that were being written to the whole time, so their
+    /// copies may mix old and new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
 }
@@ -307,7 +309,7 @@ fn begin(
 
 /// Waits for a transfer, showing its bytes and passing a cancel on. A job cancelled by someone else
 /// ends the run the same way.
-fn follow_job(job: &str) -> Result<(), String> {
+fn follow_job(job: &str) -> Result<Value, String> {
     shared().lock().unwrap_or_else(|e| e.into_inner()).job = Some(job.to_string());
     loop {
         if CANCEL.load(Ordering::Relaxed) {
@@ -321,7 +323,7 @@ fn follow_job(job: &str) -> Result<(), String> {
             s.total_bytes = n("total_bytes");
         });
         match v.get("status").and_then(Value::as_str) {
-            Some("done") => return Ok(()),
+            Some("done") => return Ok(v),
             Some("failed") => {
                 return Err(v
                     .get("error")
@@ -594,7 +596,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         if let Some(why) = run_over(&result) {
             return Err(why);
         }
-        note(&mut m, GROUP_SAVES, &entry.title_id, result);
+        note(&mut m, GROUP_SAVES, &entry.title_id, result, &[]);
         write_manifest(&root, &m)?;
     }
     for (path, group) in &folders {
@@ -606,36 +608,63 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.bytes = 0;
             s.total_bytes = 0;
         });
-        let result = copy_down(host, &root, path);
+        let (result, changing) = match copy_down(host, &root, path) {
+            Ok(changing) => (Ok(()), changing),
+            Err(e) => (Err(e), Vec::new()),
+        };
         if let Some(why) = run_over(&result) {
             return Err(why);
         }
         if result.is_ok() {
             add_folder(&mut m, group, path);
         }
-        note(&mut m, group, path, result);
+        note(&mut m, group, path, result, &changing);
         write_manifest(&root, &m)?;
     }
     m.complete = true;
     write_manifest(&root, &m)
 }
 
-fn copy_down(host: &str, root: &Path, path: &str) -> Result<(), String> {
+/// Copies the console folder `path` into the backup. A file that was written to meanwhile is copied
+/// again by itself; the ones that never held still are the answer.
+fn copy_down(host: &str, root: &Path, path: &str) -> Result<Vec<String>, String> {
     let local = local_path(root, path).ok_or("not a path a backup can hold")?;
     let parent = local.parent().ok_or("not a path a backup can hold")?;
     std::fs::create_dir_all(parent)
         .map_err(|e| crate::state_io::describe("the backup folder", parent, &e))?;
+    let mut changing = Vec::new();
+    for file in copy_once(host, path, parent, "folder")? {
+        let src = format!("{path}/{file}");
+        let Some(dir) = local_path(root, &src).and_then(|l| l.parent().map(Path::to_path_buf))
+        else {
+            changing.push(file);
+            continue;
+        };
+        let again = save_backup::until_still(Duration::from_secs(1), || {
+            copy_once(host, &src, &dir, "file")
+        });
+        match again {
+            Ok(c) if c.is_empty() => {}
+            Err(e) if run_over(&Err(e.clone())).is_some() => return Err(e),
+            // Still written to, or gone by now: the first copy is there.
+            _ => changing.push(file),
+        }
+    }
+    prune(&local);
+    Ok(changing)
+}
+
+/// One copy of a file or folder into `dest`; the files that were written to while they were read.
+fn copy_once(host: &str, src: &str, dest: &Path, kind: &str) -> Result<Vec<String>, String> {
     let start = post(
         "/api/transfer/download",
-        json!({ "addr": host, "src_path": path, "dest_dir": parent.to_string_lossy(), "kind": "folder" }),
+        json!({ "addr": host, "src_path": src, "dest_dir": dest.to_string_lossy(), "kind": kind }),
     )?;
     let job = start
         .get("job_id")
         .and_then(Value::as_str)
         .ok_or("download did not start")?;
-    follow_job(job)?;
-    prune(&local);
-    Ok(())
+    Ok(save_backup::changed_in(&follow_job(job)?))
 }
 
 fn add_folder(m: &mut Manifest, group: &str, path: &str) {
@@ -655,8 +684,17 @@ fn add_folder(m: &mut Manifest, group: &str, path: &str) {
     });
 }
 
-fn note(m: &mut Manifest, group: &str, item: &str, result: Result<(), String>) {
-    let o = outcome(group, item, result);
+fn note(
+    m: &mut Manifest,
+    group: &str,
+    item: &str,
+    result: Result<(), String>,
+    changing: &[String],
+) {
+    let mut o = outcome(group, item, result);
+    if o.result == "done" && !changing.is_empty() {
+        o.detail = Some(changing.join(", "));
+    }
     if o.result != "done" {
         m.failed.push(o.clone());
     }
@@ -873,7 +911,7 @@ fn copy_up(host: &str, root: &Path, path: &str) -> Result<(), String> {
         .get("job_id")
         .and_then(Value::as_str)
         .ok_or("upload did not start")?;
-    follow_job(job)
+    follow_job(job).map(|_| ())
 }
 
 // ── routes ──────────────────────────────────────────────────────────────

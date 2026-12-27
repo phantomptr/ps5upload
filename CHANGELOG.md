@@ -6,6 +6,24 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A folder download or backup no longer says "done" with a file missing.** If the connection to the PS5 broke for a moment while anything in that folder changed, the file being copied right then could be left out, without any error. This affected downloads of folders and Backup & Restore, and in rare cases backups of single saves, at least since 14.0.7. Now the file arrives, and before a new folder is called done, every file has to be there in full. **If you made a backup over a shaky connection, please make it again.**
+- **A save that's written during a backup is copied again.** With a game open, Backup & Restore could keep a save that was half old and half new. It now copies the save again, up to three times, and says so if the game never stops writing. Other files that keep changing, such as logs, are named at the end, and a download tells you about them too.
+- **A download goes on where it stopped.** When the connection to the PS5 was lost for good, or the app was closed in the middle, start the same download into the same folder again: it continues from what had already arrived. If the file changed on the PS5, it starts over. What you don't come back for is deleted after a week. This is for files and folders saved to your computer, not for .zip downloads.
+- **A transfer that gets nothing through for 10 minutes explains itself.** It used to end with "no durable progress for 600s; giving up". Now it says that the connection probably keeps breaking, and what to check.
+- **Downloads in a browser never mix two versions of a file.** If a file was replaced on the PS5 while the browser continued a download, you could get the old beginning with the new end.
+- **Cheats no longer crash a PS5 on firmware 14.** Most cheats change a game's program code, and on 14.00 and later the PS5 crashes when that is touched. The app now refuses such a cheat there and tells you why. Cheats that only change values, such as money or health, can still work. Based on a tester's findings on 14.10, not tried on a real PS5 by us yet.
+- **Switching a game patch off really takes it out.** If you switched on an XML patch while the cheat engine was still off, switching it off later only looked as if it worked: the patch stayed in the game until you restarted it.
+- **A cheat that doesn't fit your game any more can be switched off.** After a game or firmware update the app refused both on and off, so the cheat was tried again at every start of the game.
+- **A payload update stays with the file you chose (#1379).** If a release has one file per firmware, such as kstuff for 13.60 and for 14, an update could bring the other one. It now takes the same file again, and the version list shows which one is on your computer.
+- **Added time sorts games that are only on the PS5 (#1377).** They were sorted by name. Now the newest one comes first, by the date the PS5 has for it.
+- **PlayStation Portal (#1358):** lists such as **Picture** and **Frame rate** no longer close the app, and the picture no longer shrinks into a small window when you leave the app, because the Portal never came back from it. Not tried on a real Portal yet.
+- **A warning for PS4 games that can crash the PS5 later (#1382).** Some PS4 packages, often updates, have damaged add-on IDs. Once one is installed, the PS5 can crash about 3 minutes after every start, whichever game you play. The app now says so in the install list and on the game's page. Packages the Workshop makes from such a game no longer have the damaged IDs. Based on other people's reports, not tried on a real PS5 by us. Your library is read once more after the update.
+- **Waking a PS5 you added by name works on more networks (#1376).** Some phone hotspots answer with an address that leads nowhere first. The app now takes the normal one, also for pairing and Remote Play.
+- **A refused install shows its real reason.** In the queue it was hidden behind "Send the latest helper", which didn't help.
+- **The search for games on a network folder notices a lost connection** at the very last file too, and doesn't take the list for complete.
+
+## 14.0.10
+
 - **"Skip these saves" skips them.** In Backup & Restore, saves of a user you had set to be skipped were restored all the same if that user is on the PS5.
 - **A restore always keeps the save it replaces.** Without a folder for save backups, the copy was deleted once the restore had worked. Now it stays in **before-restore** in the backup's folder.
 - **A restore no longer mixes people up.** On a PS5 you reset, someone else can have the number a user had before. The app now goes by the name too, and asks when it isn't sure.

@@ -91,7 +91,8 @@ static int locked_dynlib_handle(pid_t pid, const char *name, uint32_t *handle) {
 /* Defined by the payload's own build of the SDK startup code (third_party/sdk-crt), which every
  * payload links: the kernel direct-map base and the process page-table walk. */
 extern unsigned long KERNEL_ADDRESS_DMAP_BASE;
-int kernel_proc_getpaddr(int pid, unsigned long vaddr, unsigned long *paddr, unsigned long *plen);
+int kernel_proc_getpte(int pid, unsigned long vaddr, unsigned long *paddr, unsigned long *plen,
+                       unsigned long *entry);
 
 /* ── Constants ───────────────────────────────────────────────────── */
 
@@ -383,20 +384,32 @@ static void invalidate_rg_cache(void) {
  *     eboot (dynlib handle 0) or a module loaded from its /app0. A Section, module_name or
  *     absolute address that lands in a system library is refused. */
 
-static int use_mdbg(void) {
+static int console_fw(void) {
     static int fw = 0;
     if (!fw) fw = (int)(fw_safe_kernel_version() >> 16);
-    return fw <= 0x820;
+    return fw;
 }
+
+static int use_mdbg(void) { return console_fw() <= 0x820; }
+
+/* FW >= 14.00: a page of program code is neither read nor written (cheat_page_locked). Set when one
+ * was refused since the last apply began; under g_apply_lock, like every apply and check. */
+static int g_code_locked;
+#define CODE_LOCKED_TEXT                                                                        \
+    "this cheat changes the game's program code, and on firmware 14 that crashes the PS5; "     \
+    "nothing was written"
 
 static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write) {
     if (!KERNEL_ADDRESS_DMAP_BASE) return -1;
     size_t done = 0;
     while (done < len) {
-        unsigned long pa = 0, plen = 0;
+        unsigned long pa = 0, plen = 0, pte = 0;
         pthread_mutex_lock(&kernel_rw_lock);
-        int rc = kernel_proc_getpaddr(pid, (unsigned long)(addr + (intptr_t)done), &pa, &plen);
-        if (rc == 0 && plen > 0) {
+        int rc = kernel_proc_getpte(pid, (unsigned long)(addr + (intptr_t)done), &pa, &plen, &pte);
+        if (rc == 0 && cheat_page_locked(console_fw(), pte)) {
+            g_code_locked = 1;
+            rc = -1;
+        } else if (rc == 0 && plen > 0) {
             size_t chunk = len - done;
             if (plen < chunk) chunk = (size_t)plen;
             rc = write ? kernel_copyin((uint8_t *)buf + done, KERNEL_ADDRESS_DMAP_BASE + pa, chunk)
@@ -424,7 +437,8 @@ static int game_mem_read(pid_t pid, intptr_t addr, uint8_t *out, size_t len) {
     if (!cheat_addr_ok(addr, (int)len)) return -1;
     if (use_mdbg()) return mdbg_copy(pid, addr, out, len, 0);
     if (phys_copy(pid, addr, out, len, 0) == 0) return 0;
-    return mdbg_copy(pid, addr, out, len, 0); /* a read changes nothing */
+    /* A read changes nothing, so the debugger call may try too; not on FW 14 (see phys_copy). */
+    return console_fw() >= 0x1400 ? -1 : mdbg_copy(pid, addr, out, len, 0);
 }
 
 /* The first fields of the kernel's dynlib object (third_party/sdk-crt/kernel.h dynlib_obj_t). */
@@ -1913,6 +1927,14 @@ static void xml_prep_load(const cheat_mod_t *mod, xml_prep_t *p) {
     p->state = 1;
 }
 
+/* After a failed apply: a page refused on FW 14 is the reason, whatever the step that met it says,
+ * and trying again changes nothing. */
+static void code_locked_reason(apply_hook_t *hk, char *err, size_t err_cap) {
+    if (!g_code_locked) return;
+    if (hk) hk->wait = hk->scan = 0;
+    if (err) snprintf(err, err_cap, "%s", CODE_LOCKED_TEXT);
+}
+
 static void hook_wait(apply_hook_t *hk) {
     if (hk) hk->wait = 1;
 }
@@ -2321,6 +2343,10 @@ static int apply_mod_locked(pid_t pid, intptr_t base, cheat_mod_t *mod, int turn
             char why[160] = "";
             int transient = 0;
             if (!phys_write_allowed(pid, l->addr, (size_t)l->len, why, sizeof(why), &transient)) {
+                if (!write_on && !transient) { /* never written there: nothing to put back */
+                    free(locs);
+                    return 0;
+                }
                 if (err) snprintf(err, err_cap,
                                   "location %d (0x%lx) is not the game's own memory (%s); "
                                   "nothing was written",
@@ -2350,7 +2376,7 @@ static int apply_mod_locked(pid_t pid, intptr_t base, cheat_mod_t *mod, int turn
         rc = -1;
     }
 
-    if (rc == 0) {
+    if (rc == 0 && (write_on || !cheat_absent(locs, n))) {
         game_mem_ctx_t ctx = { .pid = pid };
         cheat_mem_ops_t ops = { .ctx = &ctx, .write = game_mem_write, .alive = game_alive };
         hook_before_write(hk);
@@ -2641,6 +2667,7 @@ static int sess_apply(void *vctx, cheats_session_t *s, const cheats_item_t *it, 
             return CHEATS_OUT_GONE;
         }
     }
+    g_code_locked = 0;
     if (mod->xml_path[0]) {
         rc = reapply ? xml_reapply_locked(c->pid, mod, &hk, why, why_cap)
                      : xml_apply_locked(c->pid, mod, 1, NULL, 0, &hk, why, why_cap);
@@ -2658,6 +2685,7 @@ static int sess_apply(void *vctx, cheats_session_t *s, const cheats_item_t *it, 
             rc = apply_mod_locked(c->pid, mb, mod, 1, NULL, 0, &hk, why, why_cap);
         }
     }
+    if (rc != 0) code_locked_reason(&hk, why, why_cap);
     pthread_mutex_unlock(&g_apply_lock);
     if (rc == 0) {
         if (sl->flat < 0) atomic_fetch_add(&g_patches_total, 1);
@@ -3061,10 +3089,6 @@ static void launch_locked(pid_t pid, const char *title, uint64_t at, int seen, c
     uint64_t now = mono_ms();
     int again = g_sess.pid == (int)pid && strcmp(g_sess.title, title) == 0;
     int has = seen && title_has_cheats(title);
-    /* A second exec of the same process: what was applied went with its old code. */
-    pthread_mutex_lock(&g_apply_lock);
-    xml_applied_forget(pid);
-    pthread_mutex_unlock(&g_apply_lock);
     cheats_session_launch(&g_sess, (int)pid, title, at, seen, has, now);
     g_gate_pid = 0;
     g_gate_told = 0;
@@ -3082,6 +3106,12 @@ static void launch_locked(pid_t pid, const char *title, uint64_t at, int seen, c
 
 /* An exec event: a game started. Call with g_pass_lock held. */
 static void on_launch_locked(const launch_ev_t *ev, cheats_sched_t *k) {
+    /* A second exec of the same process: what was applied went with its old code. Only for an exec:
+     * a look that finds a game already running must keep the record of a patch switched on by hand
+     * before it (that switch also turned the engine on), or off finds nothing to put back. */
+    pthread_mutex_lock(&g_apply_lock);
+    xml_applied_forget(ev->pid);
+    pthread_mutex_unlock(&g_apply_lock);
     if (!atomic_load(&g_engine_enabled)) {
         fprintf(stderr, "[cheats] %s started (pid %d); the cheat engine is off\n", ev->title,
                 (int)ev->pid);
@@ -3641,9 +3671,12 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
 
     /* Resolve module base */
     intptr_t mod_base = base;
+    int absent = 0; /* off, and its module is not in the game: only the switch is saved */
     if (mod->module_name[0]) {
         mod_base = resolve_module_base(pid, mod->module_name);
-        if (!mod_base) {
+        if (!mod_base && !turn_on && strcmp(mod->type, "button") != 0) {
+            absent = 1;
+        } else if (!mod_base) {
             if (err) snprintf(err, err_cap,
                               "module \"%s\" is not loaded in the target process",
                               mod->module_name);
@@ -3681,7 +3714,7 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
-    if (rc == 0 && !turn_on && !locked_out) {
+    if (rc == 0 && !turn_on && !locked_out && !absent) {
         keep = (cheat_range_t *)calloc(KEEP_RANGES_MAX, sizeof(cheat_range_t));
         n_keep = keep ? collect_enabled_ranges(pid, base, title_id, mod_index, keep,
                                                KEEP_RANGES_MAX)
@@ -3693,8 +3726,18 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
-    if (rc == 0 && !locked_out)
+    if (rc == 0 && !locked_out && !absent) {
+        g_code_locked = 0;
         rc = apply_mod_locked(pid, mod_base, mod, turn_on, keep, n_keep, NULL, err, err_cap);
+        if (rc != 0 && g_code_locked && !turn_on && !is_button) {
+            /* Left on from before firmware 14: it can't have been written, so off only saves the
+             * switch. Refused, it would be tried again at every start of the game. */
+            rc = 0;
+            if (err && err_cap) err[0] = '\0';
+        } else if (rc != 0) {
+            code_locked_reason(NULL, err, err_cap);
+        }
+    }
     int save_failed = 0;
     if (rc == 0 && strcmp(mod->type, "button") != 0) {
         /* Update persisted state (only for checkbox type). Off is saved as an explicit false

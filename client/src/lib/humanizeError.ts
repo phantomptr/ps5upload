@@ -116,6 +116,19 @@ export function helperKeptText(raw: string): string | null {
   return te("err_helper_kept_no_loader");
 }
 
+/** What lib/installSpace says about a refused install, already in plain words. It names Sony's code,
+ *  and the rules below, which go by the code, put a general text over it: the good one was only left
+ *  under "raw error". */
+const EXPLAINED = ["pkg.space_failed", "pkg.source_gone"];
+
+function alreadyExplained(raw: string): boolean {
+  if (!/0x80[0-9a-f]{6}/i.test(raw)) return false;
+  return EXPLAINED.some((key) => {
+    const start = te(key).split("{")[0];
+    return start.length > 5 && raw.startsWith(start);
+  });
+}
+
 /** Rewrite a raw engine/payload error string into a single line of
  *  user-facing copy. Unknown strings are returned as-is.
  *
@@ -144,6 +157,7 @@ export function humanizePs5Error(
   contentId?: string,
 ): string {
   if (!raw && !errCode) return "";
+  if (raw && alreadyExplained(raw)) return raw;
   // Build a lookup string that includes both sources so existing
   // hex-pattern regexes match either way. Lowercase the hex digits
   // so case-insensitive regexes don't have to backtrack on every
@@ -166,6 +180,9 @@ export function humanizePs5Error(
   if (/PS5 FIH embedded CNT (offset out of range|is still empty)/.test(raw)) return te("err_pkg_unfinished");
   // Something else is there: damage on the way.
   if (/PS5 FIH embedded CNT|\bembedded CNT magic mismatch/.test(raw)) return te("err_pkg_damaged");
+
+  // The engine copied the save three times and the game wrote to it each time (save_backup.rs).
+  if (raw.includes("save_keeps_changing")) return te("err_save_keeps_changing");
 
   const kept = helperKeptText(raw);
   if (kept) return kept;

@@ -79,6 +79,11 @@ pub struct PkgInfo {
     /// (`ps5upload_fpkg::dlc_unlocker`). Set from [`IDENTIFY_VERSION`] 9 on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_risk: Option<String>,
+    /// Why having this copy installed may crash the console a few minutes after every start: its
+    /// PARAM.SFO has broken add-on IDs (`ps5upload_pkg::addon_ids`). Set from
+    /// [`IDENTIFY_VERSION`] 10 on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_id_risk: Option<String>,
     /// Why it could not be read, when it could not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -212,7 +217,7 @@ pub struct PkgCacheEntry {
 }
 
 /// Raised whenever identification changes, so cached identities are read again.
-pub const IDENTIFY_VERSION: u32 = 9;
+pub const IDENTIFY_VERSION: u32 = 10;
 
 /// The whole index, written to `<data dir>/collection/index.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

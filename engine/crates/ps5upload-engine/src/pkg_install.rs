@@ -4050,7 +4050,10 @@ fn stream_metadata(
         content_type: 0,
         content_flags: 0,
         icon_png_base64: None,
-        warnings: vec![],
+        warnings: ps5upload_pkg::addon_ids::warning(&head.short_addon_ids)
+            .into_iter()
+            .collect(),
+        short_addon_ids: head.short_addon_ids,
         declared_size: None,
         app_size_gib: head.app_size_gib,
         ac_size_gib: head.ac_size_gib,

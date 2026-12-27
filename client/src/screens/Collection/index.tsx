@@ -207,7 +207,12 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     return (installedTitles ?? [])
       .filter((t) => !t.system && t.titleId && !have.has(t.titleId.toUpperCase()))
       .map(
-        (t): CollectionGame => ({ ...bareGame(t.titleId, t.titleName), app: t.app }),
+        // Its date on the PS5, so "Added time" sorts these by it and not by title (#1377).
+        (t): CollectionGame => ({
+          ...bareGame(t.titleId, t.titleName),
+          app: t.app,
+          added_ts: t.installedAt ?? 0,
+        }),
       );
   }, [copies, installedTitles]);
   const consoleOnlyIds = useMemo(() => new Set(consoleOnly.map((g) => g.game_id)), [consoleOnly]);

@@ -336,6 +336,12 @@ function PkgRow({
                 </button>
               )}
             </div>
+            {/* Not only in the badge's tooltip: a phone has none, and this one hurts later (#1382). */}
+            {entry.warnings?.some((w) => w.includes("SERVICE_ID_ADDCONT_ADD_")) && (
+              <p className="mt-1 text-xs text-[var(--color-bad)]" data-testid="pkg-addon-id-risk">
+                {tr("pkg_addon_id_risk", undefined, "Can crash the PS5 about 3 minutes after every start, once installed: its add-on IDs are damaged. Use another copy.")}
+              </p>
+            )}
             {/* Upload provenance. Computer-side details remain in this app's
                 local cache; older/other-computer rows still show the PS5 path
                 and use the staged file mtime as their best-known upload time. */}

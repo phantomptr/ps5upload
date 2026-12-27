@@ -75,6 +75,11 @@ int cheat_loc_split(const char *offset, const char *on, const char *off, cheat_s
 /* Which state a location is in, from the bytes read before writing. */
 int cheat_loc_state(const cheat_loc_t *l);
 
+/* 1 when nothing of the cheat is in the game (cur read): no location holds its cheat bytes, and at
+ * least one holds bytes that are neither (another version of the game). Turning it off has nothing
+ * to put back then, and must not fail: the switch would stay on for good. */
+int cheat_absent(const cheat_loc_t *locs, int n);
+
 /* A code cave: the original bytes are all int3 (0xCC) or all zero padding, so nothing in the
  * game runs there until the cheat's own jump sends it there. */
 int cheat_loc_is_cave(const cheat_loc_t *l);
@@ -103,6 +108,12 @@ int cheat_plan_apply(cheat_loc_t *locs, int n, int turn_on,
 /* A user-space address the engine is willing to write: above the null page, below the
  * canonical user limit, and not wrapping. */
 int cheat_addr_ok(intptr_t addr, int len);
+
+/* Whether the page behind page-table entry `pte` must be left alone on firmware `fw` (0x1442 for
+ * 14.42): program code on 14.00 and later. The hypervisor keeps those pages execute-only there,
+ * and the PS5 crashes as soon as one is read or written, through the kernel's direct map too
+ * (#1337). Code is a page without the no-execute bit, or with the execute-only one. */
+int cheat_page_locked(int fw, uint64_t pte);
 
 /* Whether a loaded module of the game's process may take a physical write: one of the game's
  * own. A module loaded from its /app0, or dynlib handle 0 when that is its executable (a path

@@ -165,6 +165,7 @@ fn counters() -> Counters {
         files_finalized: Arc::default(),
         bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
+        changed: Arc::default(),
     }
 }
 
@@ -1542,3 +1543,474 @@ async fn a_confirmed_cancel_cleans_up_only_after_the_console_accepted_this_copy(
 // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
 #[path = "../../../test-support/test_tmp.rs"]
 mod test_tmp;
+
+/// A person's download (`to_local_kept_in`) of `src` as a job with id `id`.
+async fn kept(
+    pool: &Arc<Pool>,
+    src: &str,
+    kind: DownloadKind,
+    dest: &Path,
+    c: &Counters,
+    id: u8,
+) -> anyhow::Result<u64> {
+    let (pool, src, dest, c) = (pool.clone(), src.to_string(), dest.to_path_buf(), c.clone());
+    let run = move || {
+        download::to_local_kept_in(
+            &pool, "console", &src, kind, &dest, false, [id; 16], &c, None,
+        )
+    };
+    within(90, tokio::task::spawn_blocking(run)).await.unwrap()
+}
+
+/// Downloads `src` until about half of `total` is there, then the console goes for good. Returns
+/// how much had arrived, the console's address and its key.
+async fn broken_off(
+    d: &Path,
+    pool: &Arc<Pool>,
+    flaky: Flaky,
+    src: &str,
+    kind: DownloadKind,
+    total: u64,
+) -> (Flaky, u64) {
+    download::set_stall_limit_for_tests(Duration::from_secs(2));
+    let c = counters();
+    let bytes = c.bytes.clone();
+    let kill = async {
+        let end = std::time::Instant::now() + Duration::from_secs(40);
+        while bytes.load(Ordering::Relaxed) < total / 2 {
+            assert!(std::time::Instant::now() < end, "no progress to interrupt");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+    };
+    let out = d.join("out");
+    let (r, ()) = tokio::join!(kept(pool, src, kind, &out, &c, 61), kill);
+    let e = r.unwrap_err();
+    let f = e
+        .downcast_ref::<ps5upload_ava1::upload::UploadFailure>()
+        .unwrap_or_else(|| panic!("a typed failure, not {e:#}"));
+    assert_eq!(f.reason, "ava1_no_progress");
+    let had = c.bytes.load(Ordering::Relaxed);
+    assert!(had >= total / 2 && had < total, "{had} of {total}");
+    download::set_stall_limit_for_tests(Duration::from_secs(600));
+    (flaky, had)
+}
+
+/// The console back at its address, behind a forwarder that counts what it sends.
+async fn back_and_counted(d: &Path, flaky: &mut Flaky) -> Arc<AtomicU64> {
+    let (host, addr) = serve_host(d, flaky.key, "127.0.0.1:0", node_info(), true).await;
+    flaky.host = host;
+    let sent = Arc::new(AtomicU64::new(0));
+    let listener = tokio::net::TcpListener::bind(&flaky.host_addr)
+        .await
+        .unwrap();
+    let count = sent.clone();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((near, _)) = listener.accept().await {
+            let far = tokio::net::TcpStream::connect(&addr).await.unwrap();
+            let (mut near_r, mut near_w) = near.into_split();
+            let (mut far_r, mut far_w) = far.into_split();
+            tokio::spawn(async move {
+                let _ = tokio::io::copy(&mut near_r, &mut far_w).await;
+                let _ = far_w.shutdown().await;
+            });
+            let count = count.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 64 << 10];
+                while let Ok(n) = far_r.read(&mut buf).await {
+                    if n == 0 || near_w.write_all(&buf[..n]).await.is_err() {
+                        break;
+                    }
+                    count.fetch_add(n as u64, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    sent
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_that_lost_its_console_goes_on_where_it_stopped() {
+    for (tag, kind) in [
+        ("kept-file", DownloadKind::File),
+        ("kept-folder", DownloadKind::Folder),
+    ] {
+        let d = temp(tag);
+        let src = if kind == DownloadKind::File {
+            std::fs::create_dir_all(d.join("share")).unwrap();
+            std::fs::write(d.join("share/big.pkg"), bytes_for(5, 24 << 20)).unwrap();
+            "big.pkg"
+        } else {
+            tree(&d.join("share/Game"), 24, |_| 1 << 20);
+            "Game"
+        };
+        let total = 24 << 20;
+        let (flaky, pool) = Flaky::start(&d).await;
+        let pool = Arc::new(pool);
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (mut flaky, _) = broken_off(&d, &pool, flaky, src, kind, total).await;
+        assert!(out.join(format!("{src}.ava-part")).exists(), "{tag}: kept");
+        assert!(!out.join(src).exists());
+
+        let sent = back_and_counted(&d, &mut flaky).await;
+        let c = counters();
+        assert_eq!(kept(&pool, src, kind, &out, &c, 62).await.unwrap(), total);
+        let sent = sent.load(Ordering::Relaxed);
+        assert!(sent < total * 3 / 4, "{tag}: sent {sent} of {total} again");
+        if kind == DownloadKind::File {
+            assert!(std::fs::read(out.join(src)).unwrap() == bytes_for(5, 24 << 20));
+        } else {
+            assert_eq!(files_of(&out.join(src)), files_of(&d.join("share/Game")));
+        }
+        assert!(!out.join(format!("{src}.ava-part")).exists());
+        assert_eq!(
+            std::fs::read(d.join("ava/kept-downloads.json")).unwrap(),
+            b"[]"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_replaced_meanwhile_is_downloaded_from_the_beginning() {
+    let d = temp("kept-changed");
+    std::fs::create_dir_all(d.join("share")).unwrap();
+    std::fs::create_dir_all(d.join("out")).unwrap();
+    let (file, total) = (d.join("share/big.pkg"), 24 << 20);
+    std::fs::write(&file, bytes_for(5, total)).unwrap();
+    let (flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let (mut flaky, _) = broken_off(
+        &d,
+        &pool,
+        flaky,
+        "big.pkg",
+        DownloadKind::File,
+        total as u64,
+    )
+    .await;
+    // The same name and size, other bytes, written later.
+    std::fs::write(&file, bytes_for(6, total)).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(60);
+    let f = std::fs::File::options().write(true).open(&file).unwrap();
+    f.set_modified(later).unwrap();
+    flaky.restart(&d).await;
+    kept(
+        &pool,
+        "big.pkg",
+        DownloadKind::File,
+        &d.join("out"),
+        &counters(),
+        62,
+    )
+    .await
+    .unwrap();
+    assert!(std::fs::read(d.join("out/big.pkg")).unwrap() == bytes_for(6, total));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_off_download_nobody_comes_back_for_is_deleted_after_a_week() {
+    let d = temp("kept-old");
+    std::fs::create_dir_all(d.join("share")).unwrap();
+    std::fs::create_dir_all(d.join("out")).unwrap();
+    std::fs::write(d.join("share/big.pkg"), bytes_for(5, 24 << 20)).unwrap();
+    let (flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let _gone = broken_off(&d, &pool, flaky, "big.pkg", DownloadKind::File, 24 << 20).await;
+    let part = d.join("out/big.pkg.ava-part");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let day = 24 * 3600;
+    pool.gc_journals(now + 6 * day, ps5upload_ava1::JOURNAL_MAX_AGE_S);
+    assert!(part.exists(), "gone too early");
+    pool.gc_journals(now + 8 * day, ps5upload_ava1::JOURNAL_MAX_AGE_S);
+    assert!(!part.exists(), "kept for good");
+    assert_eq!(std::fs::read_dir(d.join("ava/jobs")).unwrap().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_download_is_not_kept_for_a_next_try() {
+    let d = temp("kept-cancel");
+    let total = tree(&d.join("share/Game"), 24, |_| 1 << 20);
+    let (_flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let (c, flag) = (counters(), Arc::new(AtomicBool::new(false)));
+    let (p2, o2, c2, f2) = (pool.clone(), out.clone(), c.clone(), flag.clone());
+    let run = tokio::task::spawn_blocking(move || {
+        let (kind, id) = (DownloadKind::Folder, [63; 16]);
+        download::to_local_kept_in(&p2, "console", "Game", kind, &o2, false, id, &c2, Some(f2))
+    });
+    within(30, async {
+        while c.bytes.load(Ordering::Relaxed) < (3 << 20) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(c.bytes.load(Ordering::Relaxed) < total, "finished too soon");
+    flag.store(true, Ordering::Relaxed);
+    let e = within(30, run).await.unwrap().unwrap_err();
+    assert_eq!(e.to_string(), "transfer_cancelled");
+    assert!(!out.join("Game.ava-part").exists(), "staging left behind");
+    assert_eq!(std::fs::read_dir(d.join("ava/jobs")).unwrap().count(), 0);
+    let list = std::fs::read(d.join("ava/kept-downloads.json")).unwrap();
+    assert_eq!(list, b"[]");
+}
+
+/// `a/Game` broke off; `b/Game` goes to the same place; then `a/Game` again. Each ends up whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_download_into_the_same_place_never_mixes_with_a_kept_one() {
+    let d = temp("kept-other");
+    tree(&d.join("share/a/Game"), 24, |_| 1 << 20);
+    for i in 0..24 {
+        let f = d.join(format!("share/b/Game/f{i}"));
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, bytes_for(100 + i, 40_000)).unwrap();
+    }
+    let (flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let kind = DownloadKind::Folder;
+    let (mut flaky, _) = broken_off(&d, &pool, flaky, "a/Game", kind, 24 << 20).await;
+    flaky.restart(&d).await;
+    let c = counters();
+    kept(&pool, "b/Game", kind, &out, &c, 64).await.unwrap();
+    assert_eq!(
+        files_of(&out.join("Game")),
+        files_of(&d.join("share/b/Game"))
+    );
+    std::fs::remove_dir_all(out.join("Game")).unwrap();
+    kept(&pool, "a/Game", kind, &out, &c, 65).await.unwrap();
+    assert_eq!(
+        files_of(&out.join("Game")),
+        files_of(&d.join("share/a/Game"))
+    );
+}
+
+/// Downloads the folder `Game`; once a big file is under way the connection breaks, `change` is
+/// made on the console, and the console is back. The job must end with exactly what it has now.
+async fn folder_changed_in_a_break(tag: &str, into_existing: bool, change: fn(&Path)) {
+    let d = temp(tag);
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(game.join("sub")).unwrap();
+    std::fs::write(game.join("m_big.bin"), bytes_for(5, 12 << 20)).unwrap();
+    std::fs::write(game.join("n_big.bin"), bytes_for(6, 12 << 20)).unwrap();
+    for i in 0..5 {
+        std::fs::write(game.join(format!("sub/s{i}")), bytes_for(20 + i, 9_000)).unwrap();
+    }
+    let (mut flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    if into_existing {
+        std::fs::create_dir_all(out.join("Game")).unwrap();
+    }
+    let c = counters();
+    let bytes = c.bytes.clone();
+    let breaks = async {
+        while bytes.load(Ordering::Relaxed) < (5 << 20) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+        change(&game);
+        flaky.restart(&d).await;
+    };
+    let run = local(pool, "Game", DownloadKind::Folder, &out, c.clone(), 71);
+    let (r, ()) = tokio::join!(run, breaks);
+    r.unwrap();
+    let (got, want) = (files_of(&out.join("Game")), files_of(&game));
+    assert_eq!(
+        got.keys().collect::<Vec<_>>(),
+        want.keys().collect::<Vec<_>>(),
+        "{tag}"
+    );
+    for (name, data) in &want {
+        assert!(got[name] == *data, "{tag}: {name} has other bytes");
+    }
+}
+
+fn one_more_line(game: &Path) {
+    use std::io::Write;
+    for f in ["m_big.bin", "n_big.bin"] {
+        let mut f = std::fs::File::options()
+            .append(true)
+            .open(game.join(f))
+            .unwrap();
+        f.write_all(b"one more line\n").unwrap();
+    }
+}
+
+/// A file before all the others: every id after it is another file's now.
+fn a_new_first_file(game: &Path) {
+    std::fs::write(game.join("a_new.bin"), bytes_for(7, 12 << 20)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_in_a_break_is_not_lost_from_a_new_folder() {
+    folder_changed_in_a_break("break-line", false, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_in_a_break_leaves_a_new_folder_whole() {
+    folder_changed_in_a_break("break-new", false, a_new_first_file).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_changes_in_a_break_is_not_lost_from_an_existing_folder() {
+    folder_changed_in_a_break("break-line-in", true, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_comes_in_a_break_never_lands_in_another_one() {
+    folder_changed_in_a_break("break-new-in", true, a_new_first_file).await;
+}
+
+/// The same into a .zip, whose names start with the folder's.
+async fn zip_changed_in_a_break(tag: &str, compression: ZipCompression, change: fn(&Path)) {
+    let d = temp(tag);
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("m_big.bin"), bytes_for(5, 12 << 20)).unwrap();
+    std::fs::write(game.join("n_big.bin"), bytes_for(6, 12 << 20)).unwrap();
+    let (mut flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let zip = d.join("g.zip");
+    let c = counters();
+    let bytes = c.bytes.clone();
+    let breaks = async {
+        while bytes.load(Ordering::Relaxed) < (5 << 20) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+        change(&game);
+        flaky.restart(&d).await;
+    };
+    let (z2, c2, kind) = (zip.clone(), c.clone(), DownloadKind::Folder);
+    let run = within(
+        90,
+        tokio::task::spawn_blocking(move || {
+            let id = [72; 16];
+            download::to_zip_with_in(
+                &pool,
+                "console",
+                "Game",
+                kind,
+                &z2,
+                false,
+                compression,
+                id,
+                &c2,
+                None,
+            )
+        }),
+    );
+    let (r, ()) = tokio::join!(run, breaks);
+    r.unwrap().unwrap();
+    let (got, want) = (zip_entries(&zip), files_of(&game));
+    assert_eq!(got.len(), want.len(), "{tag}: {:?}", got.keys());
+    for (name, data) in &want {
+        assert!(got[&format!("Game/{name}")] == *data, "{tag}: {name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_is_whole_when_a_file_changes_in_a_break() {
+    zip_changed_in_a_break("break-zip", ZipCompression::Stored, one_more_line).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_is_whole_when_a_file_comes_in_a_break() {
+    zip_changed_in_a_break("break-zip-new", ZipCompression::Stored, a_new_first_file).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deflated_zip_is_whole_when_a_file_changes_in_a_break() {
+    zip_changed_in_a_break("break-zip-d", ZipCompression::Deflate, one_more_line).await;
+}
+
+/// Into a folder that was there before: a file that has arrived is the person's, who may move it
+/// away while the rest still comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_file_moved_away_from_an_existing_folder_is_no_failure() {
+    let d = temp("moved-away");
+    let game = d.join("share/Game");
+    std::fs::create_dir_all(&game).unwrap();
+    std::fs::write(game.join("a_big.bin"), bytes_for(5, 6 << 20)).unwrap();
+    std::fs::write(game.join("b_big.bin"), bytes_for(6, 14 << 20)).unwrap();
+    let (_flaky, pool) = Flaky::start(&d).await;
+    let out = d.join("out");
+    std::fs::create_dir_all(out.join("Game")).unwrap();
+    let (first, away) = (out.join("Game/a_big.bin"), d.join("away.bin"));
+    let mover = async {
+        while !first.exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!out.join("Game/b_big.bin").exists(), "too late to tell");
+        std::fs::rename(&first, &away).unwrap();
+    };
+    let run = local(
+        Arc::new(pool),
+        "Game",
+        DownloadKind::Folder,
+        &out,
+        counters(),
+        73,
+    );
+    let (r, ()) = tokio::join!(run, mover);
+    r.unwrap();
+    assert!(std::fs::read(&away).unwrap() == bytes_for(5, 6 << 20));
+    assert!(std::fs::read(out.join("Game/b_big.bin")).unwrap() == bytes_for(6, 14 << 20));
+}
+
+/// A game that saves while its save is copied: the job is done, and says which file it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_written_to_while_it_is_read_is_named() {
+    for written in [false, true] {
+        let d = temp(if written { "written-to" } else { "left-alone" });
+        let game = d.join("share/Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("save.img"), bytes_for(5, 12 << 20)).unwrap();
+        std::fs::write(game.join("key.bin"), bytes_for(6, 96)).unwrap();
+        let (_flaky, pool) = Flaky::start(&d).await;
+        let out = d.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let c = counters();
+        let writes = async {
+            if !written {
+                return;
+            }
+            // From the start on: the sender reads far ahead of what has arrived here.
+            use std::io::{Seek, Write};
+            let mut f = std::fs::File::options()
+                .write(true)
+                .open(game.join("save.img"))
+                .unwrap();
+            while c.bytes.load(Ordering::Relaxed) < (2 << 20) {
+                f.seek(std::io::SeekFrom::Start(11 << 20)).unwrap();
+                f.write_all(&[9u8; 4096]).unwrap();
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let run = local(
+            Arc::new(pool),
+            "Game",
+            DownloadKind::Folder,
+            &out,
+            c.clone(),
+            74,
+        );
+        let (r, ()) = tokio::join!(run, writes);
+        r.unwrap();
+        let changed: Vec<String> = c.changed.lock().unwrap().iter().cloned().collect();
+        let want: &[&str] = if written { &["save.img"] } else { &[] };
+        assert_eq!(changed, want);
+    }
+}

@@ -117,6 +117,16 @@ int cheat_loc_state(const cheat_loc_t *l) {
     return CHEAT_LOC_MISMATCH;
 }
 
+int cheat_absent(const cheat_loc_t *locs, int n) {
+    int other = 0;
+    for (int i = 0; i < n; i++) {
+        int st = cheat_loc_state(&locs[i]);
+        if (st == CHEAT_LOC_ON) return 0;
+        if (st == CHEAT_LOC_MISMATCH) other = 1;
+    }
+    return other;
+}
+
 int cheat_loc_is_cave(const cheat_loc_t *l) {
     if (l->len <= 0) return 0;
     uint8_t first = l->off[0];
@@ -146,6 +156,11 @@ int cheat_addr_ok(intptr_t addr, int len) {
     uint64_t a = (uint64_t)addr;
     uint64_t end = a + (uint64_t)len;
     return a >= 0x10000ULL && end > a && end <= 0x800000000000ULL;
+}
+
+int cheat_page_locked(int fw, uint64_t pte) {
+    const uint64_t execute_only = 1ull << 58, no_execute = 1ull << 63;
+    return fw >= 0x1400 && ((pte & execute_only) || !(pte & no_execute));
 }
 
 int cheat_module_is_game(uint64_t handle, const char *path) {

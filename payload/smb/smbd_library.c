@@ -420,6 +420,7 @@ static void add_pkg(scan_t *s, const char *path, const char *name, uint64_t size
             size_t k;
             for (k = 0; k < sizeof head; k++) snprintf(hex + k * 2, 3, "%02x", head[k]);
         }
+        note_lost(s, r.err); /* gone while those were read: with this file the last one, nothing else would say so */
         s->fs->ops->close(s->fs, r.fh); /* not a package (a split part, something else named .pkg) */
         /* said in the log (the first few: a folder of split parts is not worth a line each) */
         if (s->pkg_bad++ < 20) {

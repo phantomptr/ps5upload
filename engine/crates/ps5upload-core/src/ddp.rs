@@ -89,11 +89,10 @@ pub fn parse_reply(text: &str) -> Result<DdpStatus> {
 fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
     let bare = crate::events::console_host(host);
     let bare = bare.as_str();
-    (bare, port)
+    let found = (bare, port)
         .to_socket_addrs()
-        .map_err(|e| anyhow!("resolving {bare}: {e}"))?
-        .next()
-        .ok_or_else(|| anyhow!("{bare} resolved to nothing"))
+        .map_err(|e| anyhow!("resolving {bare}: {e}"))?;
+    crate::net::ipv4_first(found).ok_or_else(|| anyhow!("{bare} resolved to nothing"))
 }
 
 /// Ask a console to identify itself.

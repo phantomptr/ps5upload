@@ -6562,6 +6562,13 @@
       },
       "GameInspection": {
         "properties": {
+          "addon_id_risk": {
+            "description": "Why having this game installed may crash the console a few minutes after every start\n(also in `warnings`): see `ps5upload_pkg::addon_ids`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "authenticity": {
             "description": "`fake`, `retail`, `debug` or `unknown` for a package; `none` otherwise.",
             "type": "string"
@@ -9087,6 +9094,13 @@
             "description": "Only meaningful for origin==\"registered\": backed by a mounted\ndisk image (.exfat/.ffpkg) vs a plain folder registration.",
             "type": "boolean"
           },
+          "installed_at": {
+            "description": "When it was put on the PS5 (Unix seconds, #1377): the date of its folder in an app root,\nwhich the listing gives anyway. Asking the PS5's own records takes a request per title.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "origin": {
             "description": "\"registered\" | \"pkg\" | \"system\" — see module comment above.",
             "type": "string"
@@ -10864,6 +10878,10 @@
       "LocalInventoryEntry": {
         "description": "A file in the local cache.",
         "properties": {
+          "file_name": {
+            "description": "The release file it was downloaded as (`kstuff-14xx.elf`), so a release with several files\nshows which one is here (#1379). Empty when not known.",
+            "type": "string"
+          },
           "mtime": {
             "description": "File mtime, seconds since the Unix epoch.",
             "type": "integer"
@@ -10887,6 +10905,7 @@
         "required": [
           "payload_id",
           "version",
+          "file_name",
           "path",
           "size",
           "mtime"
@@ -12882,6 +12901,13 @@
       "PkgInfo": {
         "description": "What a package (or image, or folder) says about itself. Field names are the source app's.",
         "properties": {
+          "addon_id_risk": {
+            "description": "Why having this copy installed may crash the console a few minutes after every start: its\nPARAM.SFO has broken add-on IDs (`ps5upload_pkg::addon_ids`). Set from\n[`IDENTIFY_VERSION`] 10 on.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "app": {
             "description": "The title says it is an app, not a game (for the library's Games / Apps & homebrew\nfilter, #1233). Files read before 13.1.37 say nothing until they are read again.",
             "type": "boolean"
@@ -13099,6 +13125,13 @@
           "platform": {
             "description": "Target platform for UI badging: `\"ps4\"`, `\"ps5\"`, or `\"\"` (unknown).\nDerived from the header magic (`\\x7FFIH` = PS5) and the title-id\nprefix (CUSA = PS4, PPSA = PS5). See [`derive_platform`].",
             "type": "string"
+          },
+          "short_addon_ids": {
+            "description": "PARAM.SFO fields whose add-on ID crashes a PS5's system software (also in `warnings`):\nsee [`addon_ids`].",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "size": {
             "description": "Total bytes of the file on disk (sum across split parts when\npresent — see [`SplitPkgMetadata`]).",
@@ -14475,6 +14508,13 @@
           "platform": {
             "description": "`\"ps4\"` | `\"ps5\"` | `\"\"`.",
             "type": "string"
+          },
+          "short_addon_ids": {
+            "description": "As [`PkgMetadata::short_addon_ids`].",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "title": {
             "type": "string"
@@ -21316,6 +21356,7 @@
         "description": "What became of one folder or save.",
         "properties": {
           "detail": {
+            "description": "Why it failed; with `done`, the files that were being written to the whole time, so their\ncopies may mix old and new.",
             "type": [
               "string",
               "null"
@@ -48222,7 +48263,7 @@
     },
     "/api/ps5/fs/get": {
       "get": {
-        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`) and takes a `Range`. Read-only; a folder is refused.",
+        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. Read-only; a folder is refused.",
         "parameters": [
           {
             "in": "query",

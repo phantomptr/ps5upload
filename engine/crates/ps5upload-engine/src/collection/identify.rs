@@ -92,6 +92,7 @@ fn from_inspection(g: &GameInspection) -> PkgInfo {
         complete: true,
         min_fw: g.specs.min_fw.clone().unwrap_or_default(),
         launch_risk: g.launch_risk.clone(),
+        addon_id_risk: g.addon_id_risk.clone(),
         error: None,
     }
 }
@@ -278,6 +279,7 @@ fn package_from(
                 complete: p.complete,
                 min_fw: String::new(),
                 launch_risk: None,
+                addon_id_risk: None,
                 error: None,
             },
             Err(e) => failed(e),
@@ -363,6 +365,7 @@ fn package_from(
         // Not in the container header: read from the image (cached with the rest).
         info.launch_risk = crate::inspect::ps4_launch_risk(path);
     }
+    info.addon_id_risk = ps5upload_pkg::addon_ids::warning(&head.short_addon_ids);
     if let Some(why) = short {
         info.complete = false;
         info.kind_reason = why;
@@ -579,6 +582,49 @@ mod tests {
         // A header that says "game" while its PARAM.SFO says add-on is an add-on.
         let odd = kind_of(&ps4_pkg(&d, "o.pkg", ac, 0x1A, 0, Some("ac")));
         assert_eq!((odd.kind.as_str(), odd.kind_confident), ("dlc", false));
+    }
+
+    /// #1382: an update or a game folder whose add-on IDs crash the PS5's system software is
+    /// marked, in the library and in what the package page reads; one with a sound ID is not.
+    #[test]
+    fn broken_add_on_ids_are_marked_in_packages_and_folders() {
+        let d = scratch();
+        let with_id = |name: &str, id: &str| {
+            let p = ps4_pkg(&d, name, GAME, 0x1A, 0x6210_0000, Some("gp"));
+            let mut pkg = std::fs::read(&p).unwrap();
+            pkg.truncate(0x120);
+            let param = sfo(&[
+                ("CATEGORY", "gp"),
+                ("CONTENT_ID", GAME),
+                ("SERVICE_ID_ADDCONT_ADD_1", id),
+            ]);
+            pkg[0x114..0x118].copy_from_slice(&(param.len() as u32).to_be_bytes());
+            pkg.extend_from_slice(&param);
+            std::fs::write(&p, pkg).unwrap();
+            p
+        };
+        let bad = with_id("bad.pkg", "\r\n  ");
+        let good = with_id("good.pkg", "EP0002-CUSA14876_00");
+        let risk = |p: &Path| identify(p, "pkg").expect("a package").addon_id_risk;
+        let why = risk(&bad).expect("marked");
+        assert!(why.contains("SERVICE_ID_ADDCONT_ADD_1"), "{why}");
+        assert_eq!(risk(&good), None);
+        let cache = crate::inspect::InspectCache::new(4);
+        assert!(cache.inspect(&bad).unwrap().1.warnings.contains(&why));
+        assert!(!cache.inspect(&good).unwrap().1.warnings.contains(&why));
+
+        let folder = d.join("CUSA12345-app");
+        std::fs::create_dir_all(folder.join("sce_sys")).unwrap();
+        std::fs::write(folder.join("eboot.bin"), b"eboot").unwrap();
+        let param = sfo(&[
+            ("CATEGORY", "gd"),
+            ("CONTENT_ID", GAME),
+            ("SERVICE_ID_ADDCONT_ADD_1", "\r\n  "),
+        ]);
+        std::fs::write(folder.join("sce_sys/param.sfo"), param).unwrap();
+        let (_, seen) = cache.inspect(&folder).unwrap();
+        assert_eq!(seen.addon_id_risk.as_ref(), Some(&why));
+        assert!(seen.warnings.contains(&why));
     }
 
     #[test]

@@ -43,6 +43,10 @@ pub struct Counters {
     pub files_finalized: Arc<AtomicU64>,
     pub bytes_finalized: Arc<AtomicU64>,
     pub total: Option<Arc<AtomicU64>>,
+    /// Files, by their path in the listing, that were written to on the console while they were
+    /// read: the copy may mix old and new. Filled when the download is done. A small file is
+    /// read again by the console until it holds still, so these are large ones.
+    pub changed: Arc<Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Copies AVA1's progress into the counters every 200 ms until dropped, and once more on
@@ -234,6 +238,29 @@ struct CheckedSink {
     escape_names: bool,
     /// The manifest as landed (kept names), for the files' times at `finish`.
     landed: Mutex<Option<Manifest>>,
+}
+
+/// Every file of `m` under `base`, whole: the last look before a download may say it is done. A
+/// step that went wrong without an error (1.0.28: bytes written through a handle of a deleted
+/// file) would else end as "done" with a file missing.
+fn all_there(base: &Path, single: bool, m: &Manifest) -> io::Result<()> {
+    for e in m.entries.iter().filter(|e| e.kind == gen::ENTRY_FILE) {
+        let p = if single {
+            base.to_path_buf()
+        } else {
+            base.join(&e.path)
+        };
+        let why = match std::fs::symlink_metadata(&p) {
+            Ok(md) if md.len() == e.size => continue,
+            Ok(md) => format!("has {} of {} bytes", md.len(), e.size),
+            Err(e) => format!("is not there: {e}"),
+        };
+        return Err(io::Error::other(format!(
+            "{} {why}, though it had arrived; start the download again",
+            p.display()
+        )));
+    }
+    Ok(())
 }
 
 /// The PS5's modification times on the files just landed (#812): without them every
@@ -532,8 +559,20 @@ impl Sink for CheckedSink {
         self.inner.resume_staged(journaled, all_done)
     }
     fn finish(&self) -> io::Result<()> {
+        let landed = self.landed.lock().unwrap();
+        if let Some(m) = landed.as_ref() {
+            // A new folder is still under its staging name here. In a folder that was there before,
+            // each file took its place by a rename of its own, which fails when the file is lost;
+            // from then on it is its owner's to move or change while the rest still arrives.
+            let staged = self.inner.resume_key().is_some_and(|(_, staged)| staged);
+            if self.single {
+                all_there(&self.root, true, m)?;
+            } else if staged {
+                all_there(&part_of(&self.root), false, m)?;
+            }
+        }
         self.inner.finish()?;
-        if let Some(m) = self.landed.lock().unwrap().as_ref() {
+        if let Some(m) = landed.as_ref() {
             stamp_mtimes(&self.root, self.single, m);
         }
         Ok(())
@@ -885,8 +924,34 @@ fn terminal(e: SendError) -> anyhow::Error {
 /// `JobOpen` and the job record agree); a later attempt exists only because the archive
 /// was started over, and hashes the id with the attempt so it gets a journal of its own.
 /// A resumed connection is the SAME attempt and keeps the id.
+/// What a download does when its connection dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    /// Starts over as a new job with a new sink.
+    FromZero,
+    /// Goes on from the journal. `new_sink`: with a sink that knows nothing of the time before.
+    /// A sink kept across the drop still has the files open: when the console's listing changed
+    /// meanwhile, the job starts over and deletes what was staged, but its bytes went on into the
+    /// deleted files, and the download ended as done with those files missing. The journal and
+    /// the disk hold all a new sink needs. The Stored zip keeps its sink: its writer is the
+    /// position.
+    Resumes { new_sink: bool },
+}
+
 /// Drops in a row after which an archive that restarts at each one, and never gets further, ends.
 const MAX_DROP_RESTARTS: u32 = 10;
+
+/// [`STALL_LIMIT`], shorter in tests that wait for it.
+static STALL_MS: AtomicU64 = AtomicU64::new(STALL_LIMIT.as_millis() as u64);
+
+fn stall_limit() -> Duration {
+    Duration::from_millis(STALL_MS.load(Ordering::Relaxed))
+}
+
+#[doc(hidden)]
+pub fn set_stall_limit_for_tests(d: Duration) {
+    STALL_MS.store(d.as_millis() as u64, Ordering::Relaxed);
+}
 
 fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
     if attempt == 0 {
@@ -903,7 +968,7 @@ fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
 /// One download, retried across connection loss. `make_sink` builds the sink for an
 /// attempt.
 ///
-/// `fresh_per_attempt` is the Deflate zip: a deflate stream cannot be seeked into, and the
+/// [`Restart::FromZero`] is the Deflate zip: a deflate stream cannot be seeked into, and the
 /// journal's ranges cannot reconstruct compressed bytes, so a dropped connection restarts
 /// the archive from byte zero as a NEW job with a new journal (a 40 GiB zip that drops at
 /// 90% pays for it again, which is why Stored is the default). The previous attempt's
@@ -911,7 +976,7 @@ fn attempt_id(job_id: [u8; 16], attempt: u32) -> [u8; 16] {
 /// part file) so two archives are never mixed, and the restart is logged with the attempt
 /// number and the bytes spent.
 ///
-/// With `fresh_per_attempt == false` a dropped connection resumes the same job id: the
+/// With [`Restart::Resumes`] a dropped connection resumes the same job id: the
 /// sink re-derives its position from the journal (`Sink::position`; the Stored zip resumes
 /// at the durable byte). A file the receiver asks to have re-sent (`ZipRestart`) starts
 /// the archive over under either setting, since a zip cannot rewrite what it holds.
@@ -922,7 +987,7 @@ fn run(
     src: &str,
     flags: u32,
     job_id: [u8; 16],
-    fresh_per_attempt: bool,
+    restart: Restart,
     make_sink: &dyn Fn() -> Arc<dyn Sink>,
     counters: &Counters,
     cancel: Option<Arc<AtomicBool>>,
@@ -933,7 +998,7 @@ fn run(
     ps5upload_core::clog!(
         Debug,
         "transfer",
-        "ava1 download {} from {console}:{src}: flags {flags:#x}, fresh per attempt {fresh_per_attempt}",
+        "ava1 download {} from {console}:{src}: flags {flags:#x}, {restart:?}",
         crate::upload::hex(&job_id)
     );
     let t0 = Instant::now();
@@ -957,11 +1022,11 @@ fn run(
             let work = base_bytes + progress.bytes_durable.load(Ordering::Relaxed);
             if work > last_work {
                 (last_at, last_work) = (Instant::now(), work);
-            } else if last_at.elapsed() > STALL_LIMIT {
+            } else if last_at.elapsed() > stall_limit() {
                 return Err(SessionGate::stalled(
                     pool,
                     console,
-                    format!("no durable progress for {STALL_LIMIT:?}; giving up"),
+                    format!("no durable progress for {:?}; giving up", stall_limit()),
                 ));
             }
             // As an upload does: a session left on a path the router no longer picks (the
@@ -1005,6 +1070,19 @@ fn run(
             );
             let (why, dropped) = match download_job(&mut link, src, flags, sink.clone(), o).await {
                 Ok(r) => {
+                    let changed = std::mem::take(&mut *progress.changed_files.lock().unwrap());
+                    if !changed.is_empty() {
+                        ps5upload_core::clog!(
+                            Warn,
+                            "transfer",
+                            "ava1 download {}: {} file(s) were written to on the console while they \
+                             were read, so the copy may mix old and new: {}",
+                            crate::upload::hex(&job_id),
+                            changed.len(),
+                            changed.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+                        );
+                    }
+                    *counters.changed.lock().unwrap() = changed;
                     let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                     return Ok(r.bytes);
                 }
@@ -1046,7 +1124,7 @@ fn run(
             // An archive that starts over at every drop spends bytes without getting further, which
             // the stall limit above takes for progress: only an attempt that got further than all
             // the ones before it counts.
-            if fresh_per_attempt && dropped {
+            if restart == Restart::FromZero && dropped {
                 if durable > best_attempt {
                     (best_attempt, drop_restarts) = (durable, 0);
                 } else {
@@ -1060,7 +1138,7 @@ fn run(
                     }
                 }
             }
-            if fresh_per_attempt || !dropped {
+            if restart == Restart::FromZero || !dropped {
                 let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                 base_bytes += durable;
                 base_files += progress.files_durable.load(Ordering::Relaxed);
@@ -1074,6 +1152,9 @@ fn run(
                 );
                 wait(&mut backoff, "restarting the archive").await;
             } else {
+                if restart == (Restart::Resumes { new_sink: true }) {
+                    drop(std::mem::replace(&mut sink, make_sink()));
+                }
                 wait(&mut backoff, &format!("{why} ({durable} bytes durable)")).await;
             }
         }
@@ -1140,6 +1221,101 @@ pub fn to_local_with_in(
     counters: &Counters,
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<u64> {
+    let what = Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names,
+        keep: false,
+    };
+    to_local_wanted(pool, console, &what, job_id, counters, cancel)
+}
+
+/// `to_local_in`, for a download a person asked for: when the connection to the console is lost
+/// for good, what arrived stays, and the same download goes on from there instead of starting
+/// over (`kept.rs`). Anything else that ends it leaves nothing, as ever.
+#[allow(clippy::too_many_arguments)]
+pub fn to_local_kept_in(
+    pool: &Pool,
+    console: &str,
+    src: &str,
+    kind: DownloadKind,
+    dest_dir: &Path,
+    unsafe_read: bool,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    let what = Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names: false,
+        keep: true,
+    };
+    to_local_wanted(pool, console, &what, job_id, counters, cancel)
+}
+
+/// What to download, and where to.
+struct Wanted<'a> {
+    src: &'a str,
+    kind: DownloadKind,
+    dest_dir: &'a Path,
+    unsafe_read: bool,
+    escape_names: bool,
+    /// Keep what arrived when the connection is lost, for the next try.
+    keep: bool,
+}
+
+/// The reasons of a download that the same request can go on with: the console was away.
+fn connection_lost(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>().is_some_and(|f| {
+        matches!(
+            f.reason.as_str(),
+            crate::upload::NO_PROGRESS
+                | "console_rest_mode"
+                | "ava1_unreachable"
+                | "ava1_busy"
+                | "ava1_open_timeout"
+        )
+    })
+}
+
+/// `<target>.ava-part`: the staging folder of a new folder, the part file of a single file.
+fn part_of(target: &Path) -> PathBuf {
+    let mut p = target.to_path_buf().into_os_string();
+    p.push(".ava-part");
+    PathBuf::from(p)
+}
+
+fn drop_kept(journal: &Path, key: &crate::kept::Key) {
+    let part = part_of(&key.target);
+    cleanup_after_failure(journal, &part, &key.target, key.single, false);
+}
+
+/// Deletes what broken-off downloads received and nobody came back for ([`crate::kept::KEEP_S`]).
+pub(crate) fn sweep_kept(pool: &Pool, now_unix: u64) -> usize {
+    crate::kept::sweep(pool, now_unix, drop_kept)
+}
+
+fn to_local_wanted(
+    pool: &Pool,
+    console: &str,
+    what: &Wanted,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    let Wanted {
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        escape_names,
+        keep,
+    } = *what;
     // The manifest's paths are root-relative, so the landing root is
     // `dest_dir/<basename>` for both kinds; for a file that root is the file's own path.
     // Not `dest_dir` (loses the basename) and not a stripped component (double-nests).
@@ -1151,12 +1327,19 @@ pub fn to_local_with_in(
     if unsafe_read {
         flags |= gen::JF_UNSAFE_READ;
     }
-    // The staging path every kind of landing uses (`<root>.ava-part`: the staging
-    // folder of a new folder, the part file of a single file).
-    let part = {
-        let mut p = target.clone().into_os_string();
-        p.push(".ava-part");
-        PathBuf::from(p)
+    // The staging path every kind of landing uses.
+    let part = part_of(&target);
+    let (job_id, _running) = if keep {
+        let key = crate::kept::Key {
+            console: console.to_string(),
+            src: src.trim_end_matches('/').to_string(),
+            single,
+            unsafe_read,
+            target: std::path::absolute(&target).unwrap_or_else(|_| target.clone()),
+        };
+        crate::kept::begin(pool, &key, job_id, drop_kept)
+    } else {
+        (job_id, pool.live_job(&job_id))
     };
     let job_dir = journal::job_dir(&pool.ava_dir().join("jobs"), &job_id);
     // A fresh job (no journal records) cannot own what is already in the staging path:
@@ -1167,32 +1350,40 @@ pub fn to_local_with_in(
         remove_path(&part);
     }
     let target_dir = target.clone();
-    let sink: Arc<dyn Sink> = Arc::new(CheckedSink {
-        inner: LocalSink::new(target.clone(), single),
-        root: target,
-        single,
-        escape_names,
-        landed: Mutex::new(None),
-    });
+    let make_sink = move || -> Arc<dyn Sink> {
+        Arc::new(CheckedSink {
+            inner: LocalSink::new(target.clone(), single),
+            root: target.clone(),
+            single,
+            escape_names,
+            landed: Mutex::new(None),
+        })
+    };
     let r = run(
         pool,
         console,
         src,
         flags,
         job_id,
-        false,
-        &move || sink.clone(),
+        Restart::Resumes { new_sink: true },
+        &make_sink,
         counters,
         cancel,
     );
-    if r.is_err() {
-        cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names);
+    match &r {
+        // The next try of the same download goes on with it.
+        Err(e) if keep && connection_lost(e) && !journal_is_empty(&job_dir) => return r,
+        Err(_) => cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names),
+        Ok(_) => {}
+    }
+    if keep {
+        crate::kept::forget(pool, &job_id);
     }
     r
 }
 
-/// What a failed download leaves behind: nothing. Every download has an id of its own, so no later
-/// one resumes it, whatever ended it. A full disk used to keep the journal and the staged bytes "for
+/// What a failed download leaves behind: nothing, unless the same request can go on with it
+/// (`kept.rs`: only the connection was lost). A full disk used to keep the journal and the staged bytes "for
 /// the next run": they stayed on that full disk until someone found them.
 ///
 /// A folder downloaded into a folder that already exists is not staged: each large file is written
@@ -1264,6 +1455,31 @@ fn remove_path(p: &Path) {
         }
         Err(_) => {}
     }
+}
+
+/// [`to_local_kept_in`] with the engine's own pool.
+#[allow(clippy::too_many_arguments)]
+pub fn to_local_kept(
+    console: &str,
+    src: &str,
+    kind: DownloadKind,
+    dest_dir: &Path,
+    unsafe_read: bool,
+    job_id: [u8; 16],
+    counters: &Counters,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Result<u64> {
+    to_local_kept_in(
+        pool(),
+        console,
+        src,
+        kind,
+        dest_dir,
+        unsafe_read,
+        job_id,
+        counters,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1385,7 +1601,11 @@ pub fn to_zip_with_in(
         src,
         flags,
         job_id,
-        deflate,
+        if deflate {
+            Restart::FromZero
+        } else {
+            Restart::Resumes { new_sink: false }
+        },
         &move || -> Arc<dyn Sink> {
             match (deflate, single) {
                 (true, true) => Arc::new(ZipSink::single(dest.clone(), &name)),
@@ -1881,7 +2101,7 @@ mod tests {
             "G",
             0,
             [8; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &make,
             &Counters::default(),
             None,
@@ -1962,7 +2182,7 @@ mod tests {
             "G",
             flags,
             [9; 16],
-            true,
+            Restart::FromZero,
             &make,
             &Counters::default(),
             None,
@@ -2123,7 +2343,7 @@ mod tests {
             "G",
             gen::JF_ORDERED,
             [5; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &move || sink.clone(),
             &c,
             None,
@@ -2307,7 +2527,7 @@ mod tests {
             "G",
             gen::JF_ORDERED,
             [6; 16],
-            false,
+            Restart::Resumes { new_sink: false },
             &move || s2.clone(),
             &Counters::default(),
             None,
@@ -2719,6 +2939,37 @@ mod tests {
         assert!(!job.exists());
         assert_eq!(std::fs::read(target.join("big.bin")).unwrap(), b"old");
         assert!(target.join("other.ava-part").exists(), "not the job's");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_missing_or_short_file_never_passes_as_done() {
+        let d = crate::test_tmp::temp_path(format!("all-there-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let entry = |path: &str, size: u64, kind: u8| manifest::Entry {
+            path: path.into(),
+            size,
+            kind,
+            mtime: 1,
+            mode: 0o644,
+            root: None,
+        };
+        let m = Manifest {
+            entries: vec![
+                entry("a", 3, gen::ENTRY_FILE),
+                entry("sub", 0, gen::ENTRY_DIR),
+                entry("sub/b", 5, gen::ENTRY_FILE),
+            ],
+        };
+        std::fs::write(d.join("a"), b"abc").unwrap();
+        let e = all_there(&d, false, &m).unwrap_err().to_string();
+        assert!(e.contains("is not there"), "{e}");
+        std::fs::write(d.join("sub/b"), b"1234").unwrap();
+        let e = all_there(&d, false, &m).unwrap_err().to_string();
+        assert!(e.contains("has 4 of 5 bytes"), "{e}");
+        std::fs::write(d.join("sub/b"), b"12345").unwrap();
+        all_there(&d, false, &m).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -584,7 +584,7 @@ impl Metrics {
         self.bytes
             .fetch_add(u64_of(rec, "bytes"), Ordering::Relaxed);
         match rec.get("code").and_then(Value::as_str) {
-            Some("ava1_stalled") => {
+            Some("ava1_stalled" | "ava1_no_progress") => {
                 self.stalls.fetch_add(1, Ordering::Relaxed);
             }
             Some("ava1_commit_cross_device") => {

@@ -152,6 +152,32 @@ static void test_order_mc4_zero_cave(void) {
     CHECK(locs[1].addr + locs[1].len <= 0x6324000);
 }
 
+static void test_absent(void) {
+    cheat_loc_t l[2];
+    memset(l, 0, sizeof l);
+    for (int i = 0; i < 2; i++) {
+        l[i].len = 1;
+        l[i].on[0] = 1;
+        l[i].off[0] = 2;
+        l[i].cur[0] = 2;
+    }
+    CHECK(!cheat_absent(l, 2)); /* all original: an ordinary off */
+    l[1].cur[0] = 9;
+    CHECK(cheat_absent(l, 2)); /* another build of the game, nothing of the cheat */
+    l[0].cur[0] = 1;
+    CHECK(!cheat_absent(l, 2)); /* part of it is there: off must not pass quietly */
+}
+
+static void test_page_locked(void) {
+    const uint64_t present = 0x1234567000ull | 0x7, nx = 1ull << 63, xo = 1ull << 58;
+    CHECK(cheat_page_locked(0x1400, present));           /* code */
+    CHECK(cheat_page_locked(0x1442, present | xo));      /* execute-only code */
+    CHECK(cheat_page_locked(0x1442, present | xo | nx)); /* execute-only wins */
+    CHECK(!cheat_page_locked(0x1442, present | nx));     /* data stays open to cheats */
+    CHECK(!cheat_page_locked(0x1360, present));          /* older firmware: as before */
+    CHECK(!cheat_page_locked(0x1360, present | xo));
+}
+
 static void test_module_is_game(void) {
     CHECK(cheat_module_is_game(0, "/app0/eboot.bin"));
     CHECK(cheat_module_is_game(0, "/system_ex/app/PPSA01234/eboot.bin"));
@@ -576,6 +602,8 @@ int main(void) {
     test_order_max_resources();
     test_order_mc4_zero_cave();
     test_addr_ok();
+    test_absent();
+    test_page_locked();
     test_module_is_game();
     test_patch_base_ok();
     test_exe_base_pick();

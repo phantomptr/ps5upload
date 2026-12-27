@@ -24,6 +24,12 @@ describe("humanizeJobErrorReason", () => {
     expect(humanizeJobErrorReason("totally_made_up_token")).toBeNull();
   });
 
+  it("blames the connection, not the source, when nothing got through (ava1_no_progress)", () => {
+    const words = humanizeJobErrorReason("ava1_no_progress");
+    expect(words).toMatch(/connection/);
+    expect(words).not.toMatch(/source|durable/);
+  });
+
   it("explains ava1_stalled (the source stopped sending data)", () => {
     expect(humanizeJobErrorReason("ava1_stalled")).toMatch(
       /stopped making progress.*Retry.*source drive or network share/,

@@ -151,6 +151,9 @@ pub struct LocalInventoryEntry {
     pub payload_id: String,
     /// Tag of the cached binary, from the `VERSION` file beside it.
     pub version: String,
+    /// The release file it was downloaded as (`kstuff-14xx.elf`), so a release with several files
+    /// shows which one is here (#1379). Empty when not known.
+    pub file_name: String,
     /// Path of the cached `.elf`: what a send consumes.
     pub path: String,
     pub size: u64,
@@ -326,6 +329,10 @@ impl Library {
         Some(LocalInventoryEntry {
             payload_id: id.to_string(),
             version,
+            file_name: path
+                .parent()
+                .map(updates::read_asset_name)
+                .unwrap_or_default(),
             path: path.to_string_lossy().to_string(),
             size: meta.len(),
             mtime: mtime_secs(&meta),

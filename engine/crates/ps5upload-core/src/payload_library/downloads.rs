@@ -11,8 +11,11 @@ use serde::Serialize;
 
 use super::cache::cached_elf_name;
 use super::releases::GithubRelease;
-use super::updates::{keep_asset_name, update_lock};
-use super::user_sources::{now_secs, remove_other_payload_files, FetchedFile, SourceError};
+use super::releases::ReleaseFile;
+use super::updates::{keep_asset_name, read_asset_name, update_lock};
+use super::user_sources::{
+    names_match, now_secs, remove_other_payload_files, FetchedFile, SourceError,
+};
 use super::{
     atomic_write, replace_file, AppliedUpdate, Library, LocalInventoryEntry, ResolvedEntry,
 };
@@ -25,13 +28,22 @@ const STALE_LIST: [&str; 4] = [
     "asset_too_large",
 ];
 
+/// The file to take when none was named: the one the copy here came from (`had`), by its name or the
+/// same name with another version, else the catalogue's own pick (the first). An update of the
+/// firmware 14 build of a payload must not bring the build for another firmware.
+fn usual_file<'a>(files: &'a [ReleaseFile], had: &str) -> Option<&'a ReleaseFile> {
+    let same = files.iter().find(|f| f.name.eq_ignore_ascii_case(had));
+    let mut alike = files.iter().filter(|f| names_match(had, &f.name));
+    // Two that match (`x-13xx.elf`, `x-14xx.elf`) say nothing about which one it was.
+    let only = alike.next().filter(|_| alike.next().is_none());
+    same.or(only).or_else(|| files.first())
+}
+
 /// A finished download.
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadedPayload {
     #[serde(flatten)]
     pub local: LocalInventoryEntry,
-    /// The release file's own name.
-    pub file_name: String,
     pub sha256: String,
     /// "matched" against the release's checksum file, or "none" when it has none for it.
     pub checksum: String,
@@ -41,8 +53,8 @@ pub struct DownloadedPayload {
 
 impl Library {
     /// Download payload `id`. `tag`: that release (absent: the newest stable one, or the newest of
-    /// a project with none). `file`: that file of the release (absent: the one the catalogue
-    /// picks). The copy here stays as it is if anything fails.
+    /// a project with none). `file`: that file of the release (absent: the one the
+    /// copy here came from, else the one the catalogue picks). The copy here stays as it is if anything fails.
     pub fn download_payload(
         &self,
         id: &str,
@@ -78,7 +90,7 @@ impl Library {
         let files = super::releases::payload_files(&release, &entry.asset_name_hint);
         let wanted = match file {
             Some(f) => files.iter().find(|x| x.name == f),
-            None => files.first(),
+            None => usual_file(&files, &read_asset_name(&self.dir.join(&entry.id))),
         };
         let asset = wanted
             .and_then(|w| release.assets.iter().find(|a| a.name == w.name))
@@ -178,7 +190,6 @@ impl Library {
         })?;
         Ok(DownloadedPayload {
             local,
-            file_name: asset.name.clone(),
             sha256,
             checksum: checksum.to_string(),
             replaced,
@@ -230,6 +241,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::super::test_support::library;
+    use super::{usual_file, ReleaseFile};
 
     const ID: &str = "nanodns";
     const API: &str = "https://api.github.com/repos/drakmor/nanoDNS";
@@ -281,7 +293,7 @@ mod tests {
 
         let d = lib.download_payload(ID, None, None).unwrap();
         assert_eq!(
-            (d.local.version.as_str(), d.file_name.as_str()),
+            (d.local.version.as_str(), d.local.file_name.as_str()),
             ("0.4", "nanodns.elf")
         );
         assert_eq!((d.replaced.as_str(), d.checksum.as_str()), ("", "none"));
@@ -410,6 +422,54 @@ mod tests {
         assert!(!rows
             .iter()
             .any(|r| r.payload_id == ID && r.update_available));
+    }
+
+    /// #1379: somebody with a payload's build for their firmware updates without naming a file.
+    #[test]
+    fn an_update_keeps_to_the_file_the_copy_came_from() {
+        let file = |name: &str| ReleaseFile {
+            name: name.into(),
+            size: 64,
+        };
+        let pick = |names: &[&str], had: &str| {
+            let files: Vec<_> = names.iter().map(|n| file(n)).collect();
+            usual_file(&files, had).map(|f| f.name.clone()).unwrap()
+        };
+        let two = ["kstuff.elf", "kstuff-14xx.elf"];
+        assert_eq!(pick(&two, "kstuff-14xx.elf"), "kstuff-14xx.elf");
+        assert_eq!(pick(&two, "kstuff.elf"), "kstuff.elf");
+        assert_eq!(
+            pick(&two, ""),
+            "kstuff.elf",
+            "a first download: the usual one"
+        );
+        assert_eq!(pick(&two, "gone.elf"), "kstuff.elf");
+        assert_eq!(pick(&["a-v2.elf", "b-v2.elf"], "b-v1.elf"), "b-v2.elf");
+        assert_eq!(
+            pick(&["k.elf", "k-13xx.elf", "k-15xx.elf"], "k-14xx.elf"),
+            "k.elf"
+        );
+
+        let (_dir, http, lib) = library("dl-same-file");
+        let rel = |tag: &str| release(tag, false, &[("nanodns.elf", 64), ("nanodns-14xx.elf", 64)]);
+        http.ok(
+            &format!("{API}/releases?per_page=30"),
+            format!("[{},{}]", rel("0.5"), rel("0.4")).as_bytes(),
+        );
+        http.ok(&format!("{API}/releases/latest"), rel("0.5").as_bytes());
+        for tag in ["0.4", "0.5"] {
+            http.ok(&format!("{FILES}/{tag}/nanodns.elf"), &elf(1));
+            http.ok(&format!("{FILES}/{tag}/nanodns-14xx.elf"), &elf(14));
+        }
+        lib.download_payload(ID, Some("0.4"), Some("nanodns-14xx.elf"))
+            .unwrap();
+        let d = lib.download_payload(ID, None, None).unwrap();
+        assert_eq!(
+            (d.local.version.as_str(), d.local.file_name.as_str()),
+            ("0.5", "nanodns-14xx.elf")
+        );
+        assert_eq!(std::fs::read(&d.local.path).unwrap(), elf(14));
+        assert_eq!(lib.local_entry(ID).unwrap().file_name, "nanodns-14xx.elf");
     }
 
     #[test]

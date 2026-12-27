@@ -2552,6 +2552,8 @@ export interface PayloadReleaseInfo {
 export interface PayloadLocalEntry {
   payload_id: string;
   version: string;
+  /** The release file it was downloaded as; "" or absent when not known. */
+  file_name?: string;
   path: string;
   size: number;
   mtime: number;
@@ -4448,6 +4450,8 @@ export interface InstalledTitle {
   saveTitleId?: string;
   /** It says it is an app, not a game (#1233). */
   app?: boolean;
+  /** When it was put on the PS5 (Unix seconds); absent when the PS5 did not say. */
+  installedAt?: number;
 }
 
 export interface InstalledAppsResult {
@@ -4477,6 +4481,7 @@ export async function appsInstalled(
       system?: boolean;
       save_title_id?: string;
       app?: boolean;
+      installed_at?: number;
     }>;
     registered_unavailable?: boolean;
     incomplete?: boolean;
@@ -4493,6 +4498,7 @@ export async function appsInstalled(
       system: !!t.system,
       ...(t.save_title_id ? { saveTitleId: t.save_title_id.toUpperCase() } : {}),
       ...(t.app ? { app: true } : {}),
+      ...(t.installed_at ? { installedAt: t.installed_at } : {}),
     }));
   return {
     titles,
@@ -5350,6 +5356,11 @@ export function humanizeJobErrorReason(
       return trStatic(
         "joberr.ava1_stalled",
         "The transfer stopped making progress (the source stopped sending data). Retry; if it repeats, check the source drive or network share.",
+      );
+    case "ava1_no_progress":
+      return trStatic(
+        "joberr.ava1_no_progress",
+        "No data got through to or from the PS5 for 10 minutes, so the transfer stopped. The connection probably keeps breaking. Check the network between the PS5 and the computer PS5Upload runs on, with a cable if you can, then try again.",
       );
     case "fs_delete_path_not_allowed":
     case "fs_mkdir_path_not_allowed":

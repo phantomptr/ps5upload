@@ -574,10 +574,16 @@ pub fn ps5_to_ps5_capped(
                 for (pool, console) in [(from_pool, from), (to_pool, to)] {
                     let e = SessionGate::stalled(pool, console, String::new());
                     if let Ok(f) = e.downcast::<crate::upload::UploadFailure>() {
-                        return Err(ConsoleFailure::on(console, f).into());
+                        if f.reason != crate::upload::NO_PROGRESS {
+                            return Err(ConsoleFailure::on(console, f).into());
+                        }
                     }
                 }
-                return Err(anyhow!("no durable progress for {STALL_LIMIT:?}"));
+                return Err(crate::upload::UploadFailure {
+                    reason: crate::upload::NO_PROGRESS.into(),
+                    detail: format!("no durable progress for {STALL_LIMIT:?}"),
+                }
+                .into());
             }
             let sa = match from_pool.session(from).await {
                 Ok(s) => s,

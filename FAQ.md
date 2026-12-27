@@ -3199,6 +3199,19 @@ content id or region**; or the jailbreak **lacks live kernel patches** (kstuff /
 official Docker images and an engine built from a full checkout include it; otherwise point
 `PS5UPLOAD_PAYLOAD_DIR` at a folder that holds `ps5upload-installer.elf`.
 
+**Q: The app says a PS4 game or update has damaged add-on IDs. What does that mean?**
+
+Its `param.sfo` has a broken `SERVICE_ID_ADDCONT_ADD_` entry, often only a line break and spaces. A
+PS4 ignores that. A PS5 reads these entries of every installed game a few minutes after it starts,
+and its system software can crash on a broken one, whichever game you are playing. Several people
+reported this; we haven't tried it on a PS5 ourselves.
+
+- **Not installed yet:** use another copy of that game or update.
+- **You only have this copy:** merge the update into the game in the Workshop, or make a new package
+  from the game there. The new package no longer has the damaged IDs.
+- **Already installed, and the PS5 crashes about 3 minutes after every start:** delete that game or
+  update on the PS5, before those 3 minutes are over.
+
 **Q: How do I back up my users and account IDs?**
 
 Accounts › **Back up user information** › **Download user information (.txt)**. The file lists
@@ -3514,6 +3527,12 @@ If a game closes within 30 seconds of its cheats being applied, twice in a row, 
 helper stops during those 30 seconds, the helper pauses that game's cheats and says so on the TV, so
 a cheat that crashes a game can't do it again on every start. Switch any of that game's cheats to
 resume.
+
+**Q: Why does the app refuse a cheat on firmware 14?**
+Most cheats change a game's program code. On firmware 14.00 and later the PS5 crashes as soon as
+that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why the cheat
+wasn't switched on. Cheats that only change values in the game's memory, such as money or health,
+can still work. Older firmware isn't affected.
 
 **Q: My cheat is On but doesn't seem to work.**
 Look at the small line under its switch (Cheats, the game's page, Play's Game panel, Minion ›
@@ -5214,6 +5233,17 @@ stays in the drive's trash for 30 days.
 **Q: I deleted a drive on one device. What happens on the others?**
 They stop syncing it on their next pass and free their folder for another drive. No files are
 deleted anywhere.
+
+**Q: My download from the PS5 stopped. Do I have to start from the beginning?**
+Not for a file or folder saved to your computer with the desktop app. If the connection was lost
+for good, or the app was closed in the middle, start the same download into the same folder again:
+it checks what has already arrived and continues from there. While it waits, that part is in the
+folder as a file or folder ending in `.ava-part`. If the file changed on the PS5 meanwhile, it
+starts over. A part you don't come back for is deleted after a week; pressing Cancel deletes it at
+once. A download as .zip, or to a saved server, starts over.
+
+If downloads stop again and again at different places, it's usually the network between the PS5 and
+the computer. Try a cable on both sides, and a different port or cable.
 
 **Q: Can I download from the PS5 straight to my NAS?**
 Yes (8.0.0). Save the NAS under **Shared Folders** (SMB, FTP, FTPS, SFTP or WebDAV). Then, in **Files**,

@@ -554,10 +554,48 @@ pub(crate) fn enc(s: &str) -> String {
 
 /// Waits for a transfer job to finish.
 pub(crate) fn wait_job(job_id: &str) -> Result<(), String> {
+    finished_job(job_id).map(|_| ())
+}
+
+/// The files a finished download names as written to while they were read (`commit_ack`).
+pub(crate) fn changed_in(job: &Value) -> Vec<String> {
+    job.pointer("/commit_ack/changed_files")
+        .and_then(Value::as_array)
+        .map(|l| {
+            l.iter()
+                .filter_map(|n| n.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// How often something that is being written to is copied, and how long it gets to finish.
+const COPY_TRIES: u32 = 3;
+const COPY_PAUSE: Duration = Duration::from_secs(2);
+
+/// Runs `copy` until nothing it copied was written to meanwhile, at most [`COPY_TRIES`] times.
+/// What still changed the last time is the answer.
+pub(crate) fn until_still(
+    pause: Duration,
+    mut copy: impl FnMut() -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
+    let mut changed = copy()?;
+    for _ in 1..COPY_TRIES {
+        if changed.is_empty() {
+            break;
+        }
+        std::thread::sleep(pause);
+        changed = copy()?;
+    }
+    Ok(changed)
+}
+
+/// Waits for a transfer job to finish; the job as it ended.
+fn finished_job(job_id: &str) -> Result<Value, String> {
     loop {
         let v = get(&format!("/api/jobs/{job_id}"))?;
         match v.get("status").and_then(Value::as_str) {
-            Some("done") => return Ok(()),
+            Some("done") => return Ok(v),
             Some("failed") => {
                 return Err(v
                     .get("error")
@@ -1314,11 +1352,11 @@ pub(crate) fn download_save(
                 } else {
                     "file"
                 };
-                download(host, &format!("{}/{name}", place.folder), &want, kind)?;
+                download_still(host, &format!("{}/{name}", place.folder), &want, kind)?;
             }
         }
         None => {
-            download(host, &entry.path, tmp, "folder")?;
+            download_still(host, &entry.path, tmp, "folder")?;
             // The copy is named after the folder, and the backup after the title: a PlayStation
             // 2 emulator's save is its `memcards` or saved states folder.
             let leaf = entry.path.rsplit('/').next().unwrap_or_default();
@@ -1339,7 +1377,29 @@ pub(crate) fn download_save(
 /// Copies `src` on `host` (a file, or a folder: `kind`) into the local folder `dest`. A name
 /// this computer can't hold (a game may name a save file `options\x.xml`) is kept under its
 /// reversible form (`host_names`), and `upload_kept` puts it back exactly (#729).
+///
+/// Something that was written to meanwhile is copied again ([`until_still`]). What never holds
+/// still (a log) is kept as it came: the transfer's log line names it.
 pub(crate) fn download(host: &str, src: &str, dest: &Path, kind: &str) -> Result<(), String> {
+    until_still(COPY_PAUSE, || download_once(host, src, dest, kind)).map(|_| ())
+}
+
+/// [`download`] for a save: half an old and half a new one is no backup, so one that never holds
+/// still is an error.
+fn download_still(host: &str, src: &str, dest: &Path, kind: &str) -> Result<(), String> {
+    let changed = until_still(COPY_PAUSE, || download_once(host, src, dest, kind))?;
+    if changed.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "save_keeps_changing: the game kept writing to this save while it was copied ({}); \
+         nothing was backed up",
+        changed.join(", ")
+    ))
+}
+
+/// One copy; the files that were written to while they were read.
+fn download_once(host: &str, src: &str, dest: &Path, kind: &str) -> Result<Vec<String>, String> {
     let start = post(
         "/api/transfer/download",
         json!({
@@ -1354,7 +1414,7 @@ pub(crate) fn download(host: &str, src: &str, dest: &Path, kind: &str) -> Result
         .get("job_id")
         .and_then(Value::as_str)
         .ok_or("download did not start")?;
-    wait_job(job)
+    finished_job(job).map(|v| changed_in(&v))
 }
 
 /// Uploads the files of the local folder `src` (one `download` made, or a backup of one) into
@@ -3665,6 +3725,43 @@ pub async fn post_export(Json(b): Json<ExportBody>) -> Response {
         }
         Ok(Err(e)) => json_error(StatusCode::BAD_GATEWAY, e),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod still_tests {
+    use super::*;
+
+    /// `answers` of one copy after the other; what came out, and how many were made.
+    fn run(answers: &[Result<&[&str], &str>]) -> (Result<Vec<String>, String>, usize) {
+        let mut n = 0;
+        let r = until_still(Duration::ZERO, || {
+            n += 1;
+            answers[n - 1]
+                .map(|l| l.iter().map(|s| s.to_string()).collect())
+                .map_err(str::to_string)
+        });
+        (r, n)
+    }
+
+    #[test]
+    fn a_copy_is_made_again_until_nothing_was_written_to() {
+        assert_eq!(run(&[Ok(&[])]), (Ok(vec![]), 1));
+        assert_eq!(run(&[Ok(&["a"]), Ok(&[])]), (Ok(vec![]), 2));
+        assert_eq!(
+            run(&[Ok(&["a"]), Ok(&["a", "b"]), Ok(&["b"])]),
+            (Ok(vec!["b".into()]), 3)
+        );
+        assert_eq!(run(&[Ok(&["a"]), Err("gone")]), (Err("gone".into()), 2));
+    }
+
+    #[test]
+    fn a_finished_job_names_what_changed() {
+        let job =
+            json!({"status": "done", "commit_ack": {"changed_count": 1, "changed_files": ["x"]}});
+        assert_eq!(changed_in(&job), ["x"]);
+        assert!(changed_in(&json!({"status": "done"})).is_empty());
+        assert!(changed_in(&json!({"status": "done", "commit_ack": null})).is_empty());
     }
 }
 

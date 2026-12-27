@@ -176,6 +176,8 @@ afterEach(async () => {
   // A fake socket tells of its close a tick later: now at the latest, while the page's stand-ins are
   // there (a tick is not enough on a busy computer). One told may close another: until none is left.
   while (closing.size) for (const tell of [...closing]) tell();
+  // One closed later still, by a timer of the stream's own, has nobody to tell any more.
+  for (const socket of sockets) socket.onclose = null;
   // A stream a test left running must not tick once `window` is gone.
   for (const id of frames) clearTimeout(id);
   frames.clear();

@@ -92,7 +92,8 @@ fn params_of(tree: &mut dyn SourceTree, what: &str) -> Result<(String, Vec<u8>, 
     Ok((path, bytes, params))
 }
 
-/// `sfo` with its CATEGORY set to `category`, written in place: same layout, same length.
+/// `sfo` with its CATEGORY set to `category`, written in place: same layout, same length. Add-on
+/// IDs that would crash a PS5 are made empty ([`ps5upload_pkg::addon_ids`], #1382).
 pub fn with_category(sfo: &[u8], category: &str) -> Result<Vec<u8>> {
     let bad = || crate::Error::Format("param.sfo has no CATEGORY that can be rewritten".into());
     let le16 = |at: usize| {
@@ -134,7 +135,7 @@ pub fn with_category(sfo: &[u8], category: &str) -> Result<Vec<u8>> {
         out[row + 4..row + 8].copy_from_slice(&(category.len() as u32 + 1).to_le_bytes());
         out[start..start + max].fill(0);
         out[start..start + category.len()].copy_from_slice(category.as_bytes());
-        return Ok(out);
+        return Ok(ps5upload_pkg::addon_ids::without_short_ones(out));
     }
     Err(bad())
 }
@@ -703,6 +704,17 @@ mod tests {
         assert_eq!(text(&after, "CATEGORY"), "gd");
         assert_eq!(text(&after, "TITLE"), "T");
         assert!(with_category(b"not a psf", "gd").is_err());
+        // #1382: an update's broken add-on IDs crash the PS5 from the merged game too.
+        let id = "EP0002-CUSA14876_00";
+        let before = sfo(&[
+            ("CATEGORY", "gp"),
+            ("SERVICE_ID_ADDCONT_ADD_1", id),
+            ("SERVICE_ID_ADDCONT_ADD_2", "\r\n  "),
+        ]);
+        let after = with_category(&before, "gd").unwrap();
+        assert_eq!(before.len(), after.len());
+        assert_eq!(text(&after, "SERVICE_ID_ADDCONT_ADD_1"), id);
+        assert_eq!(text(&after, "SERVICE_ID_ADDCONT_ADD_2"), "");
         assert!(with_category(&sfo(&[("TITLE", "T")]), "gd").is_err());
     }
 

@@ -6,6 +6,7 @@ import {
   MAX_AUTO_RECOVER_ATTEMPTS,
   PostUploadStepError,
   queueGoesOnAfter,
+  recoveryResendsHelper,
   shouldAutoRecover,
 } from "./uploadRecovery";
 
@@ -131,6 +132,14 @@ describe("isAutoRecoverable", () => {
     "ava1_refused_",
   ])("keeps the transient or unknown refusal %s retryable", (r) => {
     expect(isAutoRecoverable(r, "")).toBe(true);
+  });
+
+  it("treats ava1_no_progress like the nameless stall before it: tried again, helper sent again, queue waits", () => {
+    const bare = "no durable progress for 600s; giving up";
+    expect(isAutoRecoverable("ava1_no_progress", bare)).toBe(isAutoRecoverable(null, bare));
+    expect(isAutoRecoverable("ava1_no_progress", bare)).toBe(true);
+    expect(recoveryResendsHelper("ava1_no_progress")).toBe(recoveryResendsHelper(null));
+    expect(queueGoesOnAfter(null, "ava1_no_progress", bare)).toBe(queueGoesOnAfter(null, null, bare));
   });
 
   it("recovers ava1_stalled: the receiver ended a job whose source stopped sending data (review 006)", () => {

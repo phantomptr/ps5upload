@@ -88,6 +88,7 @@ fn counters() -> Counters {
         files_finalized: Arc::default(),
         bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
+        changed: Arc::default(),
     }
 }
 

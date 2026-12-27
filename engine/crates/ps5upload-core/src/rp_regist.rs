@@ -389,11 +389,10 @@ fn search_at(addr: std::net::SocketAddr, timeout: Duration, tailnet: bool) -> Re
 pub(crate) fn resolve(host: &str, port: u16) -> Result<std::net::SocketAddr> {
     let bare = crate::events::console_host(host);
     let bare = bare.as_str();
-    (bare, port)
+    let found = (bare, port)
         .to_socket_addrs()
-        .map_err(|e| anyhow!("resolving {bare}: {e}"))?
-        .next()
-        .ok_or_else(|| anyhow!("{bare} resolved to nothing"))
+        .map_err(|e| anyhow!("resolving {bare}: {e}"))?;
+    crate::net::ipv4_first(found).ok_or_else(|| anyhow!("{bare} resolved to nothing"))
 }
 
 /// A raw HTTP reply, taken apart.

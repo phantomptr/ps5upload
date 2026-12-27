@@ -5,8 +5,10 @@
 //! Read-only: the bytes come from the helper's `fs.stat` / `fs.read` management calls, the same
 //! reads the converter's `ps5://` source makes ([`crate::console_read`]); nothing on the console
 //! changes. The answer names the file in `Content-Disposition` and takes a `Range` (a browser that
-//! lost the connection continues a large file where it stopped). Folders are refused: the browser
-//! copies a folder with "Copy to the server…".
+//! lost the connection continues a large file where it stopped). `ETag` marks the file as it was, so
+//! `If-Range` gets the whole file when it was replaced in between, never an old beginning with a
+//! new end; the same is checked inside one answer before its last piece goes out. Folders are
+//! refused: the browser copies a folder with "Copy to the server…".
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
@@ -74,6 +76,103 @@ fn content_disposition(name: &str) -> String {
         }
     }
     format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{exact}")
+}
+
+/// What marks a file as it is now (`ETag`). None when the console gives no time for it: a size alone
+/// can't tell a replaced file.
+fn file_mark(size: u64, mtime: u64) -> Option<String> {
+    (mtime > 0).then(|| format!("\"{size:x}-{mtime:x}\""))
+}
+
+/// The `Range` to answer: none (the whole file) when `If-Range` names another state of the file.
+fn range_asked<'a>(headers: &'a HeaderMap, mark: Option<&str>) -> Option<&'a str> {
+    let text = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
+    if headers.contains_key(header::IF_RANGE)
+        && (mark.is_none() || text(header::IF_RANGE).map(str::trim) != mark)
+    {
+        return None;
+    }
+    text(header::RANGE)
+}
+
+/// How much of an answer's beginning is read again when the file grew.
+const HEAD: usize = 64 * 1024;
+
+/// Holds back the end of an answer until the file is known to be the one it started with: a file
+/// replaced on the way would else arrive as an old beginning with a new end, without any error.
+/// `check` gets the first bytes that went out.
+struct SameFile<R, C> {
+    src: R,
+    left: u64,
+    head: Vec<u8>,
+    check: C,
+}
+
+impl<R: Read, C: FnMut(&[u8]) -> io::Result<()>> Read for SameFile<R, C> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.src.read(buf)?;
+        let more = n.min(HEAD - self.head.len());
+        self.head.extend_from_slice(&buf[..more]);
+        self.left = self.left.saturating_sub(n as u64);
+        if n > 0 && self.left == 0 {
+            (self.check)(&self.head)?;
+        }
+        Ok(n)
+    }
+}
+
+/// How a file looks now, beside what it was when the answer began.
+#[derive(Debug, PartialEq, Eq)]
+enum Now {
+    Same,
+    /// Only longer: a log that is being written, or another file. Its beginning tells.
+    Grew,
+    Changed,
+}
+
+fn compare(was: (u64, u64), now: (u64, u64)) -> Now {
+    if now == was {
+        Now::Same
+    } else if now.0 > was.0 {
+        Now::Grew
+    } else {
+        Now::Changed
+    }
+}
+
+/// Looks up to three times whether this is still the file it `was` (size, time). `head` is what
+/// went out first, from `start` on.
+fn still_the_same(
+    addr: &str,
+    path: &str,
+    was: (u64, u64),
+    start: u64,
+    head: &[u8],
+) -> io::Result<()> {
+    let changed = || Err(io::Error::other("the file changed on the console"));
+    let mut last = String::new();
+    for n in 0..3 {
+        if n > 0 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let st = match fs_ops::fs_stat_with_timeout(addr, path, STAT_TIMEOUT) {
+            Ok(st) => st,
+            Err(e) => {
+                last = format!("{e:#}");
+                continue;
+            }
+        };
+        match compare(was, (st.size, st.mtime)) {
+            Now::Same => return Ok(()),
+            Now::Changed => return changed(),
+            Now::Grew => match fs_ops::fs_read(addr, path, start, head.len() as u64) {
+                Ok(b) if b == head => return Ok(()),
+                Ok(_) => return changed(),
+                Err(e) => last = format!("{e:#}"),
+            },
+        }
+    }
+    Err(io::Error::other(last))
 }
 
 /// What a `Range` header asks of a file of `size` bytes.
@@ -153,7 +252,8 @@ fn pump(mut src: impl Read, mut len: u64, tx: tokio::sync::mpsc::Sender<io::Resu
 }
 
 /// `GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file
-/// (`Content-Disposition`) and takes a `Range`. Read-only; a folder is refused.
+/// (`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as
+/// it was. Read-only; a folder is refused.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Query(q): Query<GetQuery>,
@@ -189,7 +289,9 @@ pub(crate) async fn handler(
         return json_err(StatusCode::BAD_REQUEST, "is_folder").into_response();
     }
     let size = st.size;
-    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let mtime = st.mtime;
+    let mark = file_mark(size, mtime);
+    let range = range_asked(&headers, mark.as_deref());
     let (status, start, len) = match wanted(range, size) {
         Wanted::All => (StatusCode::OK, 0, size),
         Wanted::Part(a, b) => (StatusCode::PARTIAL_CONTENT, a, b - a + 1),
@@ -214,6 +316,9 @@ pub(crate) async fn handler(
         HeaderValue::from_static("nosniff"),
     );
     h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    if let Some(v) = mark.and_then(|m| HeaderValue::from_str(&m).ok()) {
+        h.insert(header::ETAG, v);
+    }
     if let Ok(v) = HeaderValue::from_str(&content_disposition(leaf(&path))) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
@@ -239,7 +344,13 @@ pub(crate) async fn handler(
                 let _ = tx.blocking_send(Err(e));
                 return;
             }
-            pump(reader, len, tx);
+            let src = SameFile {
+                src: reader,
+                left: len,
+                head: Vec::new(),
+                check: |head: &[u8]| still_the_same(&addr, &path, (size, mtime), start, head),
+            };
+            pump(src, len, tx);
         });
     }
     (
@@ -300,6 +411,71 @@ mod tests {
         assert_eq!(wanted(Some("bytes=0-1,5-6"), 100), Wanted::All);
         assert_eq!(wanted(Some("bytes=20-10"), 100), Wanted::All);
         assert_eq!(wanted(Some("items=0-1"), 100), Wanted::All);
+    }
+
+    #[test]
+    fn a_resumed_download_never_mixes_two_files() {
+        let mark = file_mark(100, 0x6b30_0000).unwrap();
+        assert_eq!(mark, "\"64-6b300000\"");
+        assert_ne!(Some(&mark), file_mark(100, 0x6b30_0001).as_ref());
+        assert_ne!(Some(&mark), file_mark(101, 0x6b30_0000).as_ref());
+        assert_eq!(file_mark(100, 0), None);
+
+        let mut h = HeaderMap::new();
+        h.insert(header::RANGE, HeaderValue::from_static("bytes=10-"));
+        assert_eq!(range_asked(&h, Some(&mark)), Some("bytes=10-"));
+        h.insert(header::IF_RANGE, HeaderValue::from_str(&mark).unwrap());
+        assert_eq!(range_asked(&h, Some(&mark)), Some("bytes=10-"));
+        // Replaced since, or the console no longer says when it was written: all of it.
+        assert_eq!(range_asked(&h, Some("\"64-6b300001\"")), None);
+        assert_eq!(range_asked(&h, None), None);
+        h.insert(
+            header::IF_RANGE,
+            HeaderValue::from_static("Sat, 26 Dec 2026 10:00:00 GMT"),
+        );
+        assert_eq!(range_asked(&h, Some(&mark)), None);
+    }
+
+    /// Sends 3 MiB through `SameFile`; what arrived, whether it failed, and what the check got.
+    fn sent(same: bool) -> (usize, bool, Vec<Vec<u8>>) {
+        let data: Vec<u8> = (0..PIECE * 3).map(|i| (i % 251) as u8).collect();
+        let len = data.len() as u64;
+        let mut heads = Vec::new();
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
+        let src = SameFile {
+            src: io::Cursor::new(data),
+            left: len,
+            head: Vec::new(),
+            check: |head: &[u8]| {
+                heads.push(head.to_vec());
+                if same {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("changed"))
+                }
+            },
+        };
+        pump(src, len, tx);
+        let (got, failed) = collect(rx);
+        (got.len(), failed, heads)
+    }
+
+    #[test]
+    fn the_end_waits_until_the_file_is_known_to_be_the_same() {
+        let head: Vec<u8> = (0..HEAD).map(|i| (i % 251) as u8).collect();
+        assert_eq!(sent(true), (PIECE * 3, false, vec![head.clone()]));
+        // The last piece never goes out, so the browser sees a broken download.
+        assert_eq!(sent(false), (PIECE * 2, true, vec![head]));
+    }
+
+    #[test]
+    fn a_file_replaced_on_the_way_is_told_from_a_log_that_grows() {
+        let was = (100, 7);
+        assert_eq!(compare(was, (100, 7)), Now::Same);
+        assert_eq!(compare(was, (100, 8)), Now::Changed);
+        assert_eq!(compare(was, (99, 8)), Now::Changed);
+        assert_eq!(compare(was, (101, 8)), Now::Grew);
+        assert_eq!(compare(was, (101, 7)), Now::Grew);
     }
 
     fn collect(mut rx: tokio::sync::mpsc::Receiver<io::Result<Bytes>>) -> (Vec<u8>, bool) {
