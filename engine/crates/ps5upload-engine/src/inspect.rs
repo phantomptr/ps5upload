@@ -33,6 +33,10 @@ pub struct GameInspection {
     /// is checked by [`ps4_launch_risk`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launch_risk: Option<String>,
+    /// Why having this game installed may crash the console a few minutes after every start
+    /// (also in `warnings`): see `ps5upload_pkg::addon_ids`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub addon_id_risk: Option<String>,
     /// Only header facts: PARAM was missing or encrypted.
     pub partial: bool,
 }
@@ -427,6 +431,7 @@ fn inspect_pkg(path: &Path) -> Result<GameInspection> {
     let mut g = GameInspection {
         authenticity: authenticity_label(&head.authenticity),
         warnings: head.warnings.clone(),
+        addon_id_risk: ps5upload_pkg::addon_ids::warning(&head.short_addon_ids),
         ..Default::default()
     };
     g.source = SourceInfo {
@@ -571,6 +576,9 @@ fn inspect_opened(
                 apply_sfo(&mut g, &params);
                 have_param = true;
             }
+            g.addon_id_risk =
+                ps5upload_pkg::addon_ids::warning(&ps5upload_pkg::addon_ids::short_ones(&bytes));
+            g.warnings.extend(g.addon_id_risk.clone());
         }
     }
     if !have_param {

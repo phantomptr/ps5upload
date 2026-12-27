@@ -1661,7 +1661,8 @@ fn game_sfo(tree: &mut dyn SourceTree) -> Result<(String, Sfo)> {
         );
     };
     let bytes = crate::source::read_small(tree, &path, crate::source::MAX_PARAM_BYTES)?;
-    let sfo = Sfo::read(&bytes)?;
+    // Add-on IDs that would crash the PS5 it is installed on don't go into the package (#1382).
+    let sfo = Sfo::read(&ps5upload_pkg::addon_ids::without_short_ones(bytes))?;
     let category = sfo.display("CATEGORY");
     match category.as_str() {
         "gd" => {}

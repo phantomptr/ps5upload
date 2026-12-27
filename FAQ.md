@@ -3199,6 +3199,19 @@ content id or region**; or the jailbreak **lacks live kernel patches** (kstuff /
 official Docker images and an engine built from a full checkout include it; otherwise point
 `PS5UPLOAD_PAYLOAD_DIR` at a folder that holds `ps5upload-installer.elf`.
 
+**Q: The app says a PS4 game or update has damaged add-on IDs. What does that mean?**
+
+Its `param.sfo` has a broken `SERVICE_ID_ADDCONT_ADD_` entry, often only a line break and spaces. A
+PS4 ignores that. A PS5 reads these entries of every installed game a few minutes after it starts,
+and its system software can crash on a broken one, whichever game you are playing. Several people
+reported this; we haven't tried it on a PS5 ourselves.
+
+- **Not installed yet:** use another copy of that game or update.
+- **You only have this copy:** merge the update into the game in the Workshop, or make a new package
+  from the game there. The new package no longer has the damaged IDs.
+- **Already installed, and the PS5 crashes about 3 minutes after every start:** delete that game or
+  update on the PS5, before those 3 minutes are over.
+
 **Q: How do I back up my users and account IDs?**
 
 Accounts › **Back up user information** › **Download user information (.txt)**. The file lists

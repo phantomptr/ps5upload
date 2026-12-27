@@ -55,6 +55,9 @@ export interface CollectionPkg {
   /** Why starting this copy may crash the console (it has a module known to do it), in
    *  the engine's words. Absent when nothing is known against it. */
   launch_risk?: string;
+  /** Why having this copy installed may crash the console a few minutes after every start
+   *  (broken add-on IDs in its param.sfo), in the engine's words. */
+  addon_id_risk?: string;
   error?: string;
 }
 

@@ -11,6 +11,7 @@
 //! container. Container shape is deliberately kept separate from signing:
 //! a CNT magic alone does not prove that a package is Sony-retail signed.
 
+pub mod addon_ids;
 pub mod kind;
 pub mod ps3;
 
@@ -665,6 +666,10 @@ pub struct PkgMetadata {
     /// Non-fatal warnings raised during parse — surfaced in the UI as
     /// a yellow caution row. Empty for a clean stock PKG.
     pub warnings: Vec<String>,
+    /// PARAM.SFO fields whose add-on ID crashes a PS5's system software (also in `warnings`):
+    /// see [`addon_ids`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short_addon_ids: Vec<String>,
     /// The least this package's file (every part of a split set together) has to be for its
     /// own header to be true: see [`declared_size_from`]. A file shorter than this is still
     /// being copied, or was cut short. `None` when the header declares nothing.
@@ -866,6 +871,7 @@ pub fn parse_pkg_from<R: Read + Seek>(
         content_flags: 0,
         icon_png_base64: None,
         warnings: Vec::new(),
+        short_addon_ids: Vec::new(),
         declared_size,
         app_size_gib: None,
         ac_size_gib: None,
@@ -1302,6 +1308,8 @@ fn walk_entries(
             if let Err(e) = parse_sfo_into(&sfo_buf, meta) {
                 warnings.push(format!("PARAM.SFO parse: {e}"));
             }
+            meta.short_addon_ids = addon_ids::short_ones(&sfo_buf);
+            warnings.extend(addon_ids::warning(&meta.short_addon_ids));
         }
     } else if param_json.is_none() {
         warnings.push("PKG has no PARAM.SFO entry".to_string());
@@ -1844,6 +1852,9 @@ pub struct ReaderMetadata {
     /// The container header's `content_flags` (0x78); 0 when not read.
     #[serde(default)]
     pub content_flags: u32,
+    /// As [`PkgMetadata::short_addon_ids`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub short_addon_ids: Vec<String>,
     /// `param.json`'s `appSizeInGib`, as [`PkgMetadata::app_size_gib`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_size_gib: Option<u64>,
@@ -1930,6 +1941,7 @@ where
     let table_offset = u32::from_be_bytes([head[0x18], head[0x19], head[0x1A], head[0x1B]]);
     let (mut title, mut title_id, mut category, mut app_ver) =
         (String::new(), String::new(), String::new(), String::new());
+    let mut short_addon_ids = Vec::new();
     let (mut app_size_gib, mut ac_size_gib) = (None, None);
     if entry_count > 0 && entry_count <= 1024 {
         if let Some(table) = read_at(
@@ -1954,6 +1966,7 @@ where
             if let Some((off, sz)) = sfo {
                 if sz > 0 && sz <= MAX_SFO_BYTES {
                     if let Some(sfo_bytes) = read_at(container_base + off as u64, sz as u64) {
+                        short_addon_ids = addon_ids::short_ones(&sfo_bytes);
                         if let Ok(kv) = parse_sfo_string_keys(&sfo_bytes) {
                             title = kv.get("TITLE").cloned().unwrap_or_default();
                             title_id = kv.get("TITLE_ID").cloned().unwrap_or_default();
@@ -2021,6 +2034,7 @@ where
         fingerprint: String::new(),
         content_type,
         content_flags,
+        short_addon_ids,
         app_size_gib,
         ac_size_gib,
     })
@@ -2559,6 +2573,7 @@ mod tests {
             content_flags: 0,
             icon_png_base64: None,
             warnings: Vec::new(),
+            short_addon_ids: Vec::new(),
             declared_size: None,
             app_size_gib: None,
             ac_size_gib: None,
@@ -2587,6 +2602,7 @@ mod tests {
             content_flags: 0,
             icon_png_base64: None,
             warnings: Vec::new(),
+            short_addon_ids: Vec::new(),
             declared_size: None,
             app_size_gib: None,
             ac_size_gib: None,

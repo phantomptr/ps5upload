@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { CollectionLocation } from "../../api/collection";
-import { LaunchRiskNotice } from "./LaunchRiskNotice";
+import { AddonIdRiskNotice, LaunchRiskNotice } from "./LaunchRiskNotice";
 
 const copy = (name: string, risk?: string): CollectionLocation => ({
   root: "/games",
@@ -35,5 +35,23 @@ describe("LaunchRiskNotice", () => {
 
   it("renders nothing when no copy is known to crash the console", () => {
     expect(html([copy("base.pkg"), copy("update.pkg")])).toBe("");
+  });
+});
+
+describe("AddonIdRiskNotice", () => {
+  const marked = (name: string): CollectionLocation => {
+    const c = copy(name);
+    return { ...c, pkg: { ...c.pkg, addon_id_risk: "Damaged add-on IDs in param.sfo" } };
+  };
+
+  it("names the copies with damaged add-on IDs, and only those", () => {
+    const out = renderToStaticMarkup(<AddonIdRiskNotice copies={[marked("update.pkg"), copy("base.pkg", RISK)]} />);
+    expect(out).toContain("while it&#x27;s installed");
+    expect(out).toContain("update.pkg");
+    expect(out).not.toContain("base.pkg");
+  });
+
+  it("renders nothing for sound copies", () => {
+    expect(renderToStaticMarkup(<AddonIdRiskNotice copies={[copy("base.pkg")]} />)).toBe("");
   });
 });
