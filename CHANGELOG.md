@@ -6,6 +6,14 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **A dump that was cut off no longer looks like a whole one (#1380).** If the PS5 switches off while a game is being dumped, the dump is marked as incomplete, and the app and the Workshop tell you. Needs the new helper; not tried on a real PS5.
+- **The app notices when the PS5 is gone during a dump.** It used to wait for hours, or said later that the game had closed or a file was missing. Now it tells you after a few seconds that nothing comes from the PS5 any more, and says what happened when it's back.
+- **A warning before a dump on firmware 14.40 and newer.** Several PS5s switched off while Grand Theft Auto VI was being dumped. We don't know the cause yet. For others the same dump finished.
+- **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
+- **A link that doesn't lead to a package says so.** If it had expired or opened a web page, an install could end with only a code from the PS5.
+
+## 14.0.11
+
 - **A folder download or backup no longer says "done" with a file missing.** If the connection to the PS5 broke for a moment while anything in that folder changed, the file being copied right then could be left out, without any error. This affected downloads of folders and Backup & Restore, and in rare cases backups of single saves, at least since 14.0.7. Now the file arrives, and before a new folder is called done, every file has to be there in full. **If you made a backup over a shaky connection, please make it again.**
 - **A save that's written during a backup is copied again.** With a game open, Backup & Restore could keep a save that was half old and half new. It now copies the save again, up to three times, and says so if the game never stops writing. Other files that keep changing, such as logs, are named at the end, and a download tells you about them too.
 - **A download goes on where it stopped.** When the connection to the PS5 was lost for good, or the app was closed in the middle, start the same download into the same folder again: it continues from what had already arrived. If the file changed on the PS5, it starts over. What you don't come back for is deleted after a week. This is for files and folders saved to your computer, not for .zip downloads.
