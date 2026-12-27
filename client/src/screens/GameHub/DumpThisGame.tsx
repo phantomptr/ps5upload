@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, HardDriveDownload, Square, X } from "lucide-react";
 import { useNavigate } from "react-router";
 
-import { listDumps, type DumpRecord } from "../../api/appDump";
+import { dumpSize, listDumps, type DumpRecord } from "../../api/appDump";
 import { collection } from "../../api/collection";
 import { listVolumes, type InstalledTitle, type Volume } from "../../api/ps5";
 import {
@@ -291,6 +291,17 @@ export function DumpOptions({
   const toComputer = drive === TO_COMPUTER;
   const root = drive && !toComputer ? `${drive}/${DUMP_FOLDER}` : "";
   const freeOn = drives.find((d) => d.path === drive);
+  const [needs, setNeeds] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNeeds(null);
+    dumpSize(transferAddr(host), titleId, dlc)
+      .then((n) => live && setNeeds(n))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [host, titleId, dlc]);
   const computerOk = canDumpToComputer(titleId);
 
   // A dump to the computer starts in the first Collection folder there.
@@ -396,6 +407,18 @@ export function DumpOptions({
             : []),
         ]}
       />
+      {needs !== null && (
+        <p
+          data-testid="dump-needs"
+          className={`text-xs ${freeOn && freeOn.free_bytes < needs ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`}
+        >
+          {tr(
+            "dump_needs",
+            { size: formatBytes(needs) },
+            "Needs about {size}. The exact size is known once the dump has started.",
+          )}
+        </p>
+      )}
       {toComputer ? (
         <div className="space-y-2" data-testid="dump-computer">
           <div className="flex flex-wrap items-center gap-2">

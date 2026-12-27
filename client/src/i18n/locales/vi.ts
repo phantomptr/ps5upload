@@ -8651,6 +8651,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_missing_line": "Số tệp bị bỏ qua: {n}. Dữ liệu của chúng không có trên PS5 này: phần dành cho mẫu PS5 khác hoặc ngôn ngữ khác, hoặc bản tải xuống chưa xong. Tên các tệp nằm trong dump-missing.txt.",
 "dump_drive": "Ổ đĩa",
 "dump_drive_free": "Còn trống {free}",
+"dump_needs": "Cần khoảng {size}. Kích thước chính xác sẽ biết sau khi bắt đầu dump.",
 "dump_no_drive": "Không tìm thấy ổ đĩa",
 "dump_dlc": "Bao gồm DLC đã cài",
 "dump_decrypt": "Giải mã các tệp thực thi của game",

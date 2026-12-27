@@ -8656,6 +8656,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_missing_line": "Atlanan dosyalar: {n}. Verileri bu PS5'te yok: diğer PS5 modeline veya başka bir dile ait parçalar ya da bitmemiş bir indirme. Adları dump-missing.txt dosyasında.",
 "dump_drive": "Sürücü",
 "dump_drive_free": "{free} boş",
+"dump_needs": "Yaklaşık {size} gerekir. Kesin boyut, döküm başladıktan sonra belli olur.",
 "dump_no_drive": "Sürücü bulunamadı",
 "dump_dlc": "Yüklü DLC'leri dahil et",
 "dump_decrypt": "Oyunun çalıştırılabilir dosyalarının şifresini çöz",

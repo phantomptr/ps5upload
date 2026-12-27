@@ -96,3 +96,32 @@ export async function listDumps(transferAddr: string, root: string): Promise<Dum
     }),
   );
 }
+
+/** Where installed games are: the internal drive, and the M.2 and USB drives set up for games. */
+const INSTALL_ROOTS = ["/user", "/mnt/ext0/user", "/mnt/ext1/user"];
+/** Add-ons looked at one by one, at most: more only make a guess a little better. */
+const DLC_MAX = 60;
+
+/**
+ * About how much a dump of this installed game takes (#1380), from the size of its packages. Its
+ * files can only be counted while the game runs, and the helper does that as the dump starts.
+ * null: nothing is known (a game that was added as a folder has no package).
+ */
+export async function dumpSize(transferAddr: string, titleId: string, dlc: boolean): Promise<number | null> {
+  const list = (path: string) => fsListDir(transferAddr, path).catch(() => []);
+  const packages = async (path: string) =>
+    (await list(path)).reduce((n, e) => n + (e.kind !== "dir" && /\.pkg$/i.test(e.name) ? e.size : 0), 0);
+  const id = titleId.toUpperCase();
+  const sizes = await Promise.all(
+    INSTALL_ROOTS.map(async (root) => {
+      const [game, update] = await Promise.all([packages(`${root}/app/${id}`), packages(`${root}/patch/${id}`)]);
+      let addons = 0;
+      if (dlc)
+        for (const l of (await list(`${root}/addcont/${id}`)).filter((e) => e.kind === "dir").slice(0, DLC_MAX))
+          addons += await packages(`${root}/addcont/${id}/${l.name}`);
+      return { game, rest: update + addons };
+    }),
+  );
+  if (!sizes.some((s) => s.game > 0)) return null;
+  return sizes.reduce((n, s) => n + s.game + s.rest, 0);
+}

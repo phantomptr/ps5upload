@@ -8663,6 +8663,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "dump_missing_line": "Arquivos deixados de fora: {n}. Os dados deles não estão neste PS5: partes para o outro modelo de PS5 ou outro idioma, ou um download que não terminou. Os nomes estão em dump-missing.txt.",
 "dump_drive": "Unidade",
 "dump_drive_free": "{free} livres",
+"dump_needs": "Precisa de cerca de {size}. O tamanho exato é conhecido depois que o dump começa.",
 "dump_no_drive": "Nenhuma unidade encontrada",
 "dump_dlc": "Incluir DLC instalado",
 "dump_decrypt": "Descriptografar os executáveis do jogo",

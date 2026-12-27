@@ -8658,6 +8658,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_missing_line": "File yang dilewati: {n}. Datanya tidak ada di PS5 ini: bagian untuk model PS5 lain atau bahasa lain, atau unduhan yang belum selesai. Namanya ada di dump-missing.txt.",
 "dump_drive": "Penyimpanan",
 "dump_drive_free": "{free} kosong",
+"dump_needs": "Butuh sekitar {size}. Ukuran pastinya diketahui setelah dump dimulai.",
 "dump_no_drive": "Drive tidak ditemukan",
 "dump_dlc": "Sertakan DLC terpasang",
 "dump_decrypt": "Dekripsi file eksekusi game",

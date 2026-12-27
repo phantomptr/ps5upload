@@ -8941,6 +8941,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_missing_line": "Kihagyott fájlok: {n}. Az adataik nincsenek ezen a PS5-ön: a másik PS5-modellhez vagy egy másik nyelvhez tartozó részek, vagy egy be nem fejezett letöltés. A nevük a dump-missing.txt fájlban van.",
 "dump_drive": "Meghajtó",
 "dump_drive_free": "{free} szabad",
+"dump_needs": "Körülbelül {size} kell hozzá. A pontos méret a dump indulása után derül ki.",
 "dump_no_drive": "Nem található meghajtó",
 "dump_dlc": "Telepített DLC-k hozzáadása",
 "dump_decrypt": "A játék futtatható fájljainak visszafejtése",
