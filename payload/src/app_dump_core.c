@@ -1017,14 +1017,35 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
 
 /* ---- the run ---- */
 
+#define INCOMPLETE "dump-incomplete.txt"
+
 static void mark_incomplete(const char *out, const char *why) {
     char path[APP_DUMP_PATH_MAX + 32], text[400];
-    int n;
-    if (!is_dir(out) || join(path, sizeof path, out, "dump-incomplete.txt") != 0) return;
+    int n, fd;
+    if (!is_dir(out) || join(path, sizeof path, out, INCOMPLETE) != 0) return;
     n = snprintf(text, sizeof text,
                  "This dump did not finish (%s). Files may be missing or cut short: dump the title again.\n", why);
-    if (n > 0 && (size_t)n < sizeof text && write_text(path, text, (size_t)n) != 0)
+    if (n > 0 && (size_t)n < sizeof text && write_text(path, text, (size_t)n) != 0) {
         fprintf(stderr, "app_dump: could not write %s\n", path);
+        return;
+    }
+    /* On the drive now: the one written at the start is for a console that goes off. */
+    if ((fd = open(path, O_RDONLY)) >= 0) {
+        (void)fsync(fd);
+        close(fd);
+    }
+}
+
+/* Written before the first file and taken away after the last one, so a dump cut off by a console
+ * that switches off is not taken for a whole one (#1380). */
+static void mark_begun(const char *out) {
+    mark_incomplete(out, "it was cut off, for example because the PS5 switched off");
+}
+
+static void mark_done(const char *out) {
+    char path[APP_DUMP_PATH_MAX + 32];
+    if (join(path, sizeof path, out, INCOMPLETE) != 0) return;
+    if (unlink(path) != 0 && errno != ENOENT) fprintf(stderr, "app_dump: could not remove %s\n", path);
 }
 
 int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r) {
@@ -1174,16 +1195,23 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
         fail_io(&d, "mkdir", r->path);
         return APP_DUMP_E_IO;
     }
+    mark_begun(r->path);
     rc = ps4 ? ps4_dump(&d, r->path) : ps5_dump(&d, r->path);
     /* The title is complete before its DLC start: a later stop or failure leaves it described. */
     if (rc == 0 && app_dump_write_info(a, r, (long long)time(NULL)) != 0)
         fprintf(stderr, "app_dump: could not write %s/dump-info.json\n", r->path);
     main_done = rc == 0;
+    if (main_done) mark_done(r->path);
     for (i = 0; i < ndlc && rc == 0; i++) {
         char od[APP_DUMP_PATH_MAX];
         if (join(od, sizeof od, a->dest, dlcs[i]) != 0) continue;
-        if ((rc = dlc_dump(&d, dlcs[i], od)) == 0) fmt_cut(r->dlc[r->dlc_count++], sizeof r->dlc[0], "%s", dlcs[i]);
-        else mark_incomplete(od, rc == -2 ? "stopped" : r->cause);
+        if (ad_mkdirs(od) == 0) mark_begun(od);
+        if ((rc = dlc_dump(&d, dlcs[i], od)) == 0) {
+            fmt_cut(r->dlc[r->dlc_count++], sizeof r->dlc[0], "%s", dlcs[i]);
+            mark_done(od);
+        } else {
+            mark_incomplete(od, rc == -2 ? "stopped" : r->cause);
+        }
     }
     ad_buf_release();
 

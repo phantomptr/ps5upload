@@ -104,7 +104,17 @@ static void t_total(void *a, uint64_t f, uint64_t b) {
     p->total_files = f;
     p->total_bytes = b;
 }
+/* The mark of an unfinished dump, looked for at every step of the copy (a console that switches off
+ * leaves what is on the drive then, #1380). */
+static char g_mark[700];
+static int g_steps, g_marked;
+
 static void t_add(void *a, uint64_t f, uint64_t b) {
+    if (g_mark[0]) {
+        struct stat st;
+        g_steps++;
+        g_marked += lstat(g_mark, &st) == 0 && st.st_size > 0;
+    }
     prog_t *p = a;
     p->files += f;
     p->bytes += b;
@@ -394,6 +404,29 @@ static void test_ps5_dump(void) {
     /* Again: the folder exists. */
     h = hooks(&p);
     CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && !strcmp(r.cause, "dump_exists"));
+}
+
+/* #1380: a console that switches off in the middle writes nothing any more, so the mark has to be
+ * there from the first file on, for the game and for its DLC, and gone from a whole dump. */
+static void test_marked_while_it_runs(void) {
+    static const char *const outs[] = {PS5_ID "-app", DLC_NAME};
+    unsigned i;
+    for (i = 0; i < 2; i++) {
+        char dest[32];
+        app_dump_result_t r;
+        prog_t p;
+        app_dump_hooks_t h = hooks(&p);
+        snprintf(dest, sizeof dest, "marked%u", i);
+        app_dump_args_t a = args(PS5_ID, dest, 0, 0, 1);
+        snprintf(g_mark, sizeof g_mark, "%s/%s/%s/dump-incomplete.txt", g_tmp, dest, outs[i]);
+        g_steps = g_marked = 0;
+        CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+        CHECK(g_steps > 0 && g_marked > 0);
+        /* The game's own: at every step but those of the DLC after it. */
+        if (i == 0) CHECK(g_marked >= 5);
+        CHECK(access(g_mark, F_OK) != 0);
+        g_mark[0] = 0;
+    }
 }
 
 static void test_cancel(void) {
@@ -853,6 +886,7 @@ int main(void) {
     test_args();
     test_not_running();
     test_ps5_dump();
+    test_marked_while_it_runs();
     test_cancel();
     test_decrypt();
     test_lite();
