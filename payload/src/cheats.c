@@ -3089,10 +3089,6 @@ static void launch_locked(pid_t pid, const char *title, uint64_t at, int seen, c
     uint64_t now = mono_ms();
     int again = g_sess.pid == (int)pid && strcmp(g_sess.title, title) == 0;
     int has = seen && title_has_cheats(title);
-    /* A second exec of the same process: what was applied went with its old code. */
-    pthread_mutex_lock(&g_apply_lock);
-    xml_applied_forget(pid);
-    pthread_mutex_unlock(&g_apply_lock);
     cheats_session_launch(&g_sess, (int)pid, title, at, seen, has, now);
     g_gate_pid = 0;
     g_gate_told = 0;
@@ -3110,6 +3106,12 @@ static void launch_locked(pid_t pid, const char *title, uint64_t at, int seen, c
 
 /* An exec event: a game started. Call with g_pass_lock held. */
 static void on_launch_locked(const launch_ev_t *ev, cheats_sched_t *k) {
+    /* A second exec of the same process: what was applied went with its old code. Only for an exec:
+     * a look that finds a game already running must keep the record of a patch switched on by hand
+     * before it (that switch also turned the engine on), or off finds nothing to put back. */
+    pthread_mutex_lock(&g_apply_lock);
+    xml_applied_forget(ev->pid);
+    pthread_mutex_unlock(&g_apply_lock);
     if (!atomic_load(&g_engine_enabled)) {
         fprintf(stderr, "[cheats] %s started (pid %d); the cheat engine is off\n", ev->title,
                 (int)ev->pid);
