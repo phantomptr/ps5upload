@@ -438,7 +438,11 @@ mod tests {
         let two = ["kstuff.elf", "kstuff-14xx.elf"];
         assert_eq!(pick(&two, "kstuff-14xx.elf"), "kstuff-14xx.elf");
         assert_eq!(pick(&two, "kstuff.elf"), "kstuff.elf");
-        assert_eq!(pick(&two, ""), "kstuff.elf", "a first download: the usual one");
+        assert_eq!(
+            pick(&two, ""),
+            "kstuff.elf",
+            "a first download: the usual one"
+        );
         assert_eq!(pick(&two, "gone.elf"), "kstuff.elf");
         assert_eq!(pick(&["a-v2.elf", "b-v2.elf"], "b-v1.elf"), "b-v2.elf");
         assert_eq!(
@@ -447,13 +451,7 @@ mod tests {
         );
 
         let (_dir, http, lib) = library("dl-same-file");
-        let rel = |tag: &str| {
-            release(
-                tag,
-                false,
-                &[("nanodns.elf", 64), ("nanodns-14xx.elf", 64)],
-            )
-        };
+        let rel = |tag: &str| release(tag, false, &[("nanodns.elf", 64), ("nanodns-14xx.elf", 64)]);
         http.ok(
             &format!("{API}/releases?per_page=30"),
             format!("[{},{}]", rel("0.5"), rel("0.4")).as_bytes(),

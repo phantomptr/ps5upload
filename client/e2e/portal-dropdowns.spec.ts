@@ -47,6 +47,24 @@ for (const [name, device, own] of [
       await expect(list).toBeVisible();
       await page.keyboard.press("Escape");
       expect(await often.inputValue()).toBe(picked);
+
+      // A list inside its label is not titled with its own choices, and one opened while something
+      // is in full screen shows there.
+      await page.evaluate(() => {
+        const box = document.createElement("div");
+        box.id = "full";
+        box.innerHTML =
+          "<button>Fill</button><label><span>Quality</span><select><option>High</option><option>Low</option></select></label>";
+        box.querySelector("button")!.onclick = () => void box.requestFullscreen();
+        document.querySelector("main")!.prepend(box);
+      });
+      await page.getByRole("button", { name: "Fill" }).click();
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement?.id)).toBe("full");
+      await page.locator("#full select").press("Enter");
+      const full = page.locator("#full").getByRole("dialog");
+      await expect(full.getByRole("heading")).toHaveText("Quality");
+      await full.getByRole("option", { name: "Low" }).click();
+      await expect(page.locator("#full select")).toHaveValue("Low");
     });
   });
 }

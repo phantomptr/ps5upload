@@ -7418,7 +7418,7 @@ async fn ps5_apps_installed(
                         )
                     };
                     titles.push(InstalledApp {
-installed_at: None,
+                        installed_at: None,
                         app,
                         save_title_id,
                         title_id: tid.clone(),
@@ -7432,7 +7432,7 @@ installed_at: None,
                     let m = appmeta_title_meta(&addr, &tid, &mut appdb);
                     let name = m.name.unwrap_or_else(|| tid.clone());
                     titles.push(InstalledApp {
-installed_at: None,
+                        installed_at: None,
                         app: m.app,
                         save_title_id: m.save_title_id,
                         title_id: tid.clone(),
@@ -7533,7 +7533,7 @@ installed_at: None,
                             None => ("pkg", false, String::new()),
                         };
                         titles.push(InstalledApp {
-installed_at: None,
+                            installed_at: None,
                             app: false,
                             save_title_id: None,
                             title_id: tid,
@@ -7568,7 +7568,7 @@ installed_at: None,
                         reg.title_name.clone()
                     };
                     titles.push(InstalledApp {
-installed_at: None,
+                        installed_at: None,
                         app: false,
                         save_title_id: None,
                         system: false,
