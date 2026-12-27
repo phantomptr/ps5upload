@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.12
 
 - **Uploads and downloads go on after connection trouble.** After several short breaks of the connection a transfer could stand still for 10 minutes or more and then fail, although the network was fine again. Needs the new helper; not tried on a real PS5.
 - **An upload no longer ends as done with a file missing** if something on the PS5 deleted that file before the upload was finished. It ends with an error that names the file, and trying again sends it. Needs the new helper.
