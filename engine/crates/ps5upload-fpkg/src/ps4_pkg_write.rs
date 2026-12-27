@@ -3018,6 +3018,47 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// #1382: an add-on ID that crashes the PS5 the package is installed on is empty in the
+    /// package; a sound one stays, and the game's own folder is left as it was.
+    #[test]
+    fn broken_add_on_ids_do_not_reach_the_package() {
+        let dir = scratch("addon-ids");
+        let game = dir.join("game");
+        game_folder(&game);
+        let file = game.join("sce_sys/param.sfo");
+        let mut sfo = Sfo::read(&std::fs::read(&file).unwrap()).unwrap();
+        let id = "EP0002-CUSA14876_00";
+        for (key, text) in [
+            ("SERVICE_ID_ADDCONT_ADD_1", id),
+            ("SERVICE_ID_ADDCONT_ADD_2", "\r\n  "),
+        ] {
+            sfo.set(SfoEntry {
+                key: key.into(),
+                format: SFO_UTF8,
+                text: text.into(),
+                number: 0,
+                max_length: 20,
+            });
+        }
+        let before = sfo.write();
+        std::fs::write(&file, &before).unwrap();
+        assert_eq!(
+            ps5upload_pkg::addon_ids::short_ones(&before),
+            ["SERVICE_ID_ADDCONT_ADD_2"]
+        );
+
+        let mut tree = crate::source::FolderSource::open(&game).unwrap();
+        let path = dir.join("a.pkg");
+        let w = build(&mut tree, None, &path).unwrap();
+        read_back(&path, &w, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        let mut p = open(std::fs::read(&path).unwrap());
+        let made = Sfo::read(&p.read("sce_sys/param.sfo").unwrap()).unwrap();
+        assert_eq!(made.display("SERVICE_ID_ADDCONT_ADD_1"), id);
+        assert_eq!(made.display("SERVICE_ID_ADDCONT_ADD_2"), "");
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The keystone made for the all-zero passcode is the one LibOrbisPkg made for the fixture.
     #[test]
     fn the_keystone_is_liborbispkgs() {
