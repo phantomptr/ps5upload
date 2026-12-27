@@ -118,6 +118,31 @@ beforeEach(() => {
 });
 
 describe("a console the set-up is not kept on", () => {
+  // The choice went by the address: a friend's PS5 with the same address as mine got my set-up once
+  // I had confirmed that it is another one. And what was to be taken out of mine was taken out of theirs.
+  it("is another PS5 at the address of mine", async () => {
+    const theirs = device([{ id: "f1", name: "PS5", host: MINE }], { [OVERWRITE]: "false" });
+    theirs.keepOn(MINE);
+    await theirs.sync(MINE);
+    const before = onConsoles();
+    const me = device([{ id: "m1", name: "Mine", host: MINE }, family], { [OVERWRITE]: "true" });
+    me.keepOn(MINE);
+    await me.as(async () => {
+      useConsoleSetupStore.setState({ on: [MINE], leaving: [] });
+      useConsoleSetupStore.getState().another(MINE);
+      expect(useConsoleSetupStore.getState()).toMatchObject({ on: [], leaving: [] });
+      expect(await syncWith(MINE)).toEqual([]);
+    });
+    expect(onConsoles()).toBe(before);
+    expect(me.setting(OVERWRITE)).toBe("true");
+    // Something was still to be taken out of my own one.
+    await me.as(() => {
+      useConsoleSetupStore.setState({ on: [], leaving: [MINE] });
+      useConsoleSetupStore.getState().another(MINE);
+      expect(useConsoleSetupStore.getState().leaving).toEqual([]);
+    });
+  });
+
   it("gets nothing and gives nothing", async () => {
     const me = device([{ id: "m1", name: "Friend's", host: FRIENDS }, family], { [OVERWRITE]: "true" });
     expect(await me.sync(FRIENDS)).toEqual([]);

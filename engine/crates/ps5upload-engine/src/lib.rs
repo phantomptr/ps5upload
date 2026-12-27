@@ -104,6 +104,7 @@ mod inspect;
 mod install;
 mod install_cancel_api;
 mod install_help;
+mod installed_addon_ids;
 mod join;
 mod join_chat;
 mod join_comms;
@@ -4276,7 +4277,8 @@ async fn ps5_fs_chmod(
 /// Snapshot the in-flight FS op identified by `op_id` (a 64-bit
 /// value the client generated and passed to fs/copy). Used by the
 /// client to drive a per-byte progress bar + speed indicator while
-/// the FS_COPY HTTP call is still blocked. Returns 404 if the op
+/// the FS_COPY HTTP call is still blocked. `silent_ms` is how long nothing has come from the
+/// console: a few seconds are normal, more may mean that it is off. Returns 404 if the op
 /// isn't currently registered (already finished or never started).
 #[derive(Deserialize)]
 struct FsOpStatusQuery {
@@ -4304,6 +4306,7 @@ async fn ps5_fs_op_status(
                 "total_bytes": snap.total_bytes,
                 "bytes_copied": snap.bytes_copied,
                 "cancel_requested": snap.cancel_requested,
+                "silent_ms": snap.silent_ms,
             })),
         )
             .into_response();
@@ -4327,6 +4330,7 @@ async fn ps5_fs_op_status(
                     "total_bytes": snap.total_bytes,
                     "bytes_copied": snap.bytes_copied,
                     "cancel_requested": snap.cancel_requested,
+                    "silent_ms": snap.silent_ms,
                 })),
             )
                 .into_response()
@@ -5104,6 +5108,8 @@ async fn ps5_usb_eject(
     match r {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(e) if e.to_string() == EJECT_REFUSED_GAME => eject_refused(EJECT_REFUSED_GAME),
+        // The console answered: the drive is in use. Not a failed connection.
+        Err(e) if format!("{e:#}").contains(EJECT_BUSY) => eject_refused(EJECT_BUSY),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -5121,6 +5127,8 @@ fn our_work_uses(installs: &pkg_install::PkgInstallStateHandle, addr: &str, moun
 const EJECT_REFUSED_JOBS: &str = "usb_eject_refused_jobs";
 /// A forced eject refused because a game is running.
 const EJECT_REFUSED_GAME: &str = "usb_eject_refused_game";
+/// The helper's answer for a drive something on the console holds open.
+const EJECT_BUSY: &str = "usb_eject_busy";
 
 fn eject_refused(code: &str) -> axum::response::Response {
     (
@@ -5851,7 +5859,14 @@ async fn ps5_power_wake_login(Json(mut req): Json<PowerWakeLoginReq>) -> impl In
                 )
                 .into_response();
             }
-            Err(consoles_api::NoKeys::NotPaired) => {}
+            Err(consoles_api::NoKeys::NotPaired) => {
+                return json_err(
+                    StatusCode::BAD_REQUEST,
+                    "this PS5 isn't paired for Remote Play here, so it can't be woken and signed \
+                     in. Pair it once on the Play page",
+                )
+                .into_response();
+            }
         }
     }
     let host = req.host.clone();
@@ -5932,10 +5947,14 @@ async fn ps5_power_wake(Json(req): Json<PowerWakeReq>) -> impl IntoResponse {
     let away_note = tailnet_engine::engine()
         .home_silent(&host)
         .then_some(tailnet_engine::WAKE_AWAY_NOTE);
-    match tokio::task::spawn_blocking(move || ps5upload_core::ddp::wake(&host, &cred)).await {
-        Ok(Ok(())) => (
+    match tokio::task::spawn_blocking(move || ps5upload_core::ddp::wake_tries(&host, &cred)).await {
+        // `ways`: where it left from and what the system said (#1386). It goes out a few times more
+        // after this answer.
+        Ok(Ok(ways)) => (
             StatusCode::OK,
-            Json(serde_json::json!({ "ok": true, "sent": true, "tailnet_note": away_note })),
+            Json(serde_json::json!({
+                "ok": true, "sent": true, "ways": ways, "tailnet_note": away_note
+            })),
         )
             .into_response(),
         Ok(Err(e)) => json_err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
@@ -8621,6 +8640,9 @@ async fn health_scan_handler(
         report
             .checks
             .extend(net_health::network_checks(&addr, helper_up));
+        if helper_up {
+            report.checks.extend(installed_addon_ids::look(&addr));
+        }
         report.summary = ps5upload_core::health::summarize(&report.checks);
         report
     })

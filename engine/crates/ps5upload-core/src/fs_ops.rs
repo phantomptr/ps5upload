@@ -1033,6 +1033,9 @@ pub struct FsOpSnapshot {
     pub bytes_copied: u64,
     #[serde(default)]
     pub cancel_requested: bool,
+    /// How long the console has not answered, in milliseconds; 0 while it does.
+    #[serde(default)]
+    pub silent_ms: u64,
 }
 
 /// Ask the console for the current state of an in-flight job (a delete, a checksum, ...).
@@ -1049,6 +1052,7 @@ pub fn fs_op_status(addr: &str, op_id: u64) -> Result<FsOpSnapshot> {
                 total_bytes: p.bytes_total,
                 bytes_copied: p.bytes_done,
                 cancel_requested: p.cancel_requested,
+                silent_ms: p.silent_ms,
             },
             None => FsOpSnapshot {
                 found: false,
@@ -1059,6 +1063,7 @@ pub fn fs_op_status(addr: &str, op_id: u64) -> Result<FsOpSnapshot> {
                 total_bytes: 0,
                 bytes_copied: 0,
                 cancel_requested: false,
+                silent_ms: 0,
             },
         });
     }

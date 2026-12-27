@@ -3,6 +3,7 @@
 // browser build and the Docker build all take the same path (no Tauri command, no
 // `@tauri-apps` import: this file is shared with the browser build).
 
+import { useConsoleSetupStore } from "../lib/consoleSetup";
 import { getEngineUrl } from "../state/engine";
 import { consoleAddr } from "../lib/addr";
 import { fetchStart } from "../lib/startRequestTimeout";
@@ -121,6 +122,8 @@ export async function pairingForget(host: string): Promise<void> {
     signal: AbortSignal.timeout(10_000),
   });
   await readWire(res);
+  // "Keep my set-up on this PS5" was switched on for the old one.
+  useConsoleSetupStore.getState().another(host);
 }
 
 /** Copy `src` on console `from` to `dest` on console `to` through this engine. Returns the

@@ -100,7 +100,7 @@ impl HealthCheck {
     }
 
     /// Names the sentence in `detail`, and the values in it.
-    fn said(mut self, detail_id: &str, values: &[(&str, String)]) -> Self {
+    pub fn said(mut self, detail_id: &str, values: &[(&str, String)]) -> Self {
         self.detail_id = detail_id.into();
         self.values = values
             .iter()
@@ -110,7 +110,7 @@ impl HealthCheck {
     }
 
     /// Names the sentence in `remedy`.
-    fn remedy_said(mut self, remedy_id: &str) -> Self {
+    pub fn remedy_said(mut self, remedy_id: &str) -> Self {
         self.remedy_id = remedy_id.into();
         self
     }

@@ -6,6 +6,30 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Uploads and downloads go on after connection trouble.** After several short breaks of the connection a transfer could stand still for 10 minutes or more and then fail, although the network was fine again. Needs the new helper; not tried on a real PS5.
+- **An upload no longer ends as done with a file missing** if something on the PS5 deleted that file before the upload was finished. It ends with an error that names the file, and trying again sends it. Needs the new helper.
+- **A copy or move on the PS5 that fails or is stopped gives its space back.** When the drive was full, for example, everything copied so far stayed there, hidden. The original is never touched. Needs the new helper; not tried on a real PS5.
+- **Files of two uploads no longer end up in one folder.** If an unfinished upload still has files in the same place, the app says so and where to continue or delete it. Needs the new helper.
+- **Waking a PS5 is tried four times instead of once (#1386).** On a Windows PC with several network adapters the signal was reported as sent and never left the computer. It now also goes out from the adapter that is in the PS5's network, and the log says where each one went. We could not repeat the fault here, so please tell us if it still happens.
+- **When a game can't be restored, the app shows the PS5's error code (#1378).** Until now it often said only that the PS5 did not install it.
+- **An automation that wakes a PS5 says when that PS5 has to be paired for Remote Play first**, instead of a technical message.
+- **A dump that was cut off no longer looks like a whole one (#1380).** If the PS5 switches off while a game is being dumped, the dump is marked as incomplete, and the app and the Workshop tell you. Needs the new helper; not tried on a real PS5.
+- **The app notices when the PS5 is gone during a dump.** It used to wait for hours, or said later that the game had closed or a file was missing. Now it tells you after a few seconds that nothing comes from the PS5 any more, and says what happened when it's back.
+- **A dump to the computer goes on where it stopped.** If the PS5 switches off or the connection is lost for good, start the same dump into the same folder again. If the game's files have changed in between, it starts over. What you don't come back for is deleted at a later dump into that folder, after a week. A dump to a drive on the PS5 still starts over. Not tried on a real PS5.
+- **A warning before a dump on firmware 14.40 and newer.** Several PS5s switched off while Grand Theft Auto VI was being dumped. We don't know the cause yet. For others the same dump finished.
+- **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
+- **Health Check finds installed PS4 games that can crash the PS5 (#1382).** It looks for the damaged add-on IDs that 14.0.11 warns about before an install, and names the games. It only reads.
+- **"Keep my set-up on this PS5" stays with that PS5.** If another PS5 later had the same address, for example in a friend's network, it would have got your console list and settings once you had confirmed it. The switch is now off for the new one.
+- **Copying a folder to a WebDAV server no longer stops halfway.** With many files it could end with "the server answered before … was all sent", although the file had arrived.
+- **Copying many small files from the PS5 to a server is much faster.** After every file the app waited up to 0.2 seconds for nothing: with 10,000 files that was about half an hour. It applies to every kind of server.
+- **A file that isn't a package, or whose beginning is damaged, is named** before anything is sent to the PS5's installer.
+- **Backup & Restore right after connecting** no longer says "Something else is using this console".
+- **Capture takes the whole page, in the right colours (#1378).** In a dark design the picture had light text on white, and it ended where the window does.
+- **A link that doesn't lead to a package says so.** If it had expired or opened a web page, an install could end with only a code from the PS5.
+- **Linux: a security fix in a library we use.** Another program on the same computer could cut the app off from the desktop's notifications (RUSTSEC-2026-0724). Your files and accounts were not affected.
+
+## 14.0.11
+
 - **A folder download or backup no longer says "done" with a file missing.** If the connection to the PS5 broke for a moment while anything in that folder changed, the file being copied right then could be left out, without any error. This affected downloads of folders and Backup & Restore, and in rare cases backups of single saves, at least since 14.0.7. Now the file arrives, and before a new folder is called done, every file has to be there in full. **If you made a backup over a shaky connection, please make it again.**
 - **A save that's written during a backup is copied again.** With a game open, Backup & Restore could keep a save that was half old and half new. It now copies the save again, up to three times, and says so if the game never stops writing. Other files that keep changing, such as logs, are named at the end, and a download tells you about them too.
 - **A download goes on where it stopped.** When the connection to the PS5 was lost for good, or the app was closed in the middle, start the same download into the same folder again: it continues from what had already arrived. If the file changed on the PS5, it starts over. What you don't come back for is deleted after a week. This is for files and folders saved to your computer, not for .zip downloads.

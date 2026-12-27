@@ -30,6 +30,9 @@ interface ConsoleSetupStore {
   set: (host: string, on: boolean) => void;
   /** It is out of the console at `host`. */
   left: (host: string) => void;
+  /** Another PS5 is at `host` now: the choice was made for the one before. That one can't be
+   *  reached any more to take the set-up out, and this one must not be cleared in its place. */
+  another: (host: string) => void;
 }
 
 export const useConsoleSetupStore = create<ConsoleSetupStore>((set, get) => ({
@@ -53,6 +56,14 @@ export const useConsoleSetupStore = create<ConsoleSetupStore>((set, get) => ({
     const leaving = get().leaving.filter((x) => x !== h);
     safeSetItem(SETUP_LEAVING_KEY, JSON.stringify(leaving));
     set({ leaving });
+  },
+  another: (host) => {
+    const h = hostOf(host);
+    const on = get().on.filter((x) => x !== h);
+    const leaving = get().leaving.filter((x) => x !== h);
+    safeSetItem(SETUP_KEY, JSON.stringify(on));
+    safeSetItem(SETUP_LEAVING_KEY, JSON.stringify(leaving));
+    set({ on, leaving });
   },
 }));
 

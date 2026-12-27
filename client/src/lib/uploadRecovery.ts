@@ -77,6 +77,8 @@ const FATAL_REASON_SUBSTRINGS = [
 
 const AVA1_FATAL_REASON_PREFIXES = [
   "ava1_exists",
+  // Another upload that can go on has its files there: a person continues or deletes it.
+  "ava1_unfinished_there",
   // A file kept reading back from the PS5's drive different from what was sent (#783): the
   // console already sent it again twice; another run would only do the same.
   "ava1_verify_failed",

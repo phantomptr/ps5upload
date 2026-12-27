@@ -6,6 +6,8 @@
 #   payload/convert/build.sh            build the image if needed, build the ELF, check it
 #   payload/convert/build.sh --check    check the ELF that is already built
 #   payload/convert/build.sh --image    print the toolchain image's name (CI saves and loads it)
+#   CONVERT_NETWORK=host ...            Docker network for the build, where containers on the default
+#                                       one have no internet (net.ipv4.ip_forward is off)
 #
 # The image is tagged with a hash of what it is built from (the Dockerfile, the std patch and the
 # SDK pin), and not built again while an image with that tag is there: CI restores it from its
@@ -42,10 +44,10 @@ if [[ "${1:-}" != --inside ]]; then
   if docker image inspect "$image" > /dev/null 2>&1; then
     echo "build.sh: $image is there; not building it again"
   else
-    DOCKER_BUILDKIT=1 docker build -t "$image" --build-arg SDK_TAG="$sdk_tag" --build-arg SDK_SHA256="$sdk_sha" payload/convert
+    DOCKER_BUILDKIT=1 docker build ${CONVERT_NETWORK:+--network "$CONVERT_NETWORK"} -t "$image" --build-arg SDK_TAG="$sdk_tag" --build-arg SDK_SHA256="$sdk_sha" payload/convert
   fi
   # The checkout's owner inside the container, so nothing in the tree ends up root-owned.
-  exec docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  exec docker run --rm ${CONVERT_NETWORK:+--network "$CONVERT_NETWORK"} --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -e CARGO_HOME=/work/$out/cargo -v "$PWD:/work" "$image" \
     payload/convert/build.sh --inside "${1:-}"
 fi

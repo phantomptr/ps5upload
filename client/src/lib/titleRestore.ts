@@ -8,6 +8,7 @@
 
 import type { RestorePhase, RestoreReply, RestoreRun } from "../api/titleRestore";
 import { formatBytes } from "./format";
+import { sonyCodeLine } from "./installDecline";
 import { trStatic } from "./trStatic";
 
 /** Check states that mean "installed on a drive, but not on the home screen": Play is replaced by
@@ -77,6 +78,8 @@ export function normalizeRestoreRun(raw: unknown, titleId: string): RestoreRun {
     const v = str(r[k]);
     if (v !== undefined) run[k] = v;
   }
+  const code = num(r.install_code);
+  if (code !== undefined) run.install_code = code;
   const prepared = normalizeRestoreReply(r.prepared);
   if (prepared) run.prepared = prepared;
   const result = normalizeRestoreReply(r.result);
@@ -234,7 +237,7 @@ export function restorePendingWhy(result: RestoreReply | undefined, name: string
 
 /** What a finished restore says: the notification's level and words. */
 export function restoreOutcome(
-  run: Pick<RestoreRun, "phase" | "result" | "error" | "install_hint" | "cleared">,
+  run: Pick<RestoreRun, "phase" | "result" | "error" | "install_hint" | "install_code" | "cleared">,
   name: string,
 ): { level: "success" | "info" | "error"; body: string } {
   switch (run.phase) {
@@ -250,7 +253,10 @@ export function restoreOutcome(
           : trStatic("restore_done", "{name} is back on the home screen.", { name }),
       };
     case "rolled_back": {
-      const why = run.install_hint?.trim() || trStatic("restore_install_failed", "the PS5 did not install it.");
+      const refused = trStatic("restore_install_failed", "the PS5 did not install it.");
+      const why =
+        run.install_hint?.trim() ||
+        (run.install_code === undefined ? refused : `${refused} ${sonyCodeLine(run.install_code)}`);
       return {
         level: "error",
         body:

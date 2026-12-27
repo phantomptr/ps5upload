@@ -25,6 +25,7 @@ License texts kept next to the code:
 | `third_party/ava1/c/third_party/monocypher/LICENCE.md` | CC0-1.0 or BSD-2-Clause |
 | `third_party/ava1/c/third_party/blake3/LICENSE_*` | CC0-1.0 or Apache-2.0 (with or without LLVM exception) |
 | `third_party/sevenz-rust2/LICENSE` | Apache-2.0 |
+| `third_party/zbus/LICENSE` | MIT |
 | `third_party/unrar/LICENSE-MIT`, `LICENSE-APACHE` | MIT or Apache-2.0 (the Rust wrapper) |
 | `third_party/ava1/LICENSE-MIT`, `LICENSE-APACHE` | MIT or Apache-2.0 |
 | `third_party/bearssl/LICENSE.txt` | MIT (BearSSL, used by `tailnet/` and the network-shares daemon `payload/smb/`) |

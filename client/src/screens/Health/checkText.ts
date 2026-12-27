@@ -27,6 +27,8 @@ export function checkTitle(tr: Translator, c: HealthCheck): string {
       return tr("health_t_junk", undefined, "Leftover files");
     case "clock_sane":
       return tr("health_t_clock", undefined, "Console clock");
+    case "ps4_addon_ids":
+      return tr("health_t_addon_ids", undefined, "Installed PS4 games");
     default:
       return c.title;
   }
@@ -83,6 +85,12 @@ export function checkDetail(tr: Translator, c: HealthCheck): string {
       return tr("health_d_clock_silent", v, "The console did not report its clock: {error}.");
     case "clock_failed":
       return tr("health_d_clock_failed", v, "Could not read the console clock: {error}");
+    case "addon_ids_ok":
+      return tr("health_d_addon_ids_ok", v, "PS4 games looked at: {n}. None has damaged add-on IDs.");
+    case "addon_ids_some":
+      return tr("health_d_addon_ids_some", v, "Only {n} of {all} PS4 games could be looked at; none of those is damaged.");
+    case "addon_ids_bad":
+      return tr("health_d_addon_ids_bad", v, "These PS4 games have damaged add-on IDs: {games}.");
     default:
       return c.detail;
   }
@@ -110,6 +118,8 @@ export function checkRemedy(tr: Translator, c: HealthCheck): string {
       return tr("health_r_delete_junk", undefined, "Delete them. Only files ps5upload created are removed.");
     case "clock":
       return tr("health_r_clock", undefined, "A wrong clock breaks licence checks and makes logs hard to read. Set it from this computer.");
+    case "addon_ids_delete":
+      return tr("health_r_addon_ids_delete", undefined, "They can make the PS5 crash about 3 minutes after every start, whichever game runs. Delete them on the PS5 and install another copy.");
     default:
       return c.remedy;
   }

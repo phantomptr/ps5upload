@@ -142,9 +142,9 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "ava1"
-version = "1.0.28"
+version = "1.0.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d214552cee4204ad6d1037725c15a3423447da184c98ee3dd045ea68446613d3"
+checksum = "dd4074e4fd0f4f21ff076f8a7cc5ca3aa2c16179ff7f5b78d3320c28f122979a"
 dependencies = [
  "blake2",
  "blake3",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "ava1-chaos"
-version = "1.0.28"
+version = "1.0.31"
 dependencies = [
  "tokio",
 ]
@@ -2390,7 +2390,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-exfat"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2399,14 +2399,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.4",
@@ -2437,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-apidoc"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ava1"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "libc",
  "ps5upload-archive",
@@ -2495,7 +2495,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-convert-core"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "blake3",
  "flate2",
@@ -2515,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2549,7 +2549,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-ctest"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-engine"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "aes",
  "blake3",
@@ -2664,7 +2664,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-hub"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2679,7 +2679,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-lab"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2697,7 +2697,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "aes",
  "blake3",
@@ -2709,14 +2709,14 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-tailnet"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "ps5upload-tests"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "anyhow",
  "ava1",
@@ -2734,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-unrar"
-version = "14.0.10"
+version = "14.0.11"
 dependencies = [
  "serde",
  "serde_json",

@@ -152,6 +152,9 @@ pub struct RestoreRun {
     pub install_verdict: Option<Verdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_hint: Option<String>,
+    /// Sony's error code of an install that did not take, 0 when it gave none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install_code: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The console's unfinished copy of a failed install was removed (Sony's uninstall) before
@@ -172,6 +175,7 @@ impl RestoreRun {
             result: None,
             install_verdict: None,
             install_hint: None,
+            install_code: None,
             error: None,
             cleared: false,
             updated_at: install::status::now_unix(),
@@ -881,6 +885,13 @@ async fn clear_and_put_back(mgmt: &str, id: &str, tries: u32) -> anyhow::Result<
     result
 }
 
+/// Sony's code for the person, when the install did not take (#1378: "the PS5 did not install it"
+/// was all a restore said about a code the engine has no words for).
+fn refused_code(decision: AfterInstall, st: Option<&InstallStatus>) -> Option<u32> {
+    let st = st.filter(|_| matches!(decision, AfterInstall::Rollback | AfterInstall::Clear))?;
+    Some(st.code.max(st.metrics.sony_rc))
+}
+
 /// Install the copy aside in the reserved slot, then finish by the install's verdict. True when
 /// the installer stopped answering (a batch stops there).
 async fn run_one(
@@ -931,6 +942,7 @@ async fn run_one(
         } else {
             st.as_ref().and_then(|s| s.hint.clone())
         };
+        r.install_code = refused_code(decision, st.as_ref());
     });
     let mgmt = crate::pkg_install::normalize_mgmt_addr(addr);
     let mut result: anyhow::Result<RestoreReply> = Err(anyhow::anyhow!("not asked"));
@@ -1399,6 +1411,14 @@ mod tests {
             assert!(line.contains(part), "{line}");
         }
         assert_eq!(install_summary(None), "install job unknown");
+        // The person reads the code too, but not beside a restore that worked or still runs.
+        assert_eq!(
+            refused_code(AfterInstall::Rollback, Some(&st)),
+            Some(0x80B2_116F)
+        );
+        assert_eq!(refused_code(AfterInstall::Finish, Some(&st)), None);
+        assert_eq!(refused_code(AfterInstall::Leave, Some(&st)), None);
+        assert_eq!(refused_code(AfterInstall::Clear, None), None);
     }
 
     /// Sends one console's AVA1 connection to a local port instead (a test seam for

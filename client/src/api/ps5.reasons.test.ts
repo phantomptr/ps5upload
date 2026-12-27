@@ -34,7 +34,7 @@ function engineReasons(): Map<string, string> {
 
 const REQUIRED = [
   "ava1_busy", "ava1_open_timeout", "ava1_unreachable", "ava1_no_space", "ava1_not_allowed",
-  "ava1_exists", "ava1_commit_exists", "ava1_cross_device", "ava1_commit_cross_device",
+  "ava1_exists", "ava1_unfinished_there", "ava1_commit_exists", "ava1_cross_device", "ava1_commit_cross_device",
   "ava1_wrong_console", "ava1_no_identity", "ava1_zip_corrupt", "ava1_7z_corrupt",
   "ava1_7z_encrypted", "ava1_7z_unsafe_path", "ava1_copy_lost", "ava1_copy_failed",
   "ava1_local_io", "ava1_bad_manifest", "zip_read_error", "helper_not_ava1", "not_paired",

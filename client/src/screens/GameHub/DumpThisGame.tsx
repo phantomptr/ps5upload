@@ -14,11 +14,11 @@ import {
   Toggle,
 } from "../../components";
 import { transferAddr } from "../../lib/addr";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
 import {
-  dumpErrorKey,
+  dumpErrorKey, dumpKeptIn,
   useAppDumpStore,
   type DumpJob,
 } from "../../state/appDump";
@@ -72,6 +72,13 @@ export function isDumpable(t: Pick<InstalledTitle, "system">): boolean {
   return !t.system;
 }
 
+/** Firmware on which PS5s switched off in the middle of a dump (#1380: 14.40 and 14.42; newer is
+ *  not known to be better). */
+export function dumpSwitchedOff(fw: string | null): boolean {
+  const [major, minor] = (fw ?? "").split(".").map(Number);
+  return major > 14 || (major === 14 && minor >= 40);
+}
+
 /** Firmware ("14.00") above the last one the helper decrypts on. */
 export function aboveDecryptLimit(fw: string | null): boolean {
   if (!fw) return false;
@@ -100,6 +107,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
   const dismiss = useAppDumpStore((s) => s.dismiss);
   const frac = job.total > 0 ? job.done / job.total : null;
   const err = job.error ? dumpErrorKey(job.error) : null;
+  const kept = dumpKeptIn(job.error);
   const live = job.state === "running" || job.state === "waiting";
   return (
     <div
@@ -184,6 +192,15 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
                   "Starting the game so its files can be read…",
                 )}
           </p>
+          {!!job.silentMs && (
+            <p className="text-xs text-[var(--color-bad)]" role="status" data-testid="dump-silent">
+              {tr(
+                "dump_silent",
+                { time: formatDuration(job.silentMs / 1000) },
+                `Nothing has come from the PS5 for ${formatDuration(job.silentMs / 1000)}. It may be switched off.`,
+              )}
+            </p>
+          )}
         </>
       )}
       {job.state === "done" && job.result && (
@@ -228,6 +245,11 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
           <span className="ms-1 font-mono text-[var(--color-muted)]">
             {job.error}
           </span>
+        </p>
+      )}
+      {err && kept && (
+        <p className="break-words text-xs" data-testid="dump-kept">
+          {tr("dump_kept", { folder: kept }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
         </p>
       )}
     </div>
@@ -407,6 +429,15 @@ export function DumpOptions({
             `The game's files are copied to ${root || `…/${DUMP_FOLDER}`}. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.`,
           )}
         </p>
+      )}
+      {dumpSwitchedOff(fw) && (
+        <Callout tone="warn" title={tr("dump_off_risk", undefined, "A dump can switch this PS5 off")}>
+          {tr(
+            "dump_off_risk_body",
+            undefined,
+            "On firmware 14.40 and 14.42, several PS5s switched off while Grand Theft Auto VI was being dumped. The cause isn't known yet. For others the same dump finished without trouble. A drive that is being written to at that moment can be damaged.",
+          )}
+        </Callout>
       )}
       {existing && !toComputer && (
         <Callout

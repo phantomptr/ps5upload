@@ -162,3 +162,67 @@ test("captures open large, page with the arrow keys, and delete from this comput
   await page.keyboard.press("Escape");
   await expect(main.getByTestId("br-captures").locator("button[aria-pressed]")).toHaveCount(2);
 });
+
+// #1378: the picture was see-through (a dark design's light text on white) and ended where the
+// window does.
+test("a capture has the design's background and the whole page", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    let id = 0;
+    w.__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args: { base64Png?: string; name?: string }) => {
+        if (cmd === "screenshot_list") return [];
+        if (cmd === "screenshot_save") {
+          w.__shot = args.base64Png;
+          return { name: args.name, path: "/x.png", bytes: 1, data_url: "" };
+        }
+        return null;
+      },
+      transformCallback: () => ++id,
+      unregisterCallback: () => {},
+      convertFileSrc: (p: string) => p,
+      metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+      plugins: {},
+    };
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+  });
+  await page.route(
+    (u) => u.pathname.startsWith("/api/"),
+    (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await page.goto("/bug-report", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("main").getByTestId("br-capture-hint")).toBeVisible({ timeout: 30_000 });
+
+  const room = page.locator(".tab-room:visible").first();
+  const before = await room.evaluate((e) => {
+    e.scrollTop = 40;
+    return { hidden: e.scrollHeight - e.clientHeight, top: e.scrollTop, height: e.clientHeight };
+  });
+  expect(before.hidden, "the page is longer than the window").toBeGreaterThan(100);
+  await page.getByRole("button", { name: "Capture", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => typeof (window as unknown as { __shot?: string }).__shot), { timeout: 60_000 }).toBe("string");
+
+  const seen = await page.evaluate(async () => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${(window as unknown as { __shot: string }).__shot}`;
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.width, img.height];
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const at = (x: number, y: number) => [...g.getImageData(x, y, 1, 1).data];
+    return {
+      width: img.width,
+      height: img.height,
+      corners: [at(1, 1), at(img.width - 2, 1), at(1, img.height - 2)],
+      body: getComputedStyle(document.body).backgroundColor,
+    };
+  });
+  expect(seen.width).toBe(1280);
+  expect(seen.height).toBeGreaterThanOrEqual(640 + before.hidden - 60);
+  for (const c of seen.corners) expect(c[3], "not see-through").toBe(255);
+  // As it was before, for the person looking at it.
+  const after = await room.evaluate((e) => ({ top: e.scrollTop, height: e.clientHeight }));
+  expect(after).toEqual({ top: before.top, height: before.height });
+});

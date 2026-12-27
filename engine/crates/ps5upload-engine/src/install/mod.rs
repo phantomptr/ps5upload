@@ -2267,6 +2267,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             .await
             .flatten();
     }
+    if let Source::Url(url) = &req.source {
+        let look = no_package_behind(url, req.options.insecure_tls);
+        unfinished = unless_stopped(&state, &job, look).await.flatten();
+    }
     if ended_by_stop(&state, &job, &req, started, None).await {
         return;
     }
@@ -3916,6 +3920,10 @@ enum NotWhole {
     PartMissing(String),
     /// The first part of a set on the PS5, with every other part beside it.
     PartsOnConsole,
+    /// A link that gives something else, and what.
+    NoPackage(String),
+    /// A file that doesn't start as a package does.
+    NotAPackage,
 }
 
 impl NotWhole {
@@ -3934,6 +3942,14 @@ impl NotWhole {
                 "This package is in parts on the PS5: install it with /api/pkg/install-parts \
                  (in the app: Files, the first part)."
                     .to_string(),
+            ),
+            NotWhole::NotAPackage => (
+                FailReason::NotAPackage,
+                "This file is not a PS4 or PS5 package, or its beginning is damaged.".to_string(),
+            ),
+            NotWhole::NoPackage(what) => (
+                FailReason::NoPackage,
+                format!("This link is not a package: {what}"),
             ),
         }
     }
@@ -3973,6 +3989,14 @@ fn missing_part(name: &str, sizes: &[u64]) -> Option<String> {
     (digits >= 2).then(|| format!("{lead}.{:0digits$}", first + next))
 }
 
+/// A file that can be read and doesn't start as a package does.
+fn not_a_package(f: &mut (impl std::io::Read + std::io::Seek)) -> Option<NotWhole> {
+    let mut head = [0u8; 4];
+    f.seek(std::io::SeekFrom::Start(0)).ok()?;
+    f.read_exact(&mut head).ok()?;
+    (!ps5upload_pkg::is_package_magic(head)).then_some(NotWhole::NotAPackage)
+}
+
 /// Whether the package file is still being downloaded or copied, or was cut short, for a file on
 /// this computer or on the PS5. What can't be read refuses nothing.
 async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
@@ -3983,7 +4007,9 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
             let size = f.metadata().ok()?.len();
             let (whole, sizes) = host_split_set(&path)
                 .map_or((size, vec![size]), |set| (set.total_size, set.part_sizes));
-            let how = ps5upload_pkg::unfinished_from(&mut f, size, whole)?;
+            let Some(how) = ps5upload_pkg::unfinished_from(&mut f, size, whole) else {
+                return not_a_package(&mut f);
+            };
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
             Some(match how {
                 ps5upload_pkg::Unfinished::Short { .. } => missing_part(name, &sizes)
@@ -4000,7 +4026,9 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
             };
             let file = std::sync::Arc::new(crate::pkg_install::RemotePkg::Console(file));
             let mut f = crate::pkg_install::RemotePkgReader::new(file, size);
-            let short = ps5upload_pkg::unfinished_from(&mut f, size, size)?;
+            let Some(short) = ps5upload_pkg::unfinished_from(&mut f, size, size) else {
+                return not_a_package(&mut f);
+            };
             // Short on its own: it may be the first of several parts.
             let whole = console_set_size(&mgmt, &path, size)?;
             if whole == size {
@@ -4017,6 +4045,19 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
             )
         }
         _ => None,
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Whether a link gives something other than a package: a shop's error text or a sign-in page
+/// where the file was. A link this computer can't open refuses nothing: the console may.
+async fn no_package_behind(url: &str, insecure_tls: bool) -> Option<NotWhole> {
+    let url = url.to_string();
+    tokio::task::spawn_blocking(move || {
+        let class = crate::link::probe(&url, insecure_tls).ok()?;
+        crate::link::no_package(&class).map(NotWhole::NoPackage)
     })
     .await
     .ok()
@@ -4127,7 +4168,57 @@ fn image_refusal_applies(category: &str, header: Option<&ps5upload_pkg::ReaderMe
 
 #[cfg(test)]
 mod unfinished_tests {
-    use super::{missing_part, unfinished_file, unfinished_hint, NotWhole, Source};
+    use super::{
+        missing_part, no_package_behind, unfinished_file, unfinished_hint, FailReason, NotWhole,
+        Source,
+    };
+
+    /// A web server that gives every caller this answer.
+    fn serves(head: &'static str, body: &'static [u8]) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/get", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 2048]);
+                let len = body.len();
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {head}\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = c.write_all(body);
+            }
+        });
+        url
+    }
+
+    /// A shop's error text, a sign-in page and another file are named; a package, a server that
+    /// refuses this computer and one that isn't there leave it to the console.
+    #[tokio::test]
+    async fn a_link_that_gives_no_package_is_refused_with_what_it_gives() {
+        let says = |url: String| async move {
+            no_package_behind(&url, false).await.map(|n| {
+                let (reason, text) = n.refusal();
+                assert_eq!(reason, FailReason::NoPackage);
+                assert!(text.contains("not a package"), "{text}");
+                text
+            })
+        };
+        let json = "200 OK\r\nContent-Type: application/json";
+        let text = says(serves(json, b"{\"error\":\"link expired\"}")).await;
+        assert!(text.unwrap().contains("application/json"));
+        // The same text with no type at all.
+        let text = says(serves("200 OK", b"{\"error\":\"link expired\"}")).await;
+        assert!(text.unwrap().contains("not a PS4 or PS5 package"));
+        let html = "200 OK\r\nContent-Type: text/html";
+        let text = says(serves(html, b"<!DOCTYPE html><html><body>Hi</body></html>")).await;
+        assert!(text.unwrap().contains("web page"));
+        assert_eq!(says(serves("200 OK", b"\x7FCNT and the rest")).await, None);
+        assert_eq!(says(serves("200 OK", b"\x7FFIH and the rest")).await, None);
+        assert_eq!(says(serves("503 Busy", b"later")).await, None);
+        assert_eq!(says("http://127.0.0.1:9/x.pkg".into()).await, None);
+    }
+
     use ps5upload_pkg::Unfinished;
 
     /// A PS4 package's start that says it is `need` bytes long.
@@ -4188,6 +4279,15 @@ mod unfinished_tests {
         whole.resize(need as usize, 1);
         std::fs::write(dir.join("Whole.pkg"), &whole).unwrap();
         assert_eq!(unfinished_file(&ask("Whole.pkg"), "").await, None);
+
+        // The same package with its first bytes damaged, and a text somebody named .pkg.
+        whole[..4].fill(0xAA);
+        std::fs::write(dir.join("Damaged.pkg"), &whole).unwrap();
+        std::fs::write(dir.join("Text.pkg"), "{\"error\":\"link expired\"}").unwrap();
+        for name in ["Damaged.pkg", "Text.pkg"] {
+            let how = unfinished_file(&ask(name), "").await;
+            assert_eq!(how, Some(NotWhole::NotAPackage), "{name}");
+        }
 
         // Not there: the install says what is wrong with it.
         assert_eq!(unfinished_file(&ask("Gone.pkg"), "").await, None);

@@ -674,6 +674,7 @@ struct BusyHost {
     inner: FolderHost,
     busy: std::sync::atomic::AtomicU32,
     seen: std::sync::atomic::AtomicU32,
+    says: &'static str,
 }
 
 impl ava1::router::JobHost for BusyHost {
@@ -685,6 +686,7 @@ impl ava1::router::JobHost for BusyHost {
             if left > 0 {
                 self.busy.store(left - 1, SeqCst);
                 if let Ok(open) = first.decode::<gen::JobOpen>() {
+                    let says = self.says;
                     tokio::spawn(async move {
                         let _ = link
                             .control
@@ -694,9 +696,7 @@ impl ava1::router::JobHost for BusyHost {
                                 credit: 0,
                                 staged: 0,
                                 workers: 0,
-                                message: Some(
-                                    "the console is finishing this job's files; try again".into(),
-                                ),
+                                message: Some(says.into()),
                             })
                             .await;
                     });
@@ -709,6 +709,11 @@ impl ava1::router::JobHost for BusyHost {
 }
 
 async fn busy_host(dir: &Path, busy: u32) -> (Arc<BusyHost>, Pool) {
+    let says = "the console is finishing this job's files; try again";
+    busy_host_that_says(dir, busy, says).await
+}
+
+async fn busy_host_that_says(dir: &Path, busy: u32, says: &'static str) -> (Arc<BusyHost>, Pool) {
     let ava = dir.join("ava");
     let me = Identity::load_or_create(&ava.join("identity")).unwrap();
     let mut peers = PeerStore::in_memory();
@@ -720,6 +725,7 @@ async fn busy_host(dir: &Path, busy: u32) -> (Arc<BusyHost>, Pool) {
         },
         busy: busy.into(),
         seen: 0.into(),
+        says,
     });
     let ctx = ServerCtx::new(
         Identity::generate().unwrap(),
@@ -786,6 +792,31 @@ async fn a_console_that_stays_busy_fails_the_upload_after_the_bound_with_a_clear
         4,
         "the first try and three retries, then it gave up"
     );
+}
+
+/// AVA1 1.0.31: files of another upload that can go on are there. Waiting changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_place_with_an_unfinished_upload_ends_the_upload_at_once_with_its_own_reason() {
+    let d = temp_dir("busy-unfinished");
+    let src = d.join("src");
+    tree(&src, 4, |_| 1024);
+    let says = "an unfinished upload still has files there: go on with it, or discard it";
+    let (h, pool) = busy_host_that_says(&d, u32::MAX, says).await;
+    let c = cfg();
+    let e = within(
+        20,
+        tokio::task::spawn_blocking(move || {
+            upload::upload_dir_in(&pool, &c, [0x23; 16], "out", &src)
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    let f = e
+        .downcast_ref::<upload::UploadFailure>()
+        .unwrap_or_else(|| panic!("not a classified failure: {e:#}"));
+    assert_eq!(f.reason, "ava1_unfinished_there", "{f:?}");
+    assert_eq!(h.seen.load(Ordering::SeqCst), 1, "asked once");
 }
 
 /// A host that never answers the first `mute` JobOpens (the open is swallowed, as an old job's inbox

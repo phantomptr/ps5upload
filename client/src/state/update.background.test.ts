@@ -72,7 +72,7 @@ const download = (
 /** Let the background download's awaits run (vitest's lazy imports take a while). */
 const settle = () => new Promise((r) => setTimeout(r, 300));
 const eventually = (check: () => void | Promise<void>) =>
-  vi.waitFor(check, { timeout: 5000, interval: 20 });
+  vi.waitFor(check, { timeout: 15_000, interval: 20 });
 
 const titles = async () => {
   const notes = await import("./notifications");

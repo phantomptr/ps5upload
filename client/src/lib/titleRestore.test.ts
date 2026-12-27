@@ -79,6 +79,11 @@ describe("Restore to home screen (#961)", () => {
     expect(back.level).toBe("error");
     expect(back.body).toContain("0x80B2116F");
     expect(back.body).toContain("back where it was");
+    // #1378: a code without words of its own is still shown.
+    const code = restoreOutcome({ phase: "rolled_back", install_code: 0x80990036 }, "Astro").body;
+    expect(code).toContain("the PS5 did not install it. Error 0x80990036.");
+    expect(restoreOutcome({ phase: "rolled_back", install_code: 0 }, "Astro").body).toContain("no error code");
+    expect(normalizeRestoreRun({ phase: "rolled_back", install_code: 5 }, "PPSA01234").install_code).toBe(5);
     expect(restoreOutcome({ phase: "pending" }, "Astro").level).toBe("info");
     expect(restoreOutcome({ phase: "failed", error: "restore_unsupported: old" }, "Astro").body).toContain(
       "older version",
