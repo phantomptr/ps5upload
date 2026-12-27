@@ -12,7 +12,7 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { addToQueue, cancelQueued, dismissQueued, fetchQueue, installTaken, itemFor, stopsOnConsole, unfinished, useQueue, type Queue } from "../queue/queue";
+import { addToQueue, cancelQueued, dismissQueued, fetchQueue, installTaken, itemFor, queueChanged, stopsOnConsole, unfinished, useQueue, type Queue } from "../queue/queue";
 import { useTitlesReload } from "../sync/titles";
 import { ConsoleStopButton, itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
@@ -54,6 +54,7 @@ import {
   PAGE_SIZE,
   autoScanSources,
   badgeOf,
+  addonLabel,
   cardVersion,
   filterShow,
   filterStorePlatform,
@@ -561,11 +562,15 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const sizeOf = useMemo(() => sizeOfIn(p.sizes), [p.sizes]);
   // Every add-on package not queued yet, one copy each (#1096): one press for a game with many.
   const allDlc = useMemo(() => {
+    const there = p.addons && p.addons.titleId === g.titleId ? p.addons.labels : null;
     return dlcToInstall(g.parts, (e) => {
       const item = itemFor(p.queue, e.key);
-      return item != null && unfinished(item);
+      if (item && unfinished(item)) return true;
+      // Installed already (#1388). One whose install failed or was stopped may have left its folder.
+      if (item?.state === "failed" || item?.state === "cancelled") return false;
+      return there?.has(addonLabel(e.content_id)) ?? false;
     });
-  }, [g.parts, p.queue]);
+  }, [g.parts, g.titleId, p.queue, p.addons]);
   // Unmount stays on screen until the volumes are read again: a second press must not send it twice.
   const unmounting = useRef(new Set<string>());
   const onCare = (a: ReturnType<typeof careActions>[number], e: Entry, mounted: string | null) => {
@@ -1251,17 +1256,25 @@ export function useLibrarySnapshot(): { sources: LibSource[]; scans: ReadonlyMap
 async function install(entries: readonly Entry[], replace = false, rename: ShareRename | null = null): Promise<void> {
   const names: string[] = [];
   try {
-    for (const e of entries) {
+    for (const [i, e] of entries.entries()) {
       const name = displayName(e);
       // Name on the PS5 for a package on a share (#1140): it installs with this name
       const named = rename && rename.at === e.at ? { rename: rename.name, ...(rename.all ? { rename_all: true } : {}) } : {};
-      await addToQueue({ kind: "install", src: e.at, name, key: e.key, ...(replace ? { replace: true } : {}), ...named });
+      await addToQueue({ kind: "install", src: e.at, name, key: e.key, ...(replace ? { replace: true } : {}), ...named, ...(i < entries.length - 1 ? { more: true } : {}) });
       names.push(name);
     }
-    patch({ message: { tone: "info", text: t("cw_queue_added", { name: names.join(", ") }) } });
+    patch({ message: { tone: "info", text: t("cw_queue_added", { name: someNames(names) }) } });
   } catch (err) {
+    // What went in before the refusal was sent with "more": the page reads it now.
+    if (names.length) queueChanged();
     patch({ message: { tone: "error", text: queueAddError(err) } });
   }
+}
+
+/** A few names, and how many more there are: a game can have hundreds of add-ons. */
+export function someNames(names: readonly string[]): string {
+  const more = names.length - 3;
+  return more > 1 ? `${names.slice(0, 3).join(", ")}, ${t("cw_cleanup_and_more", { count: more })}` : names.join(", ");
 }
 
 /** A copy from a share into `drive`, through the queue as an install is. */

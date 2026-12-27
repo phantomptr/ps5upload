@@ -307,6 +307,32 @@ describe("Games grid view (#1073)", () => {
     expect(two).toContain(t("cw_lib_install_all_dlc", { n: 2 }));
     expect(open("PPSA06666")).not.toContain('data-action="lib-install-all-dlc"');
   });
+
+  it("Install all DLC takes the missing ones of 246, not what is installed or queued (#1388)", () => {
+    const id = "CUSA12878";
+    const label = (n: number) => `SONG${String(n).padStart(12, "0")}`;
+    const songs = Array.from({ length: 246 }, (_, n) =>
+      item({ path: `BS/${n}/s.pkg`, name: "s.pkg", title: "Beat", title_id: id, content_id: `UP0001-${id}_00-${label(n)}`, type: "dlc" }));
+    const scans = new Map<string, LibScan | null>([
+      ["nas00001", scan([item({ path: "BS/base.pkg", name: "base.pkg", title: "Beat", title_id: id, version: "02.04" }), ...songs])],
+    ]);
+    const g = groupEntries(entriesOf(SOURCES, scans)).find((x) => x.titleId === id)!;
+    const queued = (n: number, state: "pending" | "failed") => {
+      const e = g.parts.find((x) => x.entry.path === `BS/${n}/s.pkg`)!.entry;
+      return qItem({ id: n + 1, kind: "install", state, src: e.at, key: e.key });
+    };
+    const shown = (labels: string[] | null, items: QueueItem[] = []) =>
+      renderToStaticMarkup(
+        <LibraryView {...base({ scans, open: g.key, queue: { ...EMPTY_Q, items }, addons: labels && { titleId: id, labels: new Set(labels) } })} />,
+      );
+    const all = (n: number) => t("cw_lib_install_all_dlc", { n });
+    expect(shown(null)).toContain(all(246));
+    const forty = Array.from({ length: 40 }, (_, n) => label(n));
+    expect(shown(forty)).toContain(all(206));
+    expect(shown(forty, [queued(100, "pending")])).toContain(all(205));
+    // Its folder is there, but the install failed: offered again.
+    expect(shown(forty, [queued(3, "failed")])).toContain(all(207));
+  });
 });
 
 describe("backports are not suggested as updates unless asked (#1096)", () => {

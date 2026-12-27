@@ -9,7 +9,7 @@ vi.mock("../api", async (importOriginal) => {
 import { call } from "../api";
 import { t } from "../strings";
 import { addToQueue, cancelOnConsole, cancelQueued, installTaken, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, stopsOnConsole, watchQueue, type Queue, type QueueItem } from "./queue";
-import { itemLine, queueActionError, QueueView } from "./QueueList";
+import { itemLine, queueActionError, QueueView, ROWS, shownRows } from "./QueueList";
 import { ApiError } from "../api";
 import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
 
@@ -54,6 +54,35 @@ describe("the console's queue (#982)", () => {
     expect(q.items[0].replace).toBe(false);
     expect(parseQueue({ items: [{ id: 5, kind: "install", state: "pending", src: "/data/b.pkg", replace: true }] }).items[0].replace).toBe(true);
     expect(parseQueue(null)).toEqual({ paused: false, reason: "", items: [] });
+  });
+
+  it("keeps the queue it has while the helper says only the running item moved (#1388)", () => {
+    const raw = (over: object) => ({ rev: 9, paused: false, items: [], ...over });
+    const run = { id: 2, kind: "install", state: "running", src: "/data/b.pkg", bytes_done: 1, bytes_total: 9 };
+    const wait = { id: 3, kind: "install", state: "pending", src: "/data/c.pkg" };
+    const had = parseQueue(raw({ items: [run, wait] }));
+    expect(had.rev).toBe(9);
+    const next = parseQueue(raw({ same: true, items: [{ ...run, bytes_done: 5 }] }), had);
+    expect(next.items.map((i) => [i.id, i.bytes_done])).toEqual([[2, 5], [3, 0]]);
+    // Another state, or an answer for a queue this page never had: what it brings is all there is.
+    expect(parseQueue(raw({ rev: 10, items: [wait] }), had).items.map((i) => i.id)).toEqual([3]);
+    expect(parseQueue(raw({ rev: 10, same: true, items: [run] }), had).items.map((i) => i.id)).toEqual([2]);
+  });
+
+  it("shows a long queue around what runs, and says how many more there are (#1388)", () => {
+    const many = Array.from({ length: 246 }, (_, n) =>
+      item({ id: n + 1, kind: "install", state: n < 100 ? "done" : n === 100 ? "running" : "pending", key: `k:${n}` }));
+    const { rows, before, after } = shownRows(many);
+    expect(rows).toHaveLength(ROWS);
+    expect(rows.some((i) => i.id === 101)).toBe(true);
+    expect(before + rows.length + after).toBe(246);
+    const html = renderToStaticMarkup(<QueueView q={queue(many)} onError={() => {}} />);
+    expect(html.match(/data-queue-item/g)).toHaveLength(ROWS);
+    expect(html).toContain("data-queue-before");
+    expect(html).toContain("data-queue-after");
+    // All of them ended: the newest ones. A short queue: all.
+    expect(shownRows(many.map((i) => ({ ...i, state: "done" as const }))).after).toBe(0);
+    expect(shownRows(many.slice(0, 5)).rows).toHaveLength(5);
   });
 
   it("finds a game's own item, an unfinished one before an old one", () => {
