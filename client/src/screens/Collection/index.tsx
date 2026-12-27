@@ -83,6 +83,7 @@ import { useCheatTitleIds } from "../../lib/cheatIndex";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { usePlayTimeStore } from "../../state/playTime";
 import { playFor, useTrackedPlay } from "../../lib/trackedPlay";
+import { shownSeconds, useKeptPlay } from "../../state/keptPlay";
 import { openInConvert } from "../../lib/collectionActions";
 import { bestConvertible } from "../../lib/collectionConvert";
 import { shrinkCandidate } from "../../lib/collectionInsights";
@@ -198,6 +199,12 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
     [tracked, playByHost, seenByHost, host],
   );
   const lastPlayed = useCallback((id: string) => playOf(id).lastSeenMs, [playOf]);
+  // What the cards say. The "Never seen played" filter goes by what was seen, as it is named.
+  const keptPlay = useKeptPlay(helperUp ? host : null);
+  const shownPlay = useCallback(
+    (id: string) => shownSeconds(keptPlay?.titles.get(id), playOf(id).seconds),
+    [keptPlay, playOf],
+  );
   const copies = useMemo(() => collectionGames(s.library), [s.library]);
   // Games is one view: the games installed on the selected console that have no copy here show
   // as cards too ("On the PS5 only"), so the console filter covers everything the PS5 has.
@@ -1354,7 +1361,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
                   host={helperUp ? host : undefined}
                   consoleFw={consoleFw}
                   hasCheats={!!cheatIds?.has(g.game_id.toUpperCase())}
-                  playSec={playOf(g.game_id).seconds}
+                  playSec={shownPlay(g.game_id)}
                   selecting={selecting}
                   selected={selected.has(g.game_id)}
                   onToggleSelect={toggleSelect}
@@ -1369,7 +1376,7 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
               consoleFw={consoleFw}
               consoleStates={consoleStates}
               cheatIds={cheatIds}
-              playSec={(id) => playOf(id).seconds}
+              playSec={shownPlay}
               selecting={selecting}
               selected={selected}
               onToggleSelect={toggleSelect}

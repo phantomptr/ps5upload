@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { PageHeader, WarningCard } from "../../components";
 import EditSessionBanner from "../../components/EditSessionBanner";
 import { playFor, useTrackedPlay } from "../../lib/trackedPlay";
+import { shownSeconds, useKeptPlay } from "../../state/keptPlay";
 import { useLibraryScan } from "../../lib/useLibraryScan";
 import { useCollectionStore } from "../../state/collection";
 import { useConnectionStore } from "../../state/connection";
@@ -88,9 +89,13 @@ function ConsoleNotes() {
   const tracked = useTrackedPlay(up ? host : null);
   const byHost = usePlayTimeStore((s) => s.byHost);
   const lastSeenByHost = usePlayTimeStore((s) => s.lastSeenByHost);
+  const keptPlay = useKeptPlay(up ? host : null);
   const playOf = useCallback(
-    (id: string) => playFor(tracked, { byHost, lastSeenByHost }, host, id),
-    [tracked, byHost, lastSeenByHost, host],
+    (id: string) => {
+      const seen = playFor(tracked, { byHost, lastSeenByHost }, host, id);
+      return { ...seen, seconds: shownSeconds(keptPlay?.titles.get(id), seen.seconds) };
+    },
+    [keptPlay, tracked, byHost, lastSeenByHost, host],
   );
   const running = useRunningTitleIds(up ? host : null);
   // What the user hid from Games (an app, mostly) stays out of this strip too.

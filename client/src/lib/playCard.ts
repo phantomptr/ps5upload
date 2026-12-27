@@ -43,7 +43,7 @@ function sameDayHere(utcSecs: number): number {
 
 /** Null when nothing is known of that period. */
 export function playCard(h: PlayHistory, period: PlayPeriod, rows = 5): PlayCard | null {
-  const secsOf = (t: PlayHistory["titles"][number]) => (period === "all" ? t.secs : (t.since_secs ?? 0));
+  const secsOf = (t: PlayHistory["titles"][number]) => (period === "all" ? (t.total_secs ?? t.secs) : (t.since_secs ?? 0));
   if (period !== "all" && h.since == null) return null;
   const played = h.titles
     .filter((t) => !notAGame(t.title_id) && secsOf(t) >= MIN_SECS)

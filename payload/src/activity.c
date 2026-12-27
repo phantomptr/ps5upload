@@ -864,7 +864,9 @@ static int playtime_console_row(void *ctx_, const char *tid, long long seconds) 
     return 0;
 }
 
-/* The total to show: the console's own when it keeps one, the logged sessions otherwise. */
+/* The total to show: the console's own when it keeps one, the logged sessions otherwise. The row
+ * says which ("from_log"): the log's sum covers a few weeks and shrinks as it is pruned, and it is
+ * all that is left of an uninstalled title, so nothing may be counted on from it (#1381). */
 static long long playtime_total(const playtime_title_t *e) {
     return e->console_s > 0 ? e->console_s : e->sessions_s;
 }
@@ -917,7 +919,8 @@ static int play_time_json(char *buf, size_t cap, size_t *written) {
             break;
         }
         n += nm;
-        int close = snprintf(buf + n, cap - (size_t)n, "}");
+        int close = snprintf(buf + n, cap - (size_t)n, ",\"from_log\":%s}",
+                             e->console_s > 0 ? "false" : "true");
         if (close < 0 || (size_t)(n + close) + 32 >= cap) {
             n = mark;
             break;

@@ -40,3 +40,47 @@ test("the play time card shows the most played games and saves as a picture", as
   expect(file.suggestedFilename()).toBe(`ps5-play-time-${year}.png`);
   await file.saveAs("../output/playwright/play-time-saved.png");
 });
+
+test("a reinstalled game shows its hours from before, and its play time can be set and put back", async ({ page }) => {
+  const id = "PPSA01234";
+  const title = { title_id: id, name: "Astro", secs: 3_600, total_secs: 363_600, chosen: false };
+  const sets: unknown[] = [];
+  await seedConsole(page);
+  await routeEngine(page, (path, req) => {
+    if (path === "/api/ps5/status") return { command_count: 1, instance_id: 1, prior_instance: "clean", version: "14.0.0" };
+    if (path === "/api/play-history") return { kept: true, titles: [title] };
+    if (path === "/api/play-history/total") {
+      const body = req.postDataJSON() as { secs: number | null };
+      sets.push(body);
+      Object.assign(title, { total_secs: body.secs ?? title.secs, chosen: true });
+      return title;
+    }
+    if (path === `/api/games/${id}`)
+      return { title_id: id, title: "Astro", platform: "PS5", cover: null, copies: [], consoles: [] };
+    return {};
+  });
+  await page.goto(`/games/${id}`, { waitUntil: "domcontentloaded" });
+  const played = page.getByTestId("game-played");
+  await expect(played).toContainText("Played 101h 0m · 1h 0m by the console's own count", { timeout: 30_000 });
+
+  await page.getByTestId("game-played-edit").click();
+  const edit = page.getByTestId("play-time-edit");
+  await expect(edit.getByLabel("Hours")).toHaveValue("101");
+  await edit.getByLabel("Minutes").fill("75");
+  await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
+  await edit.getByLabel("Hours").fill("250");
+  await edit.getByLabel("Minutes").fill("30");
+  await page.screenshot({ path: "../output/playwright/play-time-edit.png" });
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(edit).toBeHidden();
+  await expect(played).toContainText("Played 250h 30m · 1h 0m by the console's own count");
+
+  await page.getByTestId("game-played-edit").click();
+  await edit.getByRole("button", { name: "Use what the PS5 says (1h 0m)" }).click();
+  await expect(played).toContainText("Played 1h 0m");
+  await expect(played).not.toContainText("console's own count");
+  expect(sets).toEqual([
+    { addr: "192.168.1.100", title_id: id, secs: 901_800 },
+    { addr: "192.168.1.100", title_id: id, secs: null },
+  ]);
+});

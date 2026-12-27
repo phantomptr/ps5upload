@@ -1086,8 +1086,14 @@ int content_db_console_play_time(void *ctx,
                  "SELECT titleId, playedTimeOnConsole FROM \"%s\" WHERE playedTimeOnConsole > 0",
                  tables[t]);
         st = NULL;
-        if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) continue;
-        while (sqlite3_step(st) == SQLITE_ROW) {
+        /* One user's table left out, or read halfway, makes every total smaller than it is, which
+         * reads as a title that was removed and began again (#1381): no answer is better. */
+        if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) {
+            sqlite3_close(db);
+            return -1;
+        }
+        int rc;
+        while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
             const char *tid = (const char *)sqlite3_column_text(st, 0);
             long long secs = sqlite3_column_int64(st, 1);
             if (!tid || !cdb_valid_title_id(tid) || secs <= 0) continue;
@@ -1098,6 +1104,10 @@ int content_db_console_play_time(void *ctx,
             }
         }
         sqlite3_finalize(st);
+        if (!stop && rc != SQLITE_DONE) {
+            sqlite3_close(db);
+            return -1;
+        }
     }
     sqlite3_close(db);
     return rows;
