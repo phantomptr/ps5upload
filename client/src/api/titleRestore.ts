@@ -74,6 +74,8 @@ export interface RestoreRun {
   result?: RestoreReply;
   install_verdict?: string;
   install_hint?: string;
+  /** Sony's error code of an install that did not take; 0 when it gave none. */
+  install_code?: number;
   error?: string;
   /** The console's unfinished copy of a failed install was removed before the package went back. */
   cleared?: boolean;

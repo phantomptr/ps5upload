@@ -15775,6 +15775,14 @@
               "null"
             ]
           },
+          "install_code": {
+            "description": "Sony's error code of an install that did not take, 0 when it gave none.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "install_hint": {
             "type": [
               "string",

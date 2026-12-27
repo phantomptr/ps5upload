@@ -586,11 +586,11 @@ fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> 
 /// more: a console that wakes answers `200 Ok`, but only seconds later.
 ///
 /// It is sent [`WAKE_SENDS`] times, [`WAKE_GAP`] apart, the first before this returns and the
-/// rest in the background. One datagram from a socket that is closed at once was not seen on the
-/// wire on a Windows PC although the send succeeded (#1386), while a status question to the same
-/// console, whose socket waits for the answer, was. Probably the system still had to find out the
-/// console's hardware address and dropped what was waiting with the socket; not proven. A console
-/// that is already awake ignores the repeats.
+/// rest in the background, and the sockets stay open meanwhile. One datagram was not seen on the
+/// wire on a Windows PC with many adapters and four filter drivers although the send succeeded
+/// (#1386), while a status question to the same console, whose socket waits for the answer, was.
+/// Why is not known: the same datagram sent once by hand from a socket closed 6 ms later did go
+/// out. A console that is already awake ignores the repeats.
 pub fn wake(host: &str, credential: &str) -> Result<()> {
     wake_tries(host, credential).map(|_| ())
 }
