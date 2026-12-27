@@ -60,6 +60,9 @@ export interface Queue {
   consoleStop?: boolean;
   /** In run order: finished, then the running one, then the pending ones. */
   items: QueueItem[];
+  /** This state's number: sent back, the helper answers with the running item only while nothing but
+   *  its progress changed (512 items are some 300 KB). Absent from an older helper. */
+  rev?: number;
 }
 
 const EMPTY: Queue = { paused: false, reason: "", items: [] };
@@ -67,8 +70,9 @@ const EMPTY: Queue = { paused: false, reason: "", items: [] };
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-/** The helper's answer, however odd: entries that are not items are left out. */
-export function parseQueue(raw: unknown): Queue {
+/** The helper's answer, however odd: entries that are not items are left out. `had`: the queue its
+ *  `rev` was sent for; an answer that says it is still that one brings the running item only. */
+export function parseQueue(raw: unknown, had: Queue = EMPTY): Queue {
   if (!raw || typeof raw !== "object") return EMPTY;
   const r = raw as Record<string, unknown>;
   const items: QueueItem[] = [];
@@ -100,7 +104,15 @@ export function parseQueue(raw: unknown): Queue {
       note: str(o.note),
     });
   }
-  return { paused: r.paused === true, reason: str(r.reason), consoleStop: r.console_stop === true, items };
+  const rev = num(r.rev);
+  const same = r.same === true && rev > 0 && rev === had.rev;
+  return {
+    paused: r.paused === true,
+    reason: str(r.reason),
+    consoleStop: r.console_stop === true,
+    items: same ? had.items.map((i) => items.find((n) => n.id === i.id) ?? i) : items,
+    ...(rev > 0 ? { rev } : {}),
+  };
 }
 
 export const unfinished = (i: QueueItem) => i.state === "pending" || i.state === "running";
@@ -135,8 +147,8 @@ export function itemFor(q: Queue, key: string): QueueItem | null {
 
 /* ---- calls ---- */
 
-export async function fetchQueue(): Promise<Queue> {
-  return parseQueue(await call<unknown>("/api/queue"));
+export async function fetchQueue(had: Queue = EMPTY): Promise<Queue> {
+  return parseQueue(had.rev ? await call<unknown>("/api/queue", { rev: had.rev }) : await call<unknown>("/api/queue"), had);
 }
 
 /** Add an item; its id. A copy needs `dest` (the console path it becomes). `replace`: an install
@@ -151,10 +163,12 @@ export async function addToQueue(item: {
   replace?: boolean;
   rename?: string;
   rename_all?: boolean;
+  /** Another one follows at once: the helper writes its file with the last. */
+  more?: boolean;
 }): Promise<number> {
   const r = await call<{ id?: unknown }>("/api/queue/add", item);
   if (!r || typeof r.id !== "number") throw new ApiError(500, "bad_reply");
-  queueChanged();
+  if (!item.more) queueChanged();
   return r.id;
 }
 
@@ -213,7 +227,7 @@ const order = latestOnly();
 async function read(): Promise<void> {
   const n = order.start();
   try {
-    const q = await fetchQueue();
+    const q = await fetchQueue(current);
     if (order.take(n)) {
       current = q;
       loaded = true;

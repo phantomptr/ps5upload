@@ -19,6 +19,7 @@
 //! posting. On a Docker engine the number of browsers using it rides along as one more item.
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -392,7 +393,9 @@ pub async fn me_set(Json(req): Json<MeSet>) -> Response {
         } else {
             std::fs::write(&path, serde_json::to_vec(&json!({ "name": n }))?)?;
         }
-        // Every console hears the new name on our next call.
+        // Every console hears the new name on our next call. A hello on its way still says the old
+        // one: it must not count as this one (`said`).
+        NAMED.fetch_add(1, Ordering::SeqCst);
         for c in lock_consoles().values_mut() {
             c.hello_at = None;
         }
@@ -456,12 +459,23 @@ pub(crate) fn greet(addr: &str) {
     crate::play_app::push_grant(addr);
 }
 
+/// How often this device got a new name.
+static NAMED: AtomicU64 = AtomicU64::new(0);
+
+/// A console heard our hello, made when we had been named `named` times. Renamed since: it knows
+/// the old name, so the next call says hello again. Called with the consoles locked, as the rename
+/// clears them.
+fn said(c: &mut ConsoleState, named: u64) {
+    c.hello_at = (NAMED.load(Ordering::SeqCst) == named).then(Instant::now);
+}
+
 /// false: the helper predates the mesh.
 fn hello(addr: &str) -> anyhow::Result<bool> {
+    let named = NAMED.load(Ordering::SeqCst);
     let r = mesh::hello(addr, &hello_info())?;
     let mut map = lock_consoles();
     let c = map.entry(addr.to_string()).or_default();
-    c.hello_at = Some(Instant::now());
+    said(c, named);
     c.helper = r.as_ref().and_then(helper_from);
     // A restarted helper forgot our presence: send it again.
     c.pushed = None;
@@ -471,6 +485,24 @@ fn hello(addr: &str) -> anyhow::Result<bool> {
 #[cfg(test)]
 mod helper_tests {
     use super::*;
+
+    /// Renamed while a hello with the old name was on its way: that hello counted, and the PS5
+    /// showed the old name for up to five minutes.
+    #[test]
+    fn a_hello_from_before_a_rename_is_said_again() {
+        let mut c = ConsoleState::default();
+        let before = NAMED.fetch_add(1, Ordering::SeqCst);
+        said(&mut c, before);
+        assert!(c.hello_at.is_none());
+        // One made with the name of now counts. (Another test may rename meanwhile: then again.)
+        for _ in 0..100 {
+            said(&mut c, NAMED.load(Ordering::SeqCst));
+            if c.hello_at.is_some() {
+                return;
+            }
+        }
+        panic!("a hello with the current name never counted");
+    }
 
     #[test]
     fn the_helpers_version_and_app_api_come_from_its_hello_answer() {
@@ -645,11 +677,11 @@ fn push_presence(addr: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The consoles to keep current: those this engine has greeted.
+/// The consoles to keep current: those this engine has greeted, also when it was renamed since.
 fn greeted() -> Vec<String> {
     lock_consoles()
         .iter()
-        .filter(|(_, c)| c.hello_at.is_some())
+        .filter(|(_, c)| c.hello_at.is_some() || c.helper.is_some())
         .map(|(a, _)| a.clone())
         .collect()
 }

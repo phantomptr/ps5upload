@@ -6,6 +6,16 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **All DLCs of a game at once, on the PS5's own page (#1388).** In PS5 Minion the queue was full after 48 items, and pressing **Install all DLC** again started with the ones you already have. Now 512 fit, and the ones already installed are left out. Needs the new helper; not tried on a real PS5.
+- **A dump to a drive on the PS5 goes on where it stopped.** If the PS5 switches off or you stop the dump, start the same dump again: files that arrived whole are kept and the rest is copied. If the game was updated or you choose other options, a half-copied game starts over. Needs the new helper; not tried on a real PS5.
+- **See how much space a dump needs before you start it (#1380).** It's an estimate from the installed game. For a game that was added as a folder it isn't known.
+- **A game's play time survives a reinstall (#1381).** PS5Upload adds the hours from before to the new ones. You can also set the total yourself with **Edit** on the game's page; that changes only what PS5Upload shows, not the number on the PS5. Needs the new helper; not tried on a real PS5.
+- **Copying many small files from the PS5 to an FTP server is much faster,** most of all into folders that already hold many files.
+- **A computer you rename shows its new name on the PS5 at once.** If it was just connecting, the old name could stay for up to five minutes.
+- **A folder's info window in Files no longer says 0 bytes (#974).** It shows the size when it's known, and **Measure size** counts it.
+
+## 14.0.12
+
 - **Uploads and downloads go on after connection trouble.** After several short breaks of the connection a transfer could stand still for 10 minutes or more and then fail, although the network was fine again. Needs the new helper; not tried on a real PS5.
 - **An upload no longer ends as done with a file missing** if something on the PS5 deleted that file before the upload was finished. It ends with an error that names the file, and trying again sends it. Needs the new helper.
 - **A copy or move on the PS5 that fails or is stopped gives its space back.** When the drive was full, for example, everything copied so far stayed there, hidden. The original is never touched. Needs the new helper; not tried on a real PS5.

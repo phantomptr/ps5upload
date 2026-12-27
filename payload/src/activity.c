@@ -864,7 +864,9 @@ static int playtime_console_row(void *ctx_, const char *tid, long long seconds) 
     return 0;
 }
 
-/* The total to show: the console's own when it keeps one, the logged sessions otherwise. */
+/* The total to show: the console's own when it keeps one, the logged sessions otherwise. The row
+ * says which ("from_log"): the log's sum covers a few weeks and shrinks as it is pruned, and it is
+ * all that is left of an uninstalled title, so nothing may be counted on from it (#1381). */
 static long long playtime_total(const playtime_title_t *e) {
     return e->console_s > 0 ? e->console_s : e->sessions_s;
 }
@@ -882,6 +884,9 @@ static int play_time_json(char *buf, size_t cap, size_t *written) {
         "'ApplicationSessionEndBi' ORDER BY rowid DESC",
         PLAYTIME_MAX_SESSIONS, &ctx, playtime_session_row);
     int console_rows = content_db_console_play_time(&ctx, playtime_console_row);
+    /* It failed part of the way: what it had added is less than the console's own number. */
+    if (console_rows < 0)
+        for (int i = 0; i < ctx.n; i++) ctx.t[i].console_s = 0;
 
     if (sessions < 0 && console_rows < 0) {
         free(ctx.t);
@@ -917,7 +922,11 @@ static int play_time_json(char *buf, size_t cap, size_t *written) {
             break;
         }
         n += nm;
-        int close = snprintf(buf + n, cap - (size_t)n, "}");
+        /* "log_seconds": what the log has of a title whose number is the console's own. A title that
+         * began again cannot have been played for longer than that (engine play_totals.rs). */
+        int close = e->console_s > 0
+                        ? snprintf(buf + n, cap - (size_t)n, ",\"from_log\":false,\"log_seconds\":%lld}", e->sessions_s)
+                        : snprintf(buf + n, cap - (size_t)n, ",\"from_log\":true}");
         if (close < 0 || (size_t)(n + close) + 32 >= cap) {
             n = mark;
             break;

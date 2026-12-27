@@ -25,7 +25,8 @@
 /* Another install on the console (or a conversion): tried again this much later. */
 #define BUSY_RETRY_MS 15000
 #define REPLY_MAX (16u * 1024u)
-#define FILE_MAX (256u * 1024u)
+/* The whole queue as JSON: CQ_MAX items of full paths fit (memory never written to costs nothing). */
+#define FILE_MAX (4u * 1024u * 1024u)
 #define STAGE_PREFIX "queue-"
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -507,17 +508,17 @@ static void probe_console_stop(void) { cq_set_console_stop(install_cancel_availa
 
 void webui_queue_get(const char *b, size_t n, uint8_t *out, int fd) {
     char *json = malloc(FILE_MAX);
+    uint64_t rev = 0;
     int k;
-    (void)b;
-    (void)n;
     (void)out;
+    if (!b || webui_json_u64(b, n, "rev", &rev) != 1) rev = 0;
     webui_queue_start();
     probe_console_stop();
     if (!json) {
         send_err(fd, 500, "out_of_memory");
         return;
     }
-    k = cq_json(json, FILE_MAX, (int64_t)time(NULL));
+    k = cq_json_since(json, FILE_MAX, (int64_t)time(NULL), rev);
     if (k < 0) send_err(fd, 500, "too_long");
     else webui_send(fd, 200, "application/json", json, (size_t)k);
     free(json);
@@ -527,7 +528,7 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     char kind[16], *src = malloc(CQ_PATH_MAX), *dest = malloc(CQ_PATH_MAX), *key = malloc(CQ_KEY_MAX), name[CQ_NAME_MAX];
     char rename[CQ_NAME_MAX], clean[CQ_NAME_MAX];
     long id;
-    int k, replace = 0, rename_all = 0, has_rename;
+    int k, replace = 0, rename_all = 0, has_rename, more = 0;
     (void)out;
     webui_queue_start();
     if (!src || !dest || !key) {
@@ -549,6 +550,12 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
     /* "replace":true (an install): the installed game is removed first (#1073) */
     if (webui_json_bool(b, n, "replace", &replace) < 0) {
         send_err(fd, 400, "bad_replace");
+        goto done;
+    }
+    /* "more":true: another one follows at once (a game's add-ons), so the file is written with the
+     * last one, or by the runner's next tick, not once for each */
+    if (webui_json_bool(b, n, "more", &more) < 0) {
+        send_err(fd, 400, "bad_request");
         goto done;
     }
     /* "rename":"..",["rename_all":true] (an install from a share, #1140): Name on the PS5, made in
@@ -580,7 +587,7 @@ void webui_queue_add(const char *b, size_t n, uint8_t *out, int fd) {
         char json[48];
         k = snprintf(json, sizeof json, "{\"id\":%ld}", id);
         webui_send(fd, 200, "application/json", json, (size_t)k);
-        save();
+        if (!more) save();
     }
 done:
     free(src);
@@ -699,5 +706,5 @@ void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd) {
 
 int webui_queue_json(char *out, size_t cap) {
     probe_console_stop();
-    return cq_json(out, cap, (int64_t)time(NULL));
+    return cq_json_apps(out, cap, (int64_t)time(NULL));
 }

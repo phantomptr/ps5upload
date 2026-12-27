@@ -6,6 +6,10 @@
 //! Kept per PS5 (its own id, not its address) in `play-history.json` of the state folder: a day's
 //! last reading for [`DAILY`] days, then the last of each month. A reading that changes nothing is
 //! not kept: the one before it says the same.
+//!
+//! `play_totals` keeps each game's whole play time beside this, through a reinstall and with what
+//! the user set. The days here stay as the PS5 said them, so a total set by hand is never counted
+//! as play of this year.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -19,17 +23,18 @@ use ps5upload_core::activity::ActivityDbQueryResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::play_totals::{self, Kept};
 use crate::save_backup as local;
 
 /// Days (since 1970, UTC) kept one by one before only the last of a month is.
 const DAILY: u32 = 40;
 const FILE: &str = "play-history.json";
-const DAY_SECS: i64 = 86_400;
+pub(crate) const DAY_SECS: i64 = 86_400;
 
-type Totals = BTreeMap<String, u64>;
+pub(crate) type Totals = BTreeMap<String, u64>;
 
 /// One PS5's readings by day.
-type Days = BTreeMap<u32, Totals>;
+pub(crate) type Days = BTreeMap<u32, Totals>;
 
 #[derive(Default, Serialize, Deserialize)]
 struct History {
@@ -94,12 +99,14 @@ fn since(days: &Days, now: &Totals, from: u32) -> Option<Since> {
     })
 }
 
-static FILE_LOCK: Mutex<()> = Mutex::new(());
+/// Over both files: the days and the whole play times.
+pub(crate) static FILE_LOCK: Mutex<()> = Mutex::new(());
 
-fn record_in(path: &Path, console: &str, day: u32, totals: Totals) -> Days {
-    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+/// The caller holds [`FILE_LOCK`]. The days as they were before, and as they are now.
+fn record_in(path: &Path, console: &str, day: u32, totals: Totals) -> (Days, Days) {
     let mut all: History = local::load_from(path);
     let days = all.consoles.entry(console.to_string()).or_default();
+    let before = days.clone();
     let changed = add(days, day, totals);
     let out = days.clone();
     if changed {
@@ -107,13 +114,18 @@ fn record_in(path: &Path, console: &str, day: u32, totals: Totals) -> Days {
             crate::log_warn!("play time: today's could not be kept: {e}");
         }
     }
-    out
+    (before, out)
+}
+
+/// The PS5 answered with the totals it keeps itself.
+pub(crate) fn own_totals(r: &ActivityDbQueryResponse) -> bool {
+    r.source == "app_db" && r.error.as_deref().unwrap_or("").is_empty()
 }
 
 /// The totals the console itself keeps. The session log's stand in for them on a console without,
 /// and reach back a few weeks only: kept as totals they would fall as the log is trimmed.
 fn totals_of(r: &ActivityDbQueryResponse) -> Totals {
-    if r.source != "app_db" {
+    if !own_totals(r) {
         return Totals::new();
     }
     r.rows
@@ -125,19 +137,38 @@ fn totals_of(r: &ActivityDbQueryResponse) -> Totals {
         .collect()
 }
 
-fn today() -> u32 {
-    (local::now_ms() / 1000 / DAY_SECS as u64) as u32
+/// What is kept of a PS5, with the reading just taken in it.
+pub(crate) struct Noted {
+    /// The PS5's own id.
+    pub console: String,
+    pub days: Days,
+    /// The whole play time per title; None when its file could not be read.
+    pub kept: Option<BTreeMap<String, Kept>>,
 }
 
-/// Keeps today's play time of `host`, as just read from it. Blocking.
-pub(crate) fn note(host: &str, read: &ActivityDbQueryResponse) -> Option<Days> {
-    let totals = totals_of(read);
-    if totals.is_empty() {
-        return None;
-    }
-    let path = local::state_file(FILE)?;
-    let console = local::console_identity(host)?;
-    Some(record_in(&path, &console, today(), totals))
+/// Reads the play time of `host` and keeps it. Nothing new is kept of an answer that is not the
+/// PS5's own totals (it failed, or only its session log could be read). None when the PS5 did not
+/// say which one it is. Blocking.
+pub(crate) fn read(host: &str) -> anyhow::Result<(ActivityDbQueryResponse, Option<Noted>)> {
+    // Before asking: two reads at once may be answered in the other order.
+    let at = (local::now_ms() / 1000) as i64;
+    let read = ps5upload_core::activity::activity_db_query(host, "play_time")?;
+    let noted = note(host, &read, at);
+    Ok((read, noted))
+}
+
+fn note(host: &str, read: &ActivityDbQueryResponse, at: i64) -> Option<Noted> {
+    let (days_file, totals_file) = (local::state_file(FILE)?, play_totals::file()?);
+    let console = local::console_identity_last(host)?;
+    let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let day = (at / DAY_SECS) as u32;
+    let (before, days) = record_in(&days_file, &console, day, totals_of(read));
+    let kept = play_totals::record_in(&totals_file, &console, &before, read, at);
+    Some(Noted {
+        console,
+        days,
+        kept,
+    })
 }
 
 #[derive(Deserialize)]
@@ -158,6 +189,9 @@ fn at_end(days: &Days, to: u32) -> Option<Totals> {
 
 /// `GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and
 /// what was played since `from` as far as it is known. Reads the PS5, and keeps what it says.
+/// `secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before
+/// the game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`
+/// says those are known, and so can be set, for this PS5.
 pub async fn get_history(Query(q): Query<HistoryQuery>) -> Response {
     let host = q.addr.trim().to_string();
     if host.is_empty() {
@@ -166,35 +200,35 @@ pub async fn get_history(Query(q): Query<HistoryQuery>) -> Response {
     let day = |s: i64| (s.max(0) / DAY_SECS) as u32;
     let (from, to) = (q.from.map(day), q.to.map(day));
     let r = tokio::task::spawn_blocking(move || {
-        let read = ps5upload_core::activity::activity_db_query(&host, "play_time")
-            .map_err(|e| format!("{e:#}"))?;
+        let (read, noted) = read(&host).map_err(|e| format!("{e:#}"))?;
         if let Some(e) = read.error.as_deref().filter(|e| !e.is_empty()) {
             return Err(e.to_string());
         }
-        let days = note(&host, &read);
         let since = from.and_then(|f| {
-            let days = days.as_ref()?;
+            let days = &noted.as_ref()?.days;
             let end = match to {
                 Some(to) => at_end(days, to)?,
-                None => totals_of(&read),
+                None => own_totals(&read).then(|| totals_of(&read))?,
             };
             since(days, &end, f)
         });
-        let titles: Vec<_> = read
-            .rows
-            .iter()
-            .filter(|r| r.total_seconds.is_some_and(|s| s > 0))
-            .map(|r| {
+        let kept = noted.as_ref().and_then(|n| n.kept.as_ref());
+        let titles: Vec<_> = play_totals::titles(&read, kept)
+            .into_iter()
+            .map(|t| {
                 json!({
-                    "title_id": r.title_id,
-                    "name": r.name,
-                    "secs": r.total_seconds,
-                    "since_secs": since.as_ref().map(|s| s.secs.get(&r.title_id).copied().unwrap_or(0)),
+                    "since_secs": since.as_ref().map(|s| s.secs.get(&t.title_id).copied().unwrap_or(0)),
+                    "title_id": t.title_id,
+                    "name": t.name,
+                    "secs": t.secs,
+                    "total_secs": t.total_secs,
+                    "chosen": t.chosen,
                 })
             })
             .collect();
         Ok::<_, String>(json!({
             "titles": titles,
+            "kept": kept.is_some() && own_totals(&read),
             "since": since.as_ref().map(|s| i64::from(s.day) * DAY_SECS),
             "whole": since.as_ref().map(|s| s.whole),
         }))
@@ -306,10 +340,10 @@ mod tests {
         let f = dir.join(FILE);
         record_in(&f, "one", 5, t(&[("A", 1)]));
         record_in(&f, "two", 5, t(&[("A", 9)]));
-        let one = record_in(&f, "one", 6, t(&[("A", 2)]));
-        assert_eq!(one.len(), 2);
+        let (before, one) = record_in(&f, "one", 6, t(&[("A", 2)]));
+        assert_eq!((before.len(), one.len()), (1, 2));
         assert_eq!(
-            record_in(&f, "two", 6, Totals::new()),
+            record_in(&f, "two", 6, Totals::new()).1,
             Days::from([(5, t(&[("A", 9)]))])
         );
         let _ = std::fs::remove_dir_all(&dir);

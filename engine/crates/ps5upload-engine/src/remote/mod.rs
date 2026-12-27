@@ -10,6 +10,8 @@ pub mod api;
 pub(crate) mod contract;
 pub mod fetch;
 pub mod ftp_fs;
+#[cfg(test)]
+mod ftp_write_tests;
 pub mod hints;
 pub mod host_key;
 mod http_digest;
@@ -168,6 +170,16 @@ pub trait RemoteFs: Send + Sync {
         self.list(start, None).await.map(|_| ())
     }
     async fn stat(&self, path: &str) -> Result<Entry, RemoteError>;
+    /// [`Self::stat`], asked right before a file is renamed to `path`. It may miss a folder somebody
+    /// else made there in the last seconds: the rename then fails.
+    async fn stat_target(&self, path: &str) -> Result<Entry, RemoteError> {
+        self.stat(path).await
+    }
+    /// The size the server gives for the file `path` now; `None` for a folder.
+    async fn file_size(&self, path: &str) -> Result<Option<u64>, RemoteError> {
+        let e = self.stat(path).await?;
+        Ok((!e.is_dir).then_some(e.size))
+    }
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError>;
     /// Every regular file under `path`, as (path relative to `path`, entry), capped at `limit`.
     async fn walk(&self, path: &str, limit: usize) -> Result<Vec<(String, Entry)>, RemoteError> {

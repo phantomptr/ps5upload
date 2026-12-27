@@ -24,7 +24,7 @@ void webui_queue_clear(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_dismiss(const char *b, size_t n, uint8_t *out, int fd);
 void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd);
 
-/* The queue's JSON for the apps (console tasks); its length, or -1. */
+/* What waits and runs in the queue, for the apps (console tasks; cq_json_apps); its length, or -1. */
 int webui_queue_json(char *out, size_t cap);
 
 #endif

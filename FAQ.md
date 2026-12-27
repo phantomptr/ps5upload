@@ -3229,6 +3229,10 @@ hours and once within seconds. We don't know the cause yet. For others the same 
 
 - **Don't use what was copied.** From 14.0.12 on, such a dump has a `dump-incomplete.txt` in its folder,
   and the app and the Workshop call it incomplete. An older one can look whole although it isn't.
+- **Start the same dump again to go on.** With the same drive and the same choices, it keeps the files that
+  arrived whole and copies the rest. If the game was updated in between, or you choose something else, a
+  half-copied game starts over. If the game was complete and only an add-on was cut off, the app then says
+  that this drive already has a dump: delete or rename it to start over. For a dump to a drive on the PS5 this needs the helper of version 14.0.13 or newer.
 - **Look after the drive.** If it was being written to, copy anything important off it first, and only
   then let Windows check it.
 - **Send us a report** (**Bug Report** › **Create report**) once the PS5 is on again. It helps most when

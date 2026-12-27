@@ -31,14 +31,17 @@
  * "rename":"..","rename_all":bool,"note":"..",
  * "added":T,"started":T,"ended":T,"elapsed_s":N,"bytes_done":N,"bytes_total":N}]} in run order:
  * finished first (oldest first), then the running one, then the pending ones. Times are unix
- * seconds on the console's clock. */
+ * seconds on the console's clock. "rev":N names this state of the queue: a reader that sends it
+ * back gets "same":true and the running item only, as long as nothing but its progress changed
+ * (cq_json_since). A page reads this every second, and 512 items are some 300 KB. */
 #ifndef PS5UPLOAD_CONSOLE_QUEUE_H
 #define PS5UPLOAD_CONSOLE_QUEUE_H
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define CQ_MAX 48u
+/* One press can add every add-on of a game (#1388: 246 of them). About 2 MB of static items. */
+#define CQ_MAX 512u
 #define CQ_PATH_MAX 1024u
 #define CQ_NAME_MAX 160u
 #define CQ_KEY_MAX 1024u
@@ -186,6 +189,12 @@ void cq_unsaved(void);
 
 /* The queue as JSON (header comment); its length, or -1 when it does not fit. */
 int cq_json(char *out, size_t cap, int64_t now);
+/* The same for the apps, which show what waits: the running item and the pending ones, in order, as
+ * many whole items as fit in `cap`. -1 only when not even an empty list does. */
+int cq_json_apps(char *out, size_t cap, int64_t now);
+/* The same for a reader that has state `rev`: only what changes without a new state when it is still
+ * the current one (header comment). 0: everything. */
+int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev);
 
 /* The queue as the file keeps it (one JSON object per line); its length, or -1. */
 int cq_serialize(char *out, size_t cap);

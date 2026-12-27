@@ -9631,7 +9631,8 @@ static int handle_smb_shares_remove(runtime_state_t *state, const char *body, ui
 
 /* ── Tasks started on the console page, read by the apps (webui_api.c, #658) ─
  * Only reads a table and the job lists; a refusal is {"ok":false,"err":..}. */
-#define CONSOLE_TASKS_OUT_MAX (128u * 1024u)
+/* 512 queued installs with usual paths are some 250 KB (#1388). */
+#define CONSOLE_TASKS_OUT_MAX (512u * 1024u)
 
 static int handle_console_tasks(runtime_state_t *state) {
     char *out;

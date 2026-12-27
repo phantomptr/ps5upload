@@ -14,10 +14,25 @@ static cq_item_t g_items[CQ_MAX];
 static uint32_t g_next_id = 1;
 static int64_t g_order_hi, g_order_lo; /* the last order handed out at each end */
 static int g_paused, g_dirty;
+static uint64_t g_rev; /* this state of the queue, for a reader that has it already */
 static int g_console_stop; /* install_cancel_available: Stop cancels a taken install on the console */
 static char g_reason[CQ_ERR_MAX];
 
 static void copy_str(char *dst, size_t cap, const char *src) { snprintf(dst, cap, "%s", src ? src : ""); }
+
+/* The current state's number. It starts at the clock, so a page that outlives the helper never
+ * takes a new helper's queue for the one it has; it stays below 2^53, a number JavaScript keeps. */
+static uint64_t rev_locked(void) {
+    if (!g_rev) g_rev = ((uint64_t)time(NULL) & 0xffffffffu) << 20;
+    if (!g_rev) g_rev = 1;
+    return g_rev;
+}
+
+/* Something a reader has to see (and the file to keep) changed. */
+static void changed_locked(void) {
+    g_dirty = 1;
+    g_rev = rev_locked() + 1;
+}
 
 static int finished(const cq_item_t *it) { return it->state >= CQ_DONE; }
 
@@ -122,7 +137,7 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
             /* asked again to replace: a pending install takes it on (a running one started without) */
             if (kind == CQ_INSTALL && replace && !it->replace && it->state == CQ_PENDING) {
                 it->replace = 1;
-                g_dirty = 1;
+                changed_locked();
             }
             id = (long)it->id;
             pthread_mutex_unlock(&g_mu);
@@ -147,7 +162,7 @@ long cq_add(int kind, const char *src, const char *dest, const char *name, const
     copy_str(it->key, sizeof it->key, key);
     it->added = now;
     id = (long)it->id;
-    g_dirty = 1;
+    changed_locked();
     pthread_mutex_unlock(&g_mu);
     return id;
 }
@@ -166,7 +181,7 @@ int cq_cancel_taken(uint32_t id) {
     it = find_locked(id);
     if (it && cq_unstoppable(it)) {
         it->cancel = 1;
-        g_dirty = 1;
+        changed_locked();
         rc = 1;
     }
     pthread_mutex_unlock(&g_mu);
@@ -185,14 +200,14 @@ int cq_cancel(uint32_t id, char job[CQ_JOB_MAX]) {
         it->ended = (int64_t)time(NULL);
         it->wait[0] = '\0';
         rc = 1;
-        g_dirty = 1;
+        changed_locked();
     } else if (it->state == CQ_RUNNING && cq_unstoppable(it)) {
         rc = -2; /* Sony owns the install now: nothing would stop it, and "Stopping" would end "Done" */
     } else if (it->state == CQ_RUNNING) {
         it->cancel = 1;
         if (job) copy_str(job, CQ_JOB_MAX, it->job);
         rc = 2;
-        g_dirty = 1;
+        changed_locked();
     } else
         rc = -1;
     pthread_mutex_unlock(&g_mu);
@@ -207,7 +222,7 @@ int cq_top(uint32_t id) {
     if (it && it->state == CQ_PENDING) {
         it->order = --g_order_lo;
         rc = 1;
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
     return rc;
@@ -222,7 +237,7 @@ int cq_clear_finished(void) {
             memset(&g_items[i], 0, sizeof g_items[i]);
             n++;
         }
-    if (n) g_dirty = 1;
+    if (n) changed_locked();
     pthread_mutex_unlock(&g_mu);
     return n;
 }
@@ -236,7 +251,7 @@ int cq_dismiss(uint32_t id) {
     else if (!finished(it)) rc = -1;
     else {
         memset(it, 0, sizeof *it);
-        g_dirty = 1;
+        changed_locked();
         rc = 1;
     }
     pthread_mutex_unlock(&g_mu);
@@ -247,7 +262,7 @@ void cq_set_paused(int paused, const char *reason) {
     pthread_mutex_lock(&g_mu);
     g_paused = paused ? 1 : 0;
     copy_str(g_reason, sizeof g_reason, paused ? reason : "");
-    g_dirty = 1;
+    changed_locked();
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -285,7 +300,7 @@ int cq_take_next(cq_item_t *out, int64_t now, uint64_t now_ms) {
             it->bytes_done = it->bytes_total = 0;
             if (out) *out = *it;
             rc = 1;
-            g_dirty = 1;
+            changed_locked();
         }
     }
     pthread_mutex_unlock(&g_mu);
@@ -313,7 +328,7 @@ void cq_set_job(uint32_t id, const char *job, int step) {
         copy_str(it->job, sizeof it->job, job);
         it->step = (uint8_t)step;
         it->bytes_done = it->bytes_total = 0;
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -326,7 +341,7 @@ int cq_set_rename(uint32_t id, const char *name, int all) {
     if (it && it->kind == CQ_INSTALL && it->state == CQ_PENDING && !strncmp(it->src, "smb://", 6)) {
         copy_str(it->rename, sizeof it->rename, name);
         it->rename_all = (uint8_t)(it->rename[0] && all);
-        g_dirty = 1;
+        changed_locked();
         ok = 1;
     }
     pthread_mutex_unlock(&g_mu);
@@ -339,7 +354,7 @@ void cq_set_note(uint32_t id, const char *note) {
     it = find_locked(id);
     if (it) {
         copy_str(it->note, sizeof it->note, note);
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -350,7 +365,7 @@ void cq_set_dest(uint32_t id, const char *dest) {
     it = find_locked(id);
     if (it && it->state == CQ_RUNNING) {
         copy_str(it->dest, sizeof it->dest, dest);
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -377,7 +392,7 @@ void cq_finish(uint32_t id, int state, const char *error, int64_t now) {
         it->ended = now;
         it->job[0] = '\0';
         it->wait[0] = '\0';
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
 }
@@ -408,7 +423,7 @@ int cq_wait(uint32_t id, const char *why, uint64_t at_ms) {
             copy_str(it->wait, sizeof it->wait, why);
         }
         it->job[0] = '\0';
-        g_dirty = 1;
+        changed_locked();
     }
     pthread_mutex_unlock(&g_mu);
     return cancelled;
@@ -546,13 +561,16 @@ static unsigned ordered_locked(unsigned idx[CQ_MAX]) {
     return n;
 }
 
-int cq_json(char *out, size_t cap, int64_t now) {
-    unsigned idx[CQ_MAX], n, i;
+/* apps: only what waits or runs, in whole items, as many as fit. */
+static int list_json(char *out, size_t cap, int64_t now, uint64_t rev, int apps) {
+    unsigned idx[CQ_MAX], n, i, put = 0;
     size_t pos = 0;
-    int k, rc = 0;
+    int k, rc = 0, same;
     if (cap) out[0] = '\0';
     pthread_mutex_lock(&g_mu);
-    k = snprintf(out, cap, "{\"paused\":%s,", g_paused ? "true" : "false");
+    same = rev && rev == rev_locked();
+    k = snprintf(out, cap, "{\"rev\":%llu,%s\"paused\":%s,", (unsigned long long)rev_locked(),
+                 same ? "\"same\":true," : "", g_paused ? "true" : "false");
     if (k < 0 || (size_t)k >= cap) rc = -1;
     else {
         pos = (size_t)k;
@@ -565,11 +583,20 @@ int cq_json(char *out, size_t cap, int64_t now) {
     }
     n = ordered_locked(idx);
     for (i = 0; !rc && i < n; i++) {
-        if (i) {
+        const cq_item_t *it = &g_items[idx[i]];
+        size_t mark = pos;
+        if (same && it->state != CQ_RUNNING) continue;
+        if (apps && it->state != CQ_RUNNING && it->state != CQ_PENDING) continue;
+        if (put++) {
             if (cap - pos < 2) rc = -1;
             else out[pos++] = ',';
         }
-        if (!rc && item_json(&g_items[idx[i]], out, cap, &pos, 1, now) != 0) rc = -1;
+        if (!rc && item_json(it, out, cap, &pos, 1, now) != 0) rc = -1;
+        if (apps && (rc || cap - pos < 3)) {
+            pos = mark;
+            rc = 0;
+            break;
+        }
     }
     pthread_mutex_unlock(&g_mu);
     if (rc || cap - pos < 3) {
@@ -579,6 +606,12 @@ int cq_json(char *out, size_t cap, int64_t now) {
     memcpy(out + pos, "]}", 3);
     return (int)(pos + 2);
 }
+
+int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev) { return list_json(out, cap, now, rev, 0); }
+
+int cq_json(char *out, size_t cap, int64_t now) { return list_json(out, cap, now, 0, 0); }
+
+int cq_json_apps(char *out, size_t cap, int64_t now) { return list_json(out, cap, now, 0, 1); }
 
 int cq_serialize(char *out, size_t cap) {
     unsigned idx[CQ_MAX], n, i;
@@ -709,6 +742,7 @@ int cq_deserialize(const char *text, size_t n, int64_t now) {
         copy_str(g_reason, sizeof g_reason, "interrupted_install");
     }
     g_dirty = interrupted_install || count != 0;
+    g_rev = rev_locked() + 1;
     pthread_mutex_unlock(&g_mu);
     return count;
 }

@@ -291,6 +291,97 @@ static void test_full(void) {
     CHECK(cq_serialize(file, sizeof file) > 0);
 }
 
+/* The apps get what waits and runs, never a cut-off item, and a long queue is not left out (#1388). */
+static void test_for_the_apps(void) {
+    static char small[4096];
+    char src[64];
+    uint32_t a;
+    unsigned i, shown = 0;
+    int n;
+    const char *p;
+    cq_reset();
+    CHECK(cq_json_apps(small, sizeof small, 1) > 0 && strstr(small, "\"items\":[]"));
+    for (i = 0; i < 100; i++) {
+        snprintf(src, sizeof src, "smb://s/add-on %03u.pkg", i);
+        CHECK(cq_add(CQ_INSTALL, src, NULL, "x", "", 0, 1) > 0);
+    }
+    cq_finish(next_id(), CQ_DONE, NULL, 2);
+    a = next_id();
+    CHECK(a > 0);
+    CHECK(cq_json_apps(json, sizeof json, 3) > 0);
+    CHECK(!strstr(json, "add-on 000") && strstr(json, "add-on 001") && strstr(json, "add-on 099"));
+    n = cq_json_apps(small, sizeof small, 3);
+    CHECK(n > 0 && (size_t)n < sizeof small && (size_t)n == strlen(small) && !strcmp(small + n - 3, "}]}"));
+    for (p = small; (p = strstr(p, "\"src\":")) != NULL; p++) shown++;
+    CHECK(shown > 2 && shown < 99 && strstr(small, "add-on 001"));
+    CHECK(cq_json(small, sizeof small, 3) == -1);
+    CHECK(cq_json_apps(small, 16, 3) == -1);
+}
+
+static uint64_t rev_of(const char *j) {
+    const char *p = strstr(j, "\"rev\":");
+    return p ? strtoull(p + 6, NULL, 10) : 0;
+}
+
+/* A reader that has this state gets the running item's progress only, and everything after any
+ * other change; the number survives in JavaScript and is new after a restart. */
+static void test_same_state(void) {
+    uint64_t rev, now_rev;
+    uint32_t a;
+    int n;
+    cq_reset();
+    CHECK(cq_add(CQ_INSTALL, "/data/a.pkg", NULL, "A", "k:A", 0, 1) > 0);
+    CHECK(cq_add(CQ_INSTALL, "/data/b.pkg", NULL, "B", "k:B", 0, 2) > 0);
+    a = next_id();
+    CHECK(cq_json(json, sizeof json, 5) > 0 && !strstr(json, "\"same\"") && strstr(json, "k:B"));
+    rev = rev_of(json);
+    CHECK(rev > 0 && rev < (1ull << 53));
+    cq_progress(a, 7, 9);
+    CHECK(cq_json_since(json, sizeof json, 6, rev) > 0 && strstr(json, "\"same\":true") && strstr(json, "\"bytes_done\":7") &&
+          strstr(json, "k:A") && !strstr(json, "k:B"));
+    CHECK(cq_json_since(json, sizeof json, 6, rev - 1) > 0 && !strstr(json, "\"same\"") && strstr(json, "k:B"));
+    CHECK(cq_json_since(json, sizeof json, 6, 0) > 0 && !strstr(json, "\"same\""));
+    cq_set_note(a, "why");
+    CHECK(cq_json_since(json, sizeof json, 6, rev) > 0 && !strstr(json, "\"same\""));
+    rev = rev_of(json);
+    cq_finish(a, CQ_DONE, NULL, 9);
+    CHECK(cq_json_since(json, sizeof json, 9, rev) > 0 && !strstr(json, "\"same\""));
+    /* nothing runs: an empty list, still the same */
+    rev = rev_of(json);
+    CHECK(cq_json_since(json, sizeof json, 9, rev) > 0 && strstr(json, "\"items\":[]"));
+    /* a failed save changes nothing a reader sees */
+    cq_unsaved();
+    CHECK(cq_json_since(json, sizeof json, 9, rev) > 0 && strstr(json, "\"same\":true"));
+    n = cq_serialize(file, sizeof file);
+    CHECK(n > 0 && cq_deserialize(file, (size_t)n, 30) == 2);
+    CHECK(cq_json_since(json, sizeof json, 9, rev) > 0 && !strstr(json, "\"same\""));
+    now_rev = rev_of(json);
+    CHECK(now_rev > rev);
+}
+
+/* A full queue of the longest paths still fits the buffer it is saved and sent in (4 MiB). */
+static void test_full_of_long_paths(void) {
+    static char big[4u * 1024u * 1024u];
+    char src[CQ_PATH_MAX], key[CQ_KEY_MAX], name[CQ_NAME_MAX];
+    unsigned i;
+    int n;
+    cq_reset();
+    memset(src, 'p', sizeof src);
+    memset(key, 'k', sizeof key);
+    memset(name, 'n', sizeof name);
+    src[0] = '/';
+    src[sizeof src - 1] = key[sizeof key - 1] = name[sizeof name - 1] = '\0';
+    for (i = 0; i < CQ_MAX; i++) {
+        char num[8];
+        snprintf(num, sizeof num, "%04u", i);
+        memcpy(src + 1, num, 4);
+        CHECK(cq_add(CQ_COPY, src, src, name, key, 0, i) > 0);
+    }
+    CHECK(cq_json(big, sizeof big, 1) > 0);
+    n = cq_serialize(big, sizeof big);
+    CHECK(n > 0 && cq_deserialize(big, (size_t)n, 5) == (int)CQ_MAX);
+}
+
 /* #1073: an install the console cannot start now waits, whoever holds the console (before, the
  * daemon's "busy" while an app installed failed a queued page install: pkg_install_daemon_busy was
  * not one of the waits); a stream that cannot start goes the copy way; the page is told which. */
@@ -529,6 +620,9 @@ int main(void) {
     test_pause();
     test_restart();
     test_full();
+    test_for_the_apps();
+    test_same_state();
+    test_full_of_long_paths();
     if (failures) {
         fprintf(stderr, "console_queue: %d failure(s)\n", failures);
         return 1;

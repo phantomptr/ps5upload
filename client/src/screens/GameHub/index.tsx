@@ -94,11 +94,9 @@ import { useSmpState } from "./SmpNeeded";
 import { ConvertBuildsCard, NextStep } from "./NextStep";
 import { TraceCard } from "./TraceCard";
 import { TrophiesCard } from "./TrophiesCard";
-import {
-  playFor,
-  useConsolePlayTime,
-  useTrackedPlay,
-} from "../../lib/trackedPlay";
+import { playFor, useTrackedPlay } from "../../lib/trackedPlay";
+import { shownSeconds, useKeptPlay } from "../../state/keptPlay";
+import { PlayTimeEdit } from "./PlayTimeEdit";
 import { PlayedLine } from "./PlayedLine";
 import { CheatAppliedLine } from "../Cheats/CheatAppliedLine";
 import { anyWaiting } from "../Cheats/cheatApplied";
@@ -249,7 +247,7 @@ export default function GameHubScreen() {
   }, [title_id, entries, mountMap, installedTitles, gv.view]);
 
   // The helper's tracked play time; the app's own count only when the helper has
-  // no tracker to ask. The console's own Play Time record backs it up.
+  // no tracker to ask. The console's own count, through reinstalls, goes before both.
   const tracked = useTrackedPlay(host);
   const { seconds: playSeconds, lastSeenMs } = playFor(
     tracked,
@@ -257,7 +255,8 @@ export default function GameHubScreen() {
     host,
     title_id,
   );
-  const consolePlay = useConsolePlayTime(host);
+  const keptPlay = useKeptPlay(host);
+  const [editingPlay, setEditingPlay] = useState(false);
 
   const tabs = useMemo(
     () =>
@@ -549,8 +548,19 @@ export default function GameHubScreen() {
             <PlayedLine
               seconds={playSeconds}
               lastSeenMs={lastSeenMs}
-              consoleSeconds={consolePlay?.get(game.titleId)}
+              kept={keptPlay?.titles.get(game.titleId)}
+              onEdit={keptPlay?.canSet && payloadStatus === "up" ? () => setEditingPlay(true) : undefined}
             />
+            {editingPlay && keptPlay && (
+              <PlayTimeEdit
+                key={`${host}/${game.titleId}`}
+                host={host}
+                titleId={game.titleId}
+                shownSecs={shownSeconds(keptPlay.titles.get(game.titleId), playSeconds) ?? 0}
+                ps5Secs={keptPlay.titles.get(game.titleId)?.secs ?? 0}
+                onClose={() => setEditingPlay(false)}
+              />
+            )}
             {gv.view &&
               (gv.view.consoles.length > 0 || gv.view.copies.length > 0) && (
                 <p

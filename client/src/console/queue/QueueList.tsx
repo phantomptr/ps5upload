@@ -185,12 +185,26 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
   );
 }
 
+/** Rows shown at once, and how many of what ended stay above what runs: 512 rows are too much for the
+ *  PS5's browser. */
+export const ROWS = 100;
+const ENDED_ABOVE = 20;
+
+/** The rows to show: all when they are few, else those around the one that runs (or is next). */
+export function shownRows(items: readonly QueueItem[]): { rows: readonly QueueItem[]; before: number; after: number } {
+  if (items.length <= ROWS) return { rows: items, before: 0, after: 0 };
+  const at = items.findIndex(unfinished);
+  const from = Math.min(Math.max(0, (at < 0 ? items.length : at) - ENDED_ABOVE), items.length - ROWS);
+  return { rows: items.slice(from, from + ROWS), before: from, after: items.length - from - ROWS };
+}
+
 /** The queue's section (pure: the state comes in, for tests). */
 export function QueueView({ q, onError }: { q: Queue; onError: (e: unknown) => void }) {
   if (!q.items.length && !q.paused) return null;
   const ended = q.items.some((i) => !unfinished(i));
   const waiting = q.items.some(unfinished);
   const act = acting(onError);
+  const { rows, before, after } = shownRows(q.items);
   return (
     <section className="cw-home-section" data-queue="">
       <h2 className="cw-h2">{t("cw_queue_title")}</h2>
@@ -199,11 +213,13 @@ export function QueueView({ q, onError }: { q: Queue; onError: (e: unknown) => v
           {t(q.reason === "interrupted_install" ? "cw_queue_paused_interrupted" : "cw_queue_paused")}
         </p>
       ) : null}
+      {before > 0 ? <p className="cw-dim" data-queue-before="">{t("cw_cleanup_and_more", { count: before })}</p> : null}
       <ul className="cw-tasks">
-        {q.items.map((i) => (
+        {rows.map((i) => (
           <QueueRow key={i.id} q={q} i={i} onError={onError} />
         ))}
       </ul>
+      {after > 0 ? <p className="cw-dim" data-queue-after="">{t("cw_cleanup_and_more", { count: after })}</p> : null}
       <div className="cw-dialog-buttons">
         {q.paused ? (
           <button type="button" className="cw-focusable cw-button" data-action="queue-resume" onClick={act(() => setPaused(false))}>

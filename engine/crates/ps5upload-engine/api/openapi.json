@@ -51,6 +51,20 @@
       },
       "ActivityDbRow": {
         "properties": {
+          "from_log": {
+            "description": "`play_time` only: true when the console keeps no total of its own for the title and this is\nthe sum of its session log, which covers a few weeks and shrinks (all that is left of an\nuninstalled game). None from a helper that does not say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "log_seconds": {
+            "description": "`play_time` only, beside the console's own number: what its session log has of the title.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": [
               "string",
@@ -13368,6 +13382,33 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PlayTotalReq": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "secs": {
+            "description": "The play time to show from now on, in seconds, up to 100,000 hours. Left out or null: what\nthe PS5 says.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "addr",
+          "title_id"
+        ],
         "type": "object"
       },
       "PlayerBody": {
@@ -39964,7 +40005,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.",
         "parameters": [
           {
             "in": "query",
@@ -40005,6 +40046,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "kept": {},
                     "since": {},
                     "titles": {
                       "items": {
@@ -40050,6 +40092,77 @@
           "console": {
             "aliases": [],
             "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/play-history/total": {
+      "post": {
+        "description": "`POST /api/play-history/total` — sets the play time this app shows for a game on that PS5, or\nputs it back to what the PS5 says. New play adds to it. Only this app's number changes: the PS5\nkeeps its own.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlayTotalReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "chosen": {},
+                    "name": {},
+                    "secs": {},
+                    "title_id": {},
+                    "total_secs": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Sets the play time this app shows for a game on that PS5, or puts it back to what the PS5 says",
+        "tags": [
+          "play-history"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
             "name": "addr",
             "required": true
           },

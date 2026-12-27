@@ -3,7 +3,8 @@
 // Enough means all three:
 //   - a description (more than a title's worth of words),
 //   - the PS5Upload version,
-//   - evidence: the Bug Report zip, or a screenshot / photo / video, or pasted log lines.
+//   - evidence: the Bug Report zip, or a screenshot / photo / video, or pasted log lines, or a
+//     report exact enough to work from (what was called, with which files or values).
 //
 // An attached file (the zip, or a saved log) also answers the version: the app writes it there.
 //
@@ -12,6 +13,10 @@
 
 /** Labels that mark an issue as something other than a bug: never checked. */
 export const EXEMPT_LABELS = ["enhancement", "translation", "documentation", "question"];
+
+/** An issue written without the bug form that asks for something new. */
+const ASKS_FOR_NEW = /\b(feature request|this proposal|i(?:'|\u2019)?d love|i would love|please add|it would be (?:nice|great))\b/i;
+const BUG_FORM = /^### (?:What happened|What goes wrong|What were you doing)/m;
 
 /** The label a closed, incomplete report carries until its author completes it. */
 export const NEEDS_INFO = "needs-info";
@@ -95,6 +100,13 @@ function hasLogs(s) {
   return logish.length >= 4;
 }
 
+/** A long report that names exact things: calls, files, values as `code` (#1373 had the cause and the
+ *  line in our source, and was closed for having no screenshot). */
+function exact(s) {
+  const code = s.split("\n").reduce((n, l) => n + Math.floor((l.slice(0, 2000).split("`").length - 1) / 2), 0);
+  return code >= 6 && s.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= 80;
+}
+
 /** A full app version anywhere in the text: 13.0.4 or v13.0.4, not part of a longer number. */
 const FULL_VERSION = /(?<![\d.])v?\d{1,2}\.\d{1,2}\.\d{1,3}(?![\d])/i;
 
@@ -129,7 +141,7 @@ function describes(text) {
 export function assess(issue) {
   const body = clean(issue.body);
   const labels = issue.labels.map((l) => l.toLowerCase());
-  if (labels.some((l) => EXEMPT_LABELS.includes(l)) || NOT_A_BUG_HEADINGS.some((h) => h.test(body))) {
+  if (labels.some((l) => EXEMPT_LABELS.includes(l)) || NOT_A_BUG_HEADINGS.some((h) => h.test(body)) || (!BUG_FORM.test(body) && ASKS_FOR_NEW.test(body))) {
     return { check: false, enough: true, missing: [] };
   }
   // The newest comments first after the body: a long thread must not push the one that
@@ -140,7 +152,7 @@ export function assess(issue) {
   if (!describes(all)) missing.push("description");
   const zip = hasZip(all);
   if (!(zip || hasVersion(all))) missing.push("version");
-  if (!(zip || hasPicture(all) || hasLogs(all))) missing.push("evidence");
+  if (!(zip || hasPicture(all) || hasLogs(all) || exact(all))) missing.push("evidence");
   return { check: true, enough: missing.length === 0, missing };
 }
 

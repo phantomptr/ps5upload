@@ -146,6 +146,7 @@ mod play_app;
 mod play_app_install;
 mod play_discovery;
 mod play_history;
+mod play_totals;
 mod pldmgr_api;
 mod profile_image;
 mod ps2_saves;
@@ -11367,11 +11368,10 @@ async fn activity_db_query_handler(
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     let query = q.query;
     let r = tokio::task::spawn_blocking(move || {
-        let r = ps5upload_core::activity::activity_db_query(&addr, &query);
-        if let (Ok(read), "play_time") = (&r, query.as_str()) {
-            play_history::note(&addr, read);
+        if query == "play_time" {
+            return play_history::read(&addr).map(|(read, _)| read);
         }
-        r
+        ps5upload_core::activity::activity_db_query(&addr, &query)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -15222,6 +15222,7 @@ fn build_app_and_mcp(
             post(save_folders::post_restore),
         )
         .route("/api/play-history", get(play_history::get_history))
+        .route("/api/play-history/total", post(play_totals::post_total))
         .route(
             "/api/home-assistant",
             get(home_assistant::get_view).put(home_assistant::put_settings),

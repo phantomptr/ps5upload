@@ -1019,6 +1019,8 @@ SELFTEST_CC ?= $(if $(and $(filter Linux,$(shell uname)),$(shell command -v clan
 # Self-tests of code that uses BSD's sysctl, statfs or unmount: the PS5 and macOS have them, Linux
 # doesn't, so there they are skipped and say so (CI runs `make test-payload` on macOS).
 SELFTEST_BSD := $(filter-out Linux,$(shell uname))
+# A self-test that only compiles sysctl and never needs its answer runs on Linux too, with this.
+SELFTEST_SYSCTL := $(if $(SELFTEST_BSD),,-D_GNU_SOURCE -I$(PAYLOAD_DIR)/tests/hostshim-linux)
 SELFTEST_BSD_CC = $(if $(SELFTEST_BSD),$(SELFTEST_CC),:)
 SELFTEST_BSD_RUN = $(if $(SELFTEST_BSD),$(RUN_LIMITED),:)
 SELFTEST_BSD_OK = $(if $(SELFTEST_BSD),✓,skipped (macOS/FreeBSD only):)
@@ -1697,11 +1699,12 @@ test-payload: payload
 	@echo "Running title dump self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
 		-o $(SELFTEST_DIR)/ps5upload-app-dump-selftest \
-		$(PAYLOAD_DIR)/tests/app_dump_selftest.c $(PAYLOAD_DIR)/src/app_dump_core.c $(PAYLOAD_DIR)/src/app_dump_pkg.c \
+		$(PAYLOAD_DIR)/tests/app_dump_selftest.c $(PAYLOAD_DIR)/src/app_dump_core.c \
+		$(PAYLOAD_DIR)/src/app_dump_journal.c $(PAYLOAD_DIR)/src/app_dump_pkg.c \
 		$(PAYLOAD_DIR)/src/app_dump_fself.c $(PAYLOAD_DIR)/src/app_dump_self.c $(PAYLOAD_DIR)/src/app_dump_sha256.c \
 		$(PAYLOAD_DIR)/src/webui_codec.c $(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-app-dump-selftest
-	@echo "✓ a running title dumps with its package entries, appmeta, trophy and DLC; a stop leaves dump-incomplete.txt; decryption failures are counted, an unknown firmware keeps the plain copy"
+	@echo "✓ a running title dumps with its package entries, appmeta, trophy and DLC; a stop leaves dump-incomplete.txt; one cut off at any step goes on to the same files; decryption failures are counted, an unknown firmware keeps the plain copy"
 	@echo "Running trophy account fix self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-trophy-fix-selftest \
@@ -1977,7 +1980,7 @@ test-payload: payload
 	@echo "✓ content databases read via SQL, with guarded writes"
 	@echo "Running Game Activity JSON self-test (host build)..."
 	@mkdir -p $(SELFTEST_DIR)/ps5upload-actjson
-	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) $(SELFTEST_SYSCTL) -O2 -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/tests/hostshim \
 		-I$(PAYLOAD_DIR)/third_party/sqlite3 \
 		-DKERN_PROC_PROC=8 \
@@ -1990,8 +1993,8 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/content_db.c \
 		$(PAYLOAD_DIR)/tests/activity_json_selftest.c \
 		$(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o
-	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-actjson/selftest
-	@echo "$(SELFTEST_BSD_OK) every Game Activity tab names its titles, in the keys the engine reads"
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-actjson/selftest
+	@echo "✓ every Game Activity tab names its titles, in the keys the engine reads"
 	@echo "Running timed initializer serialization self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-timed-init-selftest \

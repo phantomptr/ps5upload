@@ -120,7 +120,7 @@ export function RecentlyPlayedStrip({
           {tr(
             "games_recent_reset_explain",
             undefined,
-            "This permanently deletes the play time ps5upload has recorded on this console. It cannot be undone. The console's own Play Time records are not affected.",
+            "This permanently deletes the play time ps5upload has recorded on this console. It cannot be undone. The console's own Play Time records are not affected. The total shown for a game stays: change it with Edit on the game's page.",
           )}
         </p>
         <div className="mt-4 flex justify-end gap-2">

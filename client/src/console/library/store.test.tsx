@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Queue, QueueItem } from "../queue/queue";
 import { failText, itemLine, waitText } from "../queue/QueueList";
 import { t } from "../strings";
-import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
+import { alreadyInstalledText, badgeText, installConfirmText, LibraryView, nameEntry, oneAtATime, replaceConfirmText, withInstalledVersion, type LibraryViewProps } from "./Library";
 import { LibraryRowView, rowGames } from "./LibraryRow";
 import { groupEntries } from "./group";
 import { entriesOf, type LibItem, type LibScan } from "./model";
@@ -206,6 +206,20 @@ describe("Games grid model (#1073)", () => {
     expect(text).toContain(t("cw_lib_confirm_where", { size: "1.2 KB" }).slice(0, 10));
   });
 
+  it("asks about add-ons by name, never as a game and its update (#1388)", () => {
+    const [game] = installPlan(mergeStore(GROUPS, new Map()).find((s) => s.titleId === "PPSA01650")!).map((p) => p.entry);
+    const addons = (n: number) => Array.from({ length: n }, (_, i) => ({ ...game, key: `d${i}`, at: `/d${i}.pkg`, type: "dlc" as const, fake: true, title: `Add-on ${i}` }));
+    const two = installConfirmText(addons(2));
+    expect(two).toMatch(/^Add-on 0, Add-on 1\. /);
+    const many = installConfirmText(addons(246));
+    expect(many).toMatch(/^Add-on 0, Add-on 1, Add-on 2, .*243.*\. /);
+    for (const text of [two, many]) expect(text).not.toContain("update");
+    // One name can't be for all of them; a single add-on keeps the offer.
+    expect(nameEntry(addons(2))).toBeNull();
+    expect(nameEntry(addons(246))).toBeNull();
+    expect(nameEntry(addons(1))?.key).toBe("d0");
+  });
+
   it("scans by itself what is a day old or never scanned, never a share an install reads from", () => {
     const now = 2_000_000_000;
     const sources = [{ id: "console" }, { id: "nas00001" }, { id: "nas00002" }, { id: "nas00003" }];
@@ -306,6 +320,32 @@ describe("Games grid view (#1073)", () => {
     expect(two).toContain('data-action="lib-install-all-dlc"');
     expect(two).toContain(t("cw_lib_install_all_dlc", { n: 2 }));
     expect(open("PPSA06666")).not.toContain('data-action="lib-install-all-dlc"');
+  });
+
+  it("Install all DLC takes the missing ones of 246, not what is installed or queued (#1388)", () => {
+    const id = "CUSA12878";
+    const label = (n: number) => `SONG${String(n).padStart(12, "0")}`;
+    const songs = Array.from({ length: 246 }, (_, n) =>
+      item({ path: `BS/${n}/s.pkg`, name: "s.pkg", title: "Beat", title_id: id, content_id: `UP0001-${id}_00-${label(n)}`, type: "dlc" }));
+    const scans = new Map<string, LibScan | null>([
+      ["nas00001", scan([item({ path: "BS/base.pkg", name: "base.pkg", title: "Beat", title_id: id, version: "02.04" }), ...songs])],
+    ]);
+    const g = groupEntries(entriesOf(SOURCES, scans)).find((x) => x.titleId === id)!;
+    const queued = (n: number, state: "pending" | "failed") => {
+      const e = g.parts.find((x) => x.entry.path === `BS/${n}/s.pkg`)!.entry;
+      return qItem({ id: n + 1, kind: "install", state, src: e.at, key: e.key });
+    };
+    const shown = (labels: string[] | null, items: QueueItem[] = []) =>
+      renderToStaticMarkup(
+        <LibraryView {...base({ scans, open: g.key, queue: { ...EMPTY_Q, items }, addons: labels && { titleId: id, labels: new Set(labels) } })} />,
+      );
+    const all = (n: number) => t("cw_lib_install_all_dlc", { n });
+    expect(shown(null)).toContain(all(246));
+    const forty = Array.from({ length: 40 }, (_, n) => label(n));
+    expect(shown(forty)).toContain(all(206));
+    expect(shown(forty, [queued(100, "pending")])).toContain(all(205));
+    // Its folder is there, but the install failed: offered again.
+    expect(shown(forty, [queued(3, "failed")])).toContain(all(207));
   });
 });
 

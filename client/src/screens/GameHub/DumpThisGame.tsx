@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FolderOpen, HardDriveDownload, Square, X } from "lucide-react";
 import { useNavigate } from "react-router";
 
-import { listDumps, type DumpRecord } from "../../api/appDump";
+import { dumpSize, listDumps, type DumpRecord } from "../../api/appDump";
 import { collection } from "../../api/collection";
 import { listVolumes, type InstalledTitle, type Volume } from "../../api/ps5";
 import {
@@ -18,7 +18,7 @@ import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
 import {
-  dumpErrorKey, dumpKeptIn,
+  dumpedAgain, dumpErrorKey, dumpKeptIn,
   useAppDumpStore,
   type DumpJob,
 } from "../../state/appDump";
@@ -99,6 +99,16 @@ export function useTitleDumpJobs(host: string, titleId: string): DumpJob[] {
   );
 }
 
+/** That a dump which was cut off or stopped goes on from what is in `folder`. */
+function DumpKept({ folder }: { folder: string }) {
+  const tr = useTr();
+  return (
+    <p className="break-words text-xs" data-testid="dump-kept">
+      {tr("dump_kept", { folder }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
+    </p>
+  );
+}
+
 /** One dump: its state, progress while it runs, what it made once done, why it stopped. */
 export function DumpJobRow({ job }: { job: DumpJob }) {
   const tr = useTr();
@@ -107,7 +117,8 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
   const dismiss = useAppDumpStore((s) => s.dismiss);
   const frac = job.total > 0 ? job.done / job.total : null;
   const err = job.error ? dumpErrorKey(job.error) : null;
-  const kept = dumpKeptIn(job.error);
+  const again = useAppDumpStore((s) => dumpedAgain(s.jobs, job));
+  const kept = again ? null : (dumpKeptIn(job.error) ?? job.keptOn);
   const live = job.state === "running" || job.state === "waiting";
   return (
     <div
@@ -247,11 +258,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
           </span>
         </p>
       )}
-      {err && kept && (
-        <p className="break-words text-xs" data-testid="dump-kept">
-          {tr("dump_kept", { folder: kept }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
-        </p>
-      )}
+      {!live && kept && <DumpKept folder={kept} />}
     </div>
   );
 }
@@ -261,7 +268,8 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
  * (with why that is riskier: the helper briefly points a pager the whole kernel uses at its own
  * while it reads each one, and a game reading files right then could freeze the console). A
  * plain copy is the default. Starting puts it in the console's dump queue (state/appDump), whose
- * progress shows in the task list too. Says when this drive already holds a dump of it.
+ * progress shows in the task list too. Says when this drive already holds a dump of it, and whether
+ * starting it again goes on where that one stopped.
  */
 export function DumpOptions({
   host,
@@ -291,6 +299,17 @@ export function DumpOptions({
   const toComputer = drive === TO_COMPUTER;
   const root = drive && !toComputer ? `${drive}/${DUMP_FOLDER}` : "";
   const freeOn = drives.find((d) => d.path === drive);
+  const [needs, setNeeds] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNeeds(null);
+    dumpSize(transferAddr(host), titleId, dlc)
+      .then((n) => live && setNeeds(n))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [host, titleId, dlc]);
   const computerOk = canDumpToComputer(titleId);
 
   // A dump to the computer starts in the first Collection folder there.
@@ -325,12 +344,13 @@ export function DumpOptions({
   useEffect(() => {
     if (!drive && drives[0]) setDrive(drives[0].path);
   }, [drive, drives]);
-  // A dump of this game already on that drive: the helper refuses to overwrite it.
+  // A dump of this game already on that drive: the helper refuses to overwrite it, unless it was cut
+  // off and can go on.
   useEffect(() => {
     if (!root) return;
     let live = true;
     setExisting(null);
-    void listDumps(transferAddr(host), root).then((d) => {
+    void listDumps(transferAddr(host), root, titleId).then((d) => {
       if (!live) return;
       const id = titleId.toUpperCase();
       setExisting(
@@ -396,6 +416,19 @@ export function DumpOptions({
             : []),
         ]}
       />
+      {/* One that goes on needs less than the whole: the helper counts what is missing. */}
+      {needs !== null && !existing?.goesOn && (
+        <p
+          data-testid="dump-needs"
+          className={`text-xs ${freeOn && freeOn.free_bytes < needs ? "text-[var(--color-warn)]" : "text-[var(--color-muted)]"}`}
+        >
+          {tr(
+            "dump_needs",
+            { size: formatBytes(needs) },
+            "Needs about {size}. The exact size is known once the dump has started.",
+          )}
+        </p>
+      )}
       {toComputer ? (
         <div className="space-y-2" data-testid="dump-computer">
           <div className="flex flex-wrap items-center gap-2">
@@ -448,9 +481,13 @@ export function DumpOptions({
             "This drive already has a dump of this game",
           )}
         >
-          <span className="break-words font-mono text-xs">
-            {existing.folder}
-          </span>
+          {existing.goesOn ? (
+            <DumpKept folder={existing.folder} />
+          ) : (
+            <span className="break-words font-mono text-xs">
+              {existing.folder}
+            </span>
+          )}
           {existing.incomplete && (
             <span className="ms-2">
               <Badge tone="warn">
@@ -467,13 +504,15 @@ export function DumpOptions({
             >
               {tr("dump_open", undefined, "Open in Files")}
             </Button>
-            <span className="text-xs text-[var(--color-muted)]">
-              {tr(
-                "dump_exists_hint",
-                undefined,
-                "Delete or rename it there to dump again.",
-              )}
-            </span>
+            {!existing.goesOn && (
+              <span className="text-xs text-[var(--color-muted)]">
+                {tr(
+                  "dump_exists_hint",
+                  undefined,
+                  "Delete or rename it there to dump again.",
+                )}
+              </span>
+            )}
           </div>
         </Callout>
       )}
@@ -538,7 +577,7 @@ export function DumpOptions({
         variant="primary"
         size="sm"
         leftIcon={<HardDriveDownload size={14} />}
-        disabled={toComputer ? !localDir : !root || !!existing}
+        disabled={toComputer ? !localDir : !root || (!!existing && !existing.goesOn)}
         onClick={start}
         data-testid="dump-start"
       >

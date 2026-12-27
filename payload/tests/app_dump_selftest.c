@@ -2,8 +2,10 @@
  * the output names, the DLC folder names, the "not running" refusal, a whole PS5 dump of a fake
  * console tree (app0, package sce_sys entries, appmeta, trophy, DLC, dump-info.json), a refusal of
  * an existing folder, a stop part-way (dump-incomplete.txt), decryption through a fake platform
- * (counted failures, the fself and decrypted/ layout, an unsupported firmware), and a PS4 dump
- * through a synthetic PFS image. The kernel half (app_dump_self.c) is its host stub here. */
+ * (counted failures, the fself and decrypted/ layout, an unsupported firmware), a PS4 dump through a
+ * synthetic PFS image, and a dump that goes on: cut off at every step (with what was not written to the
+ * drive lost), stopped, of a game that changed, with other options, and a finished one left alone. The
+ * kernel half (app_dump_self.c) is its host stub here. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "app_dump.h"
@@ -92,11 +96,21 @@ static void rm_rf(const char *p) {
 typedef struct {
     uint64_t total_files, total_bytes, files, bytes;
     int cancel_after_files; /* 0 = never */
+    int adds;
+    uint64_t first_bytes; /* the first report: what was there already, in a dump that goes on */
     char last_note[300];
 } prog_t;
 
+/* ---- a console that switches off: the run is a child that ends at the g_cut-th step ---- */
+
+static int g_step, g_cut; /* 0: never */
+static void step(void) {
+    if (g_cut && ++g_step == g_cut) _exit(42);
+}
+
 static int t_cancelled(void *a) {
     prog_t *p = a;
+    step();
     return p->cancel_after_files && p->files >= (uint64_t)p->cancel_after_files;
 }
 static void t_total(void *a, uint64_t f, uint64_t b) {
@@ -116,8 +130,10 @@ static void t_add(void *a, uint64_t f, uint64_t b) {
         g_marked += lstat(g_mark, &st) == 0 && st.st_size > 0;
     }
     prog_t *p = a;
+    if (!p->adds++) p->first_bytes = b;
     p->files += f;
     p->bytes += b;
+    step();
 }
 static void t_note(void *a, const char *w) { snprintf(((prog_t *)a)->last_note, sizeof ((prog_t *)a)->last_note, "%s", w); }
 
@@ -142,6 +158,14 @@ static int fake_decrypt(int in_fd, int out_fd, int (*cancelled)(void *), void *a
     if (cancelled && cancelled(arg)) return APP_DUMP_SELF_CANCELLED;
     if (ad_pread_all(in_fd, magic, 4, 0) != 0) return APP_DUMP_SELF_NOT_SELF;
     if (!memcmp(magic, "FAIL", 4)) return APP_DUMP_SELF_FAILED;
+    if (!memcmp(magic, "\x54\x14\xf5\xee", 4)) { /* a real SELF's: as long decrypted as it was */
+        struct stat st;
+        uint64_t i;
+        if (fstat(in_fd, &st) != 0) return APP_DUMP_SELF_FAILED;
+        for (i = 0; i + 8 <= (uint64_t)st.st_size; i += 8)
+            if (ad_pwrite_all(out_fd, i ? "DECRYPTD" : "\x7f" "ELF1234", 8, (off_t)i) != 0) return APP_DUMP_SELF_FAILED;
+        return APP_DUMP_SELF_OK;
+    }
     if (memcmp(magic, "SELF", 4) != 0) return APP_DUMP_SELF_NOT_SELF;
     if (g_block[0]) (void)mkdir(g_block, 0777);
     /* A minimal ELF: one PT_LOAD of 8 bytes at 0x78. */
@@ -871,6 +895,721 @@ static void test_ps4_dump_with_patch(void) {
     CHECK(ad_sfo_swap_category(path, "gp", "gd") == -1);
 }
 
+/* ---- a dump that was cut off goes on ---- */
+
+#define GO_ID "PPSA05555"
+#define GO4_ID "CUSA05555"
+#define GO_APP "root/mnt/sandbox/pfsmnt/" GO_ID "-app0/"
+#define GO_DLC1 "EP0001-PPSA05555_00-ADDON00000000001-ac"
+#define GO_DLC2 "EP0001-PPSA05555_00-ADDON00000000002-ac"
+
+static void no_sync(void) {}
+
+/* `n` bytes that differ from file to file. */
+static void put_n(const char *rel, const char *head, size_t n) {
+    uint8_t *b = malloc(n);
+    size_t i, h = strlen(head);
+    for (i = 0; i < n; i++) b[i] = i < h ? (uint8_t)head[i] : (uint8_t)(i * 7u + n + i / 251u);
+    put(rel, b, n);
+    free(b);
+}
+
+static void make_go_console(void) {
+    static uint8_t pkg[0x3000];
+    put_str(GO_APP "eboot.bin", "SELF-eboot");
+    put_n(GO_APP "sce_module/core.prx", "\x54\x14\xf5\xee", 4096); /* as long once it is decrypted */
+    put_str(GO_APP "sce_module/libc.prx", "FAIL-libc");
+    put_n(GO_APP "data/level.bin", "no self", 6000);
+    put_n(GO_APP "data/a.dat", "A", 3000);
+    put_n(GO_APP "data/b.dat", "B", 5000);
+    put_n(GO_APP "data/deep/c.dat", "C", 2000);
+    put_n(GO_APP "data/deep/gone.dat", "gone", 2500);
+    put_str(GO_APP "data/tiny.txt", "tiny");
+    put(GO_APP "data/empty.txt", "", 0);
+    put_n(GO_APP "movie.mp4", "M", 7000);
+    put_str(GO_APP "sce_sys/param.json", "{\"contentVersion\":\"01.000.000\"}");
+    put_n(GO_APP "sce_sys/icon0.png", "app0's own", 3000); /* the appmeta's goes over it, as long */
+    put_n("root/user/appmeta/" GO_ID "/icon0.png", "the appmeta's", 3000);
+    put_str("root/system_data/priv/appmeta/" GO_ID "/trophy2/npbind.dat", "\x01\x02junkNPWR55555_00\x00\x00more");
+    put_n("root/user/trophy2/nobackup/conf/NPWR55555_00/TROPHY.UCP", "TROPHY", 2000);
+    make_cnt(pkg, 0x1000);
+    put("root/user/app/" GO_ID "/app.pkg", pkg, sizeof pkg);
+    put_str("root/user/app/" GO_ID "/app.json", "{\"pieces\":[{\"fileOffset\":4096,\"url\":\"X_sc.pkg\"}]}");
+    put_n("root/mnt/sandbox/pfsmnt/" GO_DLC1 "/one.dat", "1", 4000);
+    put_str("root/mnt/sandbox/pfsmnt/" GO_DLC1 "/one.txt", "one");
+    put_n("root/mnt/sandbox/pfsmnt/" GO_DLC2 "/two.dat", "2", 4500);
+    put_n("root/mnt/sandbox/pfsmnt/" GO_DLC2 "/plug.prx", "\x54\x14\xf5\xee", 2048);
+    put_str("root/user/appmeta/addcont/" GO_ID "/ADDON00000000002/icon0.png", "DLC-ICON");
+    /* A PS4 game out of its image, its update over it: files of both with the same length. */
+    put_str("root/mnt/sandbox/pfsmnt/" GO4_ID "-app0/file.bin", "SELF-the image's");
+    make_pfs("root/mnt/sandbox/pfsmnt/" GO4_ID "-app0-nest/pfs_image.dat");
+    put_str("root/mnt/sandbox/pfsmnt/" GO4_ID "-patch0/file.bin", "HELLO");
+    put_n("root/mnt/sandbox/pfsmnt/" GO4_ID "-patch0/sub/new.dat", "new", 3000);
+    put_n("root/mnt/sandbox/pfsmnt/" GO4_ID "-patch0/sub/deep.txt", "deep", 1500);
+    /* The same without an image. */
+    put_n("root/mnt/sandbox/pfsmnt/CUSA05556-app0/x.bin", "\x54\x14\xf5\xee", 4000);
+    put_n("root/mnt/sandbox/pfsmnt/CUSA05556-app0/y.dat", "game", 4000);
+    put_str("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/a0.dat", "before x.bin or behind it, by the order");
+    put_n("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/x.bin", "update", 4000);
+    put_n("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/y.dat", "update", 4000);
+    put_str("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/eboot.bin", "SELF-update");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/a1.dat", "the drive lists them in");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/n1.dat", "x.bin must not be the last one");
+    put_str("root/mnt/sandbox/pfsmnt/CUSA05556-patch0/z1.dat", "in either order");
+}
+
+static int same_time(struct timespec a, struct timespec b) { return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec; }
+
+/* What reached the drive, a line for each file: the child writes it, the parent reads it. */
+typedef struct {
+    ino_t ino;
+    off_t size;
+    struct timespec at;
+} synced_t;
+static int g_synced = -1;
+
+static void note_synced(const struct stat *st) {
+    synced_t s;
+    memset(&s, 0, sizeof s);
+    s.ino = st->st_ino;
+    s.size = st->st_size;
+    s.at = st->st_mtim;
+    if (write(g_synced, &s, sizeof s) != (ssize_t)sizeof s) _exit(3);
+}
+
+static int cut_fsync(int fd) {
+    struct stat st;
+    step();
+    if (g_synced >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) note_synced(&st);
+    step();
+    return 0;
+}
+
+static char g_dest[700];
+static void sync_all(const char *dir) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char p[1400];
+    while (d && (e = readdir(d)) != NULL) {
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (lstat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) sync_all(p);
+        else note_synced(&st);
+    }
+    if (d) closedir(d);
+}
+static void cut_sync(void) {
+    step();
+    if (g_synced >= 0) sync_all(g_dest);
+    step();
+}
+static ssize_t cut_pread(int fd, void *buf, size_t n, off_t off) {
+    step();
+    return pread(fd, buf, n, off);
+}
+
+/* The power went: every file under `dir` that was not on the drive in its last state has its length but
+ * not its bytes (how 1), or half its length (how 2). Of the journal, what is behind the last write. */
+static void lose_the_cache(const char *dir, const synced_t *s, size_t n, int how) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char p[1400];
+    while (d && (e = readdir(d)) != NULL) {
+        struct stat st;
+        size_t i;
+        off_t good = 0;
+        int whole = 0, fd;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (lstat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            lose_the_cache(p, s, n, how);
+            continue;
+        }
+        for (i = 0; i < n; i++) {
+            if (s[i].ino != st.st_ino) continue;
+            whole = s[i].size == st.st_size && same_time(s[i].at, st.st_mtim);
+            if (!strcmp(e->d_name, AD_JOURNAL)) good = s[i].size;
+        }
+        if (whole || good >= st.st_size) continue;
+        fd = open(p, O_WRONLY);
+        CHECK(fd >= 0);
+        if (how == 1) {
+            for (; good < st.st_size; good++) CHECK(pwrite(fd, "\xA5", 1, good) == 1);
+        } else {
+            CHECK(ftruncate(fd, good + (st.st_size - good) / 2) == 0);
+        }
+        close(fd);
+    }
+    if (d) closedir(d);
+}
+
+/* The dump in a child that ends at step `cut`; how: see lose_the_cache (0: only the helper died). 1 when
+ * it was cut off, 0 when it came to its end first. */
+static int run_cut(const app_dump_args_t *a, int cut, int how) {
+    char log[700];
+    synced_t *s;
+    struct stat st;
+    int status = 0, fd;
+    pid_t pid;
+    size_t n;
+    path_of(log, sizeof log, "synced");
+    snprintf(g_dest, sizeof g_dest, "%s", a->dest);
+    (void)unlink(log);
+    /* What an earlier try left on the drive is on it. */
+    g_synced = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    sync_all(a->dest);
+    fflush(stdout);
+    if ((pid = fork()) == 0) {
+        app_dump_result_t r;
+        prog_t p;
+        app_dump_hooks_t h = hooks(&p);
+        g_step = 0;
+        g_cut = cut;
+        ad_fsync = cut_fsync;
+        ad_sync = cut_sync;
+        ad_pread = cut_pread;
+        status = app_dump_run(a, &h, &r);
+        /* dump_exists: cut off before, but after the last mark had gone. */
+        _exit(status == APP_DUMP_OK || status == APP_DUMP_E_EXISTS ? 0 : 1);
+    }
+    close(g_synced);
+    g_synced = -1;
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status));
+    if (WEXITSTATUS(status) == 0) return 0;
+    CHECK(WEXITSTATUS(status) == 42);
+    if (!how) return 1;
+    fd = open(log, O_RDONLY);
+    CHECK(fd >= 0 && fstat(fd, &st) == 0);
+    s = malloc((size_t)st.st_size + 1);
+    n = (size_t)st.st_size / sizeof *s;
+    CHECK(read(fd, s, (size_t)st.st_size) == st.st_size);
+    close(fd);
+    lose_the_cache(a->dest, s, n, how);
+    free(s);
+    return 1;
+}
+
+static int find_name(const char *dir, const char *name) {
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char p[1400];
+    int n = 0;
+    while (d && (e = readdir(d)) != NULL) {
+        struct stat st;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        n += !strncmp(e->d_name, name, strlen(name));
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) n += find_name(p, name);
+    }
+    if (d) closedir(d);
+    return n;
+}
+
+/* dump-info.json without the dump's folder and the time. */
+static void info_of(const char *dest, const char *folder, char *out, size_t cap) {
+    char rel[256], buf[16384], *files, *fin;
+    snprintf(rel, sizeof rel, "%s/%s/dump-info.json", dest, folder);
+    out[0] = '\0';
+    if (get(rel, buf, sizeof buf) <= 0) return;
+    if (!(files = strstr(buf, "\"files\":")) || !(fin = strstr(buf, ",\"finished\":"))) return;
+    *fin = '\0';
+    snprintf(out, cap, "%s", files);
+}
+
+/* `dest` is what the dump in one go made in `ref`, with nothing of the way there left. */
+static int same_dump(const char *ref, const char *dest, const char *folder) {
+    char a[700], b[700], ia[8192], ib[8192];
+    int ok = 1;
+    path_of(a, sizeof a, ref);
+    path_of(b, sizeof b, dest);
+    info_of(ref, folder, ia, sizeof ia);
+    info_of(dest, folder, ib, sizeof ib);
+    if (!same_tree(a, b, 0)) ok = 0;
+    if (!ia[0] || strcmp(ia, ib) != 0) {
+        printf("  dump-info.json: %s\n  in one go:      %s\n", ib, ia);
+        ok = 0;
+    }
+    if (find_name(b, "dump-incomplete.txt") || find_name(b, AD_JOURNAL)) {
+        printf("  a mark or a journal is left\n");
+        ok = 0;
+    }
+    return ok;
+}
+
+static int go_absent(const char *path, uint64_t size) {
+    const char *name = strrchr(path, '/');
+    return size > 0 && name && !strcmp(name, "/gone.dat");
+}
+
+static void fake_platform(void) {
+    app_dump_platform.fw_version = fake_fw;
+    app_dump_platform.decrypt_supported = fake_supported;
+    app_dump_platform.decrypt_self = fake_decrypt;
+}
+
+/* Every step of a dump as the moment the PS5 switches off, and a second time while it goes on: the next
+ * try ends with the very files of a dump in one go. */
+static void check_cuts(const char *id, int decrypt, int fself, uint64_t small, uint64_t batch) {
+    const uint64_t keep_small = ad_jn_small, keep_batch = ad_jn_batch_bytes;
+    char folder[32], full[700];
+    app_dump_args_t a = args(id, "goref", decrypt, fself, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    int how, cut, twice, went = 0, over = 0;
+    snprintf(folder, sizeof folder, "%s%s", id, app_dump_is_ps4(id) ? "" : "-app");
+    path_of(full, sizeof full, "goref");
+    rm_rf(full);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && p.files == p.total_files && p.bytes == p.total_bytes);
+    path_of(full, sizeof full, "gocut");
+    ad_jn_small = small;
+    ad_jn_batch_bytes = batch;
+    for (how = 0; how < 3; how++) {
+        for (cut = 1;; cut += how ? 1 : 3) { /* nothing is lost when only the helper died */
+            int rc, was = fails;
+            rm_rf(full);
+            a = args(id, "gocut", decrypt, fself, 1);
+            if (!run_cut(&a, cut, how)) break;
+            /* Off again a little later, and this time with less or more behind it. */
+            for (twice = 0; twice < cut % 3; twice++) (void)run_cut(&a, 5 + cut * 7 % 41, how);
+            h = hooks(&p);
+            rc = app_dump_run(&a, &h, &r);
+            if (rc == APP_DUMP_E_EXISTS) {
+                over++; /* the last mark was gone: it was finished */
+            } else {
+                CHECK(rc == APP_DUMP_OK);
+                CHECK(p.files == p.total_files && p.bytes == p.total_bytes);
+                went += p.first_bytes > 0;
+            }
+            CHECK(same_dump("goref", "gocut", folder));
+            if (fails != was) {
+                printf("  %s decrypt %d fself %d small %d: cut at step %d, cache %d\n", id, decrypt, fself, (int)small,
+                       cut, how);
+                goto out;
+            }
+        }
+        CHECK(cut > 20);
+    }
+    CHECK(went > 20 && over > 0);
+out:
+    ad_jn_small = keep_small;
+    ad_jn_batch_bytes = keep_batch;
+}
+
+static void test_goes_on_after_every_cut(void) {
+    app_dump_platform_t keep = app_dump_platform;
+    int (*real)(const char *, uint64_t) = app_dump_absent;
+    make_go_console();
+    fake_platform();
+    check_cuts(GO_ID, 0, 0, 1000, 1); /* each file of 1000 bytes or more written down at once */
+    app_dump_absent = go_absent;
+    check_cuts(GO_ID, 0, 0, 1000, 9000); /* a few at a time, and a file that is not on the console */
+    check_cuts(GO_ID, 1, 0, 1000, 1);
+    check_cuts(GO_ID, 1, 1, 1, 1); /* every file written down */
+    app_dump_absent = real;
+    check_cuts(GO4_ID, 1, 0, 1, 1);
+    check_cuts("CUSA05556", 1, 0, 1, 1);
+    check_cuts("CUSA05556", 0, 0, 1, 1);
+    app_dump_platform = keep;
+}
+
+/* When a file was written last: whether it was kept. */
+static struct timespec mtime_of(const char *rel) {
+    char p[1024];
+    struct stat st;
+    path_of(p, sizeof p, rel);
+    memset(&st, 0, sizeof st);
+    CHECK(lstat(p, &st) == 0);
+    return st.st_mtim;
+}
+
+static void set_mtime(const char *rel, time_t t) {
+    char p[1024];
+    struct timespec ts[2] = {{t, 0}, {t, 0}};
+    path_of(p, sizeof p, rel);
+    CHECK(utimensat(AT_FDCWD, p, ts, 0) == 0);
+}
+
+/* Stopped by the user in the middle, then again: what arrived is not copied a second time, the bar
+ * begins at it, and the rest comes. */
+static void test_stopped_goes_on(void) {
+    static const char *const names[] = {"data/a.dat",  "data/b.dat",    "data/deep/c.dat", "data/level.bin",
+                                        "movie.mp4",   "data/tiny.txt", "data/deep/gone.dat"};
+    const uint64_t keep_small = ad_jn_small;
+    app_dump_args_t a = args(GO_ID, "goref", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct stat st;
+    unsigned i, had = 0, kept = 0;
+    char full[700];
+    ad_jn_small = 1000;
+    path_of(full, sizeof full, "goref");
+    rm_rf(full);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    a = args(GO_ID, "gostop", 0, 0, 1);
+    h = hooks(&p);
+    p.cancel_after_files = 9;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED);
+    CHECK(exists("gostop/" GO_ID "-app/dump-incomplete.txt") && exists("gostop/" GO_ID "-app/" AD_JOURNAL));
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        char rel[256];
+        snprintf(rel, sizeof rel, "gostop/" GO_ID "-app/%s", names[i]);
+        if (!exists(rel)) continue;
+        set_mtime(rel, 1000000);
+        had++;
+    }
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(p.files == p.total_files && p.bytes == p.total_bytes && p.first_bytes < p.total_bytes);
+    for (i = 0; i < sizeof names / sizeof *names; i++) {
+        char rel[256];
+        snprintf(rel, sizeof rel, "gostop/" GO_ID "-app/%s", names[i]);
+        path_of(full, sizeof full, rel);
+        kept += lstat(full, &st) == 0 && st.st_mtim.tv_sec == 1000000;
+    }
+    /* Which files had arrived is up to the order the drive lists them in; one can have been begun. */
+    CHECK(had >= 2 && kept + 1 >= had);
+    CHECK(same_dump("goref", "gostop", GO_ID "-app"));
+    ad_jn_small = keep_small;
+}
+
+/* With the limits of the console: a file of several MB is kept by the journal, a small one because it is
+ * the game's, a small one that differs is copied again, and so is a big one the journal does not name. */
+static void test_big_files_go_on(void) {
+    app_dump_args_t a = args(GO_ID, "goref", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h;
+    struct timespec one, two, tiny;
+    char full[700];
+    put_n(GO_APP "big/one.dat", "one", 3 * 1024 * 1024 + 1);
+    put_n(GO_APP "big/two.dat", "two", 2 * 1024 * 1024);
+    path_of(full, sizeof full, "goref");
+    rm_rf(full);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    a = args(GO_ID, "gobig", 0, 0, 1);
+    h = hooks(&p);
+    p.cancel_after_files = 15; /* all of the title: stopped before the end of it */
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED);
+    CHECK(exists("gobig/" GO_ID "-app/big/one.dat") && exists("gobig/" GO_ID "-app/big/two.dat") &&
+          exists("gobig/" GO_ID "-app/data/tiny.txt") && exists("gobig/" GO_ID "-app/data/a.dat"));
+    one = mtime_of("gobig/" GO_ID "-app/big/one.dat");
+    tiny = mtime_of("gobig/" GO_ID "-app/data/tiny.txt");
+    put_n("gobig/" GO_ID "-app/data/a.dat", "not the game's", 3000);
+    put_n("gobig/" GO_ID "-app/big/two.dat", "half", 1024 * 1024);
+    two = mtime_of("gobig/" GO_ID "-app/big/two.dat");
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(same_time(one, mtime_of("gobig/" GO_ID "-app/big/one.dat")));
+    CHECK(same_time(tiny, mtime_of("gobig/" GO_ID "-app/data/tiny.txt")));
+    CHECK(!same_time(two, mtime_of("gobig/" GO_ID "-app/big/two.dat")));
+    CHECK(same_dump("goref", "gobig", GO_ID "-app"));
+
+    /* A journal that was tampered with, or cut in a line, is believed up to its last good batch. */
+    path_of(full, sizeof full, "gobig");
+    rm_rf(full);
+    h = hooks(&p);
+    p.cancel_after_files = 15;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED);
+    {
+        char buf[4096];
+        long n = get("gobig/" GO_ID "-app/" AD_JOURNAL, buf, sizeof buf);
+        char *f = n > 0 ? strstr(buf, "\nF 0 ") : NULL;
+        CHECK(f != NULL);
+        if (f) f[5] = f[5] == '9' ? '8' : '9';
+        put("gobig/" GO_ID "-app/" AD_JOURNAL, buf, (size_t)n);
+    }
+    one = mtime_of("gobig/" GO_ID "-app/big/one.dat");
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(!same_time(one, mtime_of("gobig/" GO_ID "-app/big/one.dat")));
+    CHECK(same_dump("goref", "gobig", GO_ID "-app"));
+
+    /* The drive said it had the last file, and lost the end of it with the power. */
+    path_of(full, sizeof full, "gobig");
+    rm_rf(full);
+    h = hooks(&p);
+    p.cancel_after_files = 15;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED);
+    path_of(full, sizeof full, "gobig/" GO_ID "-app/big/one.dat");
+    {
+        int fd = open(full, O_WRONLY);
+        CHECK(fd >= 0 && pwrite(fd, "lost", 4, 3 * 1024 * 1024 - 3) == 4);
+        close(fd);
+    }
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(same_dump("goref", "gobig", GO_ID "-app"));
+    path_of(full, sizeof full, GO_APP "big");
+    rm_rf(full);
+}
+
+/* A cut-off dump with a file in it that no dump would make. */
+static void half_a_dump(const char *dest, int decrypt, int dlc) {
+    app_dump_args_t a = args(GO_ID, dest, decrypt, 0, dlc);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h;
+    char rel[256], full[700];
+    path_of(full, sizeof full, dest);
+    rm_rf(full);
+    h = hooks(&p);
+    p.cancel_after_files = 9;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED);
+    snprintf(rel, sizeof rel, "%s/" GO_ID "-app/old/stale.dat", dest);
+    put_str(rel, "of the version before");
+}
+
+static void check_starts_over(const char *what, int decrypt, int dlc) {
+    app_dump_args_t a = args(GO_ID, "goover", decrypt, 0, dlc), b = args(GO_ID, "goref", decrypt, 0, dlc);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char full[700];
+    int was = fails;
+    path_of(full, sizeof full, "goref");
+    rm_rf(full);
+    CHECK(app_dump_run(&b, &h, &r) == APP_DUMP_OK);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(!exists("goover/" GO_ID "-app/old") && p.files == p.total_files && p.bytes == p.total_bytes);
+    CHECK(same_dump("goref", "goover", GO_ID "-app"));
+    if (fails != was) printf("  %s\n", what);
+}
+
+static void test_changed_starts_over(void) {
+    const uint64_t keep_small = ad_jn_small;
+    app_dump_platform_t keep = app_dump_platform;
+    char full[700];
+    fake_platform();
+    ad_jn_small = 1000;
+    /* What stays the same goes on: the file no dump would make is still there. */
+    half_a_dump("goover", 0, 1);
+    {
+        app_dump_args_t a = args(GO_ID, "goover", 0, 0, 1);
+        app_dump_result_t r;
+        prog_t p;
+        app_dump_hooks_t h = hooks(&p);
+        CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && exists("goover/" GO_ID "-app/old/stale.dat"));
+    }
+    half_a_dump("goover", 0, 1);
+    set_mtime(GO_APP "movie.mp4", 1234567);
+    check_starts_over("another date", 0, 1);
+    half_a_dump("goover", 0, 1);
+    put_n(GO_APP "movie.mp4", "M", 7001);
+    set_mtime(GO_APP "movie.mp4", 1234567);
+    check_starts_over("another size", 0, 1);
+    half_a_dump("goover", 0, 1);
+    set_mtime(GO_APP "sce_sys/param.json", 1234567);
+    half_a_dump("goover", 0, 1);
+    put_str(GO_APP "sce_sys/param.json", "{\"contentVersion\":\"01.000.001\"}");
+    set_mtime(GO_APP "sce_sys/param.json", 1234567);
+    check_starts_over("another version", 0, 1);
+    half_a_dump("goover", 0, 1);
+    check_starts_over("decrypted now", 1, 1);
+    half_a_dump("goover", 1, 1);
+    check_starts_over("not decrypted now", 0, 1);
+    half_a_dump("goover", 0, 1);
+    check_starts_over("without add-ons now", 0, 0);
+    half_a_dump("goover", 0, 0);
+    check_starts_over("with add-ons now", 0, 1);
+    /* One of a helper from before the journal: nothing says what arrived. */
+    half_a_dump("goover", 0, 1);
+    path_of(full, sizeof full, "goover/" GO_ID "-app/" AD_JOURNAL);
+    CHECK(unlink(full) == 0);
+    check_starts_over("no journal", 0, 1);
+    /* The PS5 went off while the new journal took the place of the last one: only the new one is there,
+     * under its first name. */
+    half_a_dump("goover", 0, 1);
+    {
+        app_dump_args_t a = args(GO_ID, "goover", 0, 0, 1);
+        app_dump_result_t r;
+        prog_t p;
+        app_dump_hooks_t h = hooks(&p);
+        char part[700];
+        path_of(part, sizeof part, "goover/" GO_ID "-app/" AD_JOURNAL_NEW);
+        CHECK(rename(full, part) == 0);
+        CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && exists("goover/" GO_ID "-app/old/stale.dat"));
+        path_of(part, sizeof part, "goover");
+        CHECK(!find_name(part, AD_JOURNAL));
+    }
+    ad_jn_small = keep_small;
+    app_dump_platform = keep;
+}
+
+/* A dump that is finished, or is not ours, is refused and stays as it is, whatever changed since. */
+static void test_finished_is_left_alone(void) {
+    const uint64_t keep_small = ad_jn_small, keep_batch = ad_jn_batch_bytes;
+    app_dump_args_t a = args(GO_ID, "gofin", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct timespec info, movie;
+    char buf[256], full[700];
+    int cut;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    put_str("gofin/" GO_ID "-app/eboot.bin", "patched by the user");
+    info = mtime_of("gofin/" GO_ID "-app/dump-info.json");
+    set_mtime(GO_APP "movie.mp4", 7654321);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && !p.adds && !p.total_files);
+    CHECK(get("gofin/" GO_ID "-app/eboot.bin", buf, sizeof buf) > 0 && !strcmp(buf, "patched by the user"));
+    CHECK(same_time(info, mtime_of("gofin/" GO_ID "-app/dump-info.json")));
+
+    /* A folder without our mark, and a file of that name. */
+    put_str("gonot/" GO_ID "-app/eboot.bin", "of another tool");
+    a = args(GO_ID, "gonot", 0, 0, 1);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && exists("gonot/" GO_ID "-app/eboot.bin"));
+    put_str("gofile/" GO_ID "-app", "a file");
+    a = args(GO_ID, "gofile", 0, 0, 1);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && exists("gofile/" GO_ID "-app"));
+
+    /* The title is finished and an add-on was cut off: only the add-ons go on, the title is not
+     * touched; and with another build of the game nothing is. */
+    ad_jn_small = 1000;
+    ad_jn_batch_bytes = 1;
+    a = args(GO_ID, "goadd", 0, 0, 1);
+    for (cut = 1;; cut++) {
+        path_of(full, sizeof full, "goadd");
+        rm_rf(full);
+        if (!run_cut(&a, cut, 1)) {
+            CHECK(!"the title was finished before its add-ons");
+            break;
+        }
+        if (exists("goadd/" GO_ID "-app") && !exists("goadd/" GO_ID "-app/dump-incomplete.txt") &&
+            exists("goadd/" GO_ID "-app/dump-info.json"))
+            break;
+    }
+    movie = mtime_of("goadd/" GO_ID "-app/movie.mp4");
+    put_str("goadd/" GO_ID "-app/eboot.bin", "patched by the user");
+    set_mtime(GO_APP "movie.mp4", 7654322);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && !p.adds);
+    CHECK(exists("goadd/" GO_ID "-app/data/a.dat"));
+    set_mtime(GO_APP "movie.mp4", 7654321);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.dlc_count == 2);
+    CHECK(p.files == p.total_files && p.bytes == p.total_bytes && p.first_bytes > 20000);
+    CHECK(same_time(movie, mtime_of("goadd/" GO_ID "-app/movie.mp4")));
+    CHECK(get("goadd/" GO_ID "-app/eboot.bin", buf, sizeof buf) > 0 && !strcmp(buf, "patched by the user"));
+    CHECK(exists("goadd/" GO_DLC1 "/one.dat") && exists("goadd/" GO_DLC2 "/two.dat"));
+    path_of(full, sizeof full, "goadd");
+    CHECK(!find_name(full, AD_JOURNAL) && !find_name(full, "dump-incomplete.txt"));
+    ad_jn_small = keep_small;
+    ad_jn_batch_bytes = keep_batch;
+}
+
+static void sparse(const char *rel, uint64_t size) {
+    char p[1024];
+    put(rel, "", 0);
+    path_of(p, sizeof p, rel);
+    CHECK(truncate(p, (off_t)size) == 0);
+}
+
+static int stop_now(void *a) { return ((prog_t *)a)->total_files != 0; }
+
+/* The room asked for is what is still missing: two files of 60 % of the free space each do not fit,
+ * but the second one does once the first is there. (Files with nothing in them: they take no room.) */
+static void test_room_for_the_rest(void) {
+    app_dump_args_t a = args("PPSA06666", "goroom", 0, 0, 0);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct statvfs sv;
+    uint64_t part;
+    CHECK(statvfs(g_tmp, &sv) == 0);
+    part = (uint64_t)sv.f_bavail * sv.f_frsize / 10 * 6;
+    sparse("root/mnt/sandbox/pfsmnt/PPSA06666-app0/1.dat", part);
+    sparse("root/mnt/sandbox/pfsmnt/PPSA06666-app0/2.dat", part);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_NO_SPACE && !exists("goroom/PPSA06666-app"));
+    put_str("goroom/PPSA06666-app/dump-incomplete.txt", "cut off");
+    sparse("goroom/PPSA06666-app/1.dat", part);
+    h = hooks(&p);
+    h.cancelled = stop_now;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_CANCELLED && p.total_bytes == 2 * part);
+}
+
+static int g_eio_after;
+static int late_eio(int fd) { /* the marks and the journal's start are taken, the files are not */
+    if (g_eio_after-- > 0) return fsync(fd);
+    errno = EIO;
+    return -1;
+}
+static int no_fsync(int fd) {
+    (void)fd;
+    errno = EINVAL;
+    return -1;
+}
+
+/* A drive that says it lost what was copied ends the dump; one that has no fsync does not, and then
+ * nothing is written down as whole. */
+static void lock_folder(void) { CHECK(chmod(g_dest, 0555) == 0); }
+
+/* The mark that could not be taken away: the journal stays with it, so the next try finishes the dump
+ * where the mark alone would have it emptied. */
+static void test_mark_that_stays(void) {
+    app_dump_args_t a = args(GO_ID, "gomark", 0, 0, 0);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct timespec movie;
+    if (geteuid() == 0) return; /* root may write there anyway */
+    path_of(g_dest, sizeof g_dest, "gomark/" GO_ID "-app");
+    ad_sync = lock_folder;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    ad_sync = no_sync;
+    CHECK(chmod(g_dest, 0755) == 0);
+    CHECK(exists("gomark/" GO_ID "-app/dump-incomplete.txt") && exists("gomark/" GO_ID "-app/" AD_JOURNAL));
+    movie = mtime_of("gomark/" GO_ID "-app/movie.mp4");
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && p.files == p.total_files && p.bytes == p.total_bytes);
+    CHECK(same_time(movie, mtime_of("gomark/" GO_ID "-app/movie.mp4")));
+    CHECK(!find_name(g_dest, AD_JOURNAL) && !find_name(g_dest, "dump-incomplete.txt"));
+}
+
+/* An unfinished dump that was added to the home screen and runs is not dumped: it can be the very
+ * folder that would be emptied. */
+static void test_unfinished_source(void) {
+    app_dump_args_t a = args(GO_ID, "gosrc", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char full[700];
+    put_str(GO_APP "dump-incomplete.txt", "x");
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "did not finish") && !exists("gosrc"));
+    path_of(full, sizeof full, GO_APP "dump-incomplete.txt");
+    CHECK(unlink(full) == 0);
+}
+
+static void test_drive_that_refuses(void) {
+    const uint64_t keep_small = ad_jn_small;
+    app_dump_args_t a = args(GO_ID, "goeio", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    ad_jn_small = 1000;
+    ad_fsync = no_fsync;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    CHECK(!find_name(r.path, AD_JOURNAL) && !find_name(r.path, "dump-incomplete.txt"));
+    a = args(GO_ID, "goeio2", 0, 0, 1);
+    h = hooks(&p);
+    g_eio_after = 2;
+    ad_fsync = late_eio;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "dump_io_failed"));
+    CHECK(exists("goeio2/" GO_ID "-app/dump-incomplete.txt"));
+    ad_fsync = fsync;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    ad_jn_small = keep_small;
+}
+
 int main(void) {
     char root[600];
     snprintf(g_tmp, sizeof g_tmp, "/tmp/ps5upload-app-dump-selftest-%d", (int)getpid());
@@ -881,6 +1620,7 @@ int main(void) {
     }
     snprintf(root, sizeof root, "%s/root", g_tmp);
     app_dump_root = root;
+    ad_sync = no_sync; /* sync(2) waits for every drive of this computer */
     make_ps5_console();
 
     test_args();
@@ -896,6 +1636,15 @@ int main(void) {
     test_elf2fself();
     test_ps4_dump();
     test_ps4_dump_with_patch();
+    test_goes_on_after_every_cut();
+    test_stopped_goes_on();
+    test_big_files_go_on();
+    test_changed_starts_over();
+    test_finished_is_left_alone();
+    test_room_for_the_rest();
+    test_drive_that_refuses();
+    test_mark_that_stays();
+    test_unfinished_source();
 
     if (!fails) rm_rf(g_tmp);
     else printf("left %s for a look\n", g_tmp);

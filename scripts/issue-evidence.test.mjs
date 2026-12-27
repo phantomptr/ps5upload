@@ -285,3 +285,27 @@ test("the ask says first that it closed by itself, why, and that it reopens by i
   const two = askComment(["version", "evidence"]).split("\n")[1];
   assert.match(two, /no bug report zip, logs or screenshots and no PS5Upload version/);
 });
+
+test("a report that names the calls, files and values is evidence without a picture", () => {
+  const body = [
+    "### Summary",
+    "`GET /api/ps5/app-icon` returns a truncated `image/png` when `icon0.png` is larger than 2 MiB. The body stops at exactly 2,097,152 bytes, so the client cannot decode it and the cover is blank. The cut bytes are cached and returned as a normal answer.",
+    "### Environment",
+    "- ps5upload v14.0.8, Windows desktop client and engine, PS5 firmware 14.23",
+    "### Reproduction",
+    "1. `/user/appmeta/CUSA01399/icon0.png` is a valid picture of 2,741,306 bytes with a complete end.",
+    "2. `GET /api/ps5/app-icon?title_id=CUSA01399` returns 200 with 2,097,152 bytes, cut off before the end. The same with every size.",
+    "### Root cause",
+    "In `lib.rs`, `fetch_icon_blocking()` reads each candidate once, and the read succeeds with only the first part of the file.",
+  ].join("\n");
+  assert.deepEqual(assess({ body, labels: [] }).missing, []);
+  // A few code words alone are not.
+  assert.deepEqual(assess({ body: "It says `error` in 14.0.8 when I press the button in Files and nothing else happens on the PS5 or here.", labels: [] }).missing, ["evidence"]);
+});
+
+test("a wish written without a form is not a bug report", () => {
+  const wish = "## Overview\nThe touchpad in v13.1.25 is a great foundation. I'd love to see it evolve into a fully customizable dashboard. This proposal has the ideas in detail.";
+  assert.equal(assess({ body: wish, labels: [] }).check, false);
+  // The bug form with the same words stays a bug report.
+  assert.equal(assess({ body: FORM({ what: "I'd love to use it, but the copy stops at 40% each time and the app says the PS5 went away." }), labels: [] }).check, true);
+});

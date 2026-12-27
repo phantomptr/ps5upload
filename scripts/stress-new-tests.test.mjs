@@ -20,6 +20,7 @@ import {
   selftestCommands,
   sh,
   shardOf,
+  skippedHere,
   Tally,
   touchesTestCode,
   verdict,
@@ -126,6 +127,12 @@ test("the Makefile's commands for one self-test: builds, runs, and what they nee
   assert.equal(usb.runs.length, 2, "both modes, and not the echo naming the binary");
 
   assert.deepEqual(selftestCommands(cmds, "payload/tests/missing_selftest.c"), { builds: [], runs: [], preps: ["mkdir -p /w/payload/build/selftests/ps5upload-cdb"] });
+});
+
+test("a self-test this system can't run is told from one the Makefile lacks", () => {
+  const cmds = [": -O2 -o /w/b/t payload/tests/bsd_selftest.c", ": /w/b/t"];
+  assert.equal(skippedHere(cmds, "payload/tests/bsd_selftest.c"), true);
+  assert.equal(skippedHere(cmds, "payload/tests/missing_selftest.c"), false);
 });
 
 test("sanitizers are added only to a build without its own", () => {

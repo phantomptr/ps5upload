@@ -582,11 +582,7 @@ export const CollectionCard = memo(function CollectionCard({
                     <MetaDot />
                     <span
                       className="shrink-0 tabular-nums"
-                      title={tr(
-                        "collection.played_hint",
-                        undefined,
-                        "Time this app has seen it played on this PS5",
-                      )}
+                      title={tr("play_card_title", undefined, "Play time")}
                     >
                       {formatPlayTime(playSec)}
                     </span>
