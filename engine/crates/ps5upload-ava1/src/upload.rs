@@ -440,6 +440,18 @@ impl ConsoleFailure {
     }
 }
 
+/// AVA1 1.0.31: BUSY because another upload that can still go on has its files at this place. It
+/// does not pass by itself, so nothing is tried again: the person continues or deletes that one
+/// ([`crate::unfinished`]).
+pub(crate) fn unfinished_there(message: &str) -> Option<UploadFailure> {
+    message
+        .contains("an unfinished upload still has files there")
+        .then(|| UploadFailure {
+            reason: "ava1_unfinished_there".into(),
+            detail: format!("console refused the transfer (8): {message}"),
+        })
+}
+
 /// The failure when a console answered BUSY to every JobOpen the bound allowed.
 pub(crate) fn busy_failure(tries: u32, message: &str) -> anyhow::Error {
     UploadFailure {
@@ -1250,6 +1262,9 @@ pub fn upload_with_seq_in(
                 // BUSY on the JobOpen is the console saying "not now" (it is finishing this job's files, or
                 // has no room): the same bounded backoff as a lost session, cancel honoured at the loop top.
                 Err(SendError::Refused { status, message }) if status == gen::ERR_BUSY => {
+                    if let Some(f) = unfinished_there(&message) {
+                        return Err(f.into());
+                    }
                     busy += 1;
                     if busy > pool.busy_tries() {
                         return Err(busy_failure(pool.busy_tries(), &message));

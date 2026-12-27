@@ -657,6 +657,9 @@ pub fn ps5_to_ps5_capped(
                 }
                 // The destination console says BUSY (finishing a job's files): retry, bounded.
                 Err(SendError::Refused { status, message }) if status == gen::ERR_BUSY => {
+                    if let Some(f) = crate::upload::unfinished_there(&message) {
+                        return Err(f.into());
+                    }
                     busy += 1;
                     if busy > to_pool.busy_tries() {
                         return Err(crate::upload::busy_failure(to_pool.busy_tries(), &message));

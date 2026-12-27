@@ -5457,6 +5457,11 @@ export function humanizeJobErrorReason(
         "joberr.ava1_local_path",
         "A folder inside the download folder on this computer is a shortcut (a symbolic link) or a file, so PS5Upload won't write through it. Pick a different folder, then click Retry.",
       );
+    case "ava1_unfinished_there":
+      return trStatic(
+        "joberr.ava1_unfinished_there",
+        "Files of an unfinished upload are still in that place on the PS5, so nothing was sent. Continue or delete it under “Unfinished uploads on this PS5” on the Upload page. If it isn't listed there, another computer started it.",
+      );
     case "ava1_exists":
       return opts?.conflictActions
         ? trStatic(

@@ -25,6 +25,11 @@ use crate::pool::{pool, Pool};
 use crate::upload::{hex, refusal, wait, SessionGate, UploadFailure, STALL_LIMIT};
 
 const POLL: Duration = Duration::from_millis(500);
+
+fn unfinished(body: &[u8]) -> Option<UploadFailure> {
+    crate::upload::unfinished_there(&String::from_utf8_lossy(body))
+}
+
 /// `ERR_BUSY` is "another job holds this destination" or "the failed copy is still
 /// closing": the second is momentary, the first is not, so bound the wait.
 const BUSY_TRIES: u32 = 20;
@@ -651,6 +656,9 @@ fn copy_job(
                     continue;
                 }
             };
+            if let Some(f) = unfinished(&reply.body).filter(|_| reply.status == gen::ERR_BUSY) {
+                return Err(f.into());
+            }
             match reply.status {
                 gen::STATUS_OK => {}
                 gen::ERR_UNKNOWN_JOB if issued => {
@@ -684,7 +692,10 @@ fn copy_job(
                     .into());
                 }
                 status => {
-                    return Err(refusal(status, format!("{kind} {from} -> {to}")).into());
+                    // AVA1 1.0.31 says why in the body; before, it was empty.
+                    let why = String::from_utf8_lossy(&reply.body);
+                    let sep = if why.is_empty() { "" } else { ": " };
+                    return Err(refusal(status, format!("{kind} {from} -> {to}{sep}{why}")).into());
                 }
             }
             let st = Status::decode(&reply.body)?;
