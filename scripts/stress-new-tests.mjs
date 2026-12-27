@@ -186,6 +186,11 @@ export function selftestCommands(cmds, testFile) {
   return { builds, runs, preps: [...new Set(preps)] };
 }
 
+/** Whether `make test-payload` has the file and leaves it out on this system. */
+export function skippedHere(cmds, testFile) {
+  return cmds.some((c) => c.startsWith(": ") && c.split(" ").includes(testFile));
+}
+
 /** A compile command with ASan + UBSan added when it has no sanitizer of its own. */
 export function withSanitizers(cmd) {
   if (/-fsanitize=/.test(cmd)) return cmd;
@@ -598,6 +603,11 @@ function runC(files, opts, tally, problems, notes) {
     const found = selftestCommands(cmds, file);
     const { preps } = found;
     if (found.builds.length === 0 || found.runs.length === 0) {
+      // The Makefile puts ":" before the self-tests this system can't run (SELFTEST_BSD_CC).
+      if (skippedHere(cmds, file)) {
+        notes.push(`${file}: not run here, make test-payload runs it on macOS and FreeBSD only`);
+        continue;
+      }
       problems.push(`${file}: make test-payload neither builds nor runs it (add it to the Makefile)`);
       continue;
     }

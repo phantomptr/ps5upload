@@ -1019,6 +1019,8 @@ SELFTEST_CC ?= $(if $(and $(filter Linux,$(shell uname)),$(shell command -v clan
 # Self-tests of code that uses BSD's sysctl, statfs or unmount: the PS5 and macOS have them, Linux
 # doesn't, so there they are skipped and say so (CI runs `make test-payload` on macOS).
 SELFTEST_BSD := $(filter-out Linux,$(shell uname))
+# A self-test that only compiles sysctl and never needs its answer runs on Linux too, with this.
+SELFTEST_SYSCTL := $(if $(SELFTEST_BSD),,-D_GNU_SOURCE -I$(PAYLOAD_DIR)/tests/hostshim-linux)
 SELFTEST_BSD_CC = $(if $(SELFTEST_BSD),$(SELFTEST_CC),:)
 SELFTEST_BSD_RUN = $(if $(SELFTEST_BSD),$(RUN_LIMITED),:)
 SELFTEST_BSD_OK = $(if $(SELFTEST_BSD),✓,skipped (macOS/FreeBSD only):)
@@ -1978,7 +1980,7 @@ test-payload: payload
 	@echo "✓ content databases read via SQL, with guarded writes"
 	@echo "Running Game Activity JSON self-test (host build)..."
 	@mkdir -p $(SELFTEST_DIR)/ps5upload-actjson
-	@$(SELFTEST_BSD_CC) -O2 -Wall -Wextra -Werror -pthread \
+	@$(SELFTEST_CC) $(SELFTEST_SYSCTL) -O2 -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/tests/hostshim \
 		-I$(PAYLOAD_DIR)/third_party/sqlite3 \
 		-DKERN_PROC_PROC=8 \
@@ -1991,8 +1993,8 @@ test-payload: payload
 		$(PAYLOAD_DIR)/src/content_db.c \
 		$(PAYLOAD_DIR)/tests/activity_json_selftest.c \
 		$(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o
-	@$(SELFTEST_BSD_RUN) $(SELFTEST_DIR)/ps5upload-actjson/selftest
-	@echo "$(SELFTEST_BSD_OK) every Game Activity tab names its titles, in the keys the engine reads"
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-actjson/selftest
+	@echo "✓ every Game Activity tab names its titles, in the keys the engine reads"
 	@echo "Running timed initializer serialization self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-timed-init-selftest \
