@@ -161,7 +161,7 @@ pub fn probe(host: &str, timeout: Duration) -> Result<DdpStatus> {
 /// node, for the Connection check.
 pub fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
     let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
-    let sockets = send_every_way(pkt.as_bytes(), addr, true);
+    let sockets = send_every_way(pkt.as_bytes(), addr, true, &mut Vec::new());
     if sockets.is_empty() {
         return Err(anyhow!("could not send SRCH to {addr} on any network"));
     }
@@ -171,7 +171,7 @@ pub fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
         timeout,
         PROBE_RESEND_EVERY,
         PROBE_RESENDS,
-        || send_every_way(pkt.as_bytes(), addr, true),
+        || send_every_way(pkt.as_bytes(), addr, true, &mut Vec::new()),
     )
     .ok_or_else(|| {
         anyhow!(
@@ -307,16 +307,33 @@ fn ask_again(
 
 /// Sends `pkt` to `addr` every way this machine can reach it: from the default route, and
 /// from each local interface on the console's subnet (unicast, plus that subnet's broadcast
-/// when `broadcast` or the unicast send failed). Returns the sockets that sent something.
+/// when `broadcast` or the unicast send failed). Returns the sockets that sent something, and
+/// writes down in `tries` what the system said to each.
 ///
 /// Why: a machine on Wi-Fi and Ethernet at once routes by its default interface, and a PS5 in
 /// rest mode was measured not answering over Wi-Fi at all ("Host is down", no ARP reply) while
 /// answering 620 on the same LAN over Ethernet. Sending only by the default route made both
 /// consoles look switched off.
-fn send_every_way(pkt: &[u8], addr: SocketAddr, broadcast: bool) -> Vec<UdpSocket> {
+fn send_every_way(
+    pkt: &[u8],
+    addr: SocketAddr,
+    broadcast: bool,
+    tries: &mut Vec<SendTry>,
+) -> Vec<UdpSocket> {
     let mut out = Vec::new();
+    let mut send = |s: &UdpSocket, from: Option<Ipv4Addr>, to: SocketAddr| {
+        let r = s.send_to(pkt, to);
+        let ok = r.is_ok();
+        tries.push(SendTry {
+            from: from.or_else(|| routed_from(to)).map(|a| a.to_string()),
+            to: to.to_string(),
+            bytes: r.as_ref().ok().copied(),
+            error: r.err().map(|e| e.to_string()),
+        });
+        ok
+    };
     if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
-        if s.send_to(pkt, addr).is_ok() {
+        if send(&s, None, addr) {
             out.push(s);
         }
     }
@@ -325,11 +342,11 @@ fn send_every_way(pkt: &[u8], addr: SocketAddr, broadcast: bool) -> Vec<UdpSocke
             let Ok(s) = UdpSocket::bind((local, 0)) else {
                 continue;
             };
-            let unicast = s.send_to(pkt, addr).is_ok();
+            let unicast = send(&s, Some(local), addr);
             let mut sent = unicast;
             if broadcast || !unicast {
                 let _ = s.set_broadcast(true);
-                sent |= s.send_to(pkt, (bcast, DDP_PORT)).is_ok();
+                sent |= send(&s, Some(local), (bcast, DDP_PORT).into());
             }
             if sent {
                 out.push(s);
@@ -337,6 +354,38 @@ fn send_every_way(pkt: &[u8], addr: SocketAddr, broadcast: bool) -> Vec<UdpSocke
         }
     }
     out
+}
+
+/// One datagram handed to the system, and what it said.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendTry {
+    /// This computer's address it leaves from; `None` when the system has no way to `to`.
+    pub from: Option<String>,
+    pub to: String,
+    /// The bytes the system took. It can still drop them (see [`wake`]).
+    pub bytes: Option<usize>,
+    pub error: Option<String>,
+}
+
+impl std::fmt::Display for SendTry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let from = self.from.as_deref().unwrap_or("no address");
+        write!(f, "{from} -> {}: ", self.to)?;
+        match (&self.error, self.bytes) {
+            (Some(e), _) => write!(f, "{e}"),
+            (None, n) => write!(f, "{} bytes", n.unwrap_or(0)),
+        }
+    }
+}
+
+/// The address the system's own routes send from towards `to`. Nothing is sent.
+fn routed_from(to: SocketAddr) -> Option<Ipv4Addr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect(to).ok()?;
+    match s.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(a) if !a.is_unspecified() => Some(a),
+        _ => None,
+    }
 }
 
 /// Waits up to `timeout` for the console at `addr` to answer on any of `sockets`, and parses
@@ -366,8 +415,7 @@ fn first_reply(sockets: &[UdpSocket], addr: SocketAddr, timeout: Duration) -> Op
 }
 
 /// This machine's IPv4 addresses on the same subnet as `dst`, with that subnet's broadcast
-/// address, one per interface that is up. Empty where interfaces cannot be listed (Windows):
-/// the default route alone is then used, as before.
+/// address, one per interface that is up.
 #[cfg(unix)]
 fn local_ipv4_on_subnet_of(dst: Ipv4Addr) -> Vec<(Ipv4Addr, Ipv4Addr)> {
     let mut out = Vec::new();
@@ -410,14 +458,27 @@ fn local_ipv4_on_subnet_of(dst: Ipv4Addr) -> Vec<(Ipv4Addr, Ipv4Addr)> {
     out
 }
 
+/// Windows: an adapter that is down is listed too; binding to its address fails, and
+/// [`send_every_way`] goes on with the next.
 #[cfg(not(unix))]
-fn local_ipv4_on_subnet_of(_dst: Ipv4Addr) -> Vec<(Ipv4Addr, Ipv4Addr)> {
-    Vec::new()
+fn local_ipv4_on_subnet_of(dst: Ipv4Addr) -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let mut out: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+    for iface in if_addrs::get_if_addrs().unwrap_or_default() {
+        let if_addrs::IfAddr::V4(v4) = &iface.addr else {
+            continue;
+        };
+        if v4.ip.is_loopback() || out.iter().any(|(l, _)| *l == v4.ip) {
+            continue;
+        }
+        if let Some(b) = same_subnet_broadcast(v4.ip, v4.netmask, dst) {
+            out.push((v4.ip, b));
+        }
+    }
+    out
 }
 
 /// The broadcast address of `local`/`mask` when `dst` is on that subnet; `None` otherwise, or
 /// for a mask too wide or too narrow to be a LAN (/0, /31, /32).
-#[cfg(any(unix, test))]
 fn same_subnet_broadcast(local: Ipv4Addr, mask: Ipv4Addr, dst: Ipv4Addr) -> Option<Ipv4Addr> {
     let (l, m, d) = (u32::from(local), u32::from(mask), u32::from(dst));
     if m == 0 || m.count_zeros() < 2 || (l & m) != (d & m) || l == d {
@@ -506,7 +567,7 @@ fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> 
     let sends = sends.max(1);
     let slice = (budget / sends).max(Duration::from_millis(1));
     for _ in 0..sends {
-        let sockets = send_every_way(pkt.as_bytes(), addr, true);
+        let sockets = send_every_way(pkt.as_bytes(), addr, true, &mut Vec::new());
         if sockets.is_empty() {
             return None;
         }
@@ -521,10 +582,25 @@ fn standby_probe_inner(host: &str, budget: Duration, sends: u32) -> Option<u16> 
 ///
 /// `credential` is the `user-credential` from the PS Remote Play app's own
 /// traffic; there is no way to derive it here, and a console ignores a WAKEUP
-/// carrying the wrong one. Sending is fire-and-forget — the console never
-/// acknowledges — so a successful return means the datagram left the host and
-/// nothing more.
+/// carrying the wrong one. A successful return means the system took the datagram and nothing
+/// more: a console that wakes answers `200 Ok`, but only seconds later.
+///
+/// It is sent [`WAKE_SENDS`] times, [`WAKE_GAP`] apart, the first before this returns and the
+/// rest in the background. One datagram from a socket that is closed at once was not seen on the
+/// wire on a Windows PC although the send succeeded (#1386), while a status question to the same
+/// console, whose socket waits for the answer, was. Probably the system still had to find out the
+/// console's hardware address and dropped what was waiting with the socket; not proven. A console
+/// that is already awake ignores the repeats.
 pub fn wake(host: &str, credential: &str) -> Result<()> {
+    wake_tries(host, credential).map(|_| ())
+}
+
+/// How often a WAKEUP is sent, and how far apart.
+pub const WAKE_SENDS: u32 = 4;
+pub const WAKE_GAP: Duration = Duration::from_millis(600);
+
+/// [`wake`], and what the system said to each datagram of the first round.
+pub fn wake_tries(host: &str, credential: &str) -> Result<Vec<SendTry>> {
     if credential.trim().is_empty() {
         return Err(anyhow!(
             "a user-credential is required to wake a console; capture it from \
@@ -546,25 +622,53 @@ pub fn wake(host: &str, credential: &str) -> Result<()> {
     // Every way the console can be reached, like a SRCH (see `send_every_way`). The
     // credential goes to the subnet's broadcast only from an interface whose unicast send
     // failed: it stays off the rest of the LAN whenever it can.
-    let sent = send_every_way(pkt.as_bytes(), addr, false);
+    send_wake(pkt.into_bytes(), addr, WAKE_GAP)
+}
+
+fn send_wake(pkt: Vec<u8>, addr: SocketAddr, gap: Duration) -> Result<Vec<SendTry>> {
+    let mut tries = Vec::new();
+    let sent = send_every_way(&pkt, addr, false, &mut tries);
+    // Never the credential: only where it went, and what the system said.
+    let said = |tries: &[SendTry]| {
+        let each: Vec<_> = tries.iter().map(|t| t.to_string()).collect();
+        each.join("; ")
+    };
     if sent.is_empty() {
-        crate::clog!(
-            Info,
-            "wake",
-            "ddp: {addr}: WAKEUP not sent: no network here reaches it"
-        );
+        let why = said(&tries);
+        crate::clog!(Info, "wake", "ddp: {addr}: WAKEUP not sent: {why}");
         return Err(anyhow!(
-            "could not send WAKEUP to {addr}: no network on this computer reaches it"
+            "could not send WAKEUP to {addr}: no network on this computer reaches it ({why})"
         ));
     }
-    // Never the credential: only that it went, and how many ways.
     crate::clog!(
         Debug,
         "wake",
-        "ddp: {addr}: WAKEUP sent ({} way(s)); the console never acknowledges it",
-        sent.len()
+        "ddp: {addr}: WAKEUP 1 of {WAKE_SENDS} handed to the system: {}",
+        said(&tries)
     );
-    Ok(())
+    let again = move || {
+        // Kept open to the end: closing one can drop what it still has to send.
+        let mut open = sent;
+        for n in 2..=WAKE_SENDS {
+            std::thread::sleep(gap);
+            let mut tries = Vec::new();
+            open.extend(send_every_way(&pkt, addr, false, &mut tries));
+            crate::clog!(
+                Debug,
+                "wake",
+                "ddp: {addr}: WAKEUP {n} of {WAKE_SENDS}: {}",
+                said(&tries)
+            );
+        }
+        std::thread::sleep(gap);
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("ddp-wake".into())
+        .spawn(again)
+    {
+        crate::clog!(Warn, "wake", "ddp: {addr}: WAKEUP sent once only: {e}");
+    }
+    Ok(tries)
 }
 
 #[cfg(test)]
@@ -629,6 +733,44 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
         assert!(parse_reply("hello there\n").is_err());
     }
 
+    /// #1386: one datagram got lost on the way out of a Windows PC.
+    #[test]
+    fn a_wake_is_sent_again_and_says_where_it_went() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        console
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let addr = console.local_addr().unwrap();
+        let tries = send_wake(b"WAKEUP\0".to_vec(), addr, Duration::from_millis(5)).unwrap();
+        assert_eq!(tries.len(), 1, "{tries:?}");
+        assert_eq!(tries[0].from.as_deref(), Some("127.0.0.1"));
+        assert_eq!(tries[0].bytes, Some(7));
+        assert_eq!(
+            tries[0].to_string(),
+            format!("127.0.0.1 -> {addr}: 7 bytes")
+        );
+        let mut buf = [0u8; 64];
+        for _ in 0..WAKE_SENDS {
+            let n = console.recv(&mut buf).unwrap();
+            assert_eq!(&buf[..n], b"WAKEUP\0");
+        }
+        console
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        assert!(console.recv(&mut buf).is_err(), "no more than WAKE_SENDS");
+    }
+
+    /// A send the system refuses is an error with its reason, never "sent".
+    #[test]
+    fn a_wake_that_cannot_leave_is_an_error() {
+        // An IPv4 socket has no way to an IPv6 address, on every system.
+        let addr: SocketAddr = "[2001:db8::1]:9302".parse().unwrap();
+        let e = send_wake(b"WAKEUP\0".to_vec(), addr, Duration::ZERO).unwrap_err();
+        let e = format!("{e:#}");
+        assert!(e.contains("no network on this computer reaches it"), "{e}");
+        assert!(e.contains("no address -> [2001:db8::1]:9302: "), "{e}");
+    }
+
     #[test]
     fn the_console_subnet_picks_the_interface_and_its_broadcast() {
         let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
@@ -670,7 +812,7 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
                 .send_to(b"HTTP/1.1 620 Server Standby\nhost-type:PS5\n", from)
                 .unwrap();
         });
-        let socks = send_every_way(b"SRCH * HTTP/1.1\n\0", addr, true);
+        let socks = send_every_way(b"SRCH * HTTP/1.1\n\0", addr, true, &mut Vec::new());
         assert!(!socks.is_empty());
         let st = first_reply(&socks, addr, Duration::from_secs(2)).unwrap();
         assert_eq!(st.code, CODE_STANDBY);

@@ -5940,10 +5940,14 @@ async fn ps5_power_wake(Json(req): Json<PowerWakeReq>) -> impl IntoResponse {
     let away_note = tailnet_engine::engine()
         .home_silent(&host)
         .then_some(tailnet_engine::WAKE_AWAY_NOTE);
-    match tokio::task::spawn_blocking(move || ps5upload_core::ddp::wake(&host, &cred)).await {
-        Ok(Ok(())) => (
+    match tokio::task::spawn_blocking(move || ps5upload_core::ddp::wake_tries(&host, &cred)).await {
+        // `ways`: where it left from and what the system said (#1386). It goes out a few times more
+        // after this answer.
+        Ok(Ok(ways)) => (
             StatusCode::OK,
-            Json(serde_json::json!({ "ok": true, "sent": true, "tailnet_note": away_note })),
+            Json(serde_json::json!({
+                "ok": true, "sent": true, "ways": ways, "tailnet_note": away_note
+            })),
         )
             .into_response(),
         Ok(Err(e)) => json_err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
