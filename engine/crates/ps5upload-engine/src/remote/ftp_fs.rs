@@ -55,6 +55,10 @@ const CONTROL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 const PUT_COMMIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// How long a session that is closed to make room waits for the server's goodbye.
 const GOODBYE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long a folder's listing stands in for a new one while files are put into it ([`Seen`]).
+const SEEN_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+/// Most folders remembered that way at once.
+const SEEN_FOLDERS: usize = 8;
 
 /// `fut`, or an error once the server has been silent for [`STEP`].
 async fn timed<T>(
@@ -460,6 +464,128 @@ pub(super) async fn certificate_fingerprint(addr: &str) -> Result<String, Remote
 /// clear and ask for it.
 const IMPLICIT_FTPS_PORT: u16 = 990;
 
+/// The names a folder held when it was last listed. Putting one file in place asks twice whether its
+/// name is free, and each time the whole folder was listed: 10 of the 21 round trips of a small file,
+/// slower with every file already there, and 40 ms each on a server that sends its "done" only once
+/// its "here it comes" was acknowledged (Nagle's algorithm against a delayed acknowledgement).
+///
+/// It is never believed alone, only together with the server's own answer about that very name a
+/// moment ago ([`FtpFs::surely_free`], [`RemoteFs::stat_target`]). Where the two differ, or the
+/// server gives no such answer, the folder is listed again.
+#[derive(Default)]
+struct Seen(StdMutex<Vec<SeenFolder>>);
+
+struct SeenFolder {
+    path: String,
+    at: std::time::Instant,
+    /// Each name in small letters, with the names that read so, and whether each is a folder.
+    names: std::collections::HashMap<String, Vec<(String, bool)>>,
+}
+
+impl Seen {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<SeenFolder>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn keep(&self, folder: &str, entries: &[Entry]) {
+        let mut names = std::collections::HashMap::<_, Vec<_>>::new();
+        for e in entries {
+            let same = names.entry(e.name.to_lowercase()).or_default();
+            same.push((e.name.clone(), e.is_dir));
+        }
+        let mut all = self.lock();
+        all.retain(|f| f.path != folder);
+        if all.len() >= SEEN_FOLDERS {
+            all.remove(0);
+        }
+        all.push(SeenFolder {
+            path: folder.to_string(),
+            at: std::time::Instant::now(),
+            names,
+        });
+    }
+
+    /// Whether a listing that is still good has no `path`, in any capital letters.
+    fn without(&self, path: &str) -> bool {
+        let (folder, name) = split_parent(path);
+        self.lock().iter().any(|f| {
+            f.path == folder
+                && f.at.elapsed() < SEEN_FOR
+                && !f.names.contains_key(&name.to_lowercase())
+        })
+    }
+
+    /// Whether `path` is known to be a file.
+    fn has_file(&self, path: &str) -> bool {
+        let (folder, name) = split_parent(path);
+        self.lock().iter().any(|f| {
+            f.path == folder
+                && f.at.elapsed() < SEEN_FOR
+                && f.names
+                    .get(&name.to_lowercase())
+                    .is_some_and(|same| same.iter().any(|(n, dir)| n == name && !dir))
+        })
+    }
+
+    /// We are putting the file `path` there.
+    fn add(&self, path: &str) {
+        self.remove(path);
+        let (folder, name) = split_parent(path);
+        if let Some(f) = self.lock().iter_mut().find(|f| f.path == folder) {
+            let same = f.names.entry(name.to_lowercase()).or_default();
+            same.push((name.to_string(), false));
+        }
+    }
+
+    /// We took `path` away.
+    fn remove(&self, path: &str) {
+        let (folder, name) = split_parent(path);
+        if let Some(f) = self.lock().iter_mut().find(|f| f.path == folder) {
+            let small = name.to_lowercase();
+            if let Some(same) = f.names.get_mut(&small) {
+                same.retain(|(n, _)| n != name);
+                if same.is_empty() {
+                    f.names.remove(&small);
+                }
+            }
+        }
+    }
+
+    /// Folders came, went or moved, or nobody knows what happened.
+    fn forget(&self) {
+        self.lock().clear();
+    }
+}
+
+/// Whether a server's SIZE tells a file that is there from one that is not. Some answer it with
+/// the same refusal for both.
+#[derive(Default)]
+struct SizeTells(std::sync::atomic::AtomicU8);
+
+impl SizeTells {
+    fn set(&self, yes: bool) {
+        self.0
+            .store(1 + u8::from(yes), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn get(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            0 => None,
+            n => Some(n == 2),
+        }
+    }
+}
+
+/// Has the acknowledgement of what `ftp` was last told sent now. The end of an upload says nothing
+/// more to the server, so it was put off for 40 ms, and a server that holds its next answer until then
+/// took that long over every file. Linux and Android only: no other system has a way to ask.
+async fn acknowledge(ftp: &Ftp) {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _ = ftp.get_ref().await.set_quickack(true);
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let _ = ftp;
+}
+
 /// A signed-in session, with what a data connection made by hand needs on FTPS ([`closing_words`]):
 /// the control connection's own TLS settings, which hold the session a server wants resumed.
 struct SignedIn {
@@ -531,7 +657,7 @@ async fn sign_in(t: &Target) -> Result<SignedIn, RemoteError> {
         tls.map(suppaftp::tokio::AsyncRustlsConnector::from)
             .ok_or_else(|| RemoteError::Io(format!("{addr}: no TLS")))
     };
-    let mut ftp = if implicit {
+    let ftp = if implicit {
         let connecting = Ftp::connect_secure_implicit(addr.as_str(), secure()?, &domain);
         tokio::time::timeout(STEP, connecting)
             .await
@@ -545,6 +671,17 @@ async fn sign_in(t: &Target) -> Result<SignedIn, RemoteError> {
         })
         .await?
     };
+    // The end of what is sent never waits for the server to acknowledge the part before it.
+    let _ = ftp.get_ref().await.set_nodelay(true);
+    let mut ftp = ftp.passive_stream_builder(|at| {
+        Box::pin(async move {
+            let data = tokio::net::TcpStream::connect(at)
+                .await
+                .map_err(FtpError::ConnectionError)?;
+            let _ = data.set_nodelay(true);
+            Ok(data)
+        })
+    });
     // A NAS behind a router often names its private address for passive data; use the one
     // we connected to instead.
     ftp.set_passive_nat_workaround(true);
@@ -716,6 +853,8 @@ pub struct FtpFs {
     /// Another session took this one's place: its read sessions are closed when a read ends.
     replaced: Arc<std::sync::atomic::AtomicBool>,
     pages: super::Pages,
+    seen: Seen,
+    size_tells: SizeTells,
 }
 
 /// A file being written over STOR on a session of its own. A failed or given-up write closes
@@ -838,6 +977,8 @@ impl FtpFs {
             closed: Default::default(),
             replaced: Default::default(),
             pages: Default::default(),
+            seen: Default::default(),
+            size_tells: Default::default(),
         })
     }
 
@@ -876,6 +1017,7 @@ impl FtpFs {
             return Ok(());
         }
         *s = self.sign_in_again().await?;
+        self.seen.forget();
         self.closed
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.replaced
@@ -919,7 +1061,10 @@ impl FtpFs {
         };
         let size = tokio::time::timeout(STEP, s.size(full.as_str())).await;
         let size_absent = match size {
-            Ok(Ok(n)) => return Probe::Present(Some(n as u64)),
+            Ok(Ok(n)) => {
+                self.size_tells.set(true);
+                return Probe::Present(Some(n as u64));
+            }
             Ok(Err(FtpError::UnexpectedResponse(r))) => r.status.code() == 550,
             _ => false,
         };
@@ -961,6 +1106,25 @@ impl FtpFs {
             Err(RemoteError::Unsupported(_)) => Ok(Vec::new()),
             other => other,
         }
+    }
+
+    /// [`Self::entries_if_readable`], remembered for the files that go into the folder next.
+    async fn entries_seen(&self, folder: &str) -> Result<Vec<Entry>, RemoteError> {
+        let listed = self.entries_if_readable(folder).await;
+        if let Ok(entries) = &listed {
+            self.seen.keep(folder, entries);
+        }
+        listed
+    }
+
+    /// Whether nothing is at `path`, told without a new listing: the folder's last one does not have
+    /// the name in any capital letters, and the server says right now that no such file is there. A
+    /// server that takes `A` and `a` for one name answers for either, so a file somebody else
+    /// put there meanwhile is seen. `false` when that is not certain: list the folder.
+    async fn surely_free(&self, path: &str) -> bool {
+        self.size_tells.get() == Some(true)
+            && self.seen.without(path)
+            && self.probe(path).await == Probe::Absent
     }
 
     /// Whether the server path `full` is a folder, asked by entering it. CWD names one exact
@@ -1457,7 +1621,7 @@ impl RemoteFs for FtpFs {
         }
         let (parent, name) = split_parent(trimmed);
         if let Some(e) = self
-            .entries_if_readable(parent)
+            .entries_seen(parent)
             .await?
             .into_iter()
             .find(|e| e.name == name)
@@ -1474,6 +1638,37 @@ impl RemoteFs for FtpFs {
             }),
             _ => Err(RemoteError::NotFound(format!("{path} not found"))),
         }
+    }
+
+    /// Not asked with CWD, which would see that folder too: Pure-FTPd answers each CWD into a folder
+    /// that is not there later than the last, a second a file after some dozens.
+    async fn stat_target(&self, path: &str) -> Result<Entry, RemoteError> {
+        let at = path.trim_end_matches('/');
+        if self.surely_free(at).await {
+            return Err(RemoteError::NotFound(format!("{path} not found")));
+        }
+        // Listed as a file, and still one the server gives a size for.
+        if self.seen.has_file(at) {
+            if let Probe::Present(Some(size)) = self.probe(at).await {
+                return Ok(Entry {
+                    name: split_parent(at).1.to_string(),
+                    is_dir: false,
+                    size,
+                    mtime: None,
+                });
+            }
+        }
+        self.stat(path).await
+    }
+
+    /// SIZE answers in one command, where [`Self::stat`] lists the folder: a move asks this about
+    /// every file it copied.
+    async fn file_size(&self, path: &str) -> Result<Option<u64>, RemoteError> {
+        if let Probe::Present(Some(n)) = self.probe(path.trim_end_matches('/')).await {
+            return Ok(Some(n));
+        }
+        let e = self.stat(path).await?;
+        Ok((!e.is_dir).then_some(e.size))
     }
 
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError> {
@@ -1560,6 +1755,7 @@ impl RemoteFs for FtpFs {
             })
             .await
         };
+        self.seen.forget();
         // Whether the folder is there is asked by entering it, never by listing it: a server
         // that reads a LIST argument as a pattern lists a folder that is not there as empty,
         // which made a failed MKD read as success.
@@ -1604,22 +1800,41 @@ impl RemoteFs for FtpFs {
     async fn rename(&self, from: &str, to: &str) -> Result<(), RemoteError> {
         let trimmed = to.trim_end_matches('/');
         let (parent, name) = split_parent(trimmed);
-        let listing = self.entries_if_readable(parent).await;
-        let probe = if listing.is_ok() {
-            self.probe(trimmed).await
-        } else {
-            Probe::Unknown
-        };
-        target_free(to, name, listing, probe)?;
         let (src, dst) = (under(&self.home, from), under(&self.home, to));
+        if !self.surely_free(trimmed).await {
+            let listing = self.entries_seen(parent).await;
+            let probe = if listing.is_ok() {
+                self.probe(trimmed).await
+            } else {
+                Probe::Unknown
+            };
+            target_free(to, name, listing, probe)?;
+        }
+        let file = self.seen.has_file(from);
         let mut s = self.control("a rename").await?;
+        // Asked once, about a file that is certainly there: does SIZE tell?
+        if file && self.size_tells.get().is_none() {
+            match tokio::time::timeout(STEP, s.size(src.as_str())).await {
+                Ok(Ok(_)) => self.size_tells.set(true),
+                Ok(Err(FtpError::UnexpectedResponse(_))) => self.size_tells.set(false),
+                // The rename finds out what is wrong with the connection.
+                _ => {}
+            }
+        }
         let host = self.host.as_str();
-        timed(host, "a rename", async {
+        let renamed = timed(host, "a rename", async {
             s.rename(src.as_str(), dst.as_str())
                 .await
                 .map_err(|e| map_err(host, e))
         })
-        .await
+        .await;
+        if renamed.is_ok() && file {
+            self.seen.remove(from);
+            self.seen.add(trimmed);
+        } else {
+            self.seen.forget();
+        }
+        renamed
     }
 
     /// STOR in binary mode: no limit on the whole file (a game file takes minutes), only on a
@@ -1639,21 +1854,18 @@ impl RemoteFs for FtpFs {
             )));
         }
         let full = under(&self.home, path);
+        self.seen.add(path);
+        // Binary since it signed in, and nothing asks for another type.
         let mut session = self.side_session().await?;
         let host = self.host.as_str();
         let s = &mut session.ftp;
-        timed(host, "starting an upload", async {
-            s.transfer_type(FileType::Binary)
-                .await
-                .map_err(|e| map_err(host, e))
-        })
-        .await?;
         let stream = timed(host, "starting an upload", async {
             s.put_with_stream(full.as_str())
                 .await
                 .map_err(|e| map_err(host, e))
         })
         .await?;
+        acknowledge(&session.ftp).await;
         Ok(Box::new(FtpWriter {
             session,
             readers: Arc::clone(&self.readers),
@@ -1670,7 +1882,9 @@ impl RemoteFs for FtpFs {
         timed(host, "removing a file", async {
             s.rm(full.as_str()).await.map_err(|e| map_err(host, e))
         })
-        .await
+        .await?;
+        self.seen.remove(path);
+        Ok(())
     }
 
     async fn remove_dir(&self, path: &str) -> Result<(), RemoteError> {
@@ -1680,6 +1894,7 @@ impl RemoteFs for FtpFs {
             ));
         }
         let full = under(&self.home, path);
+        self.seen.forget();
         let mut s = self.control("removing a folder").await?;
         let host = self.host.as_str();
         timed(host, "removing a folder", async {

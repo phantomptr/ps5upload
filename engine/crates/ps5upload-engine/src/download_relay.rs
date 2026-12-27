@@ -135,7 +135,7 @@ pub(crate) async fn place(
     // renames over a file, so the old one steps aside first and comes back if the swap fails:
     // a failure never leaves the server with neither.
     let old = format!("{target}.ps5upload-old");
-    let had_old = match fs.stat(target).await {
+    let had_old = match fs.stat_target(target).await {
         Ok(e) if !e.is_dir => {
             let _ = fs.remove_file(&old).await;
             fs.rename(target, &old).await.map_err(remote_err)?;
@@ -506,11 +506,11 @@ pub(crate) fn finish_move(
     }
     for (_, rel, size) in &r.files {
         let target = format!("{}/{rel}", r.dest_dir);
-        match rt.block_on(fs.stat(&target)) {
-            Ok(e) if !e.is_dir && e.size == *size => {}
-            Ok(e) => bail!(
+        match rt.block_on(fs.file_size(&target)) {
+            Ok(Some(n)) if n == *size => {}
+            Ok(n) => bail!(
                 "The copy of {rel} on the server is {} bytes, not {size}: {KEPT}.",
-                e.size
+                n.unwrap_or(0)
             ),
             Err(e) => bail!(
                 "The copy of {rel} could not be checked on the server ({}): {KEPT}.",
