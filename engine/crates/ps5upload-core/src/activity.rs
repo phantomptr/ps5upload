@@ -44,6 +44,11 @@ pub struct ActivityDbRow {
     pub name: Option<String>,
     #[serde(default)]
     pub total_seconds: Option<i64>,
+    /// `play_time` only: true when the console keeps no total of its own for the title and this is
+    /// the sum of its session log, which covers a few weeks and shrinks (all that is left of an
+    /// uninstalled game). None from a helper that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_log: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

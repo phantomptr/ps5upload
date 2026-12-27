@@ -34,6 +34,25 @@ describe("the play time card", () => {
     expect(playCard({ titles: [] }, "all")).toBeNull();
   });
 
+  it("shows the kept total for all time, and never counts it as this year's", () => {
+    const kept: PlayHistory = {
+      ...h,
+      titles: [
+        // Installed again: 100 h from before, one hour since. And a total set by hand.
+        { title_id: "PPSA1", name: "Back again", secs: 3_600, total_secs: 363_600, since_secs: 3_600 },
+        { title_id: "PPSA2", name: "Set", secs: 7_200, total_secs: 720_000, chosen: true, since_secs: 7_200 },
+        { title_id: "PPSA3", name: "Removed", secs: 0, total_secs: 36_000, since_secs: 0 },
+      ],
+    };
+    const all = playCard(kept, "all")!;
+    expect(all.top.map((t) => [t.name, t.secs])).toEqual([
+      ["Set", 720_000],
+      ["Back again", 363_600],
+      ["Removed", 36_000],
+    ]);
+    expect(playCard(kept, 2026)!.totalSecs).toBe(10_800);
+  });
+
   it("offers last year only while it is fresh", () => {
     expect(playPeriods(new Date(2027, 0, 5))).toEqual([2026, 2027, "all"]);
     expect(playPeriods(new Date(2027, 5, 5))).toEqual([2027, "all"]);

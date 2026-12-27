@@ -108,17 +108,13 @@ impl Live<'_> {
             shots: ps5upload_core::saves::list_screenshots(self.0)
                 .map(|l| l.items)
                 .unwrap_or_default(),
-            played: ps5upload_core::activity::activity_db_query(self.0, "play_time")
-                .inspect(|r| {
-                    crate::play_history::note(self.0, r);
-                })
-                .map(|r| {
-                    r.rows
+            played: crate::play_history::read(self.0)
+                .map(|(read, noted)| {
+                    let kept = noted.and_then(|n| n.kept);
+                    crate::play_totals::titles(&read, kept.as_ref())
                         .into_iter()
-                        .filter_map(|r| {
-                            let secs = u64::try_from(r.total_seconds?).ok()?;
-                            (secs > 0).then_some((r.title_id, secs))
-                        })
+                        .filter(|t| t.total_secs > 0)
+                        .map(|t| (t.title_id, t.total_secs))
                         .collect()
                 })
                 .unwrap_or_default(),

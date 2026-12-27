@@ -221,6 +221,22 @@ int main(void) {
           "a title with a console total but no logged session is listed");
     check(strstr(buf, "NPXS40000") == NULL, "a title with no time anywhere is not listed");
     check(strstr(buf, "\"source\":\"app_db\"") != NULL, "says the totals came from app.db");
+    check(strstr(buf, "\"total_seconds\":9000,\"name\":\"Bloodborne\",\"from_log\":false}") != NULL,
+          "says a row is the console's own total (#1381)");
+    check(strstr(buf, "\"total_seconds\":1420,\"from_log\":true}") != NULL,
+          "says a row is only the log's sessions (#1381)");
+    {
+        /* One user's table that cannot be read: a sum without it would look like lost play. */
+        sqlite3 *db = NULL;
+        assert(sqlite3_open(CONTENT_DB_APP, &db) == SQLITE_OK);
+        exec_or_die(db, "PRAGMA writable_schema=ON;"
+                        "UPDATE sqlite_master SET rootpage=9999 WHERE name='tbl_iconinfo_1000001';");
+        sqlite3_close(db);
+        assert(activity_db_query_json("play_time", buf, sizeof(buf), &written) == 0);
+        check(strstr(buf, "\"source\":\"app_db\"") == NULL,
+              "totals missing a user's part are not called the console's own");
+        make_app_db(CONTENT_DB_APP);
+    }
 
     /* ── 4. recently played did not regress ─────────────────────────── */
     printf("recently played\n");

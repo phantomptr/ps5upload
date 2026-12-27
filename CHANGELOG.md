@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 - **All DLCs of a game at once, on the PS5's own page (#1388).** In PS5 Minion the queue was full after 48 items, and pressing **Install all DLC** again started with the ones you already have. Now 512 fit, and only the missing ones are added. Needs the new helper; not tried on a real PS5.
 - **See how much space a dump needs before you start it (#1380).** It's an estimate from the installed game. For a game that was added as a folder it isn't known.
+- **A game's play time survives a reinstall (#1381).** PS5Upload adds the hours from before to the new ones. You can also set the total yourself with **Edit** on the game's page; that changes only what PS5Upload shows, not the number on the PS5. Needs the new helper; not tried on a real PS5.
 - **A computer you rename shows its new name on the PS5 at once.** If it was just connecting, the old name could stay for up to five minutes.
 - **A folder's info window in Files no longer says 0 bytes (#974).** It shows the size when it's known, and **Measure size** counts it.
 

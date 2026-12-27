@@ -7,6 +7,7 @@ import {
 import { gamePath } from "../../lib/gamePage";
 import { useMakeWay } from "../../lib/useMakeWay";
 import { useTrackedPlay, type TrackedPlay } from "../../lib/trackedPlay";
+import { shownSeconds, useKeptPlay, useKeptPlayStore } from "../../state/keptPlay";
 import { smpHandoffNote } from "../../lib/smpHandoffNote";
 import {
   dismissLibraryMove,
@@ -213,6 +214,7 @@ export function DriveRows({
   );
   // One read for every row: the same play time Game Activity shows.
   const trackedPlay = useTrackedPlay(host);
+  useKeptPlay(host);
   const smpRunning = useSmpRunning(host);
   const [expanded, setExpanded] = useState(false);
   const changed = useCallback(() => {
@@ -452,10 +454,15 @@ function LibraryRowImpl({
   const localPlaySeconds = usePlayTimeStore((s) =>
     entry.kind === "game" ? playSecondsFor(s, host, entry.titleId) : undefined,
   );
-  const playSeconds =
+  const kept = useKeptPlayStore((s) =>
+    entry.kind === "game" && entry.titleId ? s.byHost[hostOf(host)]?.titles.get(entry.titleId) : undefined,
+  );
+  const playSeconds = shownSeconds(
+    kept,
     trackedPlay && entry.kind === "game"
       ? (entry.titleId ? trackedPlay.get(entry.titleId)?.seconds : undefined)
-      : localPlaySeconds;
+      : localPlaySeconds,
+  );
   const kindLabel =
     entry.kind === "game"
       ? tr("library_row_kind_game", undefined, "Game")
@@ -2149,11 +2156,7 @@ function LibraryRowImpl({
           {playSeconds !== undefined && playSeconds > 60 && (
             <div
               className="mt-1 text-xs tabular-nums text-[var(--color-muted)]"
-              title={tr(
-                "library_play_time_tooltip",
-                undefined,
-                "Tracked while ps5upload is open and the title shows in PROC_LIST. Approximate.",
-              )}
+              title={tr("play_card_title", undefined, "Play time")}
             >
               {formatPlayTime(playSeconds)}
             </div>
