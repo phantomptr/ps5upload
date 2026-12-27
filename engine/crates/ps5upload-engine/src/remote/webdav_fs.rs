@@ -7,6 +7,7 @@
 //! in the connection's start folder, and the browser walks down from there. Nothing here
 //! writes file contents.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -408,6 +409,8 @@ struct BodyReader {
     piece: Vec<u8>,
     at: usize,
     ended: bool,
+    /// The bytes the request has taken so far.
+    taken: Arc<AtomicU64>,
 }
 
 impl std::io::Read for BodyReader {
@@ -428,6 +431,7 @@ impl std::io::Read for BodyReader {
         let n = buf.len().min(self.piece.len() - self.at);
         buf[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
         self.at += n;
+        self.taken.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
 }
@@ -437,6 +441,9 @@ struct WebdavWriter {
     tx: Option<tokio::sync::mpsc::Sender<BodyPiece>>,
     job: tokio::task::JoinHandle<Result<(), RemoteError>>,
     path: String,
+    /// The Content-Length, and what the request has taken of it.
+    size: u64,
+    taken: Arc<AtomicU64>,
 }
 
 impl WebdavWriter {
@@ -468,7 +475,12 @@ impl super::RemoteWriter for WebdavWriter {
 
     async fn finish(mut self: Box<Self>) -> Result<(), RemoteError> {
         if let Some(tx) = self.tx.take() {
-            if tx.send(BodyPiece::End).await.is_err() {
+            // With a Content-Length the request is done with the last byte and does not wait for
+            // the end: a quick server has answered by now, and nobody takes this any more. The
+            // answer decides, once the request took the whole file.
+            if tx.send(BodyPiece::End).await.is_err()
+                && self.taken.load(Ordering::Relaxed) != self.size
+            {
                 return Err(self.ended_early().await);
             }
         }
@@ -969,12 +981,15 @@ impl RemoteFs for WebdavFs {
         let host = self.host.clone();
         let shown = path.to_string();
         let (tx, rx) = tokio::sync::mpsc::channel::<BodyPiece>(PUT_QUEUE);
+        let taken = Arc::new(AtomicU64::new(0));
+        let body_taken = taken.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut body = BodyReader {
                 rx,
                 piece: Vec::new(),
                 at: 0,
                 ended: false,
+                taken: body_taken,
             };
             let mut req = ureq::http::Request::builder()
                 .method("PUT")
@@ -1001,6 +1016,8 @@ impl RemoteFs for WebdavFs {
             tx: Some(tx),
             job,
             path: path.to_string(),
+            size,
+            taken,
         }))
     }
     async fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
@@ -1125,6 +1142,111 @@ mod tests {
         let e = partial_answers(Some("bytes 0-99/1000"), 100, "nas").unwrap_err();
         assert!(e.to_string().contains("answered from 0"), "{e}");
         assert!(partial_answers(Some("pages 1-2"), 100, "nas").is_err());
+    }
+
+    /// A server that answers with the last byte: the request is over before the writer says the
+    /// file ended. That was an error although the file had arrived (found by Console-TestBed).
+    #[tokio::test]
+    async fn an_answer_before_the_writer_is_finished_is_the_answer() {
+        use super::super::RemoteWriter;
+        let writer = |answer: Result<(), RemoteError>, taken: u64| {
+            let (tx, rx) = tokio::sync::mpsc::channel::<BodyPiece>(PUT_QUEUE);
+            drop(rx); // the request is over
+            Box::new(WebdavWriter {
+                tx: Some(tx),
+                job: tokio::spawn(async move { answer }),
+                path: "/d/a.bin".into(),
+                size: 1000,
+                taken: Arc::new(AtomicU64::new(taken)),
+            })
+        };
+        writer(Ok(()), 1000).finish().await.unwrap();
+        // "OK" to a part of the file is not a file.
+        let e = writer(Ok(()), 999).finish().await.unwrap_err();
+        assert!(e.to_string().contains("was all sent"), "{e}");
+        // A refusal after the last byte stays one, with the server's words.
+        let full = || Err(RemoteError::Io("nas: PUT returned HTTP 507".into()));
+        let e = writer(full(), 1000).finish().await.unwrap_err();
+        assert!(e.to_string().contains("507"), "{e}");
+        let e = writer(full(), 10).finish().await.unwrap_err();
+        assert!(e.to_string().contains("507"), "{e}");
+        // More bytes than the request takes stay an error.
+        let e = writer(Ok(()), 1000).write(b"more").await.unwrap_err();
+        assert!(e.to_string().contains("was all sent"), "{e}");
+    }
+
+    /// The same with a real request, a file with nothing in it too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_is_written_to_a_server_that_answers_at_once() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (put, puts) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            for s in listener.incoming() {
+                let (mut s, mut got, mut one) = (s.unwrap(), Vec::new(), [0u8; 4096]);
+                let head = loop {
+                    if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    match s.read(&mut one) {
+                        Ok(n) if n > 0 => got.extend_from_slice(&one[..n]),
+                        _ => break got.len(),
+                    }
+                };
+                let text = String::from_utf8_lossy(&got[..head]).to_ascii_lowercase();
+                let len = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: ")?.trim().parse().ok())
+                    .unwrap_or(0usize);
+                while got.len() < head + len {
+                    let n = s.read(&mut one).unwrap();
+                    assert!(n > 0, "the body ended early");
+                    got.extend_from_slice(&one[..n]);
+                }
+                let answer = if text.starts_with("put ") {
+                    put.send(got[head..].to_vec()).unwrap();
+                    "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    let b = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/d/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"#;
+                    format!("HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())
+                };
+                let _ = s.write_all(answer.as_bytes());
+            }
+        });
+        let conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port,
+            share: String::new(),
+            user: "u".into(),
+            start_path: "/d".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+        };
+        let secret = Secret::Password {
+            password: "p".into(),
+        };
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        for data in [vec![7u8; 50_000], Vec::new()] {
+            let size = data.len() as u64;
+            let mut w = fs.create_writer("/d/a.bin", size, 0).await.unwrap();
+            for piece in data.chunks(20_000) {
+                w.write(piece).await.unwrap();
+            }
+            let arrived = tokio::task::block_in_place(|| {
+                puts.recv_timeout(std::time::Duration::from_secs(20))
+                    .unwrap()
+            });
+            assert_eq!(arrived, data);
+            // The answer is here and the request over before the writer says it is finished.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            w.finish().await.unwrap();
+        }
     }
 
     #[test]

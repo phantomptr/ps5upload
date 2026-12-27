@@ -18,6 +18,7 @@ What's new in ps5upload, written for humans.
 - **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
 - **Health Check finds installed PS4 games that can crash the PS5 (#1382).** It looks for the damaged add-on IDs that 14.0.11 warns about before an install, and names the games. It only reads.
 - **"Keep my set-up on this PS5" stays with that PS5.** If another PS5 later had the same address, for example in a friend's network, it would have got your console list and settings once you had confirmed it. The switch is now off for the new one.
+- **Copying a folder to a WebDAV server no longer stops halfway.** With many files it could end with "the server answered before … was all sent", although the file had arrived.
 - **A file that isn't a package, or whose beginning is damaged, is named** before anything is sent to the PS5's installer.
 - **Backup & Restore right after connecting** no longer says "Something else is using this console".
 - **Capture takes the whole page, in the right colours (#1378).** In a dark design the picture had light text on white, and it ended where the window does.
