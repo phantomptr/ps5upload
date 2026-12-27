@@ -5859,7 +5859,14 @@ async fn ps5_power_wake_login(Json(mut req): Json<PowerWakeLoginReq>) -> impl In
                 )
                 .into_response();
             }
-            Err(consoles_api::NoKeys::NotPaired) => {}
+            Err(consoles_api::NoKeys::NotPaired) => {
+                return json_err(
+                    StatusCode::BAD_REQUEST,
+                    "this PS5 isn't paired for Remote Play here, so it can't be woken and signed \
+                     in. Pair it once on the Play page",
+                )
+                .into_response();
+            }
         }
     }
     let host = req.host.clone();

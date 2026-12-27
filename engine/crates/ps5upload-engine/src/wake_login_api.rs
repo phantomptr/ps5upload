@@ -353,6 +353,18 @@ mod tests {
         assert_eq!(v["code"], "passcode_too_many");
     }
 
+    /// It said "regist_key: expected 32 hex chars, got 0".
+    #[tokio::test]
+    async fn a_console_that_was_never_paired_is_named_as_such() {
+        let req = serde_json::from_value(serde_json::json!({ "host": "192.0.2.77" })).unwrap();
+        let r = crate::ps5_power_wake_login(axum::Json(req)).await;
+        let (st, v) = body(axum::response::IntoResponse::into_response(r)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+        let e = v["error"].as_str().unwrap();
+        assert!(e.contains("isn't paired for Remote Play here"), "{e}");
+        assert!(!e.contains("hex"), "{e}");
+    }
+
     #[tokio::test]
     async fn an_automatic_wake_does_not_ask() {
         let (st, v) = body(start(console("1234", 5), false).await).await;
