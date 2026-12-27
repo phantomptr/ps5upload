@@ -6,9 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Uploads and downloads go on after connection trouble.** After several short breaks of the connection a transfer could stand still for 10 minutes or more and then fail, although the network was fine again. Needs the new helper; not tried on a real PS5.
+- **An upload no longer ends as done with a file missing** if something on the PS5 deleted that file before the upload was finished. It ends with an error that names the file, and trying again sends it. Needs the new helper.
 - **A dump that was cut off no longer looks like a whole one (#1380).** If the PS5 switches off while a game is being dumped, the dump is marked as incomplete, and the app and the Workshop tell you. Needs the new helper; not tried on a real PS5.
 - **The app notices when the PS5 is gone during a dump.** It used to wait for hours, or said later that the game had closed or a file was missing. Now it tells you after a few seconds that nothing comes from the PS5 any more, and says what happened when it's back.
-- **A dump to the computer goes on where it stopped.** If the PS5 switches off or the connection is lost for good, start the same dump into the same folder again. What you don't come back for is deleted at a later dump into that folder, after a week. A dump to a drive on the PS5 still starts over. Not tried on a real PS5.
+- **A dump to the computer goes on where it stopped.** If the PS5 switches off or the connection is lost for good, start the same dump into the same folder again. If the game's files have changed in between, it starts over. What you don't come back for is deleted at a later dump into that folder, after a week. A dump to a drive on the PS5 still starts over. Not tried on a real PS5.
 - **A warning before a dump on firmware 14.40 and newer.** Several PS5s switched off while Grand Theft Auto VI was being dumped. We don't know the cause yet. For others the same dump finished.
 - **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
 - **Health Check finds installed PS4 games that can crash the PS5 (#1382).** It looks for the damaged add-on IDs that 14.0.11 warns about before an install, and names the games. It only reads.
