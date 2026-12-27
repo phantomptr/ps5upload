@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.13
 
 - **All DLCs of a game at once, on the PS5's own page (#1388).** In PS5 Minion the queue was full after 48 items, and pressing **Install all DLC** again started with the ones you already have. Now 512 fit, and the ones already installed are left out. Needs the new helper; not tried on a real PS5.
 - **A dump to a drive on the PS5 goes on where it stopped.** If the PS5 switches off or you stop the dump, start the same dump again: files that arrived whole are kept and the rest is copied. If the game was updated or you choose other options, a half-copied game starts over. Needs the new helper; not tried on a real PS5.
