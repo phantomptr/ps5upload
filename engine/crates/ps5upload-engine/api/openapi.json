@@ -58,6 +58,13 @@
               "null"
             ]
           },
+          "log_seconds": {
+            "description": "`play_time` only, beside the console's own number: what its session log has of the title.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "name": {
             "type": [
               "string",
