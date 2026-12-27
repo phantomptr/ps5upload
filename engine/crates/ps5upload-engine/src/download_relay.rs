@@ -410,13 +410,15 @@ pub(crate) fn relay(
                             base + dl_bytes.load(Ordering::Relaxed) / 2,
                             Ordering::Relaxed,
                         );
-                        std::thread::sleep(Duration::from_millis(200));
+                        std::thread::park_timeout(Duration::from_millis(200));
                     }
                 })
             };
             let began = std::time::Instant::now();
             let got = console.pull(path, &staging, &dl, cancel);
             stop.store(true, Ordering::Relaxed);
+            // Woken, not waited for: the rest of its 200 ms was lost after every file.
+            mirror.thread().unpark();
             let _ = mirror.join();
             got?;
             let staged = staging.join(staged_name(path)?);
@@ -833,6 +835,23 @@ mod tests {
         );
         // Nothing left in staging on this computer.
         assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+    }
+
+    /// Every file waited for the rest of a 200 ms nap: half an hour for 10,000 small files (found by
+    /// Console-TestBed).
+    #[test]
+    fn many_small_files_do_not_wait_for_each_other() {
+        let tmp = Scratch::new("many");
+        let root = game(&tmp.0);
+        for i in 0..50 {
+            std::fs::write(root.join(format!("{i}.dat")), b"x").unwrap();
+        }
+        let fs = MemFs::new(&[]);
+        let t0 = std::time::Instant::now();
+        run(&fs, &DirConsole::new(&root), false, &tmp.0.join("staging")).unwrap();
+        assert!(fs.bytes("/shared/PS5/game/49.dat").is_some());
+        // The naps alone were 10 s.
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
     }
 
     #[test]
