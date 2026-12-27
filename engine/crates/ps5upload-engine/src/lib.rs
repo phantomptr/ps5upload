@@ -4276,7 +4276,8 @@ async fn ps5_fs_chmod(
 /// Snapshot the in-flight FS op identified by `op_id` (a 64-bit
 /// value the client generated and passed to fs/copy). Used by the
 /// client to drive a per-byte progress bar + speed indicator while
-/// the FS_COPY HTTP call is still blocked. Returns 404 if the op
+/// the FS_COPY HTTP call is still blocked. `silent_ms` is how long nothing has come from the
+/// console: a few seconds are normal, more may mean that it is off. Returns 404 if the op
 /// isn't currently registered (already finished or never started).
 #[derive(Deserialize)]
 struct FsOpStatusQuery {
@@ -4304,6 +4305,7 @@ async fn ps5_fs_op_status(
                 "total_bytes": snap.total_bytes,
                 "bytes_copied": snap.bytes_copied,
                 "cancel_requested": snap.cancel_requested,
+                "silent_ms": snap.silent_ms,
             })),
         )
             .into_response();
@@ -4327,6 +4329,7 @@ async fn ps5_fs_op_status(
                     "total_bytes": snap.total_bytes,
                     "bytes_copied": snap.bytes_copied,
                     "cancel_requested": snap.cancel_requested,
+                    "silent_ms": snap.silent_ms,
                 })),
             )
                 .into_response()

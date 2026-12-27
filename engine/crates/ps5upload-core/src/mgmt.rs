@@ -438,6 +438,10 @@ pub struct JobProgress {
     pub bytes_done: u64,
     pub bytes_total: u64,
     pub cancel_requested: bool,
+    /// How long the console has not answered, in milliseconds; 0 while it does. The rest is
+    /// what it said last.
+    #[serde(default)]
+    pub silent_ms: u64,
 }
 
 static TRANSPORT: RwLock<Option<Arc<dyn MgmtTransport>>> = RwLock::new(None);

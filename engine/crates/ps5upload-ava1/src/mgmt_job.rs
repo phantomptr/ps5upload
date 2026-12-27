@@ -12,8 +12,10 @@
 //!   flight maps an `op_id` to its console and job.
 //! * The wait survives a lost connection: the job runs on the console, a status poll after the
 //!   reconnect finds it (owner-keyed, not session-keyed), and a `job.run` sent again is
-//!   idempotent. A job the console no longer knows (it restarted) is started again, except a
-//!   backup snapshot, which would then be taken twice.
+//!   idempotent. A job the console no longer knows (it restarted) is started again, except the
+//!   ones [`reissuable`] names.
+//! * How long the console has been silent is part of the progress, so a person sees that it may be
+//!   off. A dump gives up after [`GONE_AFTER`]: its game is closed when the console comes back.
 //! * A failed job is the `MgmtError` callers know: `payload rejected <LABEL>: <cause>`, with the
 //!   status the console reported and its own cause token.
 
@@ -46,6 +48,9 @@ const EARLY_POLLS: [Duration; 4] = [
 const LISTED_WAIT: Duration = Duration::from_secs(3);
 /// Consecutive times the console may forget a job we started before the call gives up.
 const REISSUE_LIMIT: u32 = 3;
+/// A dump whose console has not answered for this long is over: a router that restarts is back
+/// sooner, a console that switched off is not (#1380: the app waited for up to 12 hours).
+const GONE_AFTER: Duration = Duration::from_secs(600);
 /// One status or cancel call may take this long (they answer in milliseconds).
 const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -68,6 +73,8 @@ pub fn op_id_of(job: &[u8; 16]) -> u64 {
 struct Shared {
     listed: bool,
     last: JobProgress,
+    /// Since when no call has got an answer.
+    quiet_since: Option<Instant>,
 }
 
 struct Entry {
@@ -147,13 +154,19 @@ fn cancelled(label: &str) -> anyhow::Error {
 }
 
 /// May a job the console has forgotten be started again? A backup snapshot makes a new
-/// snapshot each time, and a download would fetch the link again (or find its own finished
-/// file in the way); every other operation gives the same outcome when repeated.
+/// snapshot each time, a download would fetch the link again (or find its own finished file in
+/// the way), and a dump would find its own unfinished folder, or the game closed, and say that
+/// instead of what happened (#1380); every other operation gives the same outcome when repeated.
 fn reissuable(op: JobOp) -> bool {
     !matches!(
         op.id,
-        gen::JOB_OP_BACKUP_SNAPSHOT | gen::JOB_OP_CONSOLE_DOWNLOAD
+        gen::JOB_OP_BACKUP_SNAPSHOT | gen::JOB_OP_CONSOLE_DOWNLOAD | gen::JOB_OP_APP_DUMP
     )
+}
+
+/// Whether a console that has been `quiet` this long is taken for gone, and the wait for `op` with it.
+fn gone(op: JobOp, quiet: Duration) -> bool {
+    op.id == gen::JOB_OP_APP_DUMP && quiet >= GONE_AFTER
 }
 
 /// The deadline of a hash that just reported more bytes done: `limit` from now, never sooner
@@ -186,6 +199,7 @@ impl AvaTransport {
                 subject: call.subject.to_string(),
                 ..JobProgress::default()
             },
+            quiet_since: None,
         }));
         let _registered = register(
             call.op_id,
@@ -247,6 +261,7 @@ impl AvaTransport {
                     {
                         let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
                         sh.listed = true;
+                        sh.quiet_since = None;
                         sh.last = JobProgress {
                             kind: op.kind.to_string(),
                             subject: call.subject.to_string(),
@@ -255,6 +270,7 @@ impl AvaTransport {
                             bytes_done: st.bytes_durable,
                             bytes_total: st.bytes_total,
                             cancel_requested: cancel.load(Ordering::Relaxed),
+                            silent_ms: 0,
                         };
                     }
                     if op.id == gen::JOB_OP_HASH && st.bytes_durable > bytes_seen {
@@ -295,6 +311,19 @@ impl AvaTransport {
                     // management timeout is not evidence it is broken (final review #4:
                     // forgetting it made the next call's handshake end the uploads' session).
                     None => {
+                        let quiet = {
+                            let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
+                            // From the start of the call that got no answer.
+                            sh.quiet_since.get_or_insert(now).elapsed()
+                        };
+                        if issued && gone(op, quiet) {
+                            return Err(MgmtError {
+                                label: label.to_string(),
+                                status: gen::ERR_INTERNAL,
+                                cause: "console_gone".into(),
+                            }
+                            .into());
+                        }
                         tokio::time::sleep(
                             backoff.min(deadline.saturating_duration_since(Instant::now())),
                         )
@@ -335,6 +364,7 @@ impl AvaTransport {
                 if sh.listed || Instant::now() >= until {
                     let mut p = sh.last.clone();
                     p.cancel_requested = cancel.load(Ordering::Relaxed);
+                    p.silent_ms = sh.quiet_since.map_or(0, |t| t.elapsed().as_millis() as u64);
                     return Ok(Some(p));
                 }
             }
@@ -446,14 +476,26 @@ mod tests {
     }
 
     #[test]
-    fn only_a_snapshot_and_a_download_are_not_repeatable() {
+    fn only_a_snapshot_a_download_and_a_dump_are_not_repeatable() {
         for op in ps5upload_core::mgmt::ops::ALL {
             assert_eq!(
                 reissuable(*op),
-                op.id != gen::JOB_OP_BACKUP_SNAPSHOT && op.id != gen::JOB_OP_CONSOLE_DOWNLOAD,
+                op.id != gen::JOB_OP_BACKUP_SNAPSHOT
+                    && op.id != gen::JOB_OP_CONSOLE_DOWNLOAD
+                    && op.id != gen::JOB_OP_APP_DUMP,
                 "{}",
                 op.label
             );
         }
+    }
+
+    /// #1380: a dump's console that switched off is given up after ten minutes; a shorter break
+    /// (a router that restarts) and every other operation wait on.
+    #[test]
+    fn only_a_dump_gives_up_on_a_silent_console() {
+        use ps5upload_core::mgmt::ops;
+        assert!(!gone(ops::APP_DUMP, Duration::from_secs(300)));
+        assert!(gone(ops::APP_DUMP, GONE_AFTER));
+        assert!(!gone(ops::DELETE, GONE_AFTER * 6));
     }
 }

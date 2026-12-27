@@ -18,6 +18,8 @@ export interface DumpJob {
   total: number;
   /** Set once copying has started (before that the game is being started). */
   copying: boolean;
+  /** How long nothing has come from the PS5, in milliseconds (0 when it is not worth a word). */
+  silentMs?: number;
   result?: AppDumpResult;
   error?: string;
   stopping?: boolean;
@@ -34,6 +36,9 @@ interface DumpStore {
 const patch = (id: number, p: Partial<DumpJob>) =>
   useAppDumpStore.setState((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...p } : j)) }));
 
+/** A shorter silence is normal: a slow drive, a break in the Wi-Fi. */
+const SILENT_AFTER_MS = 10_000;
+
 /** One dump per console at a time (the helper runs one); the next waits its turn. */
 async function runNext(host: string): Promise<void> {
   const { jobs } = useAppDumpStore.getState();
@@ -48,6 +53,8 @@ async function runNext(host: string): Promise<void> {
     while (!finished) {
       try {
         const snap = await fsOpStatus(addr, job.id);
+        const silent = snap.silent_ms ?? 0;
+        patch(job.id, { silentMs: silent >= SILENT_AFTER_MS ? silent : 0 });
         if (snap.total_bytes > 0) {
           patch(job.id, { copying: true, done: snap.bytes_copied, total: snap.total_bytes });
           task.report({ progress: { current: snap.bytes_copied, total: snap.total_bytes, unit: "bytes" } });
@@ -105,6 +112,11 @@ export const useAppDumpStore = create<DumpStore>(() => ({
 
 /** A helper's cause as the person reads it. */
 export function dumpErrorKey(error: string): { key: string; fallback: string } {
+  // Before the others: what the app saw next is in the text after these.
+  if (error.includes("job_lost"))
+    return { key: "dump_err_lost", fallback: "The PS5 switched off or restarted, or the game closed, while the dump ran. What was copied is not a whole game." };
+  if (error.includes("console_gone"))
+    return { key: "dump_err_gone", fallback: "The PS5 stopped answering, so the dump ended. What was copied is not a whole game." };
   if (error.includes("dump_exists"))
     return { key: "dump_err_exists", fallback: "A dump of this game is already in that folder. Delete or rename it first." };
   if (error.includes("dump_no_space"))

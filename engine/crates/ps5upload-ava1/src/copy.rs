@@ -34,6 +34,8 @@ const REISSUE_LIMIT: u32 = 5;
 struct Op {
     snap: FsOpSnapshot,
     cancel: Arc<AtomicBool>,
+    /// When an [`EngineOp`] last got further, while it reads from the console.
+    moved: Option<std::time::Instant>,
 }
 
 /// How long a cancel for an op the engine has not registered yet waits for it to register
@@ -101,8 +103,10 @@ fn register(op_id: u64, kind: &str, from: &str, to: &str) -> Result<(Registered,
                 total_bytes: 0,
                 bytes_copied: 0,
                 cancel_requested: early,
+                silent_ms: 0,
             },
             cancel: cancel.clone(),
+            moved: None,
         },
     );
     Ok((Registered(op_id), cancel))
@@ -131,8 +135,18 @@ impl EngineOp {
     /// What is done of how much, in bytes.
     pub fn progress(&self, done: u64, total: u64) {
         if let Some(op) = ops().lock().unwrap().get_mut(&self.op_id) {
+            if op.moved.is_none() || op.snap.bytes_copied != done {
+                op.moved = Some(std::time::Instant::now());
+            }
             op.snap.total_bytes = total;
-            op.snap.bytes_copied = done.min(total.max(done));
+            op.snap.bytes_copied = done;
+        }
+    }
+
+    /// Nothing is read from the console now: the time without progress says nothing about it.
+    pub fn reading_ended(&self) {
+        if let Some(op) = ops().lock().unwrap().get_mut(&self.op_id) {
+            op.moved = None;
         }
     }
 
@@ -158,7 +172,10 @@ pub fn record_status(op_id: u64, st: &Status) {
 /// The snapshot for an op this module runs; `None` for any other id, so the caller falls
 /// through to the management job query (which is how the console's own jobs keep working).
 pub fn op_snapshot(op_id: u64) -> Option<FsOpSnapshot> {
-    ops().lock().unwrap().get(&op_id).map(|o| o.snap.clone())
+    ops().lock().unwrap().get(&op_id).map(|o| FsOpSnapshot {
+        silent_ms: o.moved.map_or(0, |t| t.elapsed().as_millis() as u64),
+        ..o.snap.clone()
+    })
 }
 
 /// Asks an op this module runs to stop. `false` for an id it does not own, in which case

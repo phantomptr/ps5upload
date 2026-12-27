@@ -58,6 +58,8 @@ struct Script {
     run_delay_ms: u64,
     /// The console does not advertise CAP_MGMT (an older helper): the transport sends nothing.
     no_cap: bool,
+    /// At this poll the console says nothing for so long.
+    mute_at: Option<(u32, Duration)>,
 }
 
 #[derive(Default)]
@@ -109,6 +111,19 @@ fn handle(c: &Mutex<Console>, method: u16, body: &[u8]) -> RpcReply {
         };
         if delay > 0 {
             std::thread::sleep(Duration::from_millis(delay)); // not listed until it answers
+        }
+    }
+    if method == gen::METHOD_JOB_STATUS {
+        let mute = {
+            let c = c.lock().unwrap();
+            let polls = c.jobs.values().map(|j| j.polls + 1).max();
+            c.script
+                .mute_at
+                .filter(|(at, _)| polls == Some(*at) && !c.forgot)
+        };
+        if let Some((_, long)) = mute {
+            c.lock().unwrap().forgot = true; // once per console
+            std::thread::sleep(long);
         }
     }
     let mut c = c.lock().unwrap();
@@ -493,21 +508,62 @@ async fn a_job_the_console_forgot_is_started_again_except_a_snapshot() {
         2,
         "the run was repeated once"
     );
-    // A snapshot would be taken twice: it is an error instead.
-    let (t, _p, c, st) = console("forget-snap", script).await;
-    let e = run_op(
-        &t,
-        &c,
-        ops::BACKUP_SNAPSHOT,
-        r#"{"tag":"t","path":"/data/x"}"#,
-        0,
-        "",
-        T,
+    // A snapshot would be taken twice, and a dump would find the game closed and say only that
+    // (#1380): they are an error instead.
+    for op in [ops::BACKUP_SNAPSHOT, ops::APP_DUMP] {
+        let (t, _p, c, st) = console(&format!("forget-{}", op.kind), script.clone()).await;
+        let e = run_op(&t, &c, op, r#"{"tag":"t","path":"/data/x"}"#, 0, "", T)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("payload rejected {}: job_lost", op.label)
+        );
+        assert_eq!(st.lock().unwrap().runs.len(), 1);
+    }
+}
+
+/// #1380: a PS5 that switches off in the middle says nothing any more; the progress says since
+/// when, and is as before once it answers again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_console_that_stops_answering_shows_in_the_progress() {
+    let (t, _p, c, _st) = console(
+        "mute",
+        Script {
+            finish_at: 12,
+            mute_at: Some((3, Duration::from_secs(11))),
+            result: b"{}".to_vec(),
+            ..Script::default()
+        },
     )
-    .await
-    .unwrap_err();
-    assert_eq!(e.to_string(), "payload rejected BACKUP_SNAPSHOT: job_lost");
-    assert_eq!(st.lock().unwrap().runs.len(), 1);
+    .await;
+    let (t2, c2) = (t.clone(), c.clone());
+    let runner = tokio::spawn(async move {
+        run_op(
+            &t2,
+            &c2,
+            ops::APP_DUMP,
+            "{}",
+            9_400,
+            "PPSA01234",
+            Duration::from_secs(60),
+        )
+        .await
+    });
+    let mut longest = 0;
+    let mut last = 0;
+    while !runner.is_finished() {
+        let (t3, c3) = (t.clone(), c.clone());
+        let p = tokio::task::spawn_blocking(move || t3.job_progress(&c3, 9_400)).await;
+        if let Some(p) = p.unwrap().unwrap().flatten() {
+            longest = longest.max(p.silent_ms);
+            last = p.silent_ms;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(runner.await.unwrap().unwrap().unwrap(), b"{}");
+    assert!(longest >= 10_000, "silent for {longest} ms at most");
+    assert_eq!(last, 0, "it answers again");
 }
 
 #[tokio::test(flavor = "multi_thread")]

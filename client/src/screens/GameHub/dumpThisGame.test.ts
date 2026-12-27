@@ -53,4 +53,10 @@ describe("dumping from the game page", () => {
     expect(dumpErrorKey("dump_exists: /x is already there").key).toBe("dump_err_exists");
     expect(dumpErrorKey("dump_no_space: the game needs").key).toBe("dump_err_space");
   });
+
+  it("says that the PS5 went off, not what the app met afterwards", () => {
+    expect(dumpErrorKey("payload rejected APP_DUMP: job_lost").key).toBe("dump_err_lost");
+    expect(dumpErrorKey("job_lost: dump_io_failed: copying /x: No such file or directory").key).toBe("dump_err_lost");
+    expect(dumpErrorKey("console_gone: dump_io_failed: no durable progress for 600s; giving up").key).toBe("dump_err_gone");
+  });
 });

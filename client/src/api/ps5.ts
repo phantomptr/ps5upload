@@ -1828,6 +1828,8 @@ export interface FsOpStatusSnapshot {
   total_bytes: number;
   bytes_copied: number;
   cancel_requested: boolean;
+  /** How long nothing has come from the console, in milliseconds. */
+  silent_ms?: number;
 }
 
 export async function fsOpStatus(

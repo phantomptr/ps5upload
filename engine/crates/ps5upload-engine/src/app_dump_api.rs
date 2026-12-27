@@ -103,6 +103,24 @@ fn mount_path(title_id: &str) -> String {
     format!("/mnt/sandbox/pfsmnt/{title_id}-app0")
 }
 
+/// Why copying a running game to the computer failed, from what the console says about the game's
+/// folder right after: `Ok(true)` it is still there. A console that switched off and is on again
+/// answers that the file is missing, which says nothing to a person (#1380).
+fn why_it_ended(e: anyhow::Error, mounted: anyhow::Result<bool>) -> anyhow::Error {
+    match mounted {
+        Ok(true) => e,
+        // The helper answers, and the game's files are not there any more.
+        Ok(false) => e.context("job_lost"),
+        Err(m)
+            if m.downcast_ref::<ps5upload_core::mgmt::MgmtError>()
+                .is_some() =>
+        {
+            e.context("job_lost")
+        }
+        Err(_) => e.context("console_gone"),
+    }
+}
+
 /// Start the game if its files are not mounted, and wait until they are.
 fn ensure_running(addr: &str, title_id: &str) -> anyhow::Result<()> {
     let mount = mount_path(title_id);
@@ -378,7 +396,13 @@ mod to_computer {
                     &mut |s, into, kind| download(addr, s, into, kind, true, &op, &mut got, total),
                 )
             };
-            fetch(&mount_path(id), &format!("{id}-app"))?;
+            fetch(&mount_path(id), &format!("{id}-app")).map_err(|e| {
+                if op.cancelled() {
+                    return e;
+                }
+                let now = ps5upload_core::fs_ops::fs_stat(addr, &mount_path(id));
+                super::why_it_ended(e, now.map(|s| s.kind == "dir"))
+            })?;
             let game = work.join("m").join(format!("{id}-app0"));
             overlay(&work.join("s").join(format!("{id}-app")), &game)?;
             let mut dlc = Vec::new();
@@ -588,12 +612,15 @@ mod to_computer {
                 Some(op.cancel_flag()),
             );
             stop.store(true, Ordering::Relaxed);
+            op.reading_ended();
             // At once, not at its next look: thousands of small files come one by one here.
             told.thread().unpark();
+            let _ = told.join();
             match r {
                 Ok(n) => {
                     *got = base + n;
                     op.progress(*got, total);
+                    op.reading_ended();
                     Ok(())
                 }
                 Err(_) if op.cancelled() => Err(anyhow::anyhow!("cancelled")),
@@ -870,6 +897,22 @@ mod tests {
             note_decrypt_left_out(&mut done, wanted, allowed);
             assert_eq!(done.decrypt_skipped, says);
         }
+    }
+
+    /// #1380: the PS5 switched off in the middle and was on again, or still off.
+    #[test]
+    fn a_console_that_went_off_is_named_not_its_missing_file() {
+        let failed = || anyhow::anyhow!("dump_io_failed: copying /x: No such file or directory");
+        let refused = ps5upload_core::mgmt::MgmtError {
+            label: "FS_STAT".into(),
+            status: 1,
+            cause: "not_found".into(),
+        };
+        let says = |m: anyhow::Result<bool>| format!("{:#}", why_it_ended(failed(), m));
+        assert!(says(Ok(true)).starts_with("dump_io_failed"));
+        assert!(says(Ok(false)).starts_with("job_lost: dump_io_failed"));
+        assert!(says(Err(refused.into())).starts_with("job_lost: "));
+        assert!(says(Err(anyhow::anyhow!("timed out"))).starts_with("console_gone: "));
     }
 
     #[test]

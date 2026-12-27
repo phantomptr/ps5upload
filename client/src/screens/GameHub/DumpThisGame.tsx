@@ -14,7 +14,7 @@ import {
   Toggle,
 } from "../../components";
 import { transferAddr } from "../../lib/addr";
-import { formatBytes } from "../../lib/format";
+import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
 import {
@@ -184,6 +184,15 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
                   "Starting the game so its files can be read…",
                 )}
           </p>
+          {!!job.silentMs && (
+            <p className="text-xs text-[var(--color-bad)]" role="status" data-testid="dump-silent">
+              {tr(
+                "dump_silent",
+                { time: formatDuration(job.silentMs / 1000) },
+                `Nothing has come from the PS5 for ${formatDuration(job.silentMs / 1000)}. It may be switched off.`,
+              )}
+            </p>
+          )}
         </>
       )}
       {job.state === "done" && job.result && (
