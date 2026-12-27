@@ -54,12 +54,17 @@ describe("CAPTURE_OPTIONS", () => {
 
 describe("captureAppScreenshot", () => {
   it("throws and logs a readable error when the drawing rejects with an Event", async () => {
-    vi.stubGlobal("document", { getElementById: () => ({}), body: {} });
+    vi.stubGlobal("document", {
+      getElementById: () => ({ querySelectorAll: () => [] }),
+      body: {},
+      documentElement: {},
+    });
+    vi.stubGlobal("getComputedStyle", () => ({ backgroundColor: "rgb(9, 9, 11)" }));
     toPng.mockRejectedValue({ type: "error", target: { tagName: "IMG", src: "blob:app/1?17" } });
     await expect(captureAppScreenshot()).rejects.toThrow(
       "a picture on the screen could not be loaded (blob:app/1?17)",
     );
-    expect(toPng.mock.calls[0][1]).toBe(CAPTURE_OPTIONS);
+    expect(toPng.mock.calls[0][1]).toEqual({ ...CAPTURE_OPTIONS, backgroundColor: "rgb(9, 9, 11)" });
     const last = useLogsStore.getState().entries.slice(-1)[0];
     expect(last?.message).toBe(
       "capture failed: a picture on the screen could not be loaded (blob:app/1?17)",

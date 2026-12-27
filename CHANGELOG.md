@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 - **The app notices when the PS5 is gone during a dump.** It used to wait for hours, or said later that the game had closed or a file was missing. Now it tells you after a few seconds that nothing comes from the PS5 any more, and says what happened when it's back.
 - **A warning before a dump on firmware 14.40 and newer.** Several PS5s switched off while Grand Theft Auto VI was being dumped. We don't know the cause yet. For others the same dump finished.
 - **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
+- **Capture takes the whole page, in the right colours (#1378).** In a dark design the picture had light text on white, and it ended where the window does.
 - **A link that doesn't lead to a package says so.** If it had expired or opened a web page, an install could end with only a code from the PS5.
 
 ## 14.0.11

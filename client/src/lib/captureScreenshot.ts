@@ -72,6 +72,35 @@ export const CAPTURE_OPTIONS: NonNullable<Parameters<typeof toPng>[1]> = {
   onImageErrorHandler: () => undefined,
 };
 
+/** The colour behind the app. It belongs to the page, not to the drawn element: without it the
+ *  picture was see-through, and a dark design's light text stood on white (#1378). */
+function pageColour(): string {
+  const seen = (el: Element) => getComputedStyle(el).backgroundColor;
+  const clear = (c: string) => !c || c === "transparent" || /,\s*0\)$|\/\s*0\)$/.test(c);
+  return [document.body, document.documentElement].map(seen).find((c) => !clear(c)) ?? "#000";
+}
+
+/** A picture taller than this is cut: the memory for drawing it grows with its height. */
+const MAX_HEIGHT = 12_000;
+
+/** Makes the app as tall as the page that scrolls inside it, so the drawing has all of it and not
+ *  only the part on screen (#1378). Returns what puts it back, the scroll position included. */
+function unrolled(root: HTMLElement): () => void {
+  const page = [...root.querySelectorAll<HTMLElement>(".tab-room")].find((e) => e.clientHeight > 0);
+  const more = page ? page.scrollHeight - page.clientHeight : 0;
+  if (!page || more <= 0) return () => {};
+  const { height, minHeight } = root.style;
+  const top = page.scrollTop;
+  const tall = `${Math.min(root.clientHeight + more, MAX_HEIGHT)}px`;
+  root.style.height = tall;
+  root.style.minHeight = tall;
+  return () => {
+    root.style.height = height;
+    root.style.minHeight = minHeight;
+    page.scrollTop = top;
+  };
+}
+
 /** A capture failure in words. What is thrown is an Error, a string, or the DOM `error` Event of
  *  a picture (or of the finished drawing) that did not load, which prints "[object Event]". */
 export function captureErrorText(e: unknown): string {
@@ -95,7 +124,8 @@ export function captureErrorText(e: unknown): string {
 }
 
 /**
- * Capture the whole app (the #root subtree, falling back to body) and save it.
+ * Capture the whole app (the #root subtree, falling back to body) and save it: the open page from
+ * its top to its end, on the design's own background.
  * Throws on failure (the caller shows feedback); logs either way so the action
  * itself appears in the bug log.
  */
@@ -107,13 +137,16 @@ export async function captureAppScreenshot(): Promise<SavedShot> {
   if (!node) throw new Error("no DOM to capture");
 
   let dataUrl: string;
+  const rollUp = unrolled(node as HTMLElement);
   try {
-    dataUrl = await toPng(node as HTMLElement, CAPTURE_OPTIONS);
+    dataUrl = await toPng(node as HTMLElement, { ...CAPTURE_OPTIONS, backgroundColor: pageColour() });
   } catch (e) {
     const text = captureErrorText(e);
     log.error("screenshot", `capture failed: ${text}`);
     // What the drawing rejects with is often a picture's `error` Event, not an Error.
     throw e instanceof Error ? e : new Error(text);
+  } finally {
+    rollUp();
   }
 
   const base64 = dataUrl.split(",", 2)[1] ?? "";
