@@ -375,7 +375,15 @@ mod to_computer {
             let total = lite.source_bytes + lite.bytes;
             // What an earlier try of this dump left, when the console went away in the middle.
             let what = Going::what(id, &lite);
-            let going = std::cell::RefCell::new(Going::open(&work, &what));
+            let mut going = Going::open(&work, &what);
+            if !going.still_the_same(&work.join("m"), &mut |p| source_of(addr, p)) {
+                crate::log_info!(
+                    "app_dump: {id} changed since the dump was cut off: from the start"
+                );
+                remove_tree(&work);
+                going = Going::open(&work, &what);
+            }
+            let going = std::cell::RefCell::new(going);
             remove_tree(&work.join("s"));
             check_room(local, total.saturating_sub(on_disk(&work.join("m"))))?;
             sweep_left(local, &work);
@@ -420,7 +428,6 @@ mod to_computer {
             };
             fetch(&mount_path(id), &format!("{id}-app")).map_err(why)?;
             let game = work.join("m").join(format!("{id}-app0"));
-            overlay(&work.join("s").join(format!("{id}-app")), &game)?;
             let mut dlc = Vec::new();
             for name in &lite.dlc {
                 if std::fs::symlink_metadata(local.join(name)).is_ok() {
@@ -431,8 +438,13 @@ mod to_computer {
                     continue;
                 }
                 fetch(&format!("/mnt/sandbox/pfsmnt/{name}"), name).map_err(why)?;
-                overlay(&work.join("s").join(name), &work.join("m").join(name))?;
                 dlc.push(name.clone());
+            }
+            // Only now, with everything here: until then a try that goes on compares what arrived
+            // with the console's own files.
+            overlay(&work.join("s").join(format!("{id}-app")), &game)?;
+            for name in &dlc {
+                overlay(&work.join("s").join(name), &work.join("m").join(name))?;
             }
             // In place: the game, then its DLC beside it.
             std::fs::rename(&game, &out)
@@ -797,6 +809,19 @@ mod to_computer {
             g
         }
 
+        /// Whether everything that arrived is still what the console has, by each file's size and
+        /// date: a game built anew under the same version, with files of the same sizes, would be
+        /// mixed with the old one. What can't be looked at counts as changed. `landed` is the folder
+        /// the console's sources were copied into, `source` lists one of them.
+        pub(super) fn still_the_same(&self, landed: &Path, source: &mut SourceOf) -> bool {
+            self.done.iter().all(|src| {
+                let Some((_, name)) = src.split_once("/mnt/sandbox/pfsmnt/") else {
+                    return false;
+                };
+                same_as_source(src, &landed.join(name), source)
+            })
+        }
+
         pub(super) fn has(&self, src: &str) -> bool {
             self.done.iter().any(|d| d == src)
         }
@@ -816,6 +841,52 @@ mod to_computer {
             if let Err(e) = ok {
                 crate::log_warn!("app_dump: could not write {}: {e}", self.file.display());
             }
+        }
+    }
+
+    /// One of the console's files or folders, as a listing shows it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(super) enum Source {
+        /// Its size, and its date in Unix seconds.
+        File(u64, i64),
+        /// The names in it.
+        Folder(Vec<String>),
+    }
+    type SourceOf<'a> = dyn FnMut(&str) -> anyhow::Result<Source> + 'a;
+
+    fn source_of(addr: &str, path: &str) -> anyhow::Result<Source> {
+        let s = ps5upload_core::fs_ops::fs_stat(addr, path)?;
+        if s.kind != "dir" {
+            return Ok(Source::File(s.size, s.mtime as i64));
+        }
+        Ok(Source::Folder(
+            list_folder(addr, path)?.into_iter().map(|e| e.0).collect(),
+        ))
+    }
+
+    fn same_as_source(src: &str, here: &Path, source: &mut SourceOf) -> bool {
+        let Ok(m) = std::fs::metadata(here) else {
+            return false;
+        };
+        match source(src) {
+            Ok(Source::File(size, date)) => {
+                let mine = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(-1, |d| d.as_secs() as i64);
+                // A FAT drive keeps even seconds only.
+                m.is_file() && m.len() == size && (mine - date).abs() <= 2
+            }
+            Ok(Source::Folder(names)) => {
+                let count = std::fs::read_dir(here).map_or(0, |d| d.count());
+                m.is_dir()
+                    && count == names.len()
+                    && names
+                        .iter()
+                        .all(|n| same_as_source(&format!("{src}/{n}"), &here.join(n), source))
+            }
+            Err(_) => false,
         }
     }
 
@@ -1083,6 +1154,63 @@ mod tests {
         let e = || anyhow::anyhow!("dump_io_failed: x");
         assert!(console_went(&e().context("console_gone").context("more")));
         assert!(!console_went(&e()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A game built anew under the same version, its files as large as before: not one old file may
+    /// stay (found by Console-TestBed).
+    #[test]
+    fn a_dump_does_not_go_on_with_another_build_of_the_game() {
+        use to_computer::{work_dir, Going, Source};
+        let d = std::env::temp_dir().join(format!("p5u-dump-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let work = work_dir(&d, "PPSA01234");
+        let mut g = Going::open(&work, "x");
+        let root = "/mnt/sandbox/pfsmnt/PPSA01234-app0";
+        let m = work.join("m");
+        let data = m.join("PPSA01234-app0/data");
+        std::fs::create_dir_all(data.join("sub")).unwrap();
+        let put = |p: &std::path::Path, bytes: &[u8], date: u64| {
+            std::fs::write(p, bytes).unwrap();
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(date);
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(t).unwrap();
+        };
+        put(&data.join("a.bin"), b"1234", 1_700_000_000);
+        put(&data.join("sub/b.bin"), b"56", 1_700_000_100);
+        put(&m.join("PPSA01234-app0/eboot.bin"), b"e", 1_700_000_200);
+        g.done(&format!("{root}/data"));
+        g.done(&format!("{root}/eboot.bin"));
+        let console = |b_date: i64, extra: bool| {
+            move |p: &str| {
+                Ok(match p.strip_prefix(root).unwrap() {
+                    "/data" => {
+                        let mut names = vec!["a.bin".to_string(), "sub".to_string()];
+                        names.extend(extra.then(|| "new.bin".to_string()));
+                        Source::Folder(names)
+                    }
+                    "/data/sub" => Source::Folder(vec!["b.bin".into()]),
+                    "/data/a.bin" => Source::File(4, 1_700_000_000),
+                    "/data/sub/b.bin" => Source::File(2, b_date),
+                    "/eboot.bin" => Source::File(1, 1_700_000_201),
+                    other => anyhow::bail!("{other}: No such file"),
+                })
+            }
+        };
+        assert!(g.still_the_same(&m, &mut console(1_700_000_100, false)));
+        assert!(
+            !g.still_the_same(&m, &mut console(1_700_009_999, false)),
+            "date"
+        );
+        assert!(
+            !g.still_the_same(&m, &mut console(1_700_000_100, true)),
+            "a file more"
+        );
+        assert!(
+            !g.still_the_same(&m, &mut |_| anyhow::bail!("no answer")),
+            "not looked at is not the same"
+        );
+        assert!(Going::open(&work, "new").still_the_same(&m, &mut |_| unreachable!()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
