@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { aboveDecryptLimit, canDumpToComputer, dumpDrives, dumpSwitchedOff, firstLocalRoot, isDumpable } from "./DumpThisGame";
-import { dumpErrorKey } from "../../state/appDump";
+import { dumpErrorKey, dumpKeptIn } from "../../state/appDump";
 
 describe("dumping from the game page", () => {
   it("offers USB and extended storage before the internal drive, and nothing else", () => {
@@ -52,6 +52,15 @@ describe("dumping from the game page", () => {
     expect(dumpErrorKey("dump_lite_ps5_only").key).toBe("dump_err_ps5_only");
     expect(dumpErrorKey("dump_exists: /x is already there").key).toBe("dump_err_exists");
     expect(dumpErrorKey("dump_no_space: the game needs").key).toBe("dump_err_space");
+  });
+
+  it("says where the part of a cut-off dump is that the next try goes on with", () => {
+    const e = "dump_kept[D:\\dump\\.PPSA01547-app.ps5upload-dump]: console_gone: dump_io_failed: copying /x";
+    expect(dumpKeptIn(e)).toBe("D:\\dump\\.PPSA01547-app.ps5upload-dump");
+    expect(dumpKeptIn("dump_kept[/a [b]/.X]: job_lost: y")).toBe("/a [b]/.X");
+    expect(dumpErrorKey(e).key).toBe("dump_err_gone");
+    expect(dumpKeptIn("dump_no_space: x")).toBeNull();
+    expect(dumpKeptIn(undefined)).toBeNull();
   });
 
   it("says that the PS5 went off, not what the app met afterwards", () => {

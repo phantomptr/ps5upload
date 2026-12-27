@@ -67,6 +67,7 @@ describe("what a finished install says", () => {
       ["parts_on_console", /first part there/],
       ["part_missing", /all of them in one folder/],
       ["no_package", /doesn't lead to a package/],
+      ["not_a_package", /its beginning is damaged/],
       ["reply_lost", /never came back/],
       ["loader_unreachable", /rest mode/],
     ] as const) {

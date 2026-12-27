@@ -5212,7 +5212,8 @@
           "unfinished",
           "part_missing",
           "parts_on_console",
-          "no_package"
+          "no_package",
+          "not_a_package"
         ],
         "type": "string"
       },

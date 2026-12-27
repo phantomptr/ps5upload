@@ -923,11 +923,24 @@ fn answer(r: Result<(), String>) -> Response {
     }
 }
 
+/// How long a backup or restore waits for the console: right after a connect the app still does
+/// something there for a moment, and nobody can see what they should wait for.
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
 fn refuse_while_busy(host: &str) -> Result<(), String> {
-    if save_backup::console_busy(host) {
-        return Err(
-            "Something else is using this console. Wait for it to finish, then try again.".into(),
-        );
+    refuse_unless_free(BUSY_WAIT, || save_backup::console_busy(host))
+}
+
+fn refuse_unless_free(wait: std::time::Duration, busy: impl Fn() -> bool) -> Result<(), String> {
+    let until = std::time::Instant::now() + wait;
+    while busy() {
+        if std::time::Instant::now() >= until {
+            return Err(
+                "Something else is using this console. Wait for it to finish, then try again."
+                    .into(),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250).min(wait));
     }
     Ok(())
 }
@@ -1030,6 +1043,19 @@ pub async fn post_cancel() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_console_busy_for_a_moment_is_waited_for() {
+        use std::cell::Cell;
+        use std::time::Duration;
+        let asked = Cell::new(0);
+        let r = refuse_unless_free(Duration::from_secs(5), || {
+            asked.set(asked.get() + 1);
+            asked.get() < 3
+        });
+        assert_eq!((r, asked.get()), (Ok(()), 3));
+        assert!(refuse_unless_free(Duration::from_millis(30), || true).is_err());
+    }
 
     #[test]
     fn data_folders_go_to_the_right_group_and_our_own_stays_out() {

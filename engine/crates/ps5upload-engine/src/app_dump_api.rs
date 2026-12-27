@@ -373,8 +373,12 @@ mod to_computer {
             let _ = ps5upload_core::fs_ops::fs_delete(addr, STAGE);
             let lite = light_dump(addr, req, &op)?;
             let total = lite.source_bytes + lite.bytes;
-            check_room(local, total)?;
-            remove_tree(&work);
+            // What an earlier try of this dump left, when the console went away in the middle.
+            let what = Going::what(id, &lite);
+            let going = std::cell::RefCell::new(Going::open(&work, &what));
+            remove_tree(&work.join("s"));
+            check_room(local, total.saturating_sub(on_disk(&work.join("m"))))?;
+            sweep_left(local, &work);
             let mut got = 0u64;
             // What is made on the console first: it says which files of the mounted game are not on
             // this console (`staged`). Then the mounted game without them, and the first over it.
@@ -393,16 +397,28 @@ mod to_computer {
                     &mounted,
                     &missing,
                     &mut |dir| list_folder(addr, dir),
-                    &mut |s, into, kind| download(addr, s, into, kind, true, &op, &mut got, total),
+                    &mut |s, into, kind| {
+                        let landed = into.join(s.rsplit('/').next().unwrap_or(s));
+                        if going.borrow().has(s) && landed.exists() {
+                            got += count_tree_or_file(&landed);
+                            op.progress(got, total);
+                            return Ok(());
+                        }
+                        download(addr, s, into, kind, true, &op, &mut got, total)?;
+                        going.borrow_mut().done(s);
+                        Ok(())
+                    },
                 )
             };
-            fetch(&mount_path(id), &format!("{id}-app")).map_err(|e| {
+            // The game's folder goes with the game, its DLC's as well: asked for either.
+            let why = |e: anyhow::Error| {
                 if op.cancelled() {
                     return e;
                 }
                 let now = ps5upload_core::fs_ops::fs_stat(addr, &mount_path(id));
                 super::why_it_ended(e, now.map(|s| s.kind == "dir"))
-            })?;
+            };
+            fetch(&mount_path(id), &format!("{id}-app")).map_err(why)?;
             let game = work.join("m").join(format!("{id}-app0"));
             overlay(&work.join("s").join(format!("{id}-app")), &game)?;
             let mut dlc = Vec::new();
@@ -414,7 +430,7 @@ mod to_computer {
                     );
                     continue;
                 }
-                fetch(&format!("/mnt/sandbox/pfsmnt/{name}"), name)?;
+                fetch(&format!("/mnt/sandbox/pfsmnt/{name}"), name).map_err(why)?;
                 overlay(&work.join("s").join(name), &work.join("m").join(name))?;
                 dlc.push(name.clone());
             }
@@ -449,9 +465,16 @@ mod to_computer {
             write_info(&out, id, &done);
             Ok(done)
         })();
-        if !matches!(&outcome, Err(e) if e.to_string().contains(KEPT_IN)) {
-            remove_tree(&work);
-        }
+        // Off, away or restarted: the same dump into the same folder goes on from here.
+        let went = matches!(&outcome, Err(e) if !op.cancelled() && console_went(e));
+        let outcome = if went && on_disk(&work.join("m")) > 0 {
+            outcome.map_err(|e| e.context(format!("dump_kept[{}]", work.display())))
+        } else {
+            if !matches!(&outcome, Err(e) if e.to_string().contains(KEPT_IN)) {
+                remove_tree(&work);
+            }
+            outcome
+        };
         let _ = ps5upload_core::fs_ops::fs_delete(addr, STAGE);
         outcome
     }
@@ -601,7 +624,13 @@ mod to_computer {
                     std::thread::park_timeout(Duration::from_millis(500));
                 }
             });
-            let r = ps5upload_ava1::download::to_local(
+            // The mounted game is what takes hours: kept when the console goes away.
+            let get = if unsafe_read {
+                ps5upload_ava1::download::to_local_kept
+            } else {
+                ps5upload_ava1::download::to_local
+            };
+            let r = get(
                 addr,
                 src,
                 kind,
@@ -719,6 +748,121 @@ mod to_computer {
                 "app_dump: could not write dump-info.json in {}: {e}",
                 out.display()
             );
+        }
+    }
+
+    /// How long what a cut-off dump left waits for the next try, as for any download.
+    const LEFT_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
+    const GOING: &str = "going-on.json";
+
+    /// The outcome of [`super::why_it_ended`]: the console went away, nothing is wrong here.
+    pub(super) fn console_went(e: &anyhow::Error) -> bool {
+        e.chain()
+            .any(|c| matches!(c.to_string().as_str(), "job_lost" | "console_gone"))
+    }
+
+    /// What of a dump has arrived whole, kept in its working folder.
+    #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+    pub(super) struct Going {
+        /// The game as it was then: another version's files are not mixed with these.
+        what: String,
+        done: Vec<String>,
+        #[serde(skip)]
+        file: PathBuf,
+    }
+
+    impl Going {
+        fn what(id: &str, lite: &ps5upload_core::fs_ops::AppDumpResult) -> String {
+            format!(
+                "{id} {} {} {}",
+                lite.source_bytes, lite.missing, lite.missing_bytes
+            )
+        }
+
+        /// The working folder of a dump of `what`: the one an earlier try left, else a new one.
+        pub(super) fn open(work: &Path, what: &str) -> Self {
+            let file = work.join(GOING);
+            let kept = std::fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Going>(&b).ok())
+                .filter(|g| g.what == what);
+            if kept.is_none() {
+                remove_tree(work);
+            }
+            let mut g = kept.unwrap_or_default();
+            g.what = what.to_string();
+            g.file = file;
+            let _ = std::fs::create_dir_all(work);
+            g.write();
+            g
+        }
+
+        pub(super) fn has(&self, src: &str) -> bool {
+            self.done.iter().any(|d| d == src)
+        }
+
+        pub(super) fn done(&mut self, src: &str) {
+            self.done.push(src.to_string());
+            self.write();
+        }
+
+        /// Not written down: the next try gets those files again, nothing worse.
+        fn write(&self) {
+            let part = self.file.with_extension("tmp");
+            let ok = serde_json::to_vec(self)
+                .map_err(std::io::Error::other)
+                .and_then(|b| std::fs::write(&part, b))
+                .and_then(|()| std::fs::rename(&part, &self.file));
+            if let Err(e) = ok {
+                crate::log_warn!("app_dump: could not write {}: {e}", self.file.display());
+            }
+        }
+    }
+
+    /// The bytes `p` holds, a folder or a file.
+    fn count_tree_or_file(p: &Path) -> u64 {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_file() => m.len(),
+            _ => count_tree(p).1,
+        }
+    }
+
+    /// The room the files under `p` take on the drive. A file that is still arriving has its whole
+    /// length at once, and on most drives only the part that arrived takes room.
+    pub(super) fn on_disk(p: &Path) -> u64 {
+        let Ok(rd) = std::fs::read_dir(p) else {
+            return 0;
+        };
+        rd.flatten()
+            .filter_map(|e| Some((e.path(), e.metadata().ok()?)))
+            .map(|(p, m)| {
+                if m.is_dir() {
+                    return on_disk(&p);
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    m.blocks() * 512
+                }
+                #[cfg(not(unix))]
+                m.len()
+            })
+            .sum()
+    }
+
+    /// Deletes the working folders in `local` that dumps left there and nobody came back for.
+    pub(super) fn sweep_left(local: &Path, mine: &Path) {
+        for e in std::fs::read_dir(local).into_iter().flatten().flatten() {
+            let (p, name) = (e.path(), e.file_name());
+            let name = name.to_string_lossy();
+            let ours = name.starts_with('.') && name.ends_with("-app.ps5upload-dump");
+            let old = std::fs::metadata(p.join(GOING))
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > LEFT_FOR));
+            if ours && old && p != mine {
+                crate::log_info!("app_dump: nobody came back for {}: deleted", p.display());
+                remove_tree(&p);
+            }
         }
     }
 
@@ -897,6 +1041,49 @@ mod tests {
             note_decrypt_left_out(&mut done, wanted, allowed);
             assert_eq!(done.decrypt_skipped, says);
         }
+    }
+
+    /// A dump that was cut off goes on: what arrived whole is not fetched again, another version of
+    /// the game starts anew, and what nobody came back for goes after a week.
+    #[test]
+    fn a_dump_goes_on_with_what_arrived() {
+        use to_computer::{console_went, on_disk, sweep_left, work_dir, Going};
+        let d = std::env::temp_dir().join(format!("p5u-dump-going-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let work = work_dir(&d, "PPSA01234");
+        let mut g = Going::open(&work, "PPSA01234 100 0 0");
+        assert!(!g.has("/m/data"));
+        std::fs::create_dir_all(work.join("m")).unwrap();
+        std::fs::write(work.join("m/big"), vec![1u8; 20_000]).unwrap();
+        g.done("/m/data");
+        assert!(on_disk(&work.join("m")) >= 20_000);
+
+        let g = Going::open(&work, "PPSA01234 100 0 0");
+        assert!(g.has("/m/data") && !g.has("/m/other"));
+        assert!(work.join("m/big").exists());
+        // Another dump there leaves a fresh one alone.
+        sweep_left(&d, &work_dir(&d, "PPSA09999"));
+        assert!(work.exists());
+
+        let g = Going::open(&work, "PPSA01234 101 0 0");
+        assert!(!g.has("/m/data") && !work.join("m/big").exists());
+
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(work.join("going-on.json"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        sweep_left(&d, &work);
+        assert!(work.exists(), "the one in use stays");
+        sweep_left(&d, &work_dir(&d, "PPSA09999"));
+        assert!(!work.exists());
+
+        let e = || anyhow::anyhow!("dump_io_failed: x");
+        assert!(console_went(&e().context("console_gone").context("more")));
+        assert!(!console_went(&e()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// #1380: the PS5 switched off in the middle and was on again, or still off.

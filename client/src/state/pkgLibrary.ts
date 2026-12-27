@@ -269,6 +269,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "A part of this package is missing. Packages that come as several files (…_0.pkg, …_1.pkg) need all of them in one folder. Put them together, then install the first one.",
     true,
   ],
+  not_a_package: [
+    "pkg.reason.not_a_package",
+    "This file isn't a PS4 or PS5 package, or its beginning is damaged. Download or copy it again, then retry.",
+    true,
+  ],
   no_package: [
     "pkg.reason.no_package",
     "This link doesn't lead to a package. It may have expired, or it opens a web page. Open it in a browser, copy the real download link and use that.",

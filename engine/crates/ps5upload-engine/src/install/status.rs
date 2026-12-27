@@ -115,6 +115,9 @@ pub enum FailReason {
     /// The link gives something other than a package: a web page, a shop's error text, another
     /// file. The console would only answer with a code.
     NoPackage,
+    /// The file is not a package, or its beginning is damaged. The console would only answer with
+    /// a code.
+    NotAPackage,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.

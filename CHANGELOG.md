@@ -8,8 +8,13 @@ What's new in ps5upload, written for humans.
 
 - **A dump that was cut off no longer looks like a whole one (#1380).** If the PS5 switches off while a game is being dumped, the dump is marked as incomplete, and the app and the Workshop tell you. Needs the new helper; not tried on a real PS5.
 - **The app notices when the PS5 is gone during a dump.** It used to wait for hours, or said later that the game had closed or a file was missing. Now it tells you after a few seconds that nothing comes from the PS5 any more, and says what happened when it's back.
+- **A dump to the computer goes on where it stopped.** If the PS5 switches off or the connection is lost for good, start the same dump into the same folder again. What you don't come back for is deleted at a later dump into that folder, after a week. A dump to a drive on the PS5 still starts over. Not tried on a real PS5.
 - **A warning before a dump on firmware 14.40 and newer.** Several PS5s switched off while Grand Theft Auto VI was being dumped. We don't know the cause yet. For others the same dump finished.
 - **The Workshop says when a dump left files out (#1385)**, for example parts for the other PS5 model.
+- **Health Check finds installed PS4 games that can crash the PS5 (#1382).** It looks for the damaged add-on IDs that 14.0.11 warns about before an install, and names the games. It only reads.
+- **"Keep my set-up on this PS5" stays with that PS5.** If another PS5 later had the same address, for example in a friend's network, it would have got your console list and settings once you had confirmed it. The switch is now off for the new one.
+- **A file that isn't a package, or whose beginning is damaged, is named** before anything is sent to the PS5's installer.
+- **Backup & Restore right after connecting** no longer says "Something else is using this console".
 - **Capture takes the whole page, in the right colours (#1378).** In a dark design the picture had light text on white, and it ended where the window does.
 - **A link that doesn't lead to a package says so.** If it had expired or opened a web page, an install could end with only a code from the PS5.
 

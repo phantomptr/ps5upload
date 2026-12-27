@@ -1283,6 +1283,14 @@ fn connection_lost(e: &anyhow::Error) -> bool {
     })
 }
 
+/// A running game's files (a dump) are gone because the console restarted in between: once the game
+/// runs again, the same request goes on. The receiver starts over by itself if they changed.
+fn game_gone(src: &str, e: &anyhow::Error) -> bool {
+    src.starts_with("/mnt/sandbox/pfsmnt/")
+        && e.downcast_ref::<UploadFailure>()
+            .is_some_and(|f| f.detail.contains("No such file or directory"))
+}
+
 /// `<target>.ava-part`: the staging folder of a new folder, the part file of a single file.
 fn part_of(target: &Path) -> PathBuf {
     let mut p = target.to_path_buf().into_os_string();
@@ -1372,7 +1380,11 @@ fn to_local_wanted(
     );
     match &r {
         // The next try of the same download goes on with it.
-        Err(e) if keep && connection_lost(e) && !journal_is_empty(&job_dir) => return r,
+        Err(e)
+            if keep && (connection_lost(e) || game_gone(src, e)) && !journal_is_empty(&job_dir) =>
+        {
+            return r
+        }
         Err(_) => cleanup_after_failure(&job_dir, &part, &target_dir, single, escape_names),
         Ok(_) => {}
     }

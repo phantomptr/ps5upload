@@ -110,6 +110,11 @@ export const useAppDumpStore = create<DumpStore>(() => ({
   },
 }));
 
+/** The folder on this computer that holds what a cut-off dump had copied, when it can go on. */
+export function dumpKeptIn(error: string | undefined): string | null {
+  return /dump_kept\[(.+?)\](?=:|$)/.exec(error ?? "")?.[1] ?? null;
+}
+
 /** A helper's cause as the person reads it. */
 export function dumpErrorKey(error: string): { key: string; fallback: string } {
   // Before the others: what the app saw next is in the text after these.

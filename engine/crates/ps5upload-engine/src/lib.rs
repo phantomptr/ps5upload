@@ -104,6 +104,7 @@ mod inspect;
 mod install;
 mod install_cancel_api;
 mod install_help;
+mod installed_addon_ids;
 mod join;
 mod join_chat;
 mod join_comms;
@@ -5107,6 +5108,8 @@ async fn ps5_usb_eject(
     match r {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(e) if e.to_string() == EJECT_REFUSED_GAME => eject_refused(EJECT_REFUSED_GAME),
+        // The console answered: the drive is in use. Not a failed connection.
+        Err(e) if format!("{e:#}").contains(EJECT_BUSY) => eject_refused(EJECT_BUSY),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -5124,6 +5127,8 @@ fn our_work_uses(installs: &pkg_install::PkgInstallStateHandle, addr: &str, moun
 const EJECT_REFUSED_JOBS: &str = "usb_eject_refused_jobs";
 /// A forced eject refused because a game is running.
 const EJECT_REFUSED_GAME: &str = "usb_eject_refused_game";
+/// The helper's answer for a drive something on the console holds open.
+const EJECT_BUSY: &str = "usb_eject_busy";
 
 fn eject_refused(code: &str) -> axum::response::Response {
     (
@@ -8624,6 +8629,9 @@ async fn health_scan_handler(
         report
             .checks
             .extend(net_health::network_checks(&addr, helper_up));
+        if helper_up {
+            report.checks.extend(installed_addon_ids::look(&addr));
+        }
         report.summary = ps5upload_core::health::summarize(&report.checks);
         report
     })

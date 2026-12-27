@@ -3070,6 +3070,15 @@ the PS5's language is changed later; a game update may fail or need the files ba
 folder is not changed, so keep it and convert again with nothing ticked if the game misbehaves. The
 choice is for that one build only. Not for PS4 games.
 
+**Q: Can the finished package keep the name of my file?**
+Yes. Turn on **Name the package like its source** in the Workshop's options. Off, a package is named
+after the game's content ID, which is the name a PS5 uses itself.
+
+**Q: Can my computer shut down when the Workshop's queue is done?**
+Yes, in the desktop app: turn on **Shut down this computer when everything is done** in the queue. It
+also waits for uploads, installs and a running stream, and shows a countdown of a minute first, so you
+can still stop it.
+
 **Q: How do I convert a game to zstd packs (the smallest size)?**
 It's in **Convert**, in every desktop build (Windows, macOS, Linux) and the Docker image; no extra
 tool is needed, and Minion's **Convert** section does it on the PS5 itself. Pick the game under
@@ -3210,7 +3219,27 @@ reported this; we haven't tried it on a PS5 ourselves.
 - **You only have this copy:** merge the update into the game in the Workshop, or make a new package
   from the game there. The new package no longer has the damaged IDs.
 - **Already installed, and the PS5 crashes about 3 minutes after every start:** delete that game or
-  update on the PS5, before those 3 minutes are over.
+  update on the PS5, before those 3 minutes are over. The app's **Health Check** names the installed
+  games that have the problem.
+
+**Q: My PS5 switched off while a game was being dumped. What now?**
+
+On firmware 14.40 and 14.42 this has happened to several people with Grand Theft Auto VI, once after
+hours and once within seconds. We don't know the cause yet. For others the same dump finished.
+
+- **Don't use what was copied.** From 14.0.12 on, such a dump has a `dump-incomplete.txt` in its folder,
+  and the app and the Workshop call it incomplete. An older one can look whole although it isn't.
+- **Look after the drive.** If it was being written to, copy anything important off it first, and only
+  then let Windows check it.
+- **Send us a report** (**Bug Report** › **Create report**) once the PS5 is on again. It helps most when
+  it's made before you try again.
+
+**Q: The dump left some files out. Is it broken?**
+
+Usually not. A game can list files your PS5 doesn't have: parts for the other PS5 model, another
+language, or a download that isn't finished. They can't be copied, so they are left out, and
+`dump-missing.txt` in the dump's folder names them. If you see files there your game needs, let its
+download finish on the PS5 and dump it again.
 
 **Q: How do I back up my users and account IDs?**
 

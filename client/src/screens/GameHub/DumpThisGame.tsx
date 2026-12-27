@@ -18,7 +18,7 @@ import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
 import {
-  dumpErrorKey,
+  dumpErrorKey, dumpKeptIn,
   useAppDumpStore,
   type DumpJob,
 } from "../../state/appDump";
@@ -107,6 +107,7 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
   const dismiss = useAppDumpStore((s) => s.dismiss);
   const frac = job.total > 0 ? job.done / job.total : null;
   const err = job.error ? dumpErrorKey(job.error) : null;
+  const kept = dumpKeptIn(job.error);
   const live = job.state === "running" || job.state === "waiting";
   return (
     <div
@@ -244,6 +245,11 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
           <span className="ms-1 font-mono text-[var(--color-muted)]">
             {job.error}
           </span>
+        </p>
+      )}
+      {err && kept && (
+        <p className="break-words text-xs" data-testid="dump-kept">
+          {tr("dump_kept", { folder: kept }, "What arrived is kept: start the same dump into the same folder again, and it goes on from there. If you don't need it any more, delete {folder}.")}
         </p>
       )}
     </div>
