@@ -8613,7 +8613,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "dump_err_other": "El volcado se detuvo.",
 "dump_err_closed": "El juego se cerró antes de copiar sus archivos. Mantenlo abierto (en su pantalla de inicio) hasta que termine el volcado.",
 "dump_off_risk": "Un volcado puede apagar esta PS5",
-"dump_off_risk_body": "Con el firmware 14.40 y 14.42, varias PS5 se apagaron mientras se volcaba Grand Theft Auto VI. Aún no se conoce la causa. Otro juego se volcó allí sin problemas. Una unidad en la que se esté escribiendo en ese momento puede dañarse.",
+"dump_off_risk_body": "Con el firmware 14.40 y 14.42, varias PS5 se apagaron mientras se volcaba Grand Theft Auto VI. Aún no se conoce la causa. A otras personas el mismo volcado les terminó sin problemas. Una unidad en la que se esté escribiendo en ese momento puede dañarse.",
 "dump_silent": "No llega nada de la PS5 desde hace {time}. Puede que esté apagada.",
 "dump_err_lost": "La PS5 se apagó o se reinició, o el juego se cerró, durante el volcado. Lo que se copió no es un juego completo.",
 "dump_err_gone": "La PS5 dejó de responder, así que el volcado terminó. Lo que se copió no es un juego completo.",

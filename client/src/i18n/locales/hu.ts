@@ -8951,7 +8951,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_err_other": "A dump leállt.",
 "dump_err_closed": "A játék bezárult, mielőtt a fájljai átmásolódtak. Hagyd futni (a kezdőképernyőn), amíg a dump elkészül.",
 "dump_off_risk": "Egy dump kikapcsolhatja ezt a PS5-öt",
-"dump_off_risk_body": "14.40-es és 14.42-es firmware-en több PS5 kikapcsolt a Grand Theft Auto VI dumpolása közben. Az ok még nem ismert. Egy másik játékot ott gond nélkül sikerült dumpolni. Az a meghajtó, amelyre éppen írás folyik, ilyenkor megsérülhet.",
+"dump_off_risk_body": "14.40-es és 14.42-es firmware-en több PS5 kikapcsolt a Grand Theft Auto VI dumpolása közben. Az ok még nem ismert. Másoknál ugyanez a dump gond nélkül befejeződött. Az a meghajtó, amelyre éppen írás folyik, ilyenkor megsérülhet.",
 "dump_silent": "{time} óta semmi sem érkezik a PS5-ről. Lehet, hogy ki van kapcsolva.",
 "dump_err_lost": "A dumpolás közben a PS5 kikapcsolt vagy újraindult, vagy a játék bezárult. Ami átmásolódott, nem teljes játék.",
 "dump_err_gone": "A PS5 nem válaszol többé, ezért a dumpolás véget ért. Ami átmásolódott, nem teljes játék.",

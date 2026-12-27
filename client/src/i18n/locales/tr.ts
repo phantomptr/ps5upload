@@ -8666,7 +8666,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_err_other": "Döküm durdu.",
 "dump_err_closed": "Oyun dosyaları kopyalanmadan kapandı. Döküm bitene kadar (başlangıç ekranında) açık tutun.",
 "dump_off_risk": "Bir döküm bu PS5'i kapatabilir",
-"dump_off_risk_body": "14.40 ve 14.42 yazılımında, Grand Theft Auto VI dökülürken birkaç PS5 kapandı. Nedeni henüz bilinmiyor. Başka bir oyun orada sorunsuz döküldü. O anda yazılan bir sürücü zarar görebilir.",
+"dump_off_risk_body": "14.40 ve 14.42 yazılımında, Grand Theft Auto VI dökülürken birkaç PS5 kapandı. Nedeni henüz bilinmiyor. Başkalarında aynı döküm sorunsuz tamamlandı. O anda yazılan bir sürücü zarar görebilir.",
 "dump_silent": "PS5'ten {time} süredir hiçbir şey gelmiyor. Kapalı olabilir.",
 "dump_err_lost": "Döküm sırasında PS5 kapandı veya yeniden başladı ya da oyun kapandı. Kopyalananlar tam bir oyun değil.",
 "dump_err_gone": "PS5 yanıt vermeyi bıraktı, bu yüzden döküm sona erdi. Kopyalananlar tam bir oyun değil.",

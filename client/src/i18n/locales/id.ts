@@ -8668,7 +8668,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_err_other": "Dump berhenti.",
 "dump_err_closed": "Game tertutup sebelum file-nya tersalin. Biarkan tetap berjalan (di layar awal) sampai dump selesai.",
 "dump_off_risk": "Dump bisa membuat PS5 ini mati",
-"dump_off_risk_body": "Pada firmware 14.40 dan 14.42, beberapa PS5 mati saat Grand Theft Auto VI sedang di-dump. Penyebabnya belum diketahui. Game lain berhasil di-dump di sana tanpa masalah. Drive yang sedang ditulis saat itu bisa rusak.",
+"dump_off_risk_body": "Pada firmware 14.40 dan 14.42, beberapa PS5 mati saat Grand Theft Auto VI sedang di-dump. Penyebabnya belum diketahui. Pada orang lain, dump yang sama selesai tanpa masalah. Drive yang sedang ditulis saat itu bisa rusak.",
 "dump_silent": "Tidak ada yang datang dari PS5 selama {time}. Mungkin konsolnya mati.",
 "dump_err_lost": "PS5 mati atau dimulai ulang, atau game ditutup, saat dump berjalan. Yang tersalin bukan game yang utuh.",
 "dump_err_gone": "PS5 berhenti merespons, jadi dump berakhir. Yang tersalin bukan game yang utuh.",

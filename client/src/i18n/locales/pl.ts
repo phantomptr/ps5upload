@@ -8896,7 +8896,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "dump_err_other": "Zrzut został zatrzymany.",
 "dump_err_closed": "Gra zamknęła się przed skopiowaniem plików. Zostaw ją uruchomioną (na ekranie startowym), aż zrzut się zakończy.",
 "dump_off_risk": "Zrzut może wyłączyć to PS5",
-"dump_off_risk_body": "Na oprogramowaniu 14.40 i 14.42 kilka konsol PS5 wyłączyło się podczas zrzucania Grand Theft Auto VI. Przyczyna nie jest jeszcze znana. Inną grę zrzucono tam bez problemów. Dysk, na którym właśnie trwa zapis, może się przy tym uszkodzić.",
+"dump_off_risk_body": "Na oprogramowaniu 14.40 i 14.42 kilka konsol PS5 wyłączyło się podczas zrzucania Grand Theft Auto VI. Przyczyna nie jest jeszcze znana. U innych ten sam zrzut zakończył się bez problemów. Dysk, na którym właśnie trwa zapis, może się przy tym uszkodzić.",
 "dump_silent": "Od {time} nic nie przychodzi z PS5. Konsola może być wyłączona.",
 "dump_err_lost": "Podczas zrzutu PS5 wyłączyło się lub uruchomiło ponownie albo gra została zamknięta. To, co skopiowano, nie jest kompletną grą.",
 "dump_err_gone": "PS5 przestało odpowiadać, więc zrzut się zakończył. To, co skopiowano, nie jest kompletną grą.",

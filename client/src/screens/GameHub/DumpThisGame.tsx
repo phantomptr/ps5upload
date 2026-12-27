@@ -429,7 +429,7 @@ export function DumpOptions({
           {tr(
             "dump_off_risk_body",
             undefined,
-            "On firmware 14.40 and 14.42, several PS5s switched off while Grand Theft Auto VI was being dumped. The cause isn't known yet. Another game was dumped there without trouble. A drive that is being written to at that moment can be damaged.",
+            "On firmware 14.40 and 14.42, several PS5s switched off while Grand Theft Auto VI was being dumped. The cause isn't known yet. For others the same dump finished without trouble. A drive that is being written to at that moment can be damaged.",
           )}
         </Callout>
       )}

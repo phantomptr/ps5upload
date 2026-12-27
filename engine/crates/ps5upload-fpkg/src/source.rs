@@ -1195,6 +1195,32 @@ pub fn readiness(tree: &mut dyn SourceTree) -> Readiness {
         ),
     );
 
+    // What a dump made by the helper says about itself (#1380, #1385).
+    if has("dump-incomplete.txt") {
+        r.push(
+            "dump finished",
+            false,
+            "this dump was cut off before its end (dump-incomplete.txt), so files are missing or \
+             cut short: dump the game again",
+        );
+    }
+    if has("dump-missing.txt") {
+        let list = read_small(tree, "dump-missing.txt", MAX_PARAM_BYTES).unwrap_or_default();
+        let n = list
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .count();
+        r.push(
+            "files the dump left out",
+            true,
+            format!(
+                "{n} files were not on the PS5 the game was dumped from: parts for the other PS5 \
+                 model or another language, or a download that hadn't finished. dump-missing.txt \
+                 names them"
+            ),
+        );
+    }
+
     r.push(
         "eboot.bin present",
         has("eboot.bin"),
@@ -1315,6 +1341,32 @@ mod tests {
         assert_eq!(kind("short", &[("ampr_assets.index", b"AMPR")]), None);
         assert_eq!(kind("other", &[("ampr_zstd.index", b"notapack!")]), None);
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// #1385: the Workshop's check says that a dump was cut off, and what a whole one left out.
+    #[test]
+    fn a_dump_says_what_is_missing_from_it() {
+        let dir = crate::test_tmp::temp_path(format!("fpkg-dump-marks-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("eboot.bin"), b"x").unwrap();
+        let finding = |name: &str| {
+            let mut tree = super::FolderSource::open(&dir).unwrap();
+            super::readiness(&mut tree)
+                .checks
+                .into_iter()
+                .find(|c| c.name == name)
+                .map(|c| (c.ok, c.detail))
+        };
+        assert_eq!(finding("dump finished"), None);
+        assert_eq!(finding("files the dump left out"), None);
+        std::fs::write(dir.join("dump-missing.txt"), "a/b.rpf\na/c.rpf\n").unwrap();
+        let (ok, text) = finding("files the dump left out").unwrap();
+        assert!(ok && text.starts_with("2 files "), "{text}");
+        std::fs::write(dir.join("dump-incomplete.txt"), "cut off").unwrap();
+        let (ok, text) = finding("dump finished").unwrap();
+        assert!(!ok && text.contains("dump the game again"), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A folder's `ampr_emu.index` that doesn't read: the finding says why, not only that.

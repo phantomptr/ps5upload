@@ -8661,7 +8661,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_err_other": "Quá trình dump đã dừng.",
 "dump_err_closed": "Trò chơi đã đóng trước khi tệp được sao chép. Hãy để nó chạy (ở màn hình bắt đầu) cho đến khi dump xong.",
 "dump_off_risk": "Việc dump có thể làm PS5 này tắt",
-"dump_off_risk_body": "Trên firmware 14.40 và 14.42, một số PS5 đã tắt trong lúc dump Grand Theft Auto VI. Chưa rõ nguyên nhân. Một game khác đã được dump ở đó mà không gặp vấn đề. Ổ đĩa đang được ghi vào lúc đó có thể bị hỏng.",
+"dump_off_risk_body": "Trên firmware 14.40 và 14.42, một số PS5 đã tắt trong lúc dump Grand Theft Auto VI. Chưa rõ nguyên nhân. Ở người khác, chính việc dump đó đã hoàn tất mà không gặp vấn đề. Ổ đĩa đang được ghi vào lúc đó có thể bị hỏng.",
 "dump_silent": "Không có gì từ PS5 trong {time}. Có thể máy đã tắt.",
 "dump_err_lost": "PS5 đã tắt hoặc khởi động lại, hoặc trò chơi đã đóng, trong lúc dump. Những gì đã sao chép không phải là một trò chơi đầy đủ.",
 "dump_err_gone": "PS5 không còn phản hồi nên việc dump đã kết thúc. Những gì đã sao chép không phải là một trò chơi đầy đủ.",
