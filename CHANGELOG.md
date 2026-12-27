@@ -20,6 +20,7 @@ What's new in ps5upload, written for humans.
 - **Backup & Restore right after connecting** no longer says "Something else is using this console".
 - **Capture takes the whole page, in the right colours (#1378).** In a dark design the picture had light text on white, and it ended where the window does.
 - **A link that doesn't lead to a package says so.** If it had expired or opened a web page, an install could end with only a code from the PS5.
+- **Linux: a security fix in a library we use.** Another program on the same computer could cut the app off from the desktop's notifications (RUSTSEC-2026-0724). Your files and accounts were not affected.
 
 ## 14.0.11
 
