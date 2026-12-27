@@ -359,10 +359,10 @@ fn send_every_way(
 /// One datagram handed to the system, and what it said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendTry {
-    /// This computer's address it leaves from; `None` when the system has no way to `to`.
+    /// This computer's address it leaves from; empty when the system has no way there.
     pub from: Option<String>,
     pub to: String,
-    /// The bytes the system took. It can still drop them (see [`wake`]).
+    /// The bytes the system took. It can still drop them before they leave.
     pub bytes: Option<usize>,
     pub error: Option<String>,
 }

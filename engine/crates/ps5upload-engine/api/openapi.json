@@ -16955,6 +16955,42 @@
         },
         "type": "object"
       },
+      "SendTry": {
+        "description": "One datagram handed to the system, and what it said.",
+        "properties": {
+          "bytes": {
+            "description": "The bytes the system took. It can still drop them before they leave.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "description": "This computer's address it leaves from; empty when the system has no way there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "bytes",
+          "error"
+        ],
+        "type": "object"
+      },
       "SessionInfo": {
         "description": "The running session as a stream for a site sees it (Go live checks it against each site's\nlimits, rp_golive.rs).",
         "properties": {
@@ -54183,7 +54219,13 @@
                     "sent": {
                       "type": "boolean"
                     },
-                    "tailnet_note": {}
+                    "tailnet_note": {},
+                    "ways": {
+                      "items": {
+                        "$ref": "#/components/schemas/SendTry"
+                      },
+                      "type": "array"
+                    }
                   },
                   "type": "object"
                 }
