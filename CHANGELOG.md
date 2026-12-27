@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.11
 
 - **A folder download or backup no longer says "done" with a file missing.** If the connection to the PS5 broke for a moment while anything in that folder changed, the file being copied right then could be left out, without any error. This affected downloads of folders and Backup & Restore, and in rare cases backups of single saves, at least since 14.0.7. Now the file arrives, and before a new folder is called done, every file has to be there in full. **If you made a backup over a shaky connection, please make it again.**
 - **A save that's written during a backup is copied again.** With a game open, Backup & Restore could keep a save that was half old and half new. It now copies the save again, up to three times, and says so if the game never stops writing. Other files that keep changing, such as logs, are named at the end, and a download tells you about them too.
