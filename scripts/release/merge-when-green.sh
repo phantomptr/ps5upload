@@ -16,7 +16,10 @@
 #      crash) or a Playwright flaky-only result, it re-runs the failed jobs ONCE
 #      (`gh run rerun --failed`; "already running" is fine: ci-runner-retry.yml may have been
 #      first) and waits for the gate again. A real failure, or a second failure, ends it.
-#   3. Gate passed: `gh pr merge <n> --squash --admin --match-head-commit <the commit the gate
+#   3. Gate passed: waits for the `codeql gate` of the same commit too. It is a workflow of its own,
+#      not part of the PR gate, and 14.0.12 was merged while it was red. Red: not merged; look at
+#      the open alerts, fix or dismiss them, re-run that job, start this again.
+#   4. Both passed: `gh pr merge <n> --squash --admin --match-head-commit <the commit the gate
 #      was read for>`, so a push that lands meanwhile is not merged untested.
 #
 # Exit status: 0 merged (or, with --no-merge, the gate passed); 1 the gate failed and the PR was
@@ -174,6 +177,28 @@ while :; do
     esac
   fi
   wait_for_new_attempt "$run_id" "$run_attempt" || not_merged 2 "the re-run of ci run $run_id did not finish in time"
+done
+
+# The newest `codeql gate` of this commit: "<status> <conclusion>", or nothing when it has not started.
+codeql_gate() {
+  local out
+  out="$(gh_retry api "repos/$repo/commits/$sha/check-runs?check_name=codeql%20gate&per_page=20")" || return 1
+  jq -r '[.check_runs[]] | sort_by(.started_at) | last // empty | "\(.status) \(.conclusion)"' <<<"$out"
+}
+codeql_deadline=$(( $(date +%s) + timeout_min * 60 ))
+said_waiting=0
+while :; do
+  codeql="$(codeql_gate)" || not_merged 2 "could not read the codeql gate"
+  case "$codeql" in
+    "completed success" | "completed skipped" | "completed neutral") break ;;
+    completed*) not_merged 1 "the codeql gate is red (${codeql#completed }): gh api 'repos/$repo/code-scanning/alerts?state=open'" ;;
+  esac
+  if (( ! said_waiting )); then
+    say "waiting for the codeql gate"
+    said_waiting=1
+  fi
+  (( $(date +%s) <= codeql_deadline )) || not_merged 2 "the codeql gate did not finish in time"
+  sleep "$poll"
 done
 
 if (( ! do_merge )); then
