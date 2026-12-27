@@ -13,6 +13,7 @@ import {
 } from "../../lib/filePermissions";
 import { useTr } from "../../state/lang";
 import { formatNumber, formatDate } from "../../lib/formatDate";
+import { FolderSizeCell, type FolderSizeState } from "./FolderSizeCell";
 
 interface Props {
   path: string;
@@ -22,6 +23,10 @@ interface Props {
   busy: boolean;
   error: string | null;
   fsType?: string;
+  /** What is known of a folder's size: its own entry on the drive says nothing about it (#974). */
+  folder?: FolderSizeState;
+  /** Counts the folder's size, in the background. */
+  onMeasure?: () => void;
   onMode: (value: string) => void;
   onRecursive: (value: boolean) => void;
   onApply: () => void;
@@ -46,8 +51,24 @@ export function FilePropertiesView(p: Props) {
             <dd>
               {tr(`cw_files_kind_${p.stat.kind}`, undefined, p.stat.kind)}
             </dd>
-            <dt>{tr("cw_files_info_size", undefined, "Size (bytes)")}</dt>
-            <dd>{formatNumber(p.stat.size)} B</dd>
+            {p.stat.kind === "dir" ? (
+              <>
+                <dt>{tr("fs_sort_size", undefined, "Size")}</dt>
+                <dd className="flex flex-wrap items-center gap-2">
+                  <FolderSizeCell state={p.folder ?? { kind: "unknown" }} tr={tr} />
+                  {p.onMeasure && (!p.folder || p.folder.kind === "unknown" || p.folder.kind === "known") && (
+                    <Button size="sm" variant="secondary" onClick={p.onMeasure}>
+                      {tr("fs_measure_size", undefined, "Measure size")}
+                    </Button>
+                  )}
+                </dd>
+              </>
+            ) : (
+              <>
+                <dt>{tr("cw_files_info_size", undefined, "Size (bytes)")}</dt>
+                <dd>{formatNumber(p.stat.size)} B</dd>
+              </>
+            )}
             <dt>{tr("cw_files_info_modified", undefined, "Modified")}</dt>
             <dd>
               {p.stat.mtime
@@ -125,12 +146,16 @@ export function FileProperties({
   host,
   path,
   fsType,
+  folder,
+  onMeasure,
   onClose,
   onChanged,
 }: {
   host: string;
   path: string;
   fsType?: string;
+  folder?: FolderSizeState;
+  onMeasure?: () => void;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -191,6 +216,8 @@ export function FileProperties({
     <FilePropertiesView
       path={path}
       fsType={fsType}
+      folder={folder}
+      onMeasure={onMeasure}
       stat={stat}
       mode={mode}
       recursive={recursive}

@@ -4,6 +4,10 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+- **A folder's info window in Files no longer says 0 bytes (#974).** It shows the size when it's known, and **Measure size** counts it.
+
 ## 14.0.12
 
 - **Uploads and downloads go on after connection trouble.** After several short breaks of the connection a transfer could stand still for 10 minutes or more and then fail, although the network was fine again. Needs the new helper; not tried on a real PS5.

@@ -3597,12 +3597,14 @@ export default function FileSystemScreen() {
   const [properties, setProperties] = useState<{
     host: string;
     path: string;
+    name: string;
     fsType?: string;
   } | null>(null);
   const openProperties = (e: { name: string }) => {
     if (host) setProperties({
       host,
       path: joinPath(path, e.name),
+      name: e.name,
       fsType: volumes?.find((v) => v.path === currentVolumePath)?.fs_type,
     });
   };
@@ -3948,7 +3950,11 @@ export default function FileSystemScreen() {
       {properties && (
         <FileProperties
           key={`${properties.host}:${properties.path}`}
-          {...properties}
+          host={properties.host}
+          path={properties.path}
+          fsType={properties.fsType}
+          folder={folderSizeState(properties.path, knownFolderSize(sizeChildren, properties.name), measureQueue)}
+          onMeasure={sizesAddr ? () => measureFolders([properties.name]) : undefined}
           onClose={() => setProperties(null)}
           onChanged={() => void refresh()}
         />

@@ -31,6 +31,21 @@ describe("file properties", () => {
     expect(html).toContain('value="0444"');
     expect(html).not.toContain("Apply to everything inside");
   });
+  it("never says a folder is 0 bytes: its size, or that it has to be measured (#974)", () => {
+    const dir = { ...props, stat: { ...props.stat, kind: "dir", size: 0 }, onMeasure: vi.fn() };
+    const unknown = renderToStaticMarkup(<FilePropertiesView {...dir} />);
+    expect(unknown).not.toContain("0 B");
+    expect(unknown).toContain("—");
+    expect(unknown).toContain("Measure size");
+    const size = { bytes: 5 * 1024 ** 3, files: 3, partial: false, stored: false, source: "measured", measured_at_ms: 1 };
+    const known = renderToStaticMarkup(
+      <FilePropertiesView {...dir} folder={{ kind: "known", size: size as never }} />,
+    );
+    expect(known).toMatch(/5(\.0+)? Gi?B/);
+    const running = renderToStaticMarkup(<FilePropertiesView {...dir} folder={{ kind: "running" }} />);
+    expect(running).toContain("Measuring");
+    expect(running).not.toContain(">Measure size<");
+  });
   it("rejects invalid octal permission input", () => {
     const html = renderToStaticMarkup(
       <FilePropertiesView {...props} mode="888" />,
