@@ -5211,7 +5211,8 @@
           "later_part",
           "unfinished",
           "part_missing",
-          "parts_on_console"
+          "parts_on_console",
+          "no_package"
         ],
         "type": "string"
       },

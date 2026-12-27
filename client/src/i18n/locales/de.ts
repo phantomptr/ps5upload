@@ -3655,6 +3655,7 @@ library_mount_tooltip_smp: "Dieses Abbild an ShadowMount+ übergeben, das es ein
 "pkg.stopped_same_place": "Ein früherer Versuch mit diesem Paket hat an derselben Stelle angehalten. Wahrscheinliche Ursache ist daher die Paketdatei, nicht die Verbindung. Prüfe sie mit „Kopie prüfen“ in der Sammlung, oder kopiere das Paket erneut.",
 "pkg.stopped_watch_place": "Hält es wieder an derselben Stelle an, ist die Paketdatei die wahrscheinliche Ursache.",
 "pkg.reason.bad_request": "Der Installer hat die Anfrage abgelehnt.",
+"pkg.reason.no_package": "Dieser Link führt nicht zu einem Paket. Vielleicht ist er abgelaufen, oder er öffnet eine Webseite. Öffne ihn im Browser, kopiere den echten Download-Link und nimm diesen.",
 "pkg.reason.later_part": "Diese Datei ist ein späterer Teil eines Pakets und lässt sich nicht allein installieren. Lege alle Teile in einen Ordner und installiere den ersten.",
 "pkg.reason.parts_on_ps5": "Dieses Paket liegt in mehreren Teilen auf der PS5 und lässt sich von hier aus nicht installieren. Öffne seinen Ordner unter Dateien und installiere dort den ersten Teil.",
 "pkg.reason.part_missing": "Ein Teil dieses Pakets fehlt. Pakete aus mehreren Dateien (…_0.pkg, …_1.pkg) brauchen alle davon in einem Ordner. Lege sie zusammen und installiere dann die erste. Ist es eine einzelne Datei, wurde sie nicht vollständig kopiert oder heruntergeladen.",

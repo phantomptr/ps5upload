@@ -3632,6 +3632,7 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "pkg.stopped_same_place": "Bu paketin önceki bir denemesi de aynı yerde durdu; bu yüzden olası neden bağlantı değil, paket dosyasıdır. Koleksiyon'da Kopyayı kontrol et ile denetleyin ya da paketi yeniden kopyalayın.",
 "pkg.stopped_watch_place": "Yine aynı yerde durursa olası neden paket dosyasıdır.",
 "pkg.reason.bad_request": "Yükleyici isteği reddetti.",
+"pkg.reason.no_package": "Bu bağlantı bir pakete gitmiyor. Süresi dolmuş olabilir ya da bir web sayfası açıyor. Tarayıcıda açın, gerçek indirme bağlantısını kopyalayıp onu kullanın.",
 "pkg.reason.later_part": "Bu dosya bir paketin sonraki parçası ve tek başına yüklenemez. Tüm parçaları tek bir klasöre koyup ilkini yükleyin.",
 "pkg.reason.parts_on_ps5": "Bu paket PS5'te parçalara bölünmüş durumda ve buradan yüklenemez. Dosyalar bölümünde klasörünü açın ve ilk parçayı oradan yükleyin.",
 "pkg.reason.part_missing": "Bu paketin bir parçası eksik. Birden çok dosyadan oluşan paketlerin (…_0.pkg, …_1.pkg) tüm dosyaları aynı klasörde olmalıdır. Hepsini bir araya koyun, sonra ilkini yükleyin. Tek bir dosyaysa, tamamı kopyalanmamış veya indirilmemiştir.",

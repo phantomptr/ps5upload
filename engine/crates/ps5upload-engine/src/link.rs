@@ -247,6 +247,19 @@ pub fn classify(input: &ProbeInput) -> LinkClass {
     }
 }
 
+/// Why what a link gives can't be installed, when its content says so. `None` for a package, and
+/// for a server that refused this computer: the console may be let in.
+pub fn no_package(class: &LinkClass) -> Option<String> {
+    match (class.kind, class.reason) {
+        (LinkKind::Pkg, _) | (LinkKind::Refused, Some("status")) => None,
+        (LinkKind::Refused, _) => class.message.clone(),
+        (LinkKind::File, _) => Some(format!(
+            "The link gives a file that is not a PS4 or PS5 package ({}).",
+            class.filename
+        )),
+    }
+}
+
 /// The game image a plain (not compressed) link serves: its header when the sniff window
 /// holds it (exFAT, PFS), else its extension (a UFS2 superblock sits past the window).
 fn image_of(filename: &str, head: &[u8]) -> Option<crate::link_lz4::ImageKind> {

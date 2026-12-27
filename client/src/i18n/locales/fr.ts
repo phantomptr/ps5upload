@@ -3640,6 +3640,7 @@ library_mount_tooltip_smp: "Confier cette image à ShadowMount+, qui la monte et
 "pkg.stopped_same_place": "Un essai précédent de ce paquet s’est arrêté au même endroit : la cause probable est donc le fichier du paquet, pas la connexion. Vérifiez-le avec « Vérifier la copie » dans Collection, ou copiez de nouveau le paquet.",
 "pkg.stopped_watch_place": "S’il s’arrête de nouveau au même endroit, la cause probable est le fichier du paquet.",
 "pkg.reason.bad_request": "L’installateur a refusé la demande.",
+"pkg.reason.no_package": "Ce lien ne mène pas à un paquet. Il a peut-être expiré, ou il ouvre une page web. Ouvrez-le dans un navigateur, copiez le vrai lien de téléchargement et utilisez-le.",
 "pkg.reason.later_part": "Ce fichier est une partie suivante d’un paquet et ne peut pas être installé seul. Placez toutes les parties dans un même dossier et installez la première.",
 "pkg.reason.parts_on_ps5": "Ce paquet est en plusieurs parties sur la PS5 et ne peut pas être installé d’ici. Ouvrez son dossier dans Fichiers et installez-y la première partie.",
 "pkg.reason.part_missing": "Il manque une partie de ce paquet. Les paquets fournis en plusieurs fichiers (…_0.pkg, …_1.pkg) les nécessitent tous dans un même dossier. Réunissez-les, puis installez le premier. S'il s'agit d'un seul fichier, il n'a pas été copié ou téléchargé en entier.",

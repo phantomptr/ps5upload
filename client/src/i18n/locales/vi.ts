@@ -3627,6 +3627,7 @@ library_mount_tooltip_smp: "Giao ảnh đĩa này cho ShadowMount+, nó sẽ g�
 "pkg.stopped_same_place": "Một lần thử trước với gói này cũng dừng ở cùng chỗ, nên nguyên nhân có thể là tệp gói, không phải kết nối. Hãy kiểm tra bằng Kiểm tra bản sao trong Bộ sưu tập, hoặc sao chép lại gói.",
 "pkg.stopped_watch_place": "Nếu lại dừng ở cùng chỗ, nguyên nhân có thể là tệp gói.",
 "pkg.reason.bad_request": "Trình cài đặt đã từ chối yêu cầu.",
+"pkg.reason.no_package": "Liên kết này không dẫn đến một gói. Có thể nó đã hết hạn hoặc mở một trang web. Hãy mở nó trong trình duyệt, sao chép liên kết tải xuống thật và dùng liên kết đó.",
 "pkg.reason.later_part": "Tệp này là phần sau của một gói nên không thể cài riêng. Hãy đặt tất cả các phần vào một thư mục rồi cài phần đầu tiên.",
 "pkg.reason.parts_on_ps5": "Gói này được chia thành nhiều phần trên PS5 và không thể cài từ đây. Hãy mở thư mục của gói trong Tệp rồi cài phần đầu tiên ở đó.",
 "pkg.reason.part_missing": "Gói này bị thiếu một phần. Gói gồm nhiều tệp (…_0.pkg, …_1.pkg) cần có đủ tất cả trong cùng một thư mục. Hãy đặt chúng cạnh nhau rồi cài tệp đầu tiên. Nếu chỉ là một tệp duy nhất, tệp đó chưa được sao chép hoặc tải về đầy đủ.",

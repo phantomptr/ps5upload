@@ -3639,6 +3639,7 @@ library_mount_tooltip_smp: "Entregar esta imagem ao ShadowMount+, que a monta e 
 "pkg.stopped_same_place": "Uma tentativa anterior com este pacote parou no mesmo ponto, então a causa provável é o arquivo do pacote, não a conexão. Verifique-o com Verificar a cópia em Coleção ou copie o pacote de novo.",
 "pkg.stopped_watch_place": "Se parar de novo no mesmo ponto, a causa provável é o arquivo do pacote.",
 "pkg.reason.bad_request": "O instalador recusou a solicitação.",
+"pkg.reason.no_package": "Este link não leva a um pacote. Ele pode ter expirado ou abrir uma página da web. Abra-o em um navegador, copie o link de download verdadeiro e use esse.",
 "pkg.reason.later_part": "Este arquivo é uma parte posterior de um pacote e não pode ser instalado sozinho. Coloque todas as partes em uma pasta e instale a primeira.",
 "pkg.reason.parts_on_ps5": "Este pacote está dividido em partes no PS5 e não pode ser instalado por aqui. Abra a pasta dele em Arquivos e instale a primeira parte lá.",
 "pkg.reason.part_missing": "Falta uma parte deste pacote. Pacotes que vêm em vários arquivos (…_0.pkg, …_1.pkg) precisam de todos na mesma pasta. Junte-os e depois instale o primeiro. Se for um arquivo único, ele não foi copiado ou baixado por completo.",

@@ -3634,6 +3634,7 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "pkg.stopped_same_place": "Percobaan sebelumnya untuk paket ini berhenti di tempat yang sama, jadi penyebab yang mungkin adalah file paketnya, bukan koneksinya. Periksa dengan Periksa salinan di Koleksi, atau salin ulang paketnya.",
 "pkg.stopped_watch_place": "Jika berhenti lagi di tempat yang sama, penyebab yang mungkin adalah file paketnya.",
 "pkg.reason.bad_request": "Pemasang menolak permintaan.",
+"pkg.reason.no_package": "Tautan ini tidak mengarah ke paket. Mungkin sudah kedaluwarsa, atau membuka halaman web. Buka di browser, salin tautan unduhan yang sebenarnya, lalu gunakan itu.",
 "pkg.reason.later_part": "File ini adalah bagian lanjutan dari sebuah paket dan tidak bisa dipasang sendiri. Letakkan semua bagian dalam satu folder, lalu pasang bagian pertama.",
 "pkg.reason.parts_on_ps5": "Paket ini terbagi menjadi beberapa bagian di PS5 dan tidak bisa dipasang dari sini. Buka foldernya di Berkas, lalu pasang bagian pertama di sana.",
 "pkg.reason.part_missing": "Ada bagian paket ini yang hilang. Paket yang terdiri dari beberapa berkas (…_0.pkg, …_1.pkg) membutuhkan semuanya di satu folder. Satukan, lalu pasang yang pertama. Jika hanya satu berkas, berkas itu belum tersalin atau terunduh sepenuhnya.",
