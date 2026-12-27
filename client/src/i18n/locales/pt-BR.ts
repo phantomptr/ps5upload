@@ -8672,6 +8672,8 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "dump_err_busy": "O PS5 já está fazendo dump de um jogo.",
 "dump_err_other": "O dump parou.",
 "dump_err_closed": "O jogo fechou antes de os arquivos serem copiados. Deixe-o aberto (na tela inicial) até o dump terminar.",
+"dump_off_risk": "Um dump pode desligar este PS5",
+"dump_off_risk_body": "Com o firmware 14.40 e 14.42, vários PS5 desligaram durante o dump de Grand Theft Auto VI. A causa ainda não é conhecida. Outro jogo passou por isso sem problemas. Uma unidade que esteja sendo gravada nesse momento pode ser danificada.",
 "dump_silent": "Nada chega do PS5 há {time}. Ele pode estar desligado.",
 "dump_err_lost": "O PS5 desligou ou reiniciou, ou o jogo fechou, durante o dump. O que foi copiado não é um jogo completo.",
 "dump_err_gone": "O PS5 parou de responder, então o dump terminou. O que foi copiado não é um jogo completo.",

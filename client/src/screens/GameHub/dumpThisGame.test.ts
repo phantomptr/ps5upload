@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { aboveDecryptLimit, canDumpToComputer, dumpDrives, firstLocalRoot, isDumpable } from "./DumpThisGame";
+import { aboveDecryptLimit, canDumpToComputer, dumpDrives, dumpSwitchedOff, firstLocalRoot, isDumpable } from "./DumpThisGame";
 import { dumpErrorKey } from "../../state/appDump";
 
 describe("dumping from the game page", () => {
@@ -58,5 +58,10 @@ describe("dumping from the game page", () => {
     expect(dumpErrorKey("payload rejected APP_DUMP: job_lost").key).toBe("dump_err_lost");
     expect(dumpErrorKey("job_lost: dump_io_failed: copying /x: No such file or directory").key).toBe("dump_err_lost");
     expect(dumpErrorKey("console_gone: dump_io_failed: no durable progress for 600s; giving up").key).toBe("dump_err_gone");
+  });
+
+  it("warns before a dump on the firmware where PS5s switched off", () => {
+    for (const fw of ["14.40", "14.42", "15.00"]) expect(dumpSwitchedOff(fw), fw).toBe(true);
+    for (const fw of ["13.60", "14.00", "14.23", "9.60", null]) expect(dumpSwitchedOff(fw), String(fw)).toBe(false);
   });
 });

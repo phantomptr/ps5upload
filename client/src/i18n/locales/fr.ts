@@ -8673,6 +8673,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "dump_err_busy": "La PS5 est déjà en train de dumper un jeu.",
 "dump_err_other": "Le dump s'est arrêté.",
 "dump_err_closed": "Le jeu s'est fermé avant la copie de ses fichiers. Laissez-le ouvert (sur son écran d'accueil) jusqu'à la fin du dump.",
+"dump_off_risk": "Un dump peut éteindre cette PS5",
+"dump_off_risk_body": "Avec le firmware 14.40 et 14.42, plusieurs PS5 se sont éteintes pendant le dump de Grand Theft Auto VI. La cause n'est pas encore connue. Un autre jeu y a été dumpé sans problème. Un disque sur lequel on écrit à ce moment-là peut être endommagé.",
 "dump_silent": "Rien n'est arrivé de la PS5 depuis {time}. Elle est peut-être éteinte.",
 "dump_err_lost": "La PS5 s'est éteinte ou a redémarré, ou le jeu s'est fermé, pendant le dump. Ce qui a été copié n'est pas un jeu complet.",
 "dump_err_gone": "La PS5 ne répond plus, le dump s'est donc arrêté. Ce qui a été copié n'est pas un jeu complet.",

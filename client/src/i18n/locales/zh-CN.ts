@@ -8618,6 +8618,8 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "dump_err_busy": "PS5 正在转储一个游戏。",
 "dump_err_other": "转储已停止。",
 "dump_err_closed": "游戏在文件复制完成前关闭了。请保持游戏运行(停在开始画面)直到转储完成。",
+"dump_off_risk": "转储可能导致这台 PS5 关机",
+"dump_off_risk_body": "在固件 14.40 和 14.42 上，有多台 PS5 在转储《Grand Theft Auto VI》时关机。原因尚不清楚。另一款游戏在那里转储时没有问题。当时正在写入的驱动器可能会损坏。",
 "dump_silent": "PS5 已有 {time} 没有传来任何数据，可能已关机。",
 "dump_err_lost": "转储期间 PS5 关机或重启了，或者游戏被关闭了。已复制的内容不是完整的游戏。",
 "dump_err_gone": "PS5 不再响应，转储已结束。已复制的内容不是完整的游戏。",

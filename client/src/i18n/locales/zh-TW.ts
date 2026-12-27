@@ -8612,6 +8612,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "dump_err_busy": "PS5 正在傾印一個遊戲。",
 "dump_err_other": "傾印已停止。",
 "dump_err_closed": "遊戲在檔案複製完成前關閉了。請保持遊戲執行(停在開始畫面)直到傾印完成。",
+"dump_off_risk": "傾印可能導致這台 PS5 關機",
+"dump_off_risk_body": "在韌體 14.40 和 14.42 上，有多台 PS5 在傾印《Grand Theft Auto VI》時關機。原因尚不清楚。另一款遊戲在那裡傾印時沒有問題。當時正在寫入的磁碟機可能會損壞。",
 "dump_silent": "PS5 已有 {time} 沒有傳來任何資料，可能已關機。",
 "dump_err_lost": "傾印期間 PS5 關機或重新啟動了，或者遊戲被關閉了。已複製的內容不是完整的遊戲。",
 "dump_err_gone": "PS5 不再回應，傾印已結束。已複製的內容不是完整的遊戲。",

@@ -72,6 +72,13 @@ export function isDumpable(t: Pick<InstalledTitle, "system">): boolean {
   return !t.system;
 }
 
+/** Firmware on which PS5s switched off in the middle of a dump (#1380: 14.40 and 14.42; newer is
+ *  not known to be better). */
+export function dumpSwitchedOff(fw: string | null): boolean {
+  const [major, minor] = (fw ?? "").split(".").map(Number);
+  return major > 14 || (major === 14 && minor >= 40);
+}
+
 /** Firmware ("14.00") above the last one the helper decrypts on. */
 export function aboveDecryptLimit(fw: string | null): boolean {
   if (!fw) return false;
@@ -416,6 +423,15 @@ export function DumpOptions({
             `The game's files are copied to ${root || `…/${DUMP_FOLDER}`}. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.`,
           )}
         </p>
+      )}
+      {dumpSwitchedOff(fw) && (
+        <Callout tone="warn" title={tr("dump_off_risk", undefined, "A dump can switch this PS5 off")}>
+          {tr(
+            "dump_off_risk_body",
+            undefined,
+            "On firmware 14.40 and 14.42, several PS5s switched off while Grand Theft Auto VI was being dumped. The cause isn't known yet. Another game was dumped there without trouble. A drive that is being written to at that moment can be damaged.",
+          )}
+        </Callout>
       )}
       {existing && !toComputer && (
         <Callout

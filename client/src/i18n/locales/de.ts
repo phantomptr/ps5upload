@@ -8698,6 +8698,8 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "dump_err_busy": "Die PS5 dumpt bereits ein Spiel.",
 "dump_err_other": "Der Dump wurde gestoppt.",
 "dump_err_closed": "Das Spiel wurde geschlossen, bevor seine Dateien kopiert waren. Lass es (im Startbildschirm) laufen, bis der Dump fertig ist.",
+"dump_off_risk": "Ein Dump kann diese PS5 ausschalten",
+"dump_off_risk_body": "Mit Firmware 14.40 und 14.42 gingen mehrere PS5 aus, während Grand Theft Auto VI gedumpt wurde. Die Ursache ist noch nicht bekannt. Ein anderes Spiel ließ sich dort problemlos dumpen. Ein Laufwerk, auf das gerade geschrieben wird, kann dabei beschädigt werden.",
 "dump_silent": "Seit {time} kommt nichts mehr von der PS5. Vielleicht ist sie ausgeschaltet.",
 "dump_err_lost": "Während des Dumps ging die PS5 aus oder startete neu, oder das Spiel wurde geschlossen. Was kopiert wurde, ist kein vollständiges Spiel.",
 "dump_err_gone": "Die PS5 antwortet nicht mehr, deshalb wurde der Dump beendet. Was kopiert wurde, ist kein vollständiges Spiel.",
