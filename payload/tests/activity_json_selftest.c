@@ -221,7 +221,7 @@ int main(void) {
           "a title with a console total but no logged session is listed");
     check(strstr(buf, "NPXS40000") == NULL, "a title with no time anywhere is not listed");
     check(strstr(buf, "\"source\":\"app_db\"") != NULL, "says the totals came from app.db");
-    check(strstr(buf, "\"total_seconds\":9000,\"name\":\"Bloodborne\",\"from_log\":false}") != NULL,
+    check(strstr(buf, "\"total_seconds\":9000,\"name\":\"Bloodborne\",\"from_log\":false,\"log_seconds\":") != NULL,
           "says a row is the console's own total (#1381)");
     check(strstr(buf, "\"total_seconds\":1420,\"from_log\":true}") != NULL,
           "says a row is only the log's sessions (#1381)");
@@ -235,6 +235,7 @@ int main(void) {
         assert(activity_db_query_json("play_time", buf, sizeof(buf), &written) == 0);
         check(strstr(buf, "\"source\":\"app_db\"") == NULL,
               "totals missing a user's part are not called the console's own");
+        check(strstr(buf, "\"from_log\":false") == NULL, "nor is any row of them");
         make_app_db(CONTENT_DB_APP);
     }
 

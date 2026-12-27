@@ -5669,7 +5669,7 @@ fw_spoof_todo_unknown: "A konzol kernele nem adta ki a firmware-verziót, így s
 fw_spoof_todo_clean: "Nincs teendő.",
 fw_spoof_technical: "Műszaki részletek",
 games_recently_played: "Nemrég játszott",
-games_recent_reset_explain: "Ez véglegesen törli a ps5upload által ezen a konzolon rögzített játékidőt. Nem vonható vissza. A konzol saját játékidő-adatait nem érinti.",
+games_recent_reset_explain: "Ez véglegesen törli a ps5upload által ezen a konzolon rögzített játékidőt. Nem vonható vissza. A konzol saját játékidő-adatait nem érinti. A játéknál látható összes idő megmarad: a játék oldalán a(z) Szerkesztés gombbal módosítható.",
 game_hub_played_time: "Játszva: {time}",
 game_hub_played_console: "{time} a konzol saját számlálása szerint",
 home_updated_to: "Frissítve: v{version}",

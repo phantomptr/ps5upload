@@ -90,12 +90,15 @@ export async function dumpGoesOn(transferAddr: string, folder: string, siblings?
     siblings ??
     (await fsListDir(transferAddr, root).catch(() => [])).filter((e) => e.kind === "dir").map((e) => e.name);
   const addons = names.filter((n) => n.includes(`-${id}_00-`) && n.endsWith("-ac")).map((n) => `${root}/${n}`);
-  for (const f of [folder, ...addons]) if (await fsPathExists(transferAddr, `${f}/${DUMP_JOURNAL}`)) return true;
+  // The second name: the PS5 went off while a new one took the place of the last.
+  for (const f of [folder, ...addons])
+    for (const end of ["", ".ps5u-part"])
+      if (await fsPathExists(transferAddr, `${f}/${DUMP_JOURNAL}${end}`)) return true;
   return false;
 }
 
-/** The dumps in `root` (each `<ID>-app` folder, with its dump-info.json when it has one). */
-export async function listDumps(transferAddr: string, root: string): Promise<DumpRecord[]> {
+/** The dumps of `titleId` in `root` (its `<ID>-app` folder, with its dump-info.json when it has one). */
+export async function listDumps(transferAddr: string, root: string, titleId: string): Promise<DumpRecord[]> {
   let entries;
   try {
     entries = await fsListDir(transferAddr, root);
@@ -104,7 +107,7 @@ export async function listDumps(transferAddr: string, root: string): Promise<Dum
   }
   const all = entries.filter((e) => e.kind === "dir");
   const names = all.map((e) => e.name);
-  const dirs = all.filter((e) => /^[A-Z]{4}\d{5}/.test(e.name));
+  const dirs = all.filter((e) => e.name.toUpperCase().startsWith(titleId.toUpperCase()));
   return Promise.all(
     dirs.map(async (d): Promise<DumpRecord> => {
       const folder = `${root}/${d.name}`;
@@ -124,7 +127,7 @@ export async function listDumps(transferAddr: string, root: string): Promise<Dum
 /** Where installed games are: the internal drive, and the M.2 and USB drives set up for games. */
 const INSTALL_ROOTS = ["/user", "/mnt/ext0/user", "/mnt/ext1/user"];
 /** Add-ons looked at one by one, at most: more only make a guess a little better. */
-const DLC_MAX = 60;
+const DLC_MAX = 32;
 
 /**
  * About how much a dump of this installed game takes (#1380), from the size of its packages. Its

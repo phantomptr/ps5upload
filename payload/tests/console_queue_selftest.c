@@ -291,6 +291,33 @@ static void test_full(void) {
     CHECK(cq_serialize(file, sizeof file) > 0);
 }
 
+/* The apps get what waits and runs, never a cut-off item, and a long queue is not left out (#1388). */
+static void test_for_the_apps(void) {
+    static char small[4096];
+    char src[64];
+    uint32_t a;
+    unsigned i, shown = 0;
+    int n;
+    const char *p;
+    cq_reset();
+    CHECK(cq_json_apps(small, sizeof small, 1) > 0 && strstr(small, "\"items\":[]"));
+    for (i = 0; i < 100; i++) {
+        snprintf(src, sizeof src, "smb://s/add-on %03u.pkg", i);
+        CHECK(cq_add(CQ_INSTALL, src, NULL, "x", "", 0, 1) > 0);
+    }
+    cq_finish(next_id(), CQ_DONE, NULL, 2);
+    a = next_id();
+    CHECK(a > 0);
+    CHECK(cq_json_apps(json, sizeof json, 3) > 0);
+    CHECK(!strstr(json, "add-on 000") && strstr(json, "add-on 001") && strstr(json, "add-on 099"));
+    n = cq_json_apps(small, sizeof small, 3);
+    CHECK(n > 0 && (size_t)n < sizeof small && (size_t)n == strlen(small) && !strcmp(small + n - 3, "}]}"));
+    for (p = small; (p = strstr(p, "\"src\":")) != NULL; p++) shown++;
+    CHECK(shown > 2 && shown < 99 && strstr(small, "add-on 001"));
+    CHECK(cq_json(small, sizeof small, 3) == -1);
+    CHECK(cq_json_apps(small, 16, 3) == -1);
+}
+
 static uint64_t rev_of(const char *j) {
     const char *p = strstr(j, "\"rev\":");
     return p ? strtoull(p + 6, NULL, 10) : 0;
@@ -593,6 +620,7 @@ int main(void) {
     test_pause();
     test_restart();
     test_full();
+    test_for_the_apps();
     test_same_state();
     test_full_of_long_paths();
     if (failures) {

@@ -5614,7 +5614,7 @@ fw_spoof_todo_unknown: "Jądro tej konsoli nie podało wersji firmware, więc ni
 fw_spoof_todo_clean: "Nic nie trzeba robić.",
 fw_spoof_technical: "Szczegóły techniczne",
 games_recently_played: "Ostatnio grane",
-games_recent_reset_explain: "To trwale usuwa czas gry zapisany przez ps5upload na tej konsoli. Nie da się tego cofnąć. Własne zapisy czasu gry konsoli pozostają bez zmian.",
+games_recent_reset_explain: "To trwale usuwa czas gry zapisany przez ps5upload na tej konsoli. Nie da się tego cofnąć. Własne zapisy czasu gry konsoli pozostają bez zmian. Łączny czas pokazywany przy grze zostaje: zmienisz go przyciskiem Edytuj na stronie gry.",
 game_hub_played_time: "Grano {time}",
 game_hub_played_console: "{time} według licznika konsoli",
 home_updated_to: "Zaktualizowano do v{version}",

@@ -1319,7 +1319,7 @@ int webui_console_tasks(char *out, size_t cap) {
     free(smb);
     if (k < 0 || (size_t)k >= cap - pos) return snprintf(out, cap, "{\"ok\":false,\"err\":\"too_long\"}");
     pos += (size_t)k;
-    /* The page's queue (#982), for the apps to show what waits; left out when it does not fit. */
+    /* The page's queue (#982), for the apps to show what waits: the first ones when not all fit. */
     if (cap - pos > 16) {
         size_t at = pos;
         memcpy(out + pos, ",\"queue\":", 9);

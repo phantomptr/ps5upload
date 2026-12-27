@@ -22,7 +22,7 @@ vi.mock("../../api/ps5", async (orig) => ({
 
 import { listDumps } from "../../api/appDump";
 import { drive } from "../../test-utils/drive";
-import { dumpFolder, useAppDumpStore } from "../../state/appDump";
+import { dumpedAgain, dumpFolder, useAppDumpStore } from "../../state/appDump";
 import { DumpOptions } from "./DumpThisGame";
 
 const JOURNAL = ".ps5u-dump-journal";
@@ -33,7 +33,7 @@ describe("a dump on the PS5's drive that was cut off", () => {
     drive_.files.clear();
     drive_.finished.clear();
   });
-  const only = async () => (await listDumps("10.0.0.2", ROOT))[0];
+  const only = async () => (await listDumps("10.0.0.2", ROOT, "PPSA01234"))[0];
   const startDisabled = async () => {
     const d = drive(DumpOptions, { host: "10.0.0.2", titleId: "PPSA01234", name: "Game" });
     await d.settle();
@@ -75,6 +75,24 @@ describe("a dump on the PS5's drive that was cut off", () => {
     await vi.waitFor(() =>
       expect(useAppDumpStore.getState().jobs[0]).toMatchObject({ state: "cancelled", keptOn: `${ROOT}/PPSA01234-app` }),
     );
+    vi.unstubAllGlobals();
+  });
+
+  it("doesn't tell to delete the folder of a dump that was made again, or was refused", async () => {
+    const job = (id: number, over: object = {}) => ({ id, host: "h", name: "Game", state: "cancelled" as const, done: 0, total: 0, copying: false,
+      req: { titleId: "PPSA01234", dest: ROOT, decrypt: false, fself: false, dlc: true }, ...over });
+    const [first, again] = [job(1), job(2, { state: "done" })];
+    expect(dumpedAgain([first, again], first)).toBe(true);
+    expect(dumpedAgain([first, again], again)).toBe(false);
+    expect(dumpedAgain([first, job(3, { host: "other" }), job(4, { req: { ...first.req, dest: "/data/d" } })], first)).toBe(false);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "dump_busy" }), { status: 502 })));
+    drive_.files.add(`${ROOT}/PPSA01234-app/${JOURNAL}`);
+    useAppDumpStore.setState({ jobs: [] });
+    useAppDumpStore.getState().add("10.0.0.2", "Game", first.req);
+    await vi.waitFor(() => expect(useAppDumpStore.getState().jobs[0]).toMatchObject({ state: "failed" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(useAppDumpStore.getState().jobs[0].keptOn).toBeUndefined();
     vi.unstubAllGlobals();
   });
 

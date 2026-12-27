@@ -77,7 +77,9 @@ async function runNext(host: string): Promise<void> {
     patch(job.id, { state: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : msg });
     if (cancelled) task.done();
     else task.fail(e);
-    const folder = job.req.toComputer ? "" : dumpFolder(job.req);
+    // Refused: that folder holds a finished dump, or one another device is making right now.
+    const refused = /dump_exists|dump_busy|BUSY/.test(msg);
+    const folder = job.req.toComputer || refused ? "" : dumpFolder(job.req);
     // Not waited for: a PS5 that is off takes a while not to answer.
     if (folder) void dumpGoesOn(addr, folder).then((on) => on && patch(job.id, { keptOn: folder }));
   } finally {
@@ -118,6 +120,12 @@ export const useAppDumpStore = create<DumpStore>(() => ({
 /** The folder on the PS5 a dump goes to (app_dump_out_path in payload/src/app_dump_core.c). */
 export function dumpFolder(req: Pick<AppDumpRequest, "dest" | "titleId">): string {
   return `${req.dest.replace(/\/+$/, "")}/${req.titleId}${req.titleId.startsWith("CUSA") ? "" : "-app"}`;
+}
+
+/** A later dump of the same game to the same place: what an earlier one left is that one's now. */
+export function dumpedAgain(jobs: readonly DumpJob[], job: DumpJob): boolean {
+  const place = (j: DumpJob) => [j.host, j.req.titleId, j.req.toComputer || dumpFolder(j.req)].join("\n");
+  return jobs.slice(jobs.findIndex((j) => j.id === job.id) + 1).some((j) => place(j) === place(job));
 }
 
 /** The folder on this computer that holds what a cut-off dump had copied, when it can go on. */

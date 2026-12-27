@@ -1082,10 +1082,13 @@ static void mark_begun(const char *out) {
     mark_incomplete(out, "it was cut off, for example because the PS5 switched off");
 }
 
-static void mark_done(const char *out) {
+/* 0 when the mark is gone. */
+static int mark_done(const char *out) {
     char path[APP_DUMP_PATH_MAX + 32];
-    if (join(path, sizeof path, out, INCOMPLETE) != 0) return;
-    if (unlink(path) != 0 && errno != ENOENT) fprintf(stderr, "app_dump: could not remove %s\n", path);
+    if (join(path, sizeof path, out, INCOMPLETE) != 0) return -1;
+    if (unlink(path) == 0 || errno == ENOENT) return 0;
+    fprintf(stderr, "app_dump: could not remove %s: %s\n", path, strerror(errno));
+    return -1;
 }
 
 /* A folder of an earlier try that did not finish: a real folder with the mark in it. */
@@ -1102,7 +1105,9 @@ static void finish_folder(const dump_t *d, const char *out) {
     char path[APP_DUMP_PATH_MAX + 64];
     int fd;
     if (!d->a->lite) ad_sync();
-    mark_done(out);
+    /* With the mark still there the journal stays too: the next try finds everything whole and
+     * finishes, where the mark alone would have it start over. */
+    if (mark_done(out) != 0) return;
     if (d->a->lite || join(path, sizeof path, out, AD_JOURNAL) != 0) return;
     if ((fd = open(out, O_RDONLY)) >= 0) {
         (void)ad_fsync(fd);
@@ -1115,6 +1120,7 @@ static void finish_folder(const dump_t *d, const char *out) {
 static void drop_journal(const char *out) {
     char path[APP_DUMP_PATH_MAX + 64];
     if (join(path, sizeof path, out, AD_JOURNAL) == 0) (void)unlink(path);
+    if (join(path, sizeof path, out, AD_JOURNAL_NEW) == 0) (void)unlink(path);
 }
 
 /* Empties `dir` but for `keep` (a name, or NULL). 0, -1 (cause set), -2 cancelled. */
@@ -1229,7 +1235,8 @@ static int begin_folder(dump_t *d, const char *out, int st, uint64_t job, uint64
 /* The game info of the title mounted at `mnt`, in a fingerprint: the version is in it. */
 static uint64_t hash_params(uint64_t h, const char *mnt) {
     static const char *const names[] = {"sce_sys/param.json", "sce_sys/param.sfo"};
-    char path[APP_DUMP_PATH_MAX], buf[4096];
+    static char buf[4096]; /* one dump runs at a time */
+    char path[APP_DUMP_PATH_MAX];
     unsigned i;
     for (i = 0; i < 2; i++) {
         ssize_t n;
@@ -1325,6 +1332,13 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
         snprintf(r->cause, sizeof r->cause, "dump_io_failed: the destination path is too long");
         return APP_DUMP_E_IO;
     }
+    /* The game that runs is itself a dump that did not finish (added to the home screen as a folder):
+     * it can be the very folder this would write to or empty, and files are missing from it. */
+    if (unfinished(sand)) {
+        snprintf(r->cause, sizeof r->cause, "dump_io_failed: this game is a dump that did not finish");
+        return APP_DUMP_E_IO;
+    }
+
     /* A finished dump is never touched. (It may still have an add-on to go on with, below.) */
     if (lstat(r->path, &mst) == 0) {
         if (a->lite || !S_ISDIR(mst.st_mode)) return exists_already(r);
@@ -1415,7 +1429,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
                         sz.bytes,
                         sz.missing,
                         sz.missing_bytes,
-                        (uint64_t)(!!a->decrypt | !!d.decrypt_on << 1 | !!d.fself_on << 2 | !!a->dlc << 3)};
+                        (uint64_t)((a->decrypt ? 1 : 0) | (d.decrypt_on ? 2 : 0) | (d.fself_on ? 4 : 0) | (a->dlc ? 8 : 0))};
         job = ad_hash(ad_hash(AD_HASH_START, a->title_id, strlen(a->title_id)), v, sizeof v);
         job = hash_params(job, sand);
         if (ps4 && cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s-patch0", a->title_id) == 0)

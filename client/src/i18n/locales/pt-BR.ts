@@ -5391,7 +5391,7 @@ fw_spoof_todo_unknown: "O kernel deste console não revelou a versão do firmwar
 fw_spoof_todo_clean: "Nada a fazer.",
 fw_spoof_technical: "Detalhes técnicos",
 games_recently_played: "Jogados recentemente",
-games_recent_reset_explain: "Isto apaga para sempre o tempo de jogo que o ps5upload registrou neste console. Não pode ser desfeito. Os registros de tempo de jogo do próprio console não são afetados.",
+games_recent_reset_explain: "Isto apaga para sempre o tempo de jogo que o ps5upload registrou neste console. Não pode ser desfeito. Os registros de tempo de jogo do próprio console não são afetados. O total mostrado de um jogo continua: altere-o com Editar na página do jogo.",
 game_hub_played_time: "Jogado {time}",
 game_hub_played_console: "{time} pela contagem do próprio console",
 home_updated_to: "Atualizado para v{version}",

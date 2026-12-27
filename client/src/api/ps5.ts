@@ -6890,29 +6890,8 @@ export interface ActivityGetResponse {
   current_title: string;
 }
 
-export interface ActivityDbRow {
-  title_id: string;
-  name?: string;
-  total_seconds?: number;
-}
-
-export interface ActivityDbQueryResponse {
-  rows: ActivityDbRow[];
-  source: string;
-  error?: string;
-}
-
 export async function activityGet(addr?: string): Promise<ActivityGetResponse> {
   return invoke("activity_get", { req: { addr: addr ?? null } });
-}
-
-export async function activityDbQuery(
-  query?: string,
-  addr?: string,
-): Promise<ActivityDbQueryResponse> {
-  return invoke("activity_db_query", {
-    req: { addr: addr ?? null, query: query ?? "recently_played" },
-  });
 }
 
 // ── SDK Changer ──────────────────────────────────────────────────────

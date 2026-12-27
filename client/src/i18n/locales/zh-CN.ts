@@ -5337,7 +5337,7 @@ fw_spoof_todo_unknown: "本主机的内核没有给出固件版本，因此无�
 fw_spoof_todo_clean: "无需操作。",
 fw_spoof_technical: "技术细节",
 games_recently_played: "最近玩过",
-games_recent_reset_explain: "这会永久删除 ps5upload 在本主机上记录的游玩时间，且无法撤销。主机自身的游玩时间记录不受影响。",
+games_recent_reset_explain: "这会永久删除 ps5upload 在本主机上记录的游玩时间，且无法撤销。主机自身的游玩时间记录不受影响。游戏显示的总时间会保留：可在游戏页面用“编辑”修改。",
 game_hub_played_time: "已玩 {time}",
 game_hub_played_console: "主机自身统计为 {time}",
 home_updated_to: "已更新到 v{version}",

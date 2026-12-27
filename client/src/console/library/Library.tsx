@@ -568,6 +568,8 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
   const [refused, setRefused] = useState<string | null>(null);
   const [care, setCare] = useState<CareAsk | null>(null);
   const sizeOf = useMemo(() => sizeOfIn(p.sizes), [p.sizes]);
+  // Which add-ons are installed is read when the page opens: until then nobody knows what is missing.
+  const addonsRead = p.addons === undefined || !g.titleId || p.addons?.titleId === g.titleId;
   // Every add-on package not queued yet, one copy each (#1096): one press for a game with many.
   const allDlc = useMemo(() => {
     const there = p.addons && p.addons.titleId === g.titleId ? p.addons.labels : null;
@@ -730,7 +732,7 @@ function Detail({ g, p }: { g: GameGroup; p: LibraryViewProps }) {
             type="button"
             className="cw-focusable cw-button"
             data-action="lib-install-all-dlc"
-            disabled={p.task !== null}
+            disabled={p.task !== null || !addonsRead}
             onClick={() => ask({ entries: allDlc })}
           >
             <Download aria-hidden />

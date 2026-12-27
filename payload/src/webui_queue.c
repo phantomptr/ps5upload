@@ -706,5 +706,5 @@ void webui_queue_pause(const char *b, size_t n, uint8_t *out, int fd) {
 
 int webui_queue_json(char *out, size_t cap) {
     probe_console_stop();
-    return cq_json(out, cap, (int64_t)time(NULL));
+    return cq_json_apps(out, cap, (int64_t)time(NULL));
 }

@@ -18,7 +18,7 @@ import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
 import {
-  dumpErrorKey, dumpKeptIn,
+  dumpedAgain, dumpErrorKey, dumpKeptIn,
   useAppDumpStore,
   type DumpJob,
 } from "../../state/appDump";
@@ -117,7 +117,8 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
   const dismiss = useAppDumpStore((s) => s.dismiss);
   const frac = job.total > 0 ? job.done / job.total : null;
   const err = job.error ? dumpErrorKey(job.error) : null;
-  const kept = dumpKeptIn(job.error) ?? job.keptOn;
+  const again = useAppDumpStore((s) => dumpedAgain(s.jobs, job));
+  const kept = again ? null : (dumpKeptIn(job.error) ?? job.keptOn);
   const live = job.state === "running" || job.state === "waiting";
   return (
     <div
@@ -349,7 +350,7 @@ export function DumpOptions({
     if (!root) return;
     let live = true;
     setExisting(null);
-    void listDumps(transferAddr(host), root).then((d) => {
+    void listDumps(transferAddr(host), root, titleId).then((d) => {
       if (!live) return;
       const id = titleId.toUpperCase();
       setExisting(

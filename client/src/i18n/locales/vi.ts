@@ -5379,7 +5379,7 @@ fw_spoof_todo_unknown: "Nhân của máy này không cho biết phiên bản fir
 fw_spoof_todo_clean: "Không cần làm gì.",
 fw_spoof_technical: "Chi tiết kỹ thuật",
 games_recently_played: "Chơi gần đây",
-games_recent_reset_explain: "Thao tác này xóa vĩnh viễn thời gian chơi mà ps5upload đã ghi trên máy này. Không thể hoàn tác. Dữ liệu thời gian chơi của chính máy không bị ảnh hưởng.",
+games_recent_reset_explain: "Thao tác này xóa vĩnh viễn thời gian chơi mà ps5upload đã ghi trên máy này. Không thể hoàn tác. Dữ liệu thời gian chơi của chính máy không bị ảnh hưởng. Tổng thời gian hiển thị của trò chơi vẫn giữ nguyên: hãy đổi bằng Sửa trên trang của trò chơi.",
 game_hub_played_time: "Đã chơi {time}",
 game_hub_played_console: "{time} theo số liệu của chính máy",
 home_updated_to: "Đã cập nhật lên v{version}",

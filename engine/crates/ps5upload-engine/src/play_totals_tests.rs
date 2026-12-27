@@ -137,6 +137,75 @@ fn no_more_is_counted_than_can_have_been_played() {
     assert_eq!(got[1], 112 * H);
 }
 
+/// A second game with sessions, so the log is one that can be read; `log` is what it has of the first.
+fn own_with_log(secs: u64, log: u64) -> ActivityDbQueryResponse {
+    let mut r = read(&[
+        ("PPSA00001", secs, Some(false)),
+        ("PPSA00002", 9 * H, Some(true)),
+    ]);
+    r.rows[0].log_seconds = Some(log as i64);
+    r
+}
+
+#[test]
+fn what_is_left_when_a_user_was_removed_is_not_counted_again() {
+    // 60 h of one user and 40 h of another, who is removed; nobody looks for five days.
+    let got = totals(
+        &Days::new(),
+        &[
+            (T0, own_with_log(100 * H, 8 * H)),
+            (T0 + 5 * DAY, own_with_log(60 * H, 6 * H)),
+            (T0 + 6 * DAY, own_with_log(62 * H, 8 * H)),
+        ],
+    );
+    assert_eq!(got, [100, 100, 102].map(|h| h * H));
+    // Installed again and played for 30 h in those days: the log has them.
+    let got = totals(
+        &Days::new(),
+        &[
+            (T0, own_with_log(100 * H, 8 * H)),
+            (T0 + 5 * DAY, own_with_log(30 * H, 38 * H)),
+        ],
+    );
+    assert_eq!(got, [100, 130].map(|h| h * H));
+    // A log with nothing in it says nothing, nor does one for months ago.
+    let mut empty = own(4 * H);
+    empty.rows[0].log_seconds = Some(0);
+    let got = totals(
+        &Days::new(),
+        &[
+            (T0, own_with_log(100 * H, 8 * H)),
+            (T0 + 5 * DAY, empty),
+            (T0 + 65 * DAY, own_with_log(3 * H, H)),
+        ],
+    );
+    assert_eq!(got, [100, 104, 107].map(|h| h * H));
+}
+
+#[test]
+fn two_answers_of_one_second_count_once() {
+    let got = totals(
+        &Days::new(),
+        &[(T0, own(H)), (T0, own(H / 2)), (T0 + 9, own(H))],
+    );
+    assert_eq!(got, [H; 3]);
+}
+
+#[test]
+fn a_removed_game_set_by_hand_counts_from_nothing_when_it_is_back() {
+    let d = dir("removed");
+    let f = d.join(FILE);
+    let none = Days::new();
+    let gone = read(&[("PPSA00001", 20 * H, Some(true))]);
+    let set = set_in(&f, "one", &gone, "PPSA00001", Some(150 * H), T0).unwrap();
+    assert_eq!((set.secs, set.total_secs), (20 * H, 150 * H));
+    let back = record_in(&f, "one", &none, &own(25 * H), T0 + 3 * DAY).unwrap();
+    assert_eq!(back["PPSA00001"].total(), 175 * H);
+    let set = set_in(&f, "one", &gone, "PPSA00001", None, T0 + 4 * DAY).unwrap();
+    assert_eq!(set.total_secs, 20 * H);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 #[test]
 fn what_was_kept_by_day_before_says_where_a_game_stood() {
     let day = (T0 / DAY) as u32;
@@ -169,16 +238,16 @@ fn a_total_set_by_hand_stays_and_new_play_adds_to_it() {
     };
     k.set(Some(250 * H), 10 * H, T0);
     assert_eq!((k.total(), k.chosen), (250 * H, true));
-    k.read(12 * H, T0 + DAY, true);
+    k.read(12 * H, T0 + DAY, true, None);
     assert_eq!(k.total(), 252 * H);
-    k.read(H, T0 + 2 * DAY, true);
+    k.read(H, T0 + 2 * DAY, true, None);
     assert_eq!(k.total(), 253 * H, "through a reinstall");
     // Less than the PS5 says, down to nothing.
     k.set(Some(0), H, T0 + 2 * DAY);
     assert_eq!(k.total(), 0);
-    k.read(3 * H, T0 + 3 * DAY, true);
+    k.read(3 * H, T0 + 3 * DAY, true, None);
     assert_eq!(k.total(), 2 * H);
-    k.read(H, T0 + 4 * DAY, true);
+    k.read(H, T0 + 4 * DAY, true, None);
     assert_eq!(k.total(), 3 * H);
     // Back to the PS5's number, without the hours from before.
     k.set(None, H, T0 + 4 * DAY);
@@ -191,10 +260,10 @@ fn a_game_with_no_number_can_be_set_and_its_own_number_does_not_come_on_top() {
     k.set(Some(80 * H), 0, T0);
     // It was only missing from that answer: 300 h can't have been played since.
     let mut there = k.clone();
-    there.read(300 * H, T0 + DAY, true);
+    there.read(300 * H, T0 + DAY, true, None);
     assert_eq!(there.total(), 80 * H);
     // Just installed again: what is played now adds up.
-    k.read(2 * H, T0 + DAY, true);
+    k.read(2 * H, T0 + DAY, true, None);
     assert_eq!(k.total(), 82 * H);
 }
 

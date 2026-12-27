@@ -5331,7 +5331,7 @@ fw_spoof_todo_unknown: "Il kernel di questa console non ha fornito la versione d
 fw_spoof_todo_clean: "Niente da fare.",
 fw_spoof_technical: "Dettagli tecnici",
 games_recently_played: "Giocati di recente",
-games_recent_reset_explain: "Questo elimina definitivamente il tempo di gioco registrato da ps5upload su questa console. Non si può annullare. I dati sul tempo di gioco della console non vengono toccati.",
+games_recent_reset_explain: "Questo elimina definitivamente il tempo di gioco registrato da ps5upload su questa console. Non si può annullare. I dati sul tempo di gioco della console non vengono toccati. Il totale mostrato per un gioco resta: cambialo con Modifica nella pagina del gioco.",
 game_hub_played_time: "Giocato {time}",
 game_hub_played_console: "{time} secondo il conteggio della console",
 home_updated_to: "Aggiornato alla v{version}",

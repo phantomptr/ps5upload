@@ -5392,7 +5392,7 @@ fw_spoof_todo_unknown: "Le noyau de cette console n'a pas livré sa version du f
 fw_spoof_todo_clean: "Rien à faire.",
 fw_spoof_technical: "Détails techniques",
 games_recently_played: "Joué récemment",
-games_recent_reset_explain: "Ceci supprime définitivement le temps de jeu enregistré par ps5upload sur cette console. C'est irréversible. Les relevés de temps de jeu de la console elle-même ne sont pas touchés.",
+games_recent_reset_explain: "Ceci supprime définitivement le temps de jeu enregistré par ps5upload sur cette console. C'est irréversible. Les relevés de temps de jeu de la console elle-même ne sont pas touchés. Le total affiché d'un jeu reste : modifiez-le avec « Modifier » sur la page du jeu.",
 game_hub_played_time: "Joué {time}",
 game_hub_played_console: "{time} selon le décompte de la console",
 home_updated_to: "Mis à jour vers la v{version}",

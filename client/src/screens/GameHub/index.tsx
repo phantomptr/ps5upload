@@ -553,6 +553,7 @@ export default function GameHubScreen() {
             />
             {editingPlay && keptPlay && (
               <PlayTimeEdit
+                key={`${host}/${game.titleId}`}
                 host={host}
                 titleId={game.titleId}
                 shownSecs={shownSeconds(keptPlay.titles.get(game.titleId), playSeconds) ?? 0}

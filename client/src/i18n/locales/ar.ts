@@ -5377,7 +5377,7 @@ fw_spoof_todo_unknown: "لم تكشف نواة هذا الجهاز عن إصدا
 fw_spoof_todo_clean: "لا شيء لفعله.",
 fw_spoof_technical: "التفاصيل التقنية",
 games_recently_played: "لُعبت مؤخرًا",
-games_recent_reset_explain: "يحذف هذا نهائيًا وقت اللعب الذي سجّله ps5upload على هذا الجهاز. لا يمكن التراجع عنه. لا تتأثر سجلات وقت اللعب الخاصة بالجهاز.",
+games_recent_reset_explain: "يحذف هذا نهائيًا وقت اللعب الذي سجّله ps5upload على هذا الجهاز. لا يمكن التراجع عنه. لا تتأثر سجلات وقت اللعب الخاصة بالجهاز. يبقى الإجمالي المعروض للعبة كما هو: غيّره عبر «تعديل» في صفحة اللعبة.",
 game_hub_played_time: "لُعبت {time}",
 game_hub_played_console: "{time} بحسب عدّاد الجهاز نفسه",
 home_updated_to: "تم التحديث إلى v{version}",

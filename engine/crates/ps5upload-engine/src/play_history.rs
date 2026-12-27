@@ -159,7 +159,7 @@ pub(crate) fn read(host: &str) -> anyhow::Result<(ActivityDbQueryResponse, Optio
 
 fn note(host: &str, read: &ActivityDbQueryResponse, at: i64) -> Option<Noted> {
     let (days_file, totals_file) = (local::state_file(FILE)?, play_totals::file()?);
-    let console = local::console_identity(host)?;
+    let console = local::console_identity_last(host)?;
     let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let day = (at / DAY_SECS) as u32;
     let (before, days) = record_in(&days_file, &console, day, totals_of(read));

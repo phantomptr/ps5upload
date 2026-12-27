@@ -5386,7 +5386,7 @@ fw_spoof_todo_unknown: "Kernel konsol ini tidak memberikan versi firmware-nya, j
 fw_spoof_todo_clean: "Tidak ada yang perlu dilakukan.",
 fw_spoof_technical: "Detail teknis",
 games_recently_played: "Baru dimainkan",
-games_recent_reset_explain: "Ini menghapus permanen waktu bermain yang dicatat ps5upload di konsol ini. Tidak bisa dibatalkan. Catatan waktu bermain milik konsol sendiri tidak terpengaruh.",
+games_recent_reset_explain: "Ini menghapus permanen waktu bermain yang dicatat ps5upload di konsol ini. Tidak bisa dibatalkan. Catatan waktu bermain milik konsol sendiri tidak terpengaruh. Total yang ditampilkan untuk game tetap ada: ubah dengan Ubah di halaman game.",
 game_hub_played_time: "Dimainkan {time}",
 game_hub_played_console: "{time} menurut hitungan konsol sendiri",
 home_updated_to: "Diperbarui ke v{version}",

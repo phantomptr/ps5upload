@@ -29,6 +29,8 @@ const MAX_SECS: u64 = 100_000 * HOUR as u64;
 const LATE: i64 = 600;
 /// How far play since a reset may be ahead of the time that passed.
 const RESET_SLACK: i64 = HOUR;
+/// The session log goes back a few weeks. For a shorter time it says what can have been played.
+const LOG_COVERS: i64 = 14 * DAY_SECS;
 /// The same for a total that grew: the PS5 may add a long session only when it ends.
 const SESSION_SLACK: i64 = 24 * HOUR;
 
@@ -74,12 +76,21 @@ impl Kept {
     /// `sure`: this is the PS5's own number. Without it, less than before may only be what is left
     /// in the session log of a removed game, so that waits for a reading that says.
     ///
+    /// `log`: what the session log has of the game, when it can be read. A game that began again has
+    /// been played for no longer than that; with more, the number is what is left of the old one (a
+    /// user of the PS5 was removed), and none of it is new.
+    ///
     /// Answers whether the hours from before were carried over.
-    fn read(&mut self, now: u64, at: i64, sure: bool) -> bool {
-        if (1..=LATE).contains(&(self.at - at)) || (now < self.last && !sure) {
+    fn read(&mut self, now: u64, at: i64, sure: bool, log: Option<u64>) -> bool {
+        let less = now < self.last;
+        // Two answers of one second can come in either order too.
+        if (1..=LATE).contains(&(self.at - at)) || (less && (!sure || at == self.at)) {
             return false;
         }
-        let again = now < self.last;
+        let left_over = less
+            && at - self.at < LOG_COVERS
+            && log.is_some_and(|l| signed(now) > signed(l).saturating_add(RESET_SLACK));
+        let again = less && !left_over;
         let (played, slack) = if now >= self.last {
             (signed(now - self.last), SESSION_SLACK)
         } else {
@@ -87,7 +98,7 @@ impl Kept {
         };
         // Nothing can be said of the time that passed once the clock was set back.
         let too_much = at >= self.at && played > (at - self.at).saturating_add(slack);
-        let played = if too_much { 0 } else { played };
+        let played = if too_much || left_over { 0 } else { played };
         let total = signed(self.last)
             .saturating_add(self.extra)
             .saturating_add(played);
@@ -124,6 +135,11 @@ fn count(kept: &mut Titles, days: &Days, read: &ActivityDbQueryResponse, at: i64
     if !play_history::own_totals(read) {
         return;
     }
+    // An empty log says nothing: it could not be read, or was cleared.
+    let has_log = read.rows.iter().any(|r| {
+        r.log_seconds.is_some_and(|s| s > 0)
+            || (r.from_log == Some(true) && r.total_seconds.is_some_and(|s| s > 0))
+    });
     for row in &read.rows {
         let Some(now) = row.total_seconds.and_then(|s| u64::try_from(s).ok()) else {
             continue;
@@ -140,7 +156,9 @@ fn count(kept: &mut Titles, days: &Days, read: &ActivityDbQueryResponse, at: i64
             })
         });
         let was = k.last;
-        if k.read(now, at, row.from_log == Some(false)) {
+        let log = row.log_seconds.filter(|_| has_log);
+        let log = log.map(|s| u64::try_from(s).unwrap_or(0));
+        if k.read(now, at, row.from_log == Some(false), log) {
             crate::log_info!(
                 "play time: {} went from {was} s to {now} s on the PS5; kept {} s in all",
                 row.title_id,
@@ -261,12 +279,17 @@ fn set_in(
     let _one = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = load(path).ok_or("the kept play times could not be read")?;
     let kept = all.consoles.entry(console.to_string()).or_default();
-    let now = read
-        .rows
-        .iter()
-        .find(|r| r.title_id == title)
+    let row = read.rows.iter().find(|r| r.title_id == title);
+    let said = row
         .and_then(|r| u64::try_from(r.total_seconds?).ok())
         .unwrap_or(0);
+    // Of a removed game only the log's sum is left. That is no number to count on from: the game
+    // begins at nothing when it is back.
+    let (secs, now) = if row.is_some_and(|r| r.from_log == Some(true)) {
+        (secs.or(Some(said)), 0)
+    } else {
+        (secs, said)
+    };
     kept.entry(title.to_string())
         .or_default()
         .set(secs, now, at);

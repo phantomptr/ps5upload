@@ -1420,6 +1420,21 @@ static void test_changed_starts_over(void) {
     path_of(full, sizeof full, "goover/" GO_ID "-app/" AD_JOURNAL);
     CHECK(unlink(full) == 0);
     check_starts_over("no journal", 0, 1);
+    /* The PS5 went off while the new journal took the place of the last one: only the new one is there,
+     * under its first name. */
+    half_a_dump("goover", 0, 1);
+    {
+        app_dump_args_t a = args(GO_ID, "goover", 0, 0, 1);
+        app_dump_result_t r;
+        prog_t p;
+        app_dump_hooks_t h = hooks(&p);
+        char part[700];
+        path_of(part, sizeof part, "goover/" GO_ID "-app/" AD_JOURNAL_NEW);
+        CHECK(rename(full, part) == 0);
+        CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && exists("goover/" GO_ID "-app/old/stale.dat"));
+        path_of(part, sizeof part, "goover");
+        CHECK(!find_name(part, AD_JOURNAL));
+    }
     ad_jn_small = keep_small;
     app_dump_platform = keep;
 }
@@ -1532,6 +1547,44 @@ static int no_fsync(int fd) {
 
 /* A drive that says it lost what was copied ends the dump; one that has no fsync does not, and then
  * nothing is written down as whole. */
+static void lock_folder(void) { CHECK(chmod(g_dest, 0555) == 0); }
+
+/* The mark that could not be taken away: the journal stays with it, so the next try finishes the dump
+ * where the mark alone would have it emptied. */
+static void test_mark_that_stays(void) {
+    app_dump_args_t a = args(GO_ID, "gomark", 0, 0, 0);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    struct timespec movie;
+    if (geteuid() == 0) return; /* root may write there anyway */
+    path_of(g_dest, sizeof g_dest, "gomark/" GO_ID "-app");
+    ad_sync = lock_folder;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK);
+    ad_sync = no_sync;
+    CHECK(chmod(g_dest, 0755) == 0);
+    CHECK(exists("gomark/" GO_ID "-app/dump-incomplete.txt") && exists("gomark/" GO_ID "-app/" AD_JOURNAL));
+    movie = mtime_of("gomark/" GO_ID "-app/movie.mp4");
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && p.files == p.total_files && p.bytes == p.total_bytes);
+    CHECK(same_time(movie, mtime_of("gomark/" GO_ID "-app/movie.mp4")));
+    CHECK(!find_name(g_dest, AD_JOURNAL) && !find_name(g_dest, "dump-incomplete.txt"));
+}
+
+/* An unfinished dump that was added to the home screen and runs is not dumped: it can be the very
+ * folder that would be emptied. */
+static void test_unfinished_source(void) {
+    app_dump_args_t a = args(GO_ID, "gosrc", 0, 0, 1);
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char full[700];
+    put_str(GO_APP "dump-incomplete.txt", "x");
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "did not finish") && !exists("gosrc"));
+    path_of(full, sizeof full, GO_APP "dump-incomplete.txt");
+    CHECK(unlink(full) == 0);
+}
+
 static void test_drive_that_refuses(void) {
     const uint64_t keep_small = ad_jn_small;
     app_dump_args_t a = args(GO_ID, "goeio", 0, 0, 1);
@@ -1587,6 +1640,8 @@ int main(void) {
     test_finished_is_left_alone();
     test_room_for_the_rest();
     test_drive_that_refuses();
+    test_mark_that_stays();
+    test_unfinished_source();
 
     if (!fails) rm_rf(g_tmp);
     else printf("left %s for a look\n", g_tmp);

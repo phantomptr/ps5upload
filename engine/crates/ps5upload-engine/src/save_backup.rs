@@ -1242,10 +1242,22 @@ pub(crate) fn wants_decrypted(decrypted_copy: bool, arrange: Arrange, entry: &Sa
 /// The message for a backup made on another PS5.
 pub(crate) const OTHER_CONSOLE_ERROR: &str = "This backup was made on another PS5, so it would not load as this user's. Use Restore to another user in the game's backups instead.";
 
+type Identities = Mutex<BTreeMap<String, (String, std::time::Instant)>>;
+
+fn identities() -> &'static Identities {
+    static SEEN: OnceLock<Identities> = OnceLock::new();
+    SEEN.get_or_init(Mutex::default)
+}
+
+/// [`console_identity`], or the last one that address gave: a PS5 stops saying which it is when its
+/// Remote Play is switched off. For what is only shown; what must not go to another PS5 asks anew.
+pub(crate) fn console_identity_last(host: &str) -> Option<String> {
+    console_identity(host).or_else(|| Some(identities().lock().ok()?.get(host)?.0.clone()))
+}
+
 /// The PS5 at `host` (its host-id): None when it does not say. Kept for a while per address.
 pub(crate) fn console_identity(host: &str) -> Option<String> {
-    static SEEN: OnceLock<Mutex<BTreeMap<String, (String, std::time::Instant)>>> = OnceLock::new();
-    let seen = SEEN.get_or_init(Mutex::default);
+    let seen = identities();
     if let Some((id, at)) = seen.lock().ok()?.get(host) {
         if at.elapsed() < Duration::from_secs(600) {
             return Some(id.clone());

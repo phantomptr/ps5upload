@@ -39,8 +39,8 @@ export function shownSeconds(kept: KeptTitle | undefined, seen: number | undefin
 
 export const useKeptPlayStore = create<{ byHost: Record<string, KeptPlay> }>(() => ({ byHost: {} }));
 
-/** Counts the totals set, so an answer asked for before one does not put the old total back. */
-let sets = 0;
+/** Counts the totals set per PS5, so an answer asked for before one does not put the old total back. */
+const sets = new Map<string, number>();
 const loading = new Map<string, Promise<void>>();
 
 /** Reads one PS5's play time; what is shown stays when it cannot be read. */
@@ -48,10 +48,10 @@ export function loadKeptPlay(host: string): Promise<void> {
   const key = hostOf(host);
   const now = loading.get(key);
   if (now) return now;
-  const before = sets;
+  const before = sets.get(key);
   const p = playHistory(key)
     .then((h) => {
-      if (sets !== before) return;
+      if (sets.get(key) !== before) return;
       const read: KeptPlay = {
         titles: new Map(h.titles.map((t) => [t.title_id, keptTitle(t)])),
         canSet: h.kept ?? false,
@@ -68,7 +68,7 @@ export function loadKeptPlay(host: string): Promise<void> {
 export async function saveKeptTotal(host: string, titleId: string, secs: number | null): Promise<void> {
   const key = hostOf(host);
   const set = await setPlayTotal(key, titleId, secs);
-  sets += 1;
+  sets.set(key, (sets.get(key) ?? 0) + 1);
   useKeptPlayStore.setState((s) => {
     const was = s.byHost[key];
     const titles = new Map(was?.titles);

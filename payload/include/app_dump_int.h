@@ -44,6 +44,7 @@ int ad_is_self_name(const char *name);
 /* ---- a dump that goes on (app_dump_journal.c: what counts as whole) ----
  * One journal is open at a time: the one of the folder being written. */
 #define AD_JOURNAL ".ps5u-dump-journal" /* left out of packages by name (ps5upload-fpkg, is_junk) */
+#define AD_JOURNAL_NEW AD_JOURNAL ".ps5u-part" /* the next one, until it takes the place of the last */
 
 /* What the dump came to before the folder the journal is in: for an add-on's folder, the title and the
  * add-ons finished before it. Those folders are finished and are not touched again. */

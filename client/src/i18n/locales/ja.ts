@@ -5395,7 +5395,7 @@ fw_spoof_todo_unknown: "この本体のカーネルがファームウェアバ�
 fw_spoof_todo_clean: "何もする必要はありません。",
 fw_spoof_technical: "技術的な詳細",
 games_recently_played: "最近プレイ",
-games_recent_reset_explain: "ps5upload がこの本体で記録したプレイ時間を完全に削除します。元に戻せません。本体自身のプレイ時間の記録には影響しません。",
+games_recent_reset_explain: "ps5upload がこの本体で記録したプレイ時間を完全に削除します。元に戻せません。本体自身のプレイ時間の記録には影響しません。ゲームに表示される合計は残ります。変更するには、ゲームのページの「編集」を使います。",
 game_hub_played_time: "プレイ時間 {time}",
 game_hub_played_console: "本体の記録では {time}",
 home_updated_to: "v{version} に更新しました",

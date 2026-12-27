@@ -561,7 +561,8 @@ static unsigned ordered_locked(unsigned idx[CQ_MAX]) {
     return n;
 }
 
-int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev) {
+/* apps: only what waits or runs, in whole items, as many as fit. */
+static int list_json(char *out, size_t cap, int64_t now, uint64_t rev, int apps) {
     unsigned idx[CQ_MAX], n, i, put = 0;
     size_t pos = 0;
     int k, rc = 0, same;
@@ -582,12 +583,20 @@ int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev) {
     }
     n = ordered_locked(idx);
     for (i = 0; !rc && i < n; i++) {
-        if (same && g_items[idx[i]].state != CQ_RUNNING) continue;
+        const cq_item_t *it = &g_items[idx[i]];
+        size_t mark = pos;
+        if (same && it->state != CQ_RUNNING) continue;
+        if (apps && it->state != CQ_RUNNING && it->state != CQ_PENDING) continue;
         if (put++) {
             if (cap - pos < 2) rc = -1;
             else out[pos++] = ',';
         }
-        if (!rc && item_json(&g_items[idx[i]], out, cap, &pos, 1, now) != 0) rc = -1;
+        if (!rc && item_json(it, out, cap, &pos, 1, now) != 0) rc = -1;
+        if (apps && (rc || cap - pos < 3)) {
+            pos = mark;
+            rc = 0;
+            break;
+        }
     }
     pthread_mutex_unlock(&g_mu);
     if (rc || cap - pos < 3) {
@@ -598,7 +607,11 @@ int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev) {
     return (int)(pos + 2);
 }
 
-int cq_json(char *out, size_t cap, int64_t now) { return cq_json_since(out, cap, now, 0); }
+int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev) { return list_json(out, cap, now, rev, 0); }
+
+int cq_json(char *out, size_t cap, int64_t now) { return list_json(out, cap, now, 0, 0); }
+
+int cq_json_apps(char *out, size_t cap, int64_t now) { return list_json(out, cap, now, 0, 1); }
 
 int cq_serialize(char *out, size_t cap) {
     unsigned idx[CQ_MAX], n, i;

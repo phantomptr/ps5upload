@@ -5393,7 +5393,7 @@ fw_spoof_todo_unknown: "이 콘솔의 커널이 펌웨어 버전을 알려주지
 fw_spoof_todo_clean: "할 일이 없습니다.",
 fw_spoof_technical: "기술 세부 정보",
 games_recently_played: "최근 플레이",
-games_recent_reset_explain: "ps5upload가 이 콘솔에서 기록한 플레이 시간을 영구히 삭제합니다. 되돌릴 수 없습니다. 콘솔 자체의 플레이 시간 기록에는 영향이 없습니다.",
+games_recent_reset_explain: "ps5upload가 이 콘솔에서 기록한 플레이 시간을 영구히 삭제합니다. 되돌릴 수 없습니다. 콘솔 자체의 플레이 시간 기록에는 영향이 없습니다. 게임에 표시되는 합계는 그대로 남습니다. 게임 페이지의 편집에서 바꿀 수 있습니다.",
 game_hub_played_time: "플레이 {time}",
 game_hub_played_console: "콘솔 자체 기록으로 {time}",
 home_updated_to: "v{version}(으)로 업데이트됨",

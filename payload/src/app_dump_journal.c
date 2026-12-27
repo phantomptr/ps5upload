@@ -25,7 +25,6 @@
 #include "app_dump_int.h"
 
 #define JN_FORMAT 1
-#define JN_PART AD_JOURNAL ".ps5u-part"
 #define JN_TEXT_MAX (64u * 1024u * 1024u)
 #define JN_BATCH_FILES 256
 /* How much of the end of a big file is compared when it is looked at again. */
@@ -135,15 +134,15 @@ static int text_line(jn_text_t *t, char *s) {
     }
 }
 
-/* The journal of the dump in `dir`: 1 read, 0 none (or none that can be believed). */
-static int text_read(const char *dir, jn_text_t *t) {
+/* The journal `name` in `dir`: 1 read, 0 none (or none that can be believed). */
+static int text_read_one(const char *dir, const char *name, jn_text_t *t) {
     char path[APP_DUMP_PATH_MAX + 64], *p, *nl, *text;
     struct stat st;
     uint64_t chain = AD_HASH_START, sum;
     size_t good_n = 0, last_n = 0, i;
     int fd, headed = 0;
     memset(t, 0, sizeof *t);
-    if (jn_path(path, sizeof path, dir, AD_JOURNAL) != 0) return 0;
+    if (jn_path(path, sizeof path, dir, name) != 0) return 0;
     if ((fd = open(path, O_RDONLY | O_NOFOLLOW)) < 0) return 0;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > JN_TEXT_MAX ||
         !(t->text = malloc((size_t)st.st_size + 1)) || !(t->base = calloc(1, sizeof *t->base)) ||
@@ -175,6 +174,12 @@ static int text_read(const char *dir, jn_text_t *t) {
     t->n = good_n;
     for (i = last_n; i < good_n; i++) t->e[i].look = 1;
     return 1;
+}
+
+/* The journal of the dump in `dir`. exFAT takes the old file away before the new one has its name, so
+ * the PS5 can have switched off with only the new one there, whole and under its first name. */
+static int text_read(const char *dir, jn_text_t *t) {
+    return text_read_one(dir, AD_JOURNAL, t) || text_read_one(dir, AD_JOURNAL_NEW, t);
 }
 
 int ad_jn_is(const char *dir, uint64_t job, uint64_t sec, ad_base_t *base) {
@@ -333,7 +338,7 @@ static int journal_start(uint64_t job, uint64_t sec, const ad_base_t *b) {
     unsigned k;
     size_t i, from;
     int n, ok;
-    if (jn_path(path, sizeof path, J.out, AD_JOURNAL) != 0 || jn_path(part, sizeof part, J.out, JN_PART) != 0)
+    if (jn_path(path, sizeof path, J.out, AD_JOURNAL) != 0 || jn_path(part, sizeof part, J.out, AD_JOURNAL_NEW) != 0)
         return -1;
     n = snprintf(line, sizeof line, "H %d %" PRIx64 " %" PRIx64 "\n", JN_FORMAT, job, sec);
     put(&s, line, (size_t)n);
@@ -443,7 +448,8 @@ int ad_have(const char *dst, int in_fd, uint64_t off, uint64_t size) {
         if (!over->look) return own && !own->look ? AD_HAVE_COUNTED : AD_HAVE;
         over->rel = ""; /* it may be written over now */
     }
-    if (own && !own->look) return own->size == size ? AD_HAVE_COUNTED : AD_HAVE_NOT;
+    /* Looked at again: on exFAT the game's `data/x` was written over its update's `Data/x`. */
+    if (own && !own->look) return own->size == size && there(dst, size) ? AD_HAVE_COUNTED : AD_HAVE_NOT;
     if (!own && size >= ad_jn_small) return AD_HAVE_NOT;
     if (!there(dst, size)) return AD_HAVE_NOT;
     if (!same_bytes(dst, in_fd, off, size, own && size > JN_LOOK_BYTES ? size - JN_LOOK_BYTES : 0)) return AD_HAVE_NOT;

@@ -5331,7 +5331,7 @@ fw_spoof_todo_unknown: "本主機的核心沒有提供韌體版本，因此無�
 fw_spoof_todo_clean: "無需操作。",
 fw_spoof_technical: "技術細節",
 games_recently_played: "最近玩過",
-games_recent_reset_explain: "這會永久刪除 ps5upload 在本主機上記錄的遊玩時間，且無法復原。主機本身的遊玩時間記錄不受影響。",
+games_recent_reset_explain: "這會永久刪除 ps5upload 在本主機上記錄的遊玩時間，且無法復原。主機本身的遊玩時間記錄不受影響。遊戲顯示的總時間會保留：可在遊戲頁面用「編輯」修改。",
 game_hub_played_time: "已玩 {time}",
 game_hub_played_console: "主機自身統計為 {time}",
 home_updated_to: "已更新到 v{version}",

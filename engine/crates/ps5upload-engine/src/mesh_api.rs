@@ -677,11 +677,11 @@ fn push_presence(addr: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The consoles to keep current: those this engine has greeted.
+/// The consoles to keep current: those this engine has greeted, also when it was renamed since.
 fn greeted() -> Vec<String> {
     lock_consoles()
         .iter()
-        .filter(|(_, c)| c.hello_at.is_some())
+        .filter(|(_, c)| c.hello_at.is_some() || c.helper.is_some())
         .map(|(a, _)| a.clone())
         .collect()
 }

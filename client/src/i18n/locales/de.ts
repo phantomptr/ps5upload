@@ -5417,7 +5417,7 @@ fw_spoof_todo_unknown: "Der Kernel dieser Konsole hat seine Firmware-Version nic
 fw_spoof_todo_clean: "Nichts zu tun.",
 fw_spoof_technical: "Technische Details",
 games_recently_played: "Zuletzt gespielt",
-games_recent_reset_explain: "Dadurch wird die von ps5upload auf dieser Konsole erfasste Spielzeit endgültig gelöscht. Das lässt sich nicht rückgängig machen. Die eigenen Spielzeit-Daten der Konsole bleiben unberührt.",
+games_recent_reset_explain: "Dadurch wird die von ps5upload auf dieser Konsole erfasste Spielzeit endgültig gelöscht. Das lässt sich nicht rückgängig machen. Die eigenen Spielzeit-Daten der Konsole bleiben unberührt. Die angezeigte Gesamtzeit eines Spiels bleibt: Ändern lässt sie sich mit „Bearbeiten“ auf der Seite des Spiels.",
 game_hub_played_time: "{time} gespielt",
 game_hub_played_console: "{time} laut Zählung der Konsole",
 home_updated_to: "Aktualisiert auf v{version}",

@@ -6197,7 +6197,7 @@ fw_spoof_todo_unknown: "This console's kernel didn't give up its firmware versio
 fw_spoof_todo_clean: "Nothing to do.",
 fw_spoof_technical: "Technical details",
 games_recently_played: "Recently played",
-games_recent_reset_explain: "This permanently deletes the play time ps5upload has recorded on this console. It cannot be undone. The console's own Play Time records are not affected.",
+games_recent_reset_explain: "This permanently deletes the play time ps5upload has recorded on this console. It cannot be undone. The console's own Play Time records are not affected. The total shown for a game stays: change it with Edit on the game's page.",
 game_hub_played_time: "Played {time}",
 game_hub_played_console: "{time} by the console's own count",
 home_updated_to: "Updated to v{version}",

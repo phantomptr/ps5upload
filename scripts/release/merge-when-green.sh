@@ -185,12 +185,30 @@ codeql_gate() {
   out="$(gh_retry api "repos/$repo/commits/$sha/check-runs?check_name=codeql%20gate&per_page=20")" || return 1
   jq -r '[.check_runs[]] | sort_by(.started_at) | last // empty | "\(.status) \(.conclusion)"' <<<"$out"
 }
+# The newest codeql.yml run of this commit: "<status> <conclusion>", or nothing when there is none.
+codeql_run() {
+  local out
+  out="$(gh_retry api "repos/$repo/actions/workflows/codeql.yml/runs?head_sha=$sha&per_page=20")" || return 1
+  jq -r '[.workflow_runs[]] | sort_by(.created_at) | last // empty | "\(.status) \(.conclusion)"' <<<"$out"
+}
 codeql_deadline=$(( $(date +%s) + timeout_min * 60 ))
 said_waiting=0
 while :; do
   codeql="$(codeql_gate)" || not_merged 2 "could not read the codeql gate"
   case "$codeql" in
-    "completed success" | "completed skipped" | "completed neutral") break ;;
+    "completed success") break ;;
+    "completed skipped" | "")
+      # Skipped: meant for a fork's PR, but also what is left when an analysis crashed, and then nobody
+      # looked for alerts. Not there: still to start, or a change CodeQL does not look at (its paths).
+      codeql_all="$(codeql_run)" || not_merged 2 "could not read the codeql run"
+      case "$codeql|$codeql_all" in
+        "completed skipped|completed success") break ;;
+        "completed skipped|completed "*) not_merged 1 "the codeql run did not finish well (${codeql_all#completed })" ;;
+        "|") say "CodeQL does not look at this change"; break ;;
+        "|completed success") ;; # its gate shows up in a moment
+        "|completed "*) not_merged 1 "the codeql run did not finish well (${codeql_all#completed })" ;;
+      esac
+      ;;
     completed*) not_merged 1 "the codeql gate is red (${codeql#completed }): gh api 'repos/$repo/code-scanning/alerts?state=open'" ;;
   esac
   if (( ! said_waiting )); then

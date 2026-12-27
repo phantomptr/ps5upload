@@ -189,6 +189,9 @@ void cq_unsaved(void);
 
 /* The queue as JSON (header comment); its length, or -1 when it does not fit. */
 int cq_json(char *out, size_t cap, int64_t now);
+/* The same for the apps, which show what waits: the running item and the pending ones, in order, as
+ * many whole items as fit in `cap`. -1 only when not even an empty list does. */
+int cq_json_apps(char *out, size_t cap, int64_t now);
 /* The same for a reader that has state `rev`: only what changes without a new state when it is still
  * the current one (header comment). 0: everything. */
 int cq_json_since(char *out, size_t cap, int64_t now, uint64_t rev);

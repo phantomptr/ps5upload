@@ -43,6 +43,7 @@ case "$1 $2" in
       */attempts/*/jobs*) cat "$S/jobs.json" ;;
       */check-runs/*/annotations*) jq --arg id "$(echo "$2" | sed -E 's#.*/check-runs/([0-9]+)/.*#\\1#')" '.[$id] // []' "$S/annotations.json" ;;
       */actions/runs/77) cat "$S/run.json" ;;
+      */workflows/codeql.yml/runs*) cat "$S/codeql-run.json" ;;
       */check-runs\\?check_name=codeql*)
         head -n 1 "$S/codeql"
         if [ "$(wc -l < "$S/codeql")" -gt 1 ]; then tail -n +2 "$S/codeql" > "$S/codeql.new"; cat "$S/codeql.new" > "$S/codeql"; fi ;;
@@ -76,7 +77,7 @@ nodeTest.after(() => {
   for (const dir of runDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function run({ gate, jobs = [], jobsAfter, pr = { state: "OPEN", isDraft: false, headRefOid: SHA }, rerunMode, mergeRc, log, args = [], shell, codeql = ["completed success"] }) {
+function run({ gate, jobs = [], jobsAfter, pr = { state: "OPEN", isDraft: false, headRefOid: SHA }, rerunMode, mergeRc, log, args = [], shell, codeql = ["completed success"], codeqlRun = "in_progress" }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "merge-when-green-"));
   runDirs.push(dir);
   const bin = path.join(dir, "bin");
@@ -96,6 +97,8 @@ function run({ gate, jobs = [], jobsAfter, pr = { state: "OPEN", isDraft: false,
     return JSON.stringify({ check_runs: c ? [{ status, conclusion: conclusion ?? null, started_at: "2026-12-27T00:00:00Z" }] : [] });
   });
   fs.writeFileSync(path.join(dir, "codeql"), `${answers.join("\n")}\n`);
+  const [status, conclusion] = codeqlRun.split(" ");
+  fs.writeFileSync(path.join(dir, "codeql-run.json"), JSON.stringify({ workflow_runs: codeqlRun ? [{ status, conclusion: conclusion ?? null, created_at: "2026-12-27T00:00:00Z" }] : [] }));
   if (rerunMode) fs.writeFileSync(path.join(dir, "rerun-mode"), rerunMode);
   if (mergeRc !== undefined) fs.writeFileSync(path.join(dir, "merge-rc"), String(mergeRc));
   if (log) fs.writeFileSync(path.join(dir, "log.txt"), log);
@@ -139,6 +142,22 @@ test("a red codeql gate is not merged, though the PR gate passed", () => {
 
 test("waits for a codeql gate that has not started or still runs", () => {
   const r = run({ gate: [0], codeql: ["", "in_progress", "completed success"] });
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.merges, [MERGE]);
+});
+
+test("a codeql gate that was skipped counts only when the whole run is green", () => {
+  const crashed = run({ gate: [0], codeql: ["completed skipped"], codeqlRun: "completed failure" });
+  assert.equal(crashed.status, 1, crashed.out);
+  assert.deepEqual(crashed.merges, []);
+  assert.match(crashed.out, /NOT MERGED.*codeql run/);
+  const fork = run({ gate: [0], codeql: ["completed skipped"], codeqlRun: "completed success" });
+  assert.equal(fork.status, 0, fork.out);
+  assert.deepEqual(fork.merges, [MERGE]);
+});
+
+test("a change CodeQL does not look at is merged without its gate", () => {
+  const r = run({ gate: [0], codeql: [""], codeqlRun: "" });
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(r.merges, [MERGE]);
 });
