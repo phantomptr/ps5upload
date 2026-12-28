@@ -31,6 +31,7 @@ What's new in ps5upload, written for humans.
 - **Uploads from a very slow server no longer stop with "progress stalled: the sender sent no data".** The PS5 waited 36 seconds for the first piece of a file, and a server at 0.06 MB/s needs longer for it. Now the PS5 is told that data is still coming in. This works for FTP and SFTP, with the helper you have. Not tried on a real PS5.
 - **A folder download says "The PS5 is reading the folder…" at the start.** With very many files or a slow drive that can take minutes, and it looked stuck.
 - **A download that ends because the connection keeps breaking says so in plain words,** and how much had arrived. Start the same download into the same folder again, and it goes on from there.
+- **"Keep my set-up on this PS5" now knows the PS5 itself, not only its address.** If another PS5 has the same address, for example in a friend's network, it gets nothing, also when you confirmed it as a new one on another device.
 
 ## 14.0.14
 

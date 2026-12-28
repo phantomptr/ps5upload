@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Doc = Record<string, unknown>;
 const box = vi.hoisted(() => ({
   docs: new Map<string, { rev: number; doc: Record<string, unknown> | null }>(),
+  /** Each console's own key; none: it can't be read. */
+  keys: new Map<string, string>(),
   /** The console that doesn't answer. */
   silent: "",
   beforePut: null as null | ((name: string) => Promise<void>),
@@ -24,6 +26,13 @@ vi.mock("../api/mesh", () => ({
     if (cur.rev !== base) return { supported: true, saved: false, rev: cur.rev, doc: structuredClone(cur.doc) };
     box.docs.set(k, { rev: base + 1, doc: structuredClone(doc) });
     return { supported: true, saved: true, rev: base + 1 };
+  },
+}));
+
+vi.mock("../api/ava1", () => ({
+  consoleIdentity: async (host: string) => {
+    const key = box.keys.get(host);
+    return key ? { key, name: "PS5" } : null;
   },
 }));
 
@@ -53,6 +62,7 @@ if (typeof window === "undefined")
 
 const { consoleKey, fieldKey, forHost, leaveConsole, mayKeep, startMeshShare, syncId, syncWith, withdraw } = await import("./meshShare");
 const { useConsoleSetupStore } = await import("./consoleSetup");
+const { askWhoAgain, isSetupConsole } = await import("./setupConsole");
 const { buildBackupBundle, buildBundle, listConsoleBackups, removeConsoleBackup, saveConsoleBackup } = await import("./settingsBackup");
 const { useRosterStore } = await import("../state/roster");
 type P = ReturnType<typeof useRosterStore.getState>["profiles"][number];
@@ -113,6 +123,7 @@ const state = (host: string) => (box.docs.get(`${host}/state`)?.doc as { m: Reco
 
 beforeEach(() => {
   box.docs.clear();
+  box.keys.clear();
   box.silent = "";
   box.beforePut = null;
 });
@@ -140,6 +151,38 @@ describe("a console the set-up is not kept on", () => {
       useConsoleSetupStore.setState({ on: [], leaving: [MINE] });
       useConsoleSetupStore.getState().another(MINE);
       expect(useConsoleSetupStore.getState().leaving).toEqual([]);
+    });
+  });
+
+  it("is noticed by its own key, also when it was confirmed on another device", async () => {
+    const me = device([{ id: "m1", name: "Mine", host: MINE }, family]);
+    await me.as(async () => {
+      const setup = useConsoleSetupStore;
+      setup.setState({ on: [], leaving: [], ids: {} });
+      setup.getState().set(MINE, true);
+      box.keys.set(MINE, "aa");
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(true);
+      expect(setup.getState().ids).toEqual({ [MINE]: "aa" });
+      // It can't be asked: nothing for now, and the choice stays.
+      box.keys.clear();
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState().on).toEqual([MINE]);
+      // Another one is there.
+      box.keys.set(MINE, "bb");
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState()).toMatchObject({ on: [], leaving: [], ids: {} });
+      // Switched on for that one as well: it is the one from now on.
+      setup.getState().set(MINE, true);
+      expect(await isSetupConsole(MINE)).toBe(true);
+      expect(setup.getState().ids).toEqual({ [MINE]: "bb" });
+      // What is to be taken out of it is not taken out of the next one.
+      setup.getState().set(MINE, false);
+      box.keys.set(MINE, "cc");
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState().leaving).toEqual([]);
     });
   });
 

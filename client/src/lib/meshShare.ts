@@ -31,6 +31,7 @@ import { meshFor, useMeshStore } from "../state/mesh";
 import { useRosterStore, type PS5Profile } from "../state/roster";
 import { hostOf } from "./addr";
 import { setupKeptOn, useConsoleSetupStore } from "./consoleSetup";
+import { askWhoAgain, isSetupConsole } from "./setupConsole";
 import { asMap, Clock, maxHlc, merge, pruneTombstones, sameMap, type Hlc, type LwwMap } from "./meshCrdt";
 import { onStorageWrite, safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
 import { reloadSettings } from "./liveSettings";
@@ -427,6 +428,11 @@ export function startMeshShare(
           stampNow(); // keep the change's real time for when a console is reachable
           return;
         }
+        const leaving = useConsoleSetupStore.getState().leaving.includes(hostOf(host));
+        if ((setupKeptOn(host) || leaving) && !(await isSetupConsole(host))) {
+          stampNow();
+          return;
+        }
         if (!setupKeptOn(host)) {
           stampNow();
           if (isClear(host)) return;
@@ -482,10 +488,12 @@ export function startMeshShare(
     const host = meshHost();
     if (host === lastHost) return;
     lastHost = host;
+    askWhoAgain();
     if (host) run();
   };
   // The switch for a console was turned: sync with it now, or take this device's part out.
-  const unsubSetup = useConsoleSetupStore.subscribe(() => {
+  const unsubSetup = useConsoleSetupStore.subscribe((s, prev) => {
+    if (s.on === prev.on && s.leaving === prev.leaving) return;
     cleared.clear();
     run();
   });
