@@ -325,6 +325,7 @@ import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from ".
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 import { jobLiveFromSnapshot } from "../../lib/jobLive";
+import { isRemotePath } from "../../lib/remotePath";
 import { savingHereText } from "../../lib/savingHere";
 
 function parent(p: string): string {
@@ -3338,6 +3339,7 @@ export default function FileSystemScreen() {
       jobId,
       {
         isLive,
+        goesOn: !asZip && !server && !isRemotePath(dest),
         onProgress: (p) => fsDownload.setProgress(p),
         onLostContact: (e) => fsDownload.setLostContact(e),
         onDone: () => {

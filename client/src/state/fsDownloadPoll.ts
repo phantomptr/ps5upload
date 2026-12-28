@@ -1,4 +1,5 @@
 import type { JobSnapshot } from "../api/ps5";
+import { downloadFailure } from "../lib/downloadFailure";
 import { savingHere, type SavingHere } from "../lib/savingHere";
 import { LOST_POLL_INTERVAL_MS, MAX_POLL_FAILURES } from "./transfer";
 
@@ -7,6 +8,8 @@ const POLL_MS = 500;
 export interface FsDownloadPollHooks {
   /** False once the user stopped this download or started another one. */
   isLive: () => boolean;
+  /** The same download asked for again goes on where it broke off: not into a zip or a server. */
+  goesOn?: boolean;
   onProgress: (p: { bytesReceived: number; totalBytes: number; saving?: SavingHere }) => void;
   /** The engine stopped answering (an error message), or answers again (null). */
   onLostContact: (error: string | null) => void;
@@ -36,6 +39,7 @@ export async function pollFsDownload(
 ): Promise<void> {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let failures = 0;
+  let had = { got: 0, total: 0 };
   while (true) {
     if (!hooks.isLive()) return;
     let snap: JobSnapshot;
@@ -61,9 +65,10 @@ export async function pollFsDownload(
       return;
     }
     if (snap.status === "failed") {
-      hooks.onFailed(snap.error ?? "download failed");
+      hooks.onFailed(downloadFailure(snap, had, hooks.goesOn));
       return;
     }
+    had = { got: snap.bytes_sent ?? 0, total: snap.total_bytes ?? 0 };
     hooks.onProgress({
       bytesReceived: snap.bytes_sent ?? 0,
       totalBytes: snap.total_bytes ?? 0,

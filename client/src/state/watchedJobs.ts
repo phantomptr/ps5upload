@@ -5,6 +5,7 @@ import { hostOf } from "../lib/addr";
 import { beginTask } from "./trackTask";
 import type { TaskKind } from "./tasks";
 import { readWithRetries } from "../lib/pollRead";
+import { downloadFailure } from "../lib/downloadFailure";
 import { savingHere, savingHereText, type SavingHere } from "../lib/savingHere";
 
 /**
@@ -83,6 +84,8 @@ export interface WatchedJobInit {
   detail?: string;
   /** Where the result lands when the engine's final answer does not say. */
   fallbackDest?: string;
+  /** A download that goes on where it broke off when it is asked for again (lib/downloadFailure). */
+  goesOn?: boolean;
   /** false: no task of its own (the caller already shows the run somewhere). */
   track?: boolean;
 }
@@ -155,6 +158,10 @@ export async function watchJob(
         // Stopped here, or elsewhere (another window, the API, MCP): the engine says so with
         // `error_reason: "cancelled"`.
         if (stopRequested() || snap.error_reason === "cancelled") break;
+        if (init.kind === "download") {
+          const got = watchedJob(useWatchedJobStore.getState(), key);
+          throw new Error(downloadFailure(snap, { got: got?.sent ?? 0, total: got?.total ?? 0 }, init.goesOn));
+        }
         throw new Error(snap.error ?? "The job failed.");
       }
       const saving = savingHere(snap);

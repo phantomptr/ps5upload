@@ -1357,6 +1357,7 @@ function LibraryRowImpl({
         host,
         track: false,
         fallbackDest: picked,
+        goesOn: true,
       },
       () => startTransferDownload(entry.path, picked, addr, kind),
       libraryWatchDeps,
