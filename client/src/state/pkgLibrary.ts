@@ -61,7 +61,7 @@ import {
   pushRateSample,
   type RateSample,
 } from "../lib/rollingRate";
-import { isContainerPart, partsErrorText } from "../lib/pkgParts";
+import { partsErrorText } from "../lib/pkgParts";
 import { hostOf, mgmtAddr, transferAddr } from "../lib/addr";
 import { removableMountRoot } from "../lib/mountPaths";
 import { humanizePs5Error } from "../lib/humanizeError";
@@ -2903,8 +2903,6 @@ const makePkgLibraryStore = () =>
             if (e.kind !== "file" || !isInstallPackagePath(e.name)) {
               continue;
             }
-            // Installs with its set's first part (#1391).
-            if (isContainerPart(e.name, listed)) continue;
             const contentId = contentIdFromName(e.name);
             const path = `${dir}/${e.name}`;
             const cached = pathMetaFor(pathMeta, host, path);

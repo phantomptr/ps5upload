@@ -258,6 +258,7 @@ static int read_pkg(const char *path, char *norm, size_t cap, pkg_info_t *info, 
         bad = pkg_info_read(fd_read, &fd, *size, info);
     }
     if (fd >= 0) close(fd);
+    if (!bad && (!set || pkg_parts_count(set) < 2) && pkg_info_is_sc_part(norm, info)) bad = "pkg_later_part";
     if (bad) {
         pkg_parts_free(set);
         *cause = bad;
@@ -1045,7 +1046,7 @@ static void announce_ended(const pkg_info_t *info, int ok) {
 /* A token from a serve start that is the share's own answer (the copy way would meet it too). */
 static int share_refused(const char *err) {
     return !strcmp(err, "unknown_share") || !strcmp(err, "bad_path") || !strcmp(err, "not_a_pkg") ||
-           !strcmp(err, "not_found") || !strcmp(err, "is_dir");
+           !strcmp(err, "not_found") || !strcmp(err, "is_dir") || !strcmp(err, "pkg_later_part");
 }
 
 /* Name on the PS5 (#1140) for an install the page asked to rename: the job's result says how it

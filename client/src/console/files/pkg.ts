@@ -136,6 +136,8 @@ export function installCauseText(code: string, message = ""): string | null {
   if (code === "pkg_install_refused") return t("cw_pkg_err_refused", { code: refusalCode(message) || "?" });
   if (code === "pkg_install_stalled") return t("cw_pkg_err_stalled");
   if (code === "pkg_install_daemon_bad_path") return t("cw_pkg_err_where");
+  // #1391: a `Game_sc.pkg` on its own.
+  if (code === "pkg_later_part") return t("cw_files_install_sel_part");
   if (/^pkg_(not_pkg|truncated|bad_header)$/.test(code)) return t("cw_pkg_err_not_pkg");
   if (code === "path_not_allowed") return t("cw_files_err_denied");
   return null;

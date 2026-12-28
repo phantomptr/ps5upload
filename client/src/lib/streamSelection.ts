@@ -1,4 +1,4 @@
-import { isContainerPart } from "./pkgParts";
+import { isContainerPart, isLonePart } from "./pkgParts";
 
 /** Read the entire selection before queueing anything: a selected update must not
  * start ahead of its base just because the file picker returned it first. */
@@ -13,19 +13,19 @@ export interface StreamSelectionItem {
 export async function planStreamSelection(
   paths: string[],
   metadata: (path: string) => Promise<{
-    head?: { category?: string; content_id?: string };
+    head?: { category?: string; content_id?: string; platform?: string; kind?: unknown };
     total_size?: number;
   }>,
 ): Promise<StreamSelectionItem[]> {
-  const picked = [...new Set(paths)];
-  // `Game_sc.pkg` picked with its `Game_0.pkg` installs with that one (#1391).
-  const names = picked.map((name) => ({ name }));
-  const unique = picked.filter((path) => !isContainerPart(path, names));
-  const items: StreamSelectionItem[] = [];
+  const unique = [...new Set(paths)];
+  const names = unique.map((name) => ({ name }));
+  const items: (StreamSelectionItem | null)[] = [];
   // Bound header reads, including remote-engine/server paths.
   for (let start = 0; start < unique.length; start += 4) {
     items.push(...await Promise.all(unique.slice(start, start + 4).map(async (path) => {
       const m = await metadata(path);
+      // A set's `Game_sc.pkg` picked with its `Game_0.pkg` installs with that one (#1391).
+      if (isContainerPart(path, names) && isLonePart(path, m.head)) return null;
       return {
         path,
         name: path.split(/[\\/]/).pop() || path,
@@ -35,7 +35,7 @@ export async function planStreamSelection(
       };
     })));
   }
-  return inStreamOrder(items);
+  return inStreamOrder(items.filter((x) => x !== null));
 }
 
 /** Games first, then updates (gp), then DLC (ac), each kept in the order given: an update or

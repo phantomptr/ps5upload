@@ -1208,10 +1208,9 @@ pub fn split_pkg_files(head_path: &Path) -> Result<(Vec<PathBuf>, Vec<u64>), Pkg
                 break;
             }
         }
-        let sc = dir.join(format!("{base}_sc.pkg"));
-        if parts.len() <= 1024 && is_regular_file(&sc) {
-            let end = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
-            if set_container_at(&parts) == Some(end) {
+        let end = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
+        if parts.len() <= 1024 && set_container_at(&parts) == Some(end) {
+            if let Some(sc) = find_container_part(dir, base) {
                 part_sizes.push(std::fs::metadata(&sc)?.len());
                 parts.push(sc);
             }
@@ -1285,18 +1284,44 @@ pub fn missing_container_part(parts: &[PathBuf], total: u64) -> Option<String> {
         .last()?
         .extension()
         .is_none_or(|e| !e.eq_ignore_ascii_case("pkg"));
-    let sc = format!("{base}_sc.pkg");
+    let dir = lead.parent().unwrap_or(Path::new("."));
     (!suffixed
-        && !is_regular_file(&lead.with_file_name(&sc))
-        && set_container_at(parts) == Some(total))
-    .then_some(sc)
+        && set_container_at(parts) == Some(total)
+        && find_container_part(dir, base).is_none())
+    .then(|| format!("{base}_sc.pkg"))
+}
+
+/// `<base>_sc.pkg`, with that ending in any case: its `<base>`.
+pub fn container_part_base(name: &str) -> Option<&str> {
+    let cut = name.len().checked_sub("_sc.pkg".len())?;
+    let end = name.get(cut..)?;
+    end.eq_ignore_ascii_case("_sc.pkg").then(|| &name[..cut])
+}
+
+/// The `<base>_sc.pkg` in `dir`, as it is spelled there: a drive can tell `_SC.pkg` apart.
+fn find_container_part(dir: &Path, base: &str) -> Option<PathBuf> {
+    let usual = dir.join(format!("{base}_sc.pkg"));
+    if is_regular_file(&usual) {
+        return Some(usual);
+    }
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_str().and_then(container_part_base) == Some(base))
+        .map(|e| e.path())
+        .find(|p| is_regular_file(p))
 }
 
 /// The `<base>_sc.pkg` among a set's files.
 fn container_part(parts: &[PathBuf]) -> Option<&Path> {
     let (base, _) = named_part_zero(parts.first()?.file_name()?.to_str()?)?;
     let last = parts[1..].last()?;
-    (last.file_name()?.to_str()? == format!("{base}_sc.pkg")).then_some(last)
+    (container_part_base(last.file_name()?.to_str()?)? == base).then_some(last)
 }
 
 fn file_name_of(path: &Path) -> String {

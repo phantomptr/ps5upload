@@ -1280,7 +1280,7 @@ mod tests {
     fn a_container_in_a_file_of_its_own_counts_with_its_set() {
         let root = tmp("split-sc");
         // The folder names the game while the container, which does, is not whole.
-        let dir = root.join("CUSA00001 - Game");
+        let dir = root.join("PPSA00001 - Game");
         let [lead, one, sc] = write_ps5_set(&dir, "Up");
         let size = |p: &Path| std::fs::metadata(p).unwrap().len();
         let only = |prev: Option<&Library>| {
@@ -1300,7 +1300,7 @@ mod tests {
         assert_eq!(l.size_bytes, 0x300 + size(&sc));
         let pkg = l.pkg.as_ref().unwrap();
         assert!(pkg.complete && pkg.error.is_none(), "{pkg:?}");
-        assert_eq!(pkg.title_id, FIXTURE_ID, "read from the container");
+        assert_eq!(pkg.title_id, "PPSA00001", "read from the container");
         assert_eq!(only(Some(&lib)).0.games, lib.games);
 
         // A part before it cut short, and the container still being copied: one item, not whole.
@@ -1315,12 +1315,44 @@ mod tests {
         let pkg = l.pkg.unwrap();
         assert!(!pkg.complete && pkg.error.is_none(), "{pkg:?}");
 
-        // On its own, with no numbered part: a file like any other.
-        write_cnt_pkg(&sc, "gd");
+        // On its own, with no numbered part: a file of its own, and no whole package.
+        write_ps5_set(&dir, "Up");
         std::fs::remove_file(&lead).unwrap();
         std::fs::remove_file(&one).unwrap();
         let l = only(None).1;
         assert_eq!((l.absolute_path, l.parts), (s(&sc), vec![]));
+        assert!(!l.pkg.unwrap().complete);
+        write_cnt_pkg(&sc, "gd");
+        let ps4 = only(None).1;
+        assert!(ps4.pkg.unwrap().complete, "a PS4 package that is named so");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A numbered set whose last part has the container failed to read before version 11, and what
+    /// failed was kept while its files stayed as they are.
+    #[test]
+    fn a_failure_an_older_version_kept_is_read_again() {
+        let root = tmp("split-old-index");
+        let dir = root.join("PPSA00001 - Game");
+        let [lead, one, sc] = write_ps5_set(&dir, "Up");
+        let mut last = std::fs::read(&one).unwrap();
+        last.extend(std::fs::read(&sc).unwrap());
+        std::fs::write(&one, last).unwrap();
+        std::fs::remove_file(&sc).unwrap();
+        let mut lib = scan_of(&root, None);
+        let key = format!("{}|PPSA00001 - Game/Up_0.pkg", s(&root));
+        let kept = lib.pkg_cache.get_mut(&key).expect("the first part");
+        kept.v = 10;
+        kept.pkg = PkgInfo {
+            error: Some("header parse: PS5 FIH embedded CNT offset out of range".into()),
+            complete: true,
+            ..PkgInfo::default()
+        };
+        let again = scan_of(&root, Some(&lib));
+        let l = &again.games["PPSA00001"].locations[0];
+        assert_eq!(l.absolute_path, s(&lead));
+        let pkg = l.pkg.as_ref().unwrap();
+        assert!(pkg.error.is_none() && pkg.complete, "{pkg:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

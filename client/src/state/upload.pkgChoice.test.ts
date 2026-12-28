@@ -150,6 +150,25 @@ describe("a .pkg in the review list", () => {
     expect(paths()).toHaveLength(2);
   });
 
+  it("a _sc.pkg goes with its set once its header says so; a package named so stays (#1391)", async () => {
+    const paths = () => useUploadBatch.getState().rows.map((r) => r.path);
+    const pick = ["/d/Game_0.pkg", "/d/Game_sc.pkg"];
+    parts = 3;
+    try {
+      head = { kind: { kind: "cnt_container" }, platform: "ps5" };
+      useUploadBatch.getState().add(pick.map((path) => ({ path, isDir: false })));
+      await flush();
+      expect(paths()).toEqual(["/d/Game_0.pkg"]);
+      useUploadBatch.getState().clear();
+      head = { kind: { kind: "cnt_container" }, platform: "ps4" };
+      useUploadBatch.getState().add(pick.map((path) => ({ path, isDir: false })));
+      await flush();
+      expect(paths()).toEqual(pick);
+    } finally {
+      head = {};
+    }
+  });
+
   it("new rows take the remembered choice; other rows have none", async () => {
     localStorage.setItem(PKG_CHOICE_KEY, "copy");
     useUploadBatch.getState().add([

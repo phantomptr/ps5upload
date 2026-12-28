@@ -2,7 +2,7 @@
 // Shared by the app's Files screen and the Minion page's Files. Pure: the screens read the
 // packages and queue the installs through their own single-install path.
 import { isInstallPackagePath } from "./pkgDropDedupe";
-import { containerPartOf, countedPart, hasCountedFirst, isCountedFirst, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
+import { countedPart, hasCountedFirst, isCountedFirst, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 export interface ListedEntry {
@@ -39,10 +39,9 @@ function isLaterPart(name: string, names: Set<string>): boolean {
   const counted = countedPart(name);
   if (counted) return hasCountedFirst(counted, names);
   const named = NAMED_PART.exec(name);
-  const stem = named && Number(named[2]) > 0 ? named[1] : containerPartOf(name);
-  if (stem === null) return false;
+  if (!named || Number(named[2]) === 0) return false;
   // `_0`, or `_00`, `_000` beside `_01`, `_001`: the Collection and the installer take both.
-  return ["0", "00", "000"].some((zero) => names.has(`${stem}_${zero}.pkg`.toLowerCase()));
+  return ["0", "00", "000"].some((zero) => names.has(`${named[1]}_${zero}.pkg`.toLowerCase()));
 }
 
 /** A package in a folder of the PS5, also one whose name is a set's first part (`Game.pkg.001`). */
@@ -76,6 +75,20 @@ export function planBulkInstall(
     }
   }
   return { pkgs, skipped };
+}
+
+/** The plan once the packages were read: the ones that turned out to be the last file of a set
+ *  (`Game_sc.pkg`, #1391) are skipped as its other parts are. Its name alone does not say so. */
+export function withoutReadParts<T extends { name: string }>(
+  pkgs: readonly T[],
+  skipped: BulkPlan["skipped"],
+  parts: ReadonlySet<string>,
+): { pkgs: T[]; skipped: BulkPlan["skipped"] } {
+  const found = pkgs.filter((p) => parts.has(p.name));
+  return {
+    pkgs: pkgs.filter((p) => !parts.has(p.name)),
+    skipped: [...skipped, ...found.map((p) => ({ name: p.name, reason: "split_part" as const }))],
+  };
 }
 
 /** Whether a selection holds at least one package to install. */

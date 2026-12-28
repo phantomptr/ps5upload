@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hasInstallable, planBulkInstall } from "./bulkPkgInstall";
-import { isContainerPart, isFirstOfParts, isPartOf, namedAsLaterPart, partsErrorText } from "./pkgParts";
+import { hasInstallable, planBulkInstall, withoutReadParts } from "./bulkPkgInstall";
+import { isContainerPart, isFirstOfParts, isPartOf, namedAsLaterPart, partsErrorText, readAsContainer } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 const f = (...names: string[]) => names.map((name) => ({ name }));
@@ -54,10 +54,20 @@ describe("a package in parts on the PS5 (#1317)", () => {
     const plan = planBulkInstall(entries.map((e) => e.name), entries);
     expect(plan.pkgs).toEqual([
       { name: "Up_0.pkg", size: 55, parts: true },
+      { name: "Up_sc.pkg", size: 5 },
       { name: "Lone_sc.pkg", size: 7 },
     ]);
-    expect(plan.skipped.map((x) => x.name)).toEqual(["Up_1.pkg", "Up_sc.pkg"]);
-    expect(hasInstallable(["Up_sc.pkg"], entries)).toBe(false);
+    // Its name does not say whether it is a package of its own: once read, it is left out by name.
+    expect(hasInstallable(["Up_sc.pkg"], entries)).toBe(true);
+    const read = withoutReadParts(plan.pkgs, plan.skipped, new Set(["Up_sc.pkg"]));
+    expect(read.pkgs.map((x) => x.name)).toEqual(["Up_0.pkg", "Lone_sc.pkg"]);
+    expect(read.skipped.map((x) => x.name)).toEqual(["Up_1.pkg", "Up_sc.pkg"]);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps5", authenticity: "unknown" })).toBe(true);
+    expect(readAsContainer("Up_SC.pkg", { platform: "ps5" })).toBe(true);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps5", authenticity: "retail" })).toBe(false);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps4", authenticity: "unknown" })).toBe(false);
+    expect(readAsContainer("Up.pkg", { platform: "ps5" })).toBe(false);
+    expect(readAsContainer("Up_sc.pkg", null)).toBe(false);
     expect(isContainerPart("UP_SC.pkg", entries)).toBe(true);
     expect(isContainerPart("Lone_sc.pkg", entries)).toBe(false);
     expect(isContainerPart("Up_0.pkg", entries)).toBe(false);

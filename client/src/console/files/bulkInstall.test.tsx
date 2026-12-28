@@ -27,10 +27,10 @@ describe("Minion Files: Install selected (#1121)", () => {
     expect(smbSheetActions(["notes.txt", "Saves"], entries)).not.toContain("installsel");
   });
 
-  it("does not offer a set's _sc.pkg on its own (#1391)", () => {
+  it("offers a _sc.pkg: only its header says whether it is a part (#1391)", () => {
     const set = [entry("Up_0.pkg"), entry("Up_1.pkg"), entry("Up_sc.pkg"), entry("Lone_sc.pkg")];
-    expect(sheetActions(["Up_sc.pkg"], set, null)).not.toContain("install");
-    expect(smbSheetActions(["Up_sc.pkg"], set)).not.toContain("install");
+    expect(sheetActions(["Up_sc.pkg"], set, null)).toContain("install");
+    expect(smbSheetActions(["Up_sc.pkg"], set)).toContain("install");
     expect(sheetActions(["Up_0.pkg"], set, null)).toContain("install");
     expect(sheetActions(["Lone_sc.pkg"], set, null)).toContain("install");
   });

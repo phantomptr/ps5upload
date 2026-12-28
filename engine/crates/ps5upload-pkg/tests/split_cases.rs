@@ -107,7 +107,10 @@ fn the_ps5_and_the_computer_see_the_same_sets() {
         match ps5upload_pkg::parse_split_pkg(&dir.0.join(f[0])) {
             Ok(set) => {
                 assert_eq!((&set.parts, &set.part_sizes), (&parts, &sizes), "{line}");
-                assert!(!f[1].contains("_sc.pkg") || f[1].contains("size"), "{line}");
+                assert!(
+                    !f[1].to_lowercase().contains("_sc.pkg") || f[1].contains("size"),
+                    "{line}"
+                );
                 // Read as one file, it is the package that was cut.
                 if f[1] == "ok" && set.total_size == 100_000 {
                     let (mut r, _) = ps5upload_pkg::SplitReader::open(&set.parts).unwrap();

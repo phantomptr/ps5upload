@@ -541,8 +541,11 @@ export async function installRarPackages(
   // Identify each package where it now is, to put a base before its patch.
   const outcomes: RarInstallOutcome[] = [];
   const known: RarPackageInfo[] = [];
-  // A set's `Game_sc.pkg` is no package of its own (#1391).
-  const own = packages.filter((p) => !isContainerPart(baseOf(p.path), siblingsOf(p.path, packages)));
+  // A `Game_sc.pkg` that was not chosen came along as the last file of a set (#1391). One that was
+  // is tried like any other: the engine refuses it when it is only that.
+  const own = packages.filter(
+    (p) => !chosen || opts.only?.includes(p.path) || !isContainerPart(baseOf(p.path), siblingsOf(p.path, packages)),
+  );
   for (const [i, p] of own.entries()) {
     opts.onPhase?.({ phase: "reading", index: i + 1, count: own.length });
     const consolePath = `${dest}/${p.path}`;

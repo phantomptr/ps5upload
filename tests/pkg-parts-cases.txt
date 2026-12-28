@@ -79,3 +79,8 @@ Game_0.pkg|ok|s3|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+2000
 Game_0.pkg|pkg_part_size: Game_2.pkg|s3|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+15000
 Game_0.pkg|pkg_part_size: Game_2.pkg|l3|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+15000
 Game_0.pkg|pkg_part_size: Game_1.pkg|s3|Game_0.pkg=0+40000 Game_1.pkg=40000+39000 Game_2.pkg=80000+20000
+# the container's file spelled in another case (a drive can tell them apart)
+Game_0.pkg|ok|s4|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+10000 Game_SC.pkg=90000+10000
+Game_0.pkg|ok|s2|Game_0.pkg=0+90000 Game_sc.PKG=90000+10000
+Game_0.pkg|pkg_part_size: Game_SC.pkg|s4|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+10000 Game_SC.pkg=90000+5000
+Game_0.pkg|pkg_part_missing: Game_sc.pkg|s3|Game_0.pkg=0+40000 Game_1.pkg=40000+40000 Game_2.pkg=80000+10000 game_sc.pkg=90000+10000

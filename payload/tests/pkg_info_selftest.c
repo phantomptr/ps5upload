@@ -370,6 +370,22 @@ static int file_read(void *ctx, uint64_t off, void *buf, size_t len) {
     return fread(buf, 1, len, f) == len ? 0 : -1;
 }
 
+/* A "_sc.pkg" that is only a PS5 package's container is a part, whatever the name's case (#1391). */
+static void sc_part(void) {
+    pkg_info_t o;
+    memset(&o, 0, sizeof o);
+    strcpy(o.platform, "ps5");
+    CHECK(pkg_info_is_sc_part("/mnt/usb0/Game_sc.pkg", &o));
+    CHECK(pkg_info_is_sc_part("/mnt/usb0/Game_SC.PKG", &o));
+    CHECK(!pkg_info_is_sc_part("/mnt/usb0/Game.pkg", &o));
+    CHECK(!pkg_info_is_sc_part("_sc.pkg", &o));
+    o.fih = 1; /* a whole package that is only named so */
+    CHECK(!pkg_info_is_sc_part("/mnt/usb0/Game_sc.pkg", &o));
+    o.fih = 0;
+    strcpy(o.platform, "ps4");
+    CHECK(!pkg_info_is_sc_part("/mnt/usb0/Game_sc.pkg", &o));
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) {
         FILE *f = fopen(argv[1], "rb");
@@ -395,6 +411,7 @@ int main(int argc, char **argv) {
     ps5_image();
     ps5_patch();
     damaged();
+    sc_part();
     fw_text();
     install_logic();
     if (failures) {
