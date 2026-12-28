@@ -4587,6 +4587,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "ps5upload-core",
+ "ps5upload-pkg",
  "serde",
  "serde_json",
  "sevenz-rust2",
@@ -4805,6 +4806,7 @@ version = "14.0.13"
 dependencies = [
  "aes",
  "blake3",
+ "libc",
  "serde",
  "serde_json",
  "sha1 0.11.0",
