@@ -84,6 +84,18 @@ export function namedAsLaterPart(name: string): boolean {
   return !!part && part.at > (countedPart(name) ? 1 : 0);
 }
 
+/** The file at `path`, picked on its own, is a later part and no package: it has no package header, or
+ *  it is a PS5 package's `_sc.pkg`, whose header (`head`) is only the container's (#1391). */
+export function isLonePart(
+  path: string,
+  head: { content_id?: string; platform?: string; kind?: unknown } | undefined,
+): boolean {
+  const name = path.split(/[/\\]/).pop() ?? path;
+  if (!head?.content_id) return namedAsLaterPart(name);
+  const container = (head.kind as { kind?: string } | undefined)?.kind === "cnt_container";
+  return containerPartOf(name) !== null && container && head.platform?.toLowerCase() === "ps5";
+}
+
 /** `path` is one of the later parts of the package that starts at `first` and has `parts` files. */
 export function isPartOf(path: string, first: string, parts: number): boolean {
   const a = inFolder(path);

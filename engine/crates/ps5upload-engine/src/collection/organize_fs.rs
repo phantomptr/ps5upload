@@ -85,6 +85,11 @@ pub trait Tree: Send + Sync {
     fn head(&self, _p: &Path) -> Option<[u8; 4]> {
         None
     }
+    /// A file's first [`START_LEN`](super::split::START_LEN) bytes (fewer when it is shorter), or
+    /// `None` when they cannot be read.
+    fn start(&self, _p: &Path) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// One plan's view of a tree: each folder is listed once and each file's first bytes are read
@@ -94,6 +99,7 @@ pub struct PlanTree<'a> {
     inner: &'a dyn Tree,
     lists: Mutex<HashMap<std::path::PathBuf, Option<Vec<DirEnt>>>>,
     heads: Mutex<HashMap<std::path::PathBuf, Option<[u8; 4]>>>,
+    starts: Mutex<HashMap<std::path::PathBuf, Option<Vec<u8>>>>,
 }
 
 impl<'a> PlanTree<'a> {
@@ -102,6 +108,7 @@ impl<'a> PlanTree<'a> {
             inner,
             lists: Mutex::new(HashMap::new()),
             heads: Mutex::new(HashMap::new()),
+            starts: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -178,6 +185,16 @@ impl Tree for PlanTree<'_> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(p.to_path_buf(), v);
+        v
+    }
+
+    fn start(&self, p: &Path) -> Option<Vec<u8>> {
+        let starts = || self.starts.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = starts().get(p) {
+            return v.clone();
+        }
+        let v = self.inner.start(p);
+        starts().insert(p.to_path_buf(), v.clone());
         v
     }
 }
@@ -271,6 +288,10 @@ impl Tree for LocalTree {
         let mut head = [0u8; 4];
         std::io::Read::read_exact(&mut std::fs::File::open(p).ok()?, &mut head).ok()?;
         Some(head)
+    }
+
+    fn start(&self, p: &Path) -> Option<Vec<u8>> {
+        super::split::start_of(&mut std::fs::File::open(p).ok()?)
     }
 }
 
@@ -547,6 +568,20 @@ impl Tree for RemoteTree {
             })
             .ok()?;
         bytes.get(..4)?.try_into().ok()
+    }
+
+    fn start(&self, p: &Path) -> Option<Vec<u8>> {
+        let s = self.server(p).ok()?;
+        self.run(|fs| {
+            let s = s.clone();
+            async move {
+                fs.open(&s)
+                    .await?
+                    .read_at(0, super::split::START_LEN as u64)
+                    .await
+            }
+        })
+        .ok()
     }
 }
 

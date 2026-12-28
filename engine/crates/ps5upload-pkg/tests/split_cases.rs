@@ -83,16 +83,27 @@ fn the_ps5_and_the_computer_see_the_same_sets() {
         for file in f[3].split_whitespace() {
             let (name, cut) = file.split_once('=').unwrap();
             let own = cut.ends_with('!');
-            let (from, len) = cut.trim_end_matches('!').split_once('+').unwrap();
+            let empty = cut.ends_with('~');
+            let (from, len) = cut.trim_end_matches(['!', '~']).split_once('+').unwrap();
             let (from, len): (usize, usize) = (from.parse().unwrap(), len.parse().unwrap());
             let mut bytes = whole[from..from + len].to_vec();
             if own {
                 bytes[..4].copy_from_slice(b"\x7fCNT");
             }
+            if empty {
+                bytes.fill(0);
+            }
             std::fs::write(dir.0.join(name), bytes).unwrap();
         }
         let (parts, sizes) = ps5upload_pkg::split_pkg_files(&dir.0.join(f[0])).unwrap();
         assert_eq!(parts.len(), want, "{line}");
+        let cut = f[1].strip_prefix("pkg_part_size: ");
+        // In an "f" image the container does not show that a part after it is short: only the PS5
+        // refuses that, by the sizes.
+        if !f[2].starts_with('f') {
+            let named = ps5upload_pkg::unfinished_part(&parts, &sizes);
+            assert_eq!(named.as_deref(), cut, "{line}");
+        }
         match ps5upload_pkg::parse_split_pkg(&dir.0.join(f[0])) {
             Ok(set) => {
                 assert_eq!((&set.parts, &set.part_sizes), (&parts, &sizes), "{line}");
@@ -107,6 +118,9 @@ fn the_ps5_and_the_computer_see_the_same_sets() {
             }
             Err(ps5upload_pkg::PkgError::PartMissing(name)) => {
                 assert_eq!(f[1], format!("pkg_part_missing: {name}"), "{line}")
+            }
+            Err(ps5upload_pkg::PkgError::PartUnfinished(name)) => {
+                assert_eq!(cut, Some(name.as_str()), "{line}")
             }
             // A PS5 package whose container is not among the parts found has no details to read.
             Err(e) => assert!(f[1] != "ok" && f[2].starts_with(['s', 'l']), "{line}: {e}"),

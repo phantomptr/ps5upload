@@ -657,7 +657,14 @@ pub fn read_image(path: &Path, format: &str, name: &str) -> Result<Vec<u8>> {
         bail!("unknown image {name}");
     }
     if format == "pkg" || format == "split-pkg" {
-        let (mut r, size) = open_bytes(path)?;
+        let later = if remote_source::is_remote(path) {
+            Vec::new()
+        } else {
+            let (parts, sizes) = ps5upload_pkg::split_pkg_files(path)?;
+            parts.into_iter().zip(sizes).skip(1).collect()
+        };
+        let (mut r, size) = crate::collection::identify::open_set(path, &later)
+            .ok_or_else(|| anyhow::anyhow!("{} can't be opened", path.display()))?;
         let entries = pkg_entries_from(&mut r, size)?;
         let Some(e) = entries.iter().find(|e| e.name.as_deref() == Some(name)) else {
             bail!("no {name} in this package");
@@ -1006,6 +1013,22 @@ pub(crate) mod test_fixtures {
         pkg.resize(pkg.len().max(0x100), 0);
         std::fs::write(path.as_ref(), &pkg).unwrap();
         path.as_ref().to_path_buf()
+    }
+
+    /// A PS5 package in parts whose container is a file of its own (#1391): `{base}_0.pkg` and
+    /// `{base}_1.pkg`, 0x300 bytes together, and `{base}_sc.pkg`, which names it as
+    /// [`write_cnt_pkg`] does. In order.
+    pub fn write_ps5_set(dir: &Path, base: &str) -> [PathBuf; 3] {
+        std::fs::create_dir_all(dir).unwrap();
+        let at = |part: &str| dir.join(format!("{base}_{part}.pkg"));
+        let mut lead = vec![0u8; 0x200];
+        lead[..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
+        lead[5] = 0x80;
+        lead[6] = 3;
+        lead[0x58..0x60].copy_from_slice(&0x300u64.to_le_bytes());
+        std::fs::write(at("0"), lead).unwrap();
+        std::fs::write(at("1"), vec![7u8; 0x100]).unwrap();
+        [at("0"), at("1"), write_cnt_pkg(at("sc"), "gd")]
     }
 
     /// A PS5 patch package (`\x7FLIH`, the layout `ps5upload_fpkg::lih` reads) that carries

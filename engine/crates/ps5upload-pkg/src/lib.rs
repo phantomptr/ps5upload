@@ -579,6 +579,9 @@ pub enum PkgError {
     /// The next file of a set is not there (`pkg_part_missing` on the PS5).
     #[error("this package is in several parts, and {0} is not in the same folder")]
     PartMissing(String),
+    /// A file of a set is there and not whole (`pkg_part_size` on the PS5).
+    #[error("this package is in several parts, and {0} is still being copied, or was cut short")]
+    PartUnfinished(String),
     #[error("invalid utf8 in {field}: {err}")]
     Utf8 { field: &'static str, err: String },
 }
@@ -1142,8 +1145,7 @@ impl Seek for SplitReader {
 ///   pieces is named), with or without leading zeros (`_00`, `_01`). A later `_N.pkg` that has a package header of its own is a separate package
 ///   that only looks like a part, and ends the set (the Collection's `split_sets` rule). After
 ///   the last one can come `<base>_sc.pkg` (#1391), the package's container: it is the last part
-///   when it starts as one and the package's header puts the container right where the numbered
-///   parts end;
+///   when the package's header puts the container right where the numbered parts end;
 /// * `<base>.pkg.001`, `<base>.pkg.002`, … (or from `.000`): counted with at least two digits.
 ///
 /// Parts are taken in numeric order until the first missing number. Returns the lead file as a
@@ -1157,6 +1159,9 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
     let total_size: u64 = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
     if let Some(sc) = missing_container_part(&parts, total_size) {
         return Err(PkgError::PartMissing(sc));
+    }
+    if let Some(sc) = container_part(&parts).filter(|sc| !starts_as_container(sc)) {
+        return Err(PkgError::PartUnfinished(file_name_of(sc)));
     }
     // The header is read from the whole set: it may point past the first part.
     let head = if parts.len() > 1 {
@@ -1204,7 +1209,7 @@ pub fn split_pkg_files(head_path: &Path) -> Result<(Vec<PathBuf>, Vec<u64>), Pkg
             }
         }
         let sc = dir.join(format!("{base}_sc.pkg"));
-        if parts.len() <= 1024 && is_regular_file(&sc) && starts_as_container(&sc) {
+        if parts.len() <= 1024 && is_regular_file(&sc) {
             let end = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
             if set_container_at(&parts) == Some(end) {
                 part_sizes.push(std::fs::metadata(&sc)?.len());
@@ -1285,6 +1290,55 @@ pub fn missing_container_part(parts: &[PathBuf], total: u64) -> Option<String> {
         && !is_regular_file(&lead.with_file_name(&sc))
         && set_container_at(parts) == Some(total))
     .then_some(sc)
+}
+
+/// The `<base>_sc.pkg` among a set's files.
+fn container_part(parts: &[PathBuf]) -> Option<&Path> {
+    let (base, _) = named_part_zero(parts.first()?.file_name()?.to_str()?)?;
+    let last = parts[1..].last()?;
+    (last.file_name()?.to_str()? == format!("{base}_sc.pkg")).then_some(last)
+}
+
+fn file_name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// The name of the file that is not whole in a set ([`split_pkg_files`]: `parts` and their
+/// `sizes`), or `None` when nothing says one is. The header is held against all of them read as one
+/// file: a PS5 package's container, which says how long it is, sits at the end.
+pub fn unfinished_part(parts: &[PathBuf], sizes: &[u64]) -> Option<String> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let (mut f, size) = SplitReader::open(parts).ok()?;
+    if missing_container_part(parts, size).is_some() {
+        return None; // these are whole: it is the next one that is not there
+    }
+    let short = declared_size_from(&mut f, size).is_some_and(|need| need > size);
+    // Not where the header says it is: a part before it is short, or nothing is written there yet.
+    let lost = container_at(&mut f, size)
+        .and_then(|at| bytes_at(&mut f, size, at, 4))
+        .is_some_and(|magic| magic != PKG_MAGIC.to_be_bytes());
+    if !short && !lost {
+        return None;
+    }
+    match container_part(parts) {
+        Some(sc) => Some(file_name_of(sc)),
+        None => short_part(sizes).map(|i| file_name_of(&parts[i])),
+    }
+}
+
+/// Which part of a set that is not whole was cut off: a splitter cuts every part but the last to
+/// one size. `None` when the sizes do not say.
+fn short_part(sizes: &[u64]) -> Option<usize> {
+    let (last, earlier) = sizes.split_last()?;
+    let full = earlier.iter().max()?;
+    if last > full {
+        return None;
+    }
+    let uneven = earlier.iter().position(|s| s != full);
+    uneven.or((last < full).then_some(earlier.len()))
 }
 
 /// A file, and not a link to one.

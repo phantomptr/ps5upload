@@ -5,7 +5,8 @@
 //!
 //! A name alone cannot tell the second layout from packages somebody happened to call
 //! `Bloodborne_1.pkg` and `Bloodborne_2.pkg`. Only the first file of a set has a package header,
-//! so a set is a part 0 and later parts that are not packages themselves.
+//! so a set is a part 0 and later parts that are not packages themselves. Some of these sets end
+//! with a `Game_sc.pkg` (#1391), the package's container in a file of its own.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -24,19 +25,28 @@ pub struct SplitSet {
     pub lead: String,
     /// The later parts in order, each with its number.
     pub parts: Vec<(String, u32)>,
+    /// The `Game_sc.pkg` that comes after them.
+    pub container: Option<String>,
+    /// The container is not whole, or not all that comes before it is there.
+    pub cut: bool,
 }
 
 impl SplitSet {
-    /// A part is missing from the run (`_0`, `_2`). Numbers start after the lead: `_1`, or `.0`.
+    /// The names of every file after the lead, in order.
+    pub fn later(&self) -> impl Iterator<Item = &str> {
+        let numbered = self.parts.iter().map(|(n, _)| n.as_str());
+        numbered.chain(self.container.as_deref())
+    }
+
+    /// A part is missing from the run (`_0`, `_2`), or before its container. Numbers start after
+    /// the lead: `_1`, or `.0`.
     pub fn has_gap(&self) -> bool {
         let first = match self.layout {
             Layout::Named => 1,
             Layout::Suffix => 0,
         };
-        self.parts
-            .iter()
-            .enumerate()
-            .any(|(i, (_, n))| u64::from(*n) != i as u64 + first)
+        let mut numbers = self.parts.iter().enumerate();
+        self.cut || numbers.any(|(i, (_, n))| u64::from(*n) != i as u64 + first)
     }
 }
 
@@ -67,9 +77,46 @@ pub fn suffix_part(name: &str) -> Option<(&str, u32)> {
     Some((lead, num.parse().ok()?))
 }
 
+/// `name_sc.pkg`: the stem.
+pub fn container_stem(name: &str) -> Option<&str> {
+    name.strip_suffix("_sc.pkg")
+}
+
+/// How many bytes [`split_sets`] wants of a file's start.
+pub const START_LEN: usize = 0x60;
+
+/// The first [`START_LEN`] bytes of `f`, fewer when it is shorter.
+pub fn start_of(f: &mut dyn std::io::Read) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut b = Vec::with_capacity(START_LEN);
+    f.take(START_LEN as u64).read_to_end(&mut b).ok()?;
+    Some(b)
+}
+
+/// Whether `name_sc.pkg`, which starts with `sc`, belongs after `end` bytes of numbered parts, the
+/// first of which starts with `lead`: the package's header puts its container there, or further on
+/// when a part before it is missing or cut short. `Some(true)` when the set is not whole.
+fn container_joins(lead: &[u8], sc: &[u8], end: u64) -> Option<bool> {
+    let len = lead.len() as u64;
+    let at = ps5upload_pkg::container_at(&mut std::io::Cursor::new(lead), len)?;
+    let magic: [u8; 4] = sc.get(..4).map_or([0; 4], |m| m.try_into().unwrap());
+    let container = magic == ps5upload_pkg::PKG_MAGIC.to_be_bytes();
+    if at < end || (!container && ps5upload_pkg::is_package_magic(magic)) {
+        return None;
+    }
+    Some(at != end || !container)
+}
+
 /// The split sets among the file names of one folder. `is_package` says whether a `_N` file
 /// (N ≥ 1) is a package of its own; it is asked only when that file has a part 0 to belong to.
-pub fn split_sets(names: &[&str], is_package: &mut dyn FnMut(&str) -> bool) -> Vec<SplitSet> {
+/// `size` and `start` (its first [`START_LEN`] bytes, fewer when it is shorter) are asked only
+/// where a part 0 has a `_sc.pkg` beside it.
+pub fn split_sets(
+    names: &[&str],
+    is_package: &mut dyn FnMut(&str) -> bool,
+    size: &dyn Fn(&str) -> u64,
+    start: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+) -> Vec<SplitSet> {
     let mut sets = Vec::new();
 
     // `Game.pkg` + `Game.pkg.N`: these names are never packages themselves.
@@ -97,6 +144,8 @@ pub fn split_sets(names: &[&str], is_package: &mut dyn FnMut(&str) -> bool) -> V
             layout: Layout::Suffix,
             lead: lead.to_string(),
             parts,
+            container: None,
+            cut: false,
         });
     }
 
@@ -109,7 +158,7 @@ pub fn split_sets(names: &[&str], is_package: &mut dyn FnMut(&str) -> bool) -> V
             named.entry(stem).or_default().entry(k).or_insert(*n);
         }
     }
-    for (_, numbered) in named {
+    for (stem, numbered) in named {
         let Some(lead) = numbered.get(&0) else {
             continue;
         };
@@ -119,11 +168,19 @@ pub fn split_sets(names: &[&str], is_package: &mut dyn FnMut(&str) -> bool) -> V
             .filter(|(_, n)| !is_package(n))
             .map(|(k, n)| ((*n).to_string(), *k))
             .collect();
-        if !parts.is_empty() {
+        let sc = format!("{stem}_sc.pkg");
+        let joins = names.contains(&sc.as_str()).then(|| {
+            let end = parts.iter().map(|(n, _)| size(n)).sum::<u64>() + size(lead);
+            container_joins(&start(lead)?, &start(&sc)?, end)
+        });
+        let cut = joins.flatten();
+        if !parts.is_empty() || cut.is_some() {
             sets.push(SplitSet {
                 layout: Layout::Named,
                 lead: (*lead).to_string(),
                 parts,
+                container: cut.map(|_| sc),
+                cut: cut == Some(true),
             });
         }
     }
@@ -143,7 +200,67 @@ mod tests {
     use super::*;
 
     fn sets(names: &[&str], packages: &[&str]) -> Vec<SplitSet> {
-        split_sets(names, &mut |n| packages.contains(&n))
+        split_sets(names, &mut |n| packages.contains(&n), &|_| 0, &mut |_| None)
+    }
+
+    /// A PS5 package's start, which puts its container at `at`.
+    fn ps5_start(at: u64) -> Vec<u8> {
+        let mut b = vec![0u8; START_LEN];
+        b[..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
+        b[0x58..].copy_from_slice(&at.to_le_bytes());
+        b
+    }
+
+    /// Every file is 10 bytes long; `lead` and `sc` are how the first and the `_sc.pkg` start.
+    fn with_container(names: &[&str], lead: &[u8], sc: &[u8]) -> Vec<SplitSet> {
+        split_sets(names, &mut |_| false, &|_| 10, &mut |n| {
+            Some(if n.ends_with("_sc.pkg") { sc } else { lead }.to_vec())
+        })
+    }
+
+    #[test]
+    fn a_container_file_belongs_to_the_set_its_header_says() {
+        let files = ["G_0.pkg", "G_1.pkg", "G_sc.pkg"];
+        let look = |names: &[&str], lead: &[u8], sc: &[u8]| {
+            let got = with_container(names, lead, sc);
+            got.first()
+                .map(|s| (s.later().map(str::to_string).collect(), s.has_gap()))
+        };
+        let both = || vec!["G_1.pkg".to_string(), "G_sc.pkg".to_string()];
+        assert_eq!(
+            look(&files, &ps5_start(20), b"\x7fCNT"),
+            Some((both(), false))
+        );
+        // Still being copied, or a part before it is missing or cut short: its own set all the same.
+        assert_eq!(look(&files, &ps5_start(20), &[0; 8]), Some((both(), true)));
+        assert_eq!(look(&files, &ps5_start(20), b""), Some((both(), true)));
+        assert_eq!(
+            look(&files, &ps5_start(30), b"\x7fCNT"),
+            Some((both(), true))
+        );
+        // The container is in the parts already, the first file is no PS5 package, or the other
+        // is a package of its own.
+        let one = || vec!["G_1.pkg".to_string()];
+        assert_eq!(
+            look(&files, &ps5_start(19), b"\x7fCNT"),
+            Some((one(), false))
+        );
+        assert_eq!(look(&files, b"\x7fCNT", b"\x7fCNT"), Some((one(), false)));
+        assert_eq!(
+            look(&files, &ps5_start(20), b"\x7fFIH"),
+            Some((one(), false))
+        );
+        // With no numbered part after the first, and with no first part at all.
+        let two = ["G_0.pkg", "G_sc.pkg"];
+        let only = vec!["G_sc.pkg".to_string()];
+        assert_eq!(look(&two, &ps5_start(10), b"\x7fCNT"), Some((only, false)));
+        for lone in [
+            &["G_sc.pkg"][..],
+            &["G_1.pkg", "G_sc.pkg"],
+            &["G.pkg", "G_sc.pkg"],
+        ] {
+            assert_eq!(look(lone, &ps5_start(10), b"\x7fCNT"), None, "{lone:?}");
+        }
     }
 
     #[test]
@@ -155,6 +272,8 @@ mod tests {
                 layout: Layout::Named,
                 lead: "Big_0.pkg".into(),
                 parts: vec![("Big_1.pkg".into(), 1), ("Big_2.pkg".into(), 2)],
+                container: None,
+                cut: false,
             }]
         );
         assert!(!got[0].has_gap());
@@ -189,6 +308,8 @@ mod tests {
                 layout: Layout::Suffix,
                 lead: "Game.PKG".into(),
                 parts: vec![("Game.PKG.0".into(), 0), ("Game.PKG.1".into(), 1)],
+                container: None,
+                cut: false,
             }]
         );
         assert!(!got[0].has_gap());

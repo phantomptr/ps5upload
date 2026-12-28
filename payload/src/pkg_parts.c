@@ -210,7 +210,7 @@ pkg_parts_t *pkg_parts_find(const char *lead, const char **cause) {
         }
         if (p->n > 1) p->layout = LAY_NAMED;
         if (p->n <= PKG_PARTS_MAX && sc_path(p, path, PKG_PARTS_PATH_MAX) == 0 && regular(path, &st) &&
-            magic_of(path) == MAGIC_CNT && container_is_next(p)) {
+            container_is_next(p)) {
             if (add(p, &st, 0) != 0) goto fail;
             p->sc = 1;
             p->layout = LAY_NAMED;
@@ -392,10 +392,12 @@ int pkg_parts_check(pkg_parts_t *p, char *why, size_t cap) {
             goto out;
         }
     }
-    if (gap || (declared && p->total < declared)) {
-        if (p->sc) {
-            rc = pkg_parts_path(p, p->n - 1, path, PKG_PARTS_PATH_MAX) == 0 ? say(why, cap, "pkg_part_size", path) : -1;
-        } else if (p->layout == LAY_NAMED && find_number(p, LAY_NAMED, next, path, PKG_PARTS_PATH_MAX, &st, &width)) {
+    if (p->sc) {
+        /* cut off, or nothing written at its start yet: it is still being copied */
+        if (sc_path(p, path, PKG_PARTS_PATH_MAX) == 0 && (p->total < declared || magic_of(path) != MAGIC_CNT))
+            rc = say(why, cap, "pkg_part_size", path);
+    } else if (gap || (declared && p->total < declared)) {
+        if (p->layout == LAY_NAMED && find_number(p, LAY_NAMED, next, path, PKG_PARTS_PATH_MAX, &st, &width)) {
             rc = say(why, cap, "pkg_part_foreign", path);
         } else if (!gap && p->n > 1 && p->part[p->n - 1].size < ref) {
             /* nothing after it, and shorter than the others: the last part is the one cut off */

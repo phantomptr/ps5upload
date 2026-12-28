@@ -259,6 +259,18 @@ impl Server {
         .ok()
     }
 
+    /// A file's first [`START_LEN`](crate::collection::split::START_LEN) bytes.
+    pub fn start(&self, path: &str) -> Option<Vec<u8>> {
+        self.run(|fs| {
+            let path = path.to_string();
+            async move {
+                let len = crate::collection::split::START_LEN as u64;
+                fs.open(&path).await?.read_at(0, len).await
+            }
+        })
+        .ok()
+    }
+
     /// The entry at `path`, reached from the library folder `root` through plain folders only:
     /// each step is what the folder above it lists, and none is a link. `None`: not there.
     pub fn reach(&self, root: &str, path: &str) -> Result<Option<Entry>, Stopped> {

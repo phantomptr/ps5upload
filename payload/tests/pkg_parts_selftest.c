@@ -307,7 +307,7 @@ static void test_long_name(void) {
     CHECK(!strcmp(v + strlen(v) - 6, "_1.pkg") && strstr(next, v + 21));
 }
 
-/* One line of the shared cases: "<first>|<expected>|<n>|<file>=<from>+<len>[!] ...", see the file. */
+/* One line of the shared cases: "<first>|<expected>|<n>|<file>=<from>+<len>[!~] ...", see the file. */
 static void test_case(char *line) {
     char *first = strtok(line, "|"), *want = strtok(NULL, "|"), *count = strtok(NULL, "|"), *files = strtok(NULL, "|");
     char *f, *save = NULL;
@@ -337,6 +337,10 @@ static void test_case(char *line) {
             memcpy(own, "\x7f" "CNT", 4);
             put(name, own, len);
             free(own);
+        } else if (f[strlen(f) - 1] == '~') { /* nothing written in it yet */
+            uint8_t *none = calloc(len ? len : 1, 1);
+            put(name, none, len);
+            free(none);
         } else {
             put(name, g_pkg + from, len);
         }
