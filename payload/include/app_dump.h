@@ -54,7 +54,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define APP_DUMP_MAX_DLC 32
+/* As many add-ons as the console page installs in one go. */
+#define APP_DUMP_MAX_DLC 512
+/* A result as JSON, every add-on named; within what a job can answer (AVA1_OP_RESULT_MAX). */
+#define APP_DUMP_JSON_MAX (96u * 1024u)
 #define APP_DUMP_PATH_MAX 1024
 
 typedef struct {

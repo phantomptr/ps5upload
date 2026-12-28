@@ -468,6 +468,44 @@ static void test_cancel(void) {
     CHECK(!exists("cancel/" DLC_NAME)); /* stopped before the DLC */
 }
 
+/* A game with more than 32 add-ons: the rest was left out without a word. */
+static void test_many_add_ons(void) {
+    app_dump_args_t a = args(PS5_ID, "many", 0, 0, 1);
+    static app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char rel[256], *json = malloc(APP_DUMP_JSON_MAX);
+    int i, n;
+    for (i = 0; i < 200; i++) {
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        put_str(rel, "add-on");
+    }
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.dlc_count == 201);
+    CHECK(p.files == p.total_files && p.bytes == p.total_bytes);
+    for (i = 0; i < 200; i++) {
+        snprintf(rel, sizeof rel, "many/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        CHECK(exists(rel));
+    }
+    n = json ? app_dump_result_json(&r, PS5_ID, 0, 1, json, APP_DUMP_JSON_MAX) : -1;
+    CHECK(n > 0 && strstr(json, "MANY000000000000-ac") && strstr(json, "MANY000000000199-ac"));
+    free(json);
+    /* More than the list holds: an error, never a dump that says done. */
+    for (i = 200; i < APP_DUMP_MAX_DLC; i++) {
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        put_str(rel, "add-on");
+    }
+    a = args(PS5_ID, "toomany", 0, 0, 1);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "more than 512 add-ons"));
+    CHECK(!exists("toomany"));
+    for (i = 0; i < APP_DUMP_MAX_DLC; i++) {
+        char full[1024];
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac", i);
+        path_of(full, sizeof full, rel);
+        rm_rf(full);
+    }
+}
+
 static void test_decrypt(void) {
     app_dump_platform_t keep = app_dump_platform;
     app_dump_args_t a = args(PS5_ID, "dec", 1, 0, 0);
@@ -1730,6 +1768,7 @@ int main(void) {
     test_ps5_dump();
     test_marked_while_it_runs();
     test_cancel();
+    test_many_add_ons();
     test_decrypt();
     test_lite();
     test_missing();

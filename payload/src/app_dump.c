@@ -61,8 +61,8 @@ int app_dump_op(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_t n) {
     rc = app_dump_run(&a, &h, r);
     switch (rc) {
     case APP_DUMP_OK: {
-        char *body = malloc(16384);
-        int len = body ? app_dump_result_json(r, a.title_id, 0, 0, body, 16384) : -1;
+        char *body = malloc(APP_DUMP_JSON_MAX);
+        int len = body ? app_dump_result_json(r, a.title_id, 0, 0, body, APP_DUMP_JSON_MAX) : -1;
         if (len < 0 || ava1_op_set_result(c, body, (size_t)len) != 0) {
             ava1_op_message(c, "dump_io_failed: result too large");
             status = AVA1_ERR_IO;

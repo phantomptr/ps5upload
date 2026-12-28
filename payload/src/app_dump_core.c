@@ -379,10 +379,10 @@ static int write_text(const char *path, const char *text, size_t n) {
 
 int app_dump_write_info(const app_dump_args_t *a, const app_dump_result_t *r, long long finished) {
     char path[APP_DUMP_PATH_MAX + 32];
-    char *body = malloc(16384);
+    char *body = malloc(APP_DUMP_JSON_MAX);
     int n, rc = -1;
     if (!body) return -1;
-    n = app_dump_result_json(r, a->title_id, finished, 1, body, 16384 - 1);
+    n = app_dump_result_json(r, a->title_id, finished, 1, body, APP_DUMP_JSON_MAX - 1);
     if (n >= 0 && join(path, sizeof path, r->path, INFO) == 0) {
         body[n++] = '\n';
         rc = write_text(path, body, (size_t)n);
@@ -1274,7 +1274,9 @@ static int begin_folder(dump_t *d, const char *out, int st, uint64_t job, uint64
     }
     /* Only the title is decrypted, not its add-ons. */
     ad_jn_open(out, job, fp, base, st == F_GO, (d->decrypt_on || d->gpu_decrypt_on) && out == d->root_out, &files, &bytes);
-    if (st == F_GO)
+    if (st == F_GO && !files)
+        fprintf(stderr, "app_dump: %s: going on; no file in it had arrived whole\n", out);
+    else if (st == F_GO)
         fprintf(stderr, "app_dump: %s: going on; %llu files (%llu MiB) have arrived\n", out, (unsigned long long)files,
                 (unsigned long long)(bytes >> 20));
     ad_add(d->h, files, bytes);
@@ -1409,7 +1411,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
     if (a->dlc && cpath(path, sizeof path, "/mnt/sandbox/pfsmnt") == 0) {
         DIR *dp = opendir(path);
         struct dirent *e;
-        while (dp && (e = readdir(dp)) != NULL && ndlc < APP_DUMP_MAX_DLC) {
+        while (dp && (e = readdir(dp)) != NULL) {
             char od[APP_DUMP_PATH_MAX];
             struct stat st;
             unsigned k;
@@ -1417,6 +1419,13 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
             if (!app_dump_dlc_name_ok(e->d_name, a->title_id)) continue;
             for (k = 0; k < ndlc; k++) dup |= strcmp(dlcs[k].name, e->d_name) == 0;
             if (dup || snprintf(od, sizeof od, "%s/%s", a->dest, e->d_name) >= (int)sizeof od) continue;
+            if (ndlc == APP_DUMP_MAX_DLC) {
+                /* Never a dump that says done with add-ons missing. */
+                closedir(dp);
+                snprintf(r->cause, sizeof r->cause, "dump_io_failed: this game has more than %d add-ons",
+                         APP_DUMP_MAX_DLC);
+                return APP_DUMP_E_IO;
+            }
             if (lstat(od, &st) == 0) s = !a->lite && unfinished(od) ? F_REDO : F_LEFT;
             if (s == F_REDO) todo++;
             if (s == F_LEFT && !a->lite) drop_journal(od);
