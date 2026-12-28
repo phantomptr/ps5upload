@@ -57,8 +57,8 @@ describe("choose files in an archive (#969)", () => {
   });
 
   it("a part set's lead brings its parts; every package ticked is no choice", () => {
-    const all = [{ path: "A/G_0.pkg" }, { path: "A/G_1.pkg" }, { path: "A/G_2.pkg" }, { path: "B/G_1.pkg" }, { path: "U.pkg" }];
-    expect(packagesToUnpack(all, new Set(["A/G_0.pkg"]))).toEqual(["A/G_0.pkg", "A/G_1.pkg", "A/G_2.pkg"]);
+    const all = [{ path: "A/G_0.pkg" }, { path: "A/G_1.pkg" }, { path: "A/G_2.pkg" }, { path: "A/G_sc.pkg" }, { path: "B/G_1.pkg" }, { path: "B/G_sc.pkg" }, { path: "U.pkg" }];
+    expect(packagesToUnpack(all, new Set(["A/G_0.pkg"]))).toEqual(["A/G_0.pkg", "A/G_1.pkg", "A/G_2.pkg", "A/G_sc.pkg"]);
     expect(packagesToUnpack(all, new Set(["U.pkg"]))).toEqual(["U.pkg"]);
     expect(packagesToUnpack(all, new Set(all.map((p) => p.path)))).toBeNull();
   });

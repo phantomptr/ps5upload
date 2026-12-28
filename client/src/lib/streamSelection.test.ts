@@ -17,3 +17,7 @@ it("keeps each package's size for its queue row, and leaves an unknown size out"
   }));
   expect(result.map((i) => i.size)).toEqual([1234, undefined]);
 });
+it("leaves out a set's _sc.pkg picked with its first part (#1391)", async () => {
+  const result = await planStreamSelection(["/a/G_0.pkg", "/a/G_sc.pkg", "/b/G_sc.pkg"], async () => ({}));
+  expect(result.map((x) => x.path)).toEqual(["/a/G_0.pkg", "/b/G_sc.pkg"]);
+});

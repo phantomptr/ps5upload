@@ -45,6 +45,7 @@ import { InfoDialog } from "./InfoDialog";
 import { BulkRenameDialog } from "./BulkRenameDialog";
 import { BulkInstallDialog } from "./BulkInstallDialog";
 import { addAllInOrder, hasInstallable, planBulkInstall, type BulkPkg } from "../../lib/bulkPkgInstall";
+import { isContainerPart } from "../../lib/pkgParts";
 import { runRenames, type RenameItem, type RenameResult, type RenameRow } from "./bulkRename";
 import { isFfpfsc, opCause, opResult, skipTop, startOp, watchOp, type OpEnd } from "./opJob";
 import { UnpackDialog, unpackCauseText, unpackErrorText } from "./UnpackDialog";
@@ -471,7 +472,7 @@ export function sheetActions(names: string[], entries: Entry[], pinned: boolean 
   }
   const e = entries.find((x) => x.name === names[0]);
   const out: SheetAction[] = [];
-  if (e && e.kind === "file" && isPkg(e.name)) out.push("install", "queue");
+  if (e && e.kind === "file" && isPkg(e.name) && !isContainerPart(e.name, entries)) out.push("install", "queue");
   if (e && e.kind === "file" && isPayload(e.name)) out.push("loadpayload");
   if (e && e.kind !== "dir" && viewKind(e.name)) out.push("view");
   // Any small file opens in the text editor (a .cfg, .conf, .sh…); a binary one says it cannot.
@@ -495,7 +496,7 @@ export function sheetActions(names: string[], entries: Entry[], pinned: boolean 
 export function smbSheetActions(names: string[] = [], entries: Entry[] = []): SheetAction[] {
   const e = names.length === 1 ? entries.find((x) => x.name === names[0]) : undefined;
   const out: SheetAction[] = ["clipcopy", "copy", "queue"];
-  if (e && e.kind === "file" && isSharePkg(e.name)) out.unshift("install");
+  if (e && e.kind === "file" && isSharePkg(e.name) && !isContainerPart(e.name, entries)) out.unshift("install");
   if (names.length > 1 && hasInstallable(names, entries, isSharePkg)) out.unshift("installsel");
   return out;
 }
@@ -1741,11 +1742,11 @@ export function Files({ ctx }: { ctx: SectionContext }) {
       if (e.kind === "dir") return go(joinPath(path, e.name));
       // A file on a network share is not read here: its menu (Copy) instead.
       if (isSmbPath(path)) return setAsk({ kind: "sheet", names: [e.name] });
-      if (e.kind === "file" && isPkg(e.name)) return setAsk({ kind: "pkg", name: e.name });
+      if (e.kind === "file" && isPkg(e.name) && !isContainerPart(e.name, dir.entries)) return setAsk({ kind: "pkg", name: e.name });
       const type = viewKind(e.name);
       setAsk(type ? { kind: "view", name: e.name, type } : { kind: "sheet", names: [e.name] });
     },
-    [path, go],
+    [path, go, dir.entries],
   );
 
   const runBatch = useCallback(

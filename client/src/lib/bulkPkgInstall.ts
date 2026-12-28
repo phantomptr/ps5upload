@@ -2,7 +2,7 @@
 // Shared by the app's Files screen and the Minion page's Files. Pure: the screens read the
 // packages and queue the installs through their own single-install path.
 import { isInstallPackagePath } from "./pkgDropDedupe";
-import { countedPart, hasCountedFirst, isCountedFirst, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
+import { containerPartOf, countedPart, hasCountedFirst, isCountedFirst, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 export interface ListedEntry {
@@ -39,9 +39,10 @@ function isLaterPart(name: string, names: Set<string>): boolean {
   const counted = countedPart(name);
   if (counted) return hasCountedFirst(counted, names);
   const named = NAMED_PART.exec(name);
-  if (!named || Number(named[2]) === 0) return false;
+  const stem = named && Number(named[2]) > 0 ? named[1] : containerPartOf(name);
+  if (stem === null) return false;
   // `_0`, or `_00`, `_000` beside `_01`, `_001`: the Collection and the installer take both.
-  return ["0", "00", "000"].some((zero) => names.has(`${named[1]}_${zero}.pkg`.toLowerCase()));
+  return ["0", "00", "000"].some((zero) => names.has(`${stem}_${zero}.pkg`.toLowerCase()));
 }
 
 /** A package in a folder of the PS5, also one whose name is a set's first part (`Game.pkg.001`). */

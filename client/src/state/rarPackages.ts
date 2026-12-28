@@ -45,6 +45,7 @@ import {
 } from "../lib/pkgStorage";
 import { rarPasswordProblem, type RarPasswordProblem } from "../lib/rarPassword";
 import { isRarFirstVolume } from "../lib/rarVolumes";
+import { isContainerPart } from "../lib/pkgParts";
 import { splitPkgBytes, type ListedFile } from "../lib/splitPkgSize";
 import { chosenPatterns, packagesToUnpack } from "../lib/archiveChoice";
 import { pkgLibraryStore } from "./pkgLibrary";
@@ -540,8 +541,10 @@ export async function installRarPackages(
   // Identify each package where it now is, to put a base before its patch.
   const outcomes: RarInstallOutcome[] = [];
   const known: RarPackageInfo[] = [];
-  for (const [i, p] of packages.entries()) {
-    opts.onPhase?.({ phase: "reading", index: i + 1, count: packages.length });
+  // A set's `Game_sc.pkg` is no package of its own (#1391).
+  const own = packages.filter((p) => !isContainerPart(baseOf(p.path), siblingsOf(p.path, packages)));
+  for (const [i, p] of own.entries()) {
+    opts.onPhase?.({ phase: "reading", index: i + 1, count: own.length });
     const consolePath = `${dest}/${p.path}`;
     try {
       const info = await pkgConsoleProbe(consoleAddr(host), consolePath);
