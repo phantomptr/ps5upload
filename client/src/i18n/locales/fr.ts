@@ -9294,6 +9294,7 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
   "save_backup_restore_pick": "Mettre la copie du {when} dans la sauvegarde de {game} de qui ?",
   "saves_copy_has_save": "A une sauvegarde de ce jeu",
   "saves_copy_new_hint": "Pas encore de sauvegarde de ce jeu. La copie devient la sauvegarde de cet utilisateur.",
+  "saves_target_not_activated": "Cet utilisateur n'est pas activé : la sauvegarde peut s'afficher comme endommagée sur la PS5 tant que vous ne l'avez pas activé dans Comptes.",
   "saves_copy_new_confirm": "Donner à {target} la sauvegarde de {game} de {source} ? {target} n'a pas encore de sauvegarde de ce jeu, donc rien n'est remplacé.",
   "saves_copy_cancel": "Annuler",
   "saves_copy_confirm": "Remplacer la sauvegarde de {target} pour {game} par celle de {source} ? La sauvegarde actuelle de {target} est d'abord copiée.",

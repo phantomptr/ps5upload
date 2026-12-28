@@ -9319,6 +9319,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
   "save_backup_restore_pick": "In wessen Spielstand von {game} soll die Sicherung vom {when}?",
   "saves_copy_has_save": "Hat einen Spielstand dieses Spiels",
   "saves_copy_new_hint": "Noch kein Spielstand für dieses Spiel. Die Kopie wird zum Spielstand dieses Benutzers.",
+  "saves_target_not_activated": "Dieser Benutzer ist nicht aktiviert: Der Spielstand kann auf der PS5 als beschädigt erscheinen, bis du ihn unter „Konten“ aktivierst.",
   "saves_copy_new_confirm": "{target} den Spielstand von {source} für {game} geben? {target} hat noch keinen Spielstand für dieses Spiel, es wird also nichts ersetzt.",
   "saves_copy_cancel": "Abbrechen",
   "saves_copy_confirm": "Spielstand von {target} für {game} durch den von {source} ersetzen? Der aktuelle Spielstand von {target} wird zuerst gesichert.",

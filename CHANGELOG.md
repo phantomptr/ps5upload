@@ -11,6 +11,7 @@ What's new in ps5upload, written for humans.
 - **Health Check gives the right advice when the PS5's loader only takes payloads from the PS5 itself (#1397).** It told you to run the loader, which was already running. Now it names **Update for the next restart**.
 - **Switch between your key layouts right on the touchpad (#1199).** Once you have made two or more layouts in **Touchpad & keyboard**, a button beside the others opens the list, and one tap switches. It's there over the picture in **Play** too, where the tips no longer cover your keys. Not tried on a real phone or PS5.
 - **PS5 Minion: a game with many save backups is quick to go through (#1396).** In **Saves** on a phone, five or more backups fit on the screen instead of two, **Close** stays at the top, and it says which drive the backups are on. The game you backed up last comes first, or choose A to Z, and **Pin** keeps a game on top. Each browser remembers that for itself. Needs the new helper; not tried on a real PS5.
+- **Copying a save to a user who isn't activated: the app tells you first.** Where you pick the user, it says that the save may show as damaged on the PS5 until you activate that user in **Accounts**. We have this from one report and didn't check it on a real PS5.
 
 ## 14.0.14
 

@@ -24,6 +24,7 @@ import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { useRosterStore } from "../../state/roster";
 import { useTr } from "../../state/lang";
+import { notActivatedNote } from "./notActivated";
 import { userHex } from "./saveUsers";
 import { AutoSyncPanel } from "./SaveSyncAuto";
 import {
@@ -871,6 +872,7 @@ function PairSetup({
           value={here}
           onChange={(e) => setHere(e.target.value)}
           options={opts(hereUsers)}
+          hint={notActivatedNote(hereUsers.find((u) => String(u.uid >>> 0) === here), tr)}
         />
         <Select
           label={tr("saves_sync_other_console", undefined, "Other PS5")}
@@ -884,6 +886,7 @@ function PairSetup({
           disabled={!thereUsers || thereUsers.length === 0}
           onChange={(e) => setThere(e.target.value)}
           options={opts(thereUsers ?? [])}
+          hint={notActivatedNote(thereUsers?.find((u) => String(u.uid >>> 0) === there), tr)}
         />
       </div>
       <p className="text-xs text-[var(--color-muted)]">

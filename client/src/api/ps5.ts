@@ -23,6 +23,7 @@ import { LOADER_NOT_CHECKED, loaderCheckHeld } from "../lib/helperSendGate";
 import { kernelPatcherOf, rememberKernelSend } from "../lib/autoLoaderGuard";
 import { fetchConsoleStat, fetchConsoleStatOrMissing } from "./consoleFiles";
 import { readWithRetries } from "../lib/pollRead";
+import { withActivation } from "../screens/Accounts/userSlots";
 import { ENGINE_LONG_TIMEOUT_MS, ENGINE_TIMEOUT_MS, engineFetch, engineLongPost } from "../lib/engineFetch";
 import { WORDED_ERROR_CODES } from "../lib/payloadErrors";
 import { errorWithApiCode } from "../lib/apiError";
@@ -228,6 +229,8 @@ export interface ProfileUser {
   uid: number;
   uid_hex: string;
   username: string;
+  /** Whether the user's account is activated (has an account ID). Missing: not known. */
+  activated?: boolean;
 }
 
 /** Foreground user + local users + account-name slots. */
@@ -245,7 +248,7 @@ export type SquareMode = "crop" | "fit";
 /** Read the foreground user, the console's local users, and the
  *  offline-account name slots. */
 export async function profileInfo(addr?: string): Promise<ProfileInfo> {
-  return invoke<ProfileInfo>("profile_info", { req: { addr: addr ?? null } });
+  return withActivation(await invoke<ProfileInfo>("profile_info", { req: { addr: addr ?? null } }));
 }
 
 /** Rename an offline-account name slot (1-based). */

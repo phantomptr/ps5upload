@@ -9297,6 +9297,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
   "save_backup_restore_pick": "{when} のバックアップを誰の {game} のセーブに入れますか?",
   "saves_copy_has_save": "このゲームのセーブあり",
   "saves_copy_new_hint": "このゲームのセーブはまだありません。コピーがこのユーザーのセーブになります。",
+  "saves_target_not_activated": "このユーザーは有効化されていません。「アカウント」で有効化するまで、PS5 でセーブが破損と表示されることがあります。",
   "saves_copy_new_confirm": "{source} の {game} のセーブを {target} に渡しますか？ {target} にはこのゲームのセーブがまだないため、何も置き換えられません。",
   "saves_copy_cancel": "キャンセル",
   "saves_copy_confirm": "{target} の {game} のセーブを {source} のものに置き換えますか? {target} の現在のセーブは先にバックアップされます。",

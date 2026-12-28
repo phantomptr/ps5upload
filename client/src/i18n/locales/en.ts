@@ -9628,6 +9628,7 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
   "save_backup_restore_pick": "Put the backup from {when} into whose save of {game}?",
   "saves_copy_has_save": "Has a save of this game",
   "saves_copy_new_hint": "No save of this game yet. The copy becomes this user's save.",
+  "saves_target_not_activated": "This user isn't activated: the save may show as damaged on the PS5 until you activate this user in Accounts.",
   "saves_copy_new_confirm": "Give {target} {source}'s save of {game}? {target} has no save of this game yet, so nothing is replaced.",
   "saves_copy_cancel": "Cancel",
   "saves_copy_confirm": "Replace {target}'s save of {game} with {source}'s? {target}'s current save is backed up first.",

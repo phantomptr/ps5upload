@@ -9292,6 +9292,7 @@ helper_copies_failed_body: "अब भी पुराना हेल्पर:
   "save_backup_restore_pick": "{when} का बैकअप {game} के किसके सेव में रखें?",
   "saves_copy_has_save": "इस गेम का सेव है",
   "saves_copy_new_hint": "इस गेम का अभी कोई सेव नहीं है। कॉपी इस उपयोगकर्ता का सेव बन जाएगी।",
+  "saves_target_not_activated": "यह यूज़र सक्रिय नहीं है: जब तक आप इस यूज़र को «खाते» में सक्रिय नहीं करते, PS5 पर सेव ख़राब दिख सकता है।",
   "saves_copy_new_confirm": "{source} का {game} सेव {target} को दें? {target} के पास इस गेम का अभी कोई सेव नहीं है, इसलिए कुछ भी बदला नहीं जाएगा।",
   "saves_copy_cancel": "रद्द करें",
   "saves_copy_confirm": "{game} का {target} वाला सेव {source} के सेव से बदलें? {target} के मौजूदा सेव का पहले बैकअप लिया जाता है।",

@@ -9285,6 +9285,7 @@ helper_copies_failed_body: "ยังเป็นตัวช่วยเก่�
   "save_backup_restore_pick": "ใส่ข้อมูลสำรองจาก {when} ลงในเซฟ {game} ของใคร?",
   "saves_copy_has_save": "มีเซฟของเกมนี้",
   "saves_copy_new_hint": "ยังไม่มีเซฟของเกมนี้ สำเนาจะกลายเป็นเซฟของผู้ใช้นี้",
+  "saves_target_not_activated": "ผู้ใช้นี้ยังไม่ได้เปิดใช้งาน เซฟอาจแสดงว่าเสียหายบน PS5 จนกว่าคุณจะเปิดใช้งานผู้ใช้นี้ใน “บัญชี”",
   "saves_copy_new_confirm": "มอบเซฟ {game} ของ {source} ให้ {target} หรือไม่ {target} ยังไม่มีเซฟของเกมนี้ จึงไม่มีอะไรถูกแทนที่",
   "saves_copy_cancel": "ยกเลิก",
   "saves_copy_confirm": "แทนที่เซฟ {game} ของ {target} ด้วยของ {source} ไหม? เซฟปัจจุบันของ {target} จะถูกสำรองก่อน",

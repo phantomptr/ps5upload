@@ -26,6 +26,7 @@ import { pushNotification } from "../../state/notifications";
 import { clearSaveCopy, copySaves, saveCopyKey, stopSaveCopy, useSaveCopyRuns, type SaveCopyRun } from "../../state/saveCopyRun";
 import { profileNameForHost, useRosterStore } from "../../state/roster";
 import { SendToConsoleDialog } from "../FileSystem/SendToConsoleDialog";
+import { notActivatedNote } from "../Saves/notActivated";
 
 /** One console, read for the comparison. */
 interface Read {
@@ -370,6 +371,7 @@ export function Saves({ from, result, targetName }: { from: string; result: Comp
   );
   const nameOf = (id: string) => names.get(id.toUpperCase()) ?? id;
   const running = !!run && !run.over;
+  const toNote = notActivatedNote(result.to.users.find((u) => u.uid === toUser), tr);
 
   const copyAll = () => {
     setBefore(copied);
@@ -432,6 +434,7 @@ export function Saves({ from, result, targetName }: { from: string; result: Comp
           ))}
         </Select>
       </div>
+      {toNote && <p className="mt-2 text-xs text-[var(--color-warn)]">{toNote}</p>}
       {toUser !== 0 && missing.length === 0 && !running && (
         <p className="mt-3 text-sm">{tr("match_saves_none", undefined, "No save is missing there.")}</p>
       )}

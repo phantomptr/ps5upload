@@ -40,7 +40,16 @@ function mockEngine() {
             { uid: BEN, uid_hex: "20000000", username: "Ben" },
             { uid: CY, uid_hex: "30000000", username: "Cy" },
           ],
-          slots: [],
+          // Cy's account was never activated.
+          slots: ["Ann", "Ben", "Cy"].map((name, i) => ({
+            slot: i + 1,
+            name,
+            type: name === "Cy" ? "" : "np",
+            flags: name === "Cy" ? 0 : 6,
+            id: name === "Cy" ? "0x0000000000000000" : `0x000000000000000${i + 1}`,
+            activated: name !== "Cy",
+            offline_activated: false,
+          })),
         });
       case "/api/ps5/saves/list":
         return json({
@@ -146,6 +155,9 @@ test("Copy to another user, Back up now, then Restore to another user", async ({
   await expect(picker.getByTestId("copy-user-target")).toHaveCount(2);
   await expect(picker.getByText("No save of this game yet. The copy becomes this user's save.")).toBeVisible();
   await expect(picker.locator('[data-has-save="false"]')).toBeEnabled();
+  // Cy's account isn't activated: said beside Cy, and beside nobody else.
+  await expect(picker.getByTestId("copy-user-not-activated")).toHaveCount(1);
+  await expect(picker.locator('[data-has-save="false"]')).toContainText("may show as damaged on the PS5");
   await picker.locator('[data-has-save="true"]').click();
   await expect(page.getByTestId("copy-user-confirm")).toContainText("Replace Ben's save of PPSA01650 with Ann's?");
   await page.getByTestId("copy-user-replace").click();
@@ -233,6 +245,8 @@ test("Copy to another console: pick the console, then a user there with a save o
   await page.getByTestId("copy-console-target").filter({ hasText: "Away" }).click();
   const targets = page.getByTestId("copy-user-target");
   await expect(targets.filter({ hasText: "Cy there" })).toBeEnabled();
+  await expect(targets.filter({ hasText: "Cy there" }).getByTestId("copy-user-not-activated")).toBeVisible();
+  await expect(page.getByTestId("copy-user-not-activated")).toHaveCount(1);
   await targets.filter({ hasText: "Ben there" }).click();
   await page.getByTestId("copy-user-replace").click();
   await expect

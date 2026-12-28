@@ -9279,6 +9279,7 @@ helper_copies_failed_body: "لا يزال المساعد القديم: {list}. �
   "save_backup_restore_pick": "في حفظ مَن للعبة {game} تُوضع النسخة الاحتياطية من {when}؟",
   "saves_copy_has_save": "لديه حفظ لهذه اللعبة",
   "saves_copy_new_hint": "لا يوجد حفظ لهذه اللعبة بعد. تصبح النسخة حفظ هذا المستخدم.",
+  "saves_target_not_activated": "هذا المستخدم غير مفعَّل: قد يظهر الحفظ تالفًا على PS5 إلى أن تفعّل هذا المستخدم في «الحسابات».",
   "saves_copy_new_confirm": "هل تريد إعطاء {target} حفظ {source} للعبة {game}؟ ليس لدى {target} حفظ لهذه اللعبة بعد، لذا لن يُستبدل شيء.",
   "saves_copy_cancel": "إلغاء",
   "saves_copy_confirm": "استبدال حفظ {target} للعبة {game} بحفظ {source}؟ يُنسخ حفظ {target} الحالي احتياطيًا أولًا.",

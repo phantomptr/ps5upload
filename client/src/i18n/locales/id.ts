@@ -9288,6 +9288,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
   "save_backup_restore_pick": "Masukkan cadangan dari {when} ke save {game} milik siapa?",
   "saves_copy_has_save": "Punya save game ini",
   "saves_copy_new_hint": "Belum ada simpanan game ini. Salinannya menjadi simpanan pengguna ini.",
+  "saves_target_not_activated": "Pengguna ini belum diaktifkan: simpanan mungkin tampil rusak di PS5 sampai Anda mengaktifkan pengguna ini di Akun.",
   "saves_copy_new_confirm": "Berikan simpanan {game} milik {source} kepada {target}? {target} belum punya simpanan game ini, jadi tidak ada yang diganti.",
   "saves_copy_cancel": "Batal",
   "saves_copy_confirm": "Ganti save {game} milik {target} dengan milik {source}? Save {target} saat ini dicadangkan dulu.",

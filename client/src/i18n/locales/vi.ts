@@ -9281,6 +9281,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
   "save_backup_restore_pick": "Đưa bản sao lưu lúc {when} vào bản lưu {game} của ai?",
   "saves_copy_has_save": "Có bản lưu của game này",
   "saves_copy_new_hint": "Chưa có bản lưu của trò chơi này. Bản sao sẽ trở thành bản lưu của người dùng này.",
+  "saves_target_not_activated": "Người dùng này chưa được kích hoạt: dữ liệu lưu có thể hiện là bị hỏng trên PS5 cho đến khi bạn kích hoạt người dùng này trong Tài khoản.",
   "saves_copy_new_confirm": "Trao cho {target} bản lưu {game} của {source}? {target} chưa có bản lưu của trò chơi này nên không có gì bị thay thế.",
   "saves_copy_cancel": "Hủy",
   "saves_copy_confirm": "Thay bản lưu {game} của {target} bằng của {source}? Bản lưu hiện tại của {target} được sao lưu trước.",

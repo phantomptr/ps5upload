@@ -9295,6 +9295,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
   "save_backup_restore_pick": "{when} 백업을 누구의 {game} 세이브에 넣을까요?",
   "saves_copy_has_save": "이 게임의 세이브 있음",
   "saves_copy_new_hint": "이 게임의 저장 데이터가 아직 없습니다. 복사본이 이 사용자의 저장 데이터가 됩니다.",
+  "saves_target_not_activated": "이 사용자는 활성화되지 않았습니다. '계정'에서 활성화할 때까지 PS5에 세이브가 손상된 것으로 표시될 수 있습니다.",
   "saves_copy_new_confirm": "{source}의 {game} 저장 데이터를 {target}에게 줄까요? {target}에게는 이 게임의 저장 데이터가 아직 없으므로 아무것도 교체되지 않습니다.",
   "saves_copy_cancel": "취소",
   "saves_copy_confirm": "{target}의 {game} 세이브를 {source}의 세이브로 교체할까요? {target}의 현재 세이브는 먼저 백업됩니다.",

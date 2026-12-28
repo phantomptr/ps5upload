@@ -9516,6 +9516,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
   "save_backup_restore_pick": "Do czyjego zapisu {game} wstawić kopię z {when}?",
   "saves_copy_has_save": "Ma zapis tej gry",
   "saves_copy_new_hint": "Brak zapisu tej gry. Kopia stanie się zapisem tego użytkownika.",
+  "saves_target_not_activated": "Ten użytkownik nie jest aktywowany: zapis może być pokazywany na PS5 jako uszkodzony, dopóki nie aktywujesz tego użytkownika w Kontach.",
   "saves_copy_new_confirm": "Przekazać użytkownikowi {target} zapis {game} użytkownika {source}? {target} nie ma jeszcze zapisu tej gry, więc nic nie zostanie zastąpione.",
   "saves_copy_cancel": "Anuluj",
   "saves_copy_confirm": "Zastąpić zapis {game} użytkownika {target} zapisem {source}? Z obecnego zapisu {target} najpierw powstaje kopia.",

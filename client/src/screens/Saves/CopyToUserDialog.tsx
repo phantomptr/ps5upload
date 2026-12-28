@@ -6,6 +6,7 @@ import { Check, UserRound } from "lucide-react";
 import { Button, Modal } from "../../components";
 import { useTr, type Translator } from "../../state/lang";
 import type { CopyTarget } from "./copyTargets";
+import { notActivatedNote } from "./notActivated";
 import { userHex } from "./saveUsers";
 import { humanizeCaught } from "../../lib/humanizeError";
 
@@ -73,6 +74,7 @@ export function CopyToUserView({ game, source, targets, state, onPick, onConfirm
         <ul className="flex flex-col gap-1">
           {targets.map((t) => {
             const name = targetName(t, tr);
+            const note = notActivatedNote(t, tr);
             return (
               <li key={t.uid}>
                 <button
@@ -92,6 +94,11 @@ export function CopyToUserView({ game, source, targets, state, onPick, onConfirm
                           ? tr("save_backup_restore_new_hint", undefined, "No save of this game yet. The backup becomes this user's save.")
                           : tr("saves_copy_new_hint", undefined, "No save of this game yet. The copy becomes this user's save.")}
                     </span>
+                    {note && (
+                      <span className="mt-0.5 block text-xs text-[var(--color-warn)]" data-testid="copy-user-not-activated">
+                        {note}
+                      </span>
+                    )}
                   </span>
                 </button>
               </li>

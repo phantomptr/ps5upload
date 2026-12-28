@@ -4,8 +4,9 @@ import { useState } from "react";
 import { MonitorSmartphone } from "lucide-react";
 
 import { Button, Modal, Spinner } from "../../components";
-import type { ProfileUser, SaveEntry } from "../../api/ps5";
+import { profileInfo, type ProfileUser, type SaveEntry } from "../../api/ps5";
 import { copyConsoleTargets, copySaveToConsole } from "../../api/saveShare";
+import { consoleAddr } from "../../lib/addr";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { useSaveGameName } from "./gameNames";
 import { useTr } from "../../state/lang";
@@ -64,12 +65,17 @@ export function CopyToConsoleDialog({
     setTo({ host, name });
     setError(null);
     try {
-      const there = await copyConsoleTargets(host, entry.title_id);
+      const [there, profile] = await Promise.all([
+        copyConsoleTargets(host, entry.title_id),
+        // Only for who is activated there: without it nothing is said about that.
+        isEmulatorSave(entry) ? null : profileInfo(consoleAddr(host)).catch(() => null),
+      ]);
+      const known = new Map(profile?.users.map((u) => [u.uid >>> 0, u.activated]));
       setTargets(
         consoleTargets(
           entry,
           there.saves,
-          there.users,
+          there.users.map((u) => ({ ...u, activated: known.get(u.uid >>> 0) })),
           tr("saves_copy_same_place", undefined, "The same place on that console"),
         ),
       );

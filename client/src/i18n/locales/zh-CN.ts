@@ -9239,6 +9239,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
   "save_backup_restore_pick": "把 {when} 的备份放入谁的 {game} 存档？",
   "saves_copy_has_save": "有此游戏的存档",
   "saves_copy_new_hint": "还没有这个游戏的存档。副本将成为该用户的存档。",
+  "saves_target_not_activated": "此用户尚未激活：在“账户”中激活此用户之前，存档在 PS5 上可能显示为已损坏。",
   "saves_copy_new_confirm": "要把 {source} 的 {game} 存档交给 {target} 吗？{target} 还没有这个游戏的存档，因此不会替换任何内容。",
   "saves_copy_cancel": "取消",
   "saves_copy_confirm": "用 {source} 的存档替换 {target} 的 {game} 存档？{target} 当前的存档会先备份。",

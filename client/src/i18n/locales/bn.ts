@@ -9279,6 +9279,7 @@ helper_copies_failed_body: "এখনও পুরোনো হেল্পা�
   "save_backup_restore_pick": "{when}-এর ব্যাকআপ {game}-এর কার সেভে রাখবেন?",
   "saves_copy_has_save": "এই গেমের সেভ আছে",
   "saves_copy_new_hint": "এই গেমের কোনো সেভ এখনও নেই। কপিটি এই ব্যবহারকারীর সেভ হয়ে যাবে।",
+  "saves_target_not_activated": "এই ইউজার সক্রিয় করা নেই: «অ্যাকাউন্ট»-এ এই ইউজারকে সক্রিয় না করা পর্যন্ত PS5-এ সেভটি নষ্ট দেখাতে পারে।",
   "saves_copy_new_confirm": "{source}-এর {game} সেভটি {target}-কে দেবেন? {target}-এর এই গেমের কোনো সেভ এখনও নেই, তাই কিছুই প্রতিস্থাপিত হবে না।",
   "saves_copy_cancel": "বাতিল",
   "saves_copy_confirm": "{game}-এর {target}-এর সেভ {source}-এর সেভ দিয়ে বদলাবেন? {target}-এর বর্তমান সেভের আগে ব্যাকআপ নেওয়া হয়।",

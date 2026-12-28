@@ -9286,6 +9286,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
   "save_backup_restore_pick": "{when} tarihli yedek kimin {game} kaydına konsun?",
   "saves_copy_has_save": "Bu oyunun kaydı var",
   "saves_copy_new_hint": "Bu oyunun henüz kaydı yok. Kopya, bu kullanıcının kaydı olur.",
+  "saves_target_not_activated": "Bu kullanıcı etkinleştirilmemiş: siz onu Hesaplar'da etkinleştirene kadar kayıt PS5'te bozuk görünebilir.",
   "saves_copy_new_confirm": "{source} kullanıcısının {game} kaydı {target} kullanıcısına verilsin mi? {target} kullanıcısının bu oyun için henüz kaydı yok, bu yüzden hiçbir şey değiştirilmez.",
   "saves_copy_cancel": "İptal",
   "saves_copy_confirm": "{target} kullanıcısının {game} kaydı {source} kaydıyla değiştirilsin mi? {target} kullanıcısının mevcut kaydı önce yedeklenir.",

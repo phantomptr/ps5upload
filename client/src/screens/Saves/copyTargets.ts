@@ -13,6 +13,8 @@ export interface CopyTarget {
   name: string | null;
   /** Their PS5 save of the game, or null: the copy becomes their save. */
   save: SaveEntry | null;
+  /** As {@link ProfileUser.activated}: missing when it isn't known. */
+  activated?: boolean;
 }
 
 /** The console's other local users (and any other owner of a save, should the profile list
@@ -32,7 +34,7 @@ export function copyTargets(
     const save =
       saves.find((s) => s.kind === "ps5" && userHex(s.user_id) === hex && s.title_id.toUpperCase() === title) ??
       null;
-    seen.set(hex, { uid, name: userName(uid, users), save });
+    seen.set(hex, { uid, name: userName(uid, users), save, activated: users.find((u) => userHex(u.uid) === hex)?.activated });
   };
   for (const u of users) add(u.uid);
   for (const s of saves) if (s.kind === "ps5") add(s.user_id);

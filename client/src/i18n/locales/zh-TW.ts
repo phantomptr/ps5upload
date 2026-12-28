@@ -9233,6 +9233,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
   "save_backup_restore_pick": "把 {when} 的備份放入誰的 {game} 存檔？",
   "saves_copy_has_save": "有此遊戲的存檔",
   "saves_copy_new_hint": "還沒有這個遊戲的存檔。副本將成為該使用者的存檔。",
+  "saves_target_not_activated": "此使用者尚未啟用：在「帳戶」中啟用此使用者之前，存檔在 PS5 上可能顯示為已損毀。",
   "saves_copy_new_confirm": "要把 {source} 的 {game} 存檔交給 {target} 嗎？{target} 還沒有這個遊戲的存檔，因此不會取代任何內容。",
   "saves_copy_cancel": "取消",
   "saves_copy_confirm": "用 {source} 的存檔替換 {target} 的 {game} 存檔？{target} 目前的存檔會先備份。",

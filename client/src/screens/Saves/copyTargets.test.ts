@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProfileUser, SaveEntry } from "../../api/ps5";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
+import { usbRestoreTargets } from "./saveUsers";
 
 const A = 0x10000001;
 const B = 0x20000002;
@@ -17,6 +18,13 @@ const save = (user_id: number, title_id = "PPSA01650", kind: SaveEntry["kind"] =
 
 describe("Copy to another user: who it can go to", () => {
   const users = [user(A, "Ann"), user(B, "Ben"), user(C, "Cy")];
+
+  it("carries over whose account is activated, and leaves it open where the console doesn't say", () => {
+    const known = [user(A, "Ann"), { ...user(B, "Ben"), activated: false }, { ...user(C, "Cy"), activated: true }];
+    const of = copyTargets(known, [save(0x40000004)], "PPSA01650", A).map((t) => [t.name, t.activated]);
+    expect(of).toEqual([[null, undefined], ["Ben", false], ["Cy", true]]);
+    expect(usbRestoreTargets(known, [], "PPSA01650").map((t) => t.activated)).toEqual([undefined, false, true]);
+  });
 
   it("lists the other users, those with a save of the game first and pickable", () => {
     const saves = [save(A), save(C), save(B, "PPSA09999")];

@@ -9233,6 +9233,7 @@ helper_copies_failed_body: "Sigue siendo el ayudante antiguo: {list}. La PS5 lo 
   "save_backup_restore_pick": "¿En la partida de {game} de quién pongo la copia de {when}?",
   "saves_copy_has_save": "Tiene una partida de este juego",
   "saves_copy_new_hint": "Aún no hay partida guardada de este juego. La copia pasa a ser la partida de este usuario.",
+  "saves_target_not_activated": "Este usuario no está activado: la partida puede aparecer como dañada en la PS5 hasta que actives a este usuario en Cuentas.",
   "saves_copy_new_confirm": "¿Dar a {target} la partida de {game} de {source}? {target} aún no tiene partida guardada de este juego, así que no se reemplaza nada.",
   "saves_copy_cancel": "Cancelar",
   "saves_copy_confirm": "¿Reemplazar la partida de {target} de {game} por la de {source}? Antes se hace una copia de la partida actual de {target}.",

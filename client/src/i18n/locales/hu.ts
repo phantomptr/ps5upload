@@ -9571,6 +9571,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
   "save_backup_restore_pick": "Kinek a {game} mentésébe kerüljön a(z) {when} biztonsági mentés?",
   "saves_copy_has_save": "Van mentése ehhez a játékhoz",
   "saves_copy_new_hint": "Ehhez a játékhoz még nincs mentés. A másolat ennek a felhasználónak a mentése lesz.",
+  "saves_target_not_activated": "Ez a felhasználó nincs aktiválva: a mentés sérültnek látszhat a PS5-ön, amíg nem aktiválod a felhasználót a Fiókoknál.",
   "saves_copy_new_confirm": "{target} megkapja {source} {game} mentését? {target} még nem rendelkezik mentéssel ehhez a játékhoz, így semmi sem lesz felülírva.",
   "saves_copy_cancel": "Mégse",
   "saves_copy_confirm": "Lecseréled {target} {game} mentését {source} mentésére? {target} jelenlegi mentéséről előbb biztonsági mentés készül.",

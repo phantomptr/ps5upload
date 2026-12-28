@@ -9233,6 +9233,7 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
   "save_backup_restore_pick": "In quale salvataggio di {game} mettere il backup del {when}?",
   "saves_copy_has_save": "Ha un salvataggio di questo gioco",
   "saves_copy_new_hint": "Nessun salvataggio di questo gioco per ora. La copia diventa il salvataggio di questo utente.",
+  "saves_target_not_activated": "Questo utente non è attivato: il salvataggio può risultare danneggiato sulla PS5 finché non attivi l'utente in Account.",
   "saves_copy_new_confirm": "Dare a {target} il salvataggio di {game} di {source}? {target} non ha ancora un salvataggio di questo gioco, quindi non viene sostituito nulla.",
   "saves_copy_cancel": "Annulla",
   "saves_copy_confirm": "Sostituire il salvataggio di {game} di {target} con quello di {source}? Del salvataggio attuale di {target} viene fatto prima un backup.",

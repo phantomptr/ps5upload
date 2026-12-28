@@ -9293,6 +9293,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
   "save_backup_restore_pick": "Colocar o backup de {when} no save de {game} de quem?",
   "saves_copy_has_save": "Tem um save deste jogo",
   "saves_copy_new_hint": "Ainda não há save deste jogo. A cópia passa a ser o save deste usuário.",
+  "saves_target_not_activated": "Este usuário não está ativado: o save pode aparecer como corrompido no PS5 até você ativar este usuário em Contas.",
   "saves_copy_new_confirm": "Dar a {target} o save de {game} de {source}? {target} ainda não tem save deste jogo, então nada é substituído.",
   "saves_copy_cancel": "Cancelar",
   "saves_copy_confirm": "Substituir o save de {game} de {target} pelo de {source}? É feito antes um backup do save atual de {target}.",
