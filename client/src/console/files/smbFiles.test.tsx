@@ -215,6 +215,7 @@ describe("the share dialog", () => {
       name: "",
       sshKey: "",
       dropKey: false,
+      userAgent: "",
     });
     expect(fieldsOf(share({ port: 4450, start_path: "游戏" }))).toEqual({
       proto: "smb",
@@ -229,6 +230,7 @@ describe("the share dialog", () => {
       name: "NAS",
       sshKey: "",
       dropKey: false,
+      userAgent: "",
     });
     expect(fieldsOf(share({ host: "fe80::1", port: 4450 })).server).toBe("[fe80::1]:4450");
   });
@@ -437,5 +439,108 @@ describe("the share dialog", () => {
     expect(keyFileProblem(400)).toBeNull();
     expect(keyFileProblem(8000)).toBeNull();
     expect(keyFileProblem(8001)).toBe(t("cw_files_net_err_key_format"));
+  });
+
+  it("WebDAV: Save trims the User-Agent and always sends it (an explicit empty string clears it back to the default)", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const f = { ...fieldsOf(null), proto: "webdav" as const, server: "http://nas/dav" };
+    expect(f.userAgent).toBe("");
+    expect(saveBody({ ...f, userAgent: "  PS5Upload-Test/1.0  " }, null, all)).toMatchObject({ proto: "webdav", user_agent: "PS5Upload-Test/1.0" });
+    for (const proto of ["webdav", "webdavs"] as const) {
+      for (const blank of ["", "   ", "\t \t"]) {
+        const body = saveBody({ ...f, proto, server: "https://nas/dav", userAgent: blank }, null, all);
+        expect("user_agent" in body).toBe(true);
+        expect(body.user_agent).toBe("");
+      }
+    }
+  });
+
+  it("WebDAV: editing echoes the saved User-Agent; old helpers read as blank; another kind never keeps one", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const saved = share({ proto: "webdavs", share: "", host: "nas", port: 443, base: "/dav", user_agent: " MyAgent/2.0 " });
+    const edit = fieldsOf(saved);
+    expect(edit.userAgent).toBe(" MyAgent/2.0 ");
+    expect(saveBody(edit, saved, all)).toMatchObject({ id: ID, proto: "webdavs", user_agent: "MyAgent/2.0" });
+    // an older helper that does not return the field: blank, and a save still sends "" (the default)
+    const old = fieldsOf(share({ proto: "webdav", share: "", host: "nas", port: 80 }));
+    expect(old.userAgent).toBe("");
+    const cleared = saveBody(old, null, all);
+    expect("user_agent" in cleared).toBe(true);
+    expect(cleared.user_agent).toBe("");
+    // other kinds: blank on edit, and never sent even if a stale value sits on the form or the saved share
+    for (const proto of ["smb", "ftp", "ftps", "sftp"] as const) {
+      const stale = share({ proto, share: proto === "smb" ? "Media" : "", host: "nas", port: 0, user_agent: "stale/1.0" });
+      expect(fieldsOf(stale).userAgent).toBe("");
+      const f = { ...edit, proto, server: "nas", share: proto === "smb" ? "Media" : "", user: "amy", userAgent: "stale/1.0" };
+      expect("user_agent" in saveBody(f, null, all)).toBe(false);
+      expect("user_agent" in saveBody(fieldsOf(stale), stale, all)).toBe(false);
+    }
+  });
+
+  it("WebDAV: a User-Agent that is not printable ASCII or is over 256 bytes stops Save; other kinds ignore it", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const dav = { ...fieldsOf(null), proto: "webdav" as const, server: "http://nas/dav" };
+    const davs = { ...dav, proto: "webdavs" as const, server: "https://nas/dav" };
+    for (const good of ["ps5upload", "PS5Upload-Test/1.0 (Linux; x86_64)", ` ${"a".repeat(256)} `, "~ ! #"]) {
+      expect(fieldsProblem({ ...dav, userAgent: good }, all)).toBeNull();
+      expect(fieldsProblem({ ...davs, userAgent: good }, all)).toBeNull();
+    }
+    for (const bad of ["Agent\r\nInjected: 1", "Agent\n1", "Agent\t1", "Agent\0", "Agent\u007f", "caf\u00e9/1.0", "\u52a9\u624b/1.0"]) {
+      const msg = fieldsProblem({ ...dav, userAgent: bad }, all);
+      expect(msg).toBe(t("cw_files_net_err_bad_user_agent"));
+      expect(msg).toContain("User-Agent");
+      expect(msg).toContain("ASCII");
+      expect(fieldsProblem({ ...davs, userAgent: bad }, all)).toBe(msg);
+    }
+    for (const long of ["a".repeat(257), ` ${"a".repeat(257)} `]) {
+      const msg = fieldsProblem({ ...dav, userAgent: long }, all);
+      expect(msg).toContain("User-Agent");
+      expect(msg).toContain("256");
+    }
+    // another kind ignores a stale value
+    expect(fieldsProblem({ ...dav, proto: "ftp" as const, server: "nas", userAgent: "bad\nvalue" }, all)).toBeNull();
+    expect(fieldsProblem({ ...davs, proto: "sftp" as const, server: "sftp://nas:22", user: "amy", userAgent: "bad\nvalue" }, all)).toBeNull();
+    expect(shareErrorText(new ApiError(400, "bad_user_agent"))).toBe(t("cw_files_net_err_bad_user_agent"));
+  });
+
+  it("WebDAV's dialog shows the User-Agent box (echoing the saved value); no other kind does", () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const render = (s: SmbShare) => renderToStaticMarkup(<ShareDialog share={s} protocols={all} onSaved={vi.fn()} onCancel={vi.fn()} />);
+    const uaInput = (html: string) => (html.match(/<input[^>]*data-field="user_agent"[^>]*>/) ?? [""])[0];
+    const label = t("cw_files_net_user_agent");
+    const hint = t("cw_files_net_user_agent_hint");
+    for (const proto of ["smb", "ftp", "ftps", "sftp"] as const) {
+      const html = render(share({ proto, share: proto === "smb" ? "Media" : "", host: "nas", port: proto === "sftp" ? 22 : 0, user_agent: "stale/1.0" }));
+      expect(html).not.toContain('data-field="user_agent"');
+      expect(html).not.toContain(label);
+      expect(html).not.toContain(hint);
+      expect(html).not.toContain("stale/1.0");
+    }
+    const old = render(share({ proto: "webdav", share: "", host: "nas", port: 80 }));
+    expect(uaInput(old)).toContain('value=""');
+    expect(uaInput(old)).toContain('placeholder="ps5upload"');
+    expect(old).toContain(label);
+    expect(old).toContain(hint);
+    const saved = render(share({ proto: "webdavs", share: "", host: "nas", port: 443, base: "/dav", user_agent: "PS5Upload-Test/1.0 (PS5)" }));
+    expect(uaInput(saved)).toContain('value="PS5Upload-Test/1.0 (PS5)"');
+    expect(saved).toContain(label);
+    expect(saved).toContain(hint);
+    expect(saved).toContain(t("cw_files_net_user_agent_placeholder"));
+  });
+
+  it("WebDAV: trusting a new certificate retries the save with the trimmed User-Agent still on it", async () => {
+    const all: ShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const savedShare = share({ proto: "webdavs", share: "", host: "nas", port: 443, base: "/dav", user_agent: " MyAgent/2.0 " });
+    const body = saveBody(fieldsOf(savedShare), savedShare, all);
+    expect(body.user_agent).toBe("MyAgent/2.0");
+    mockCall.mockRejectedValueOnce(
+      new ApiError(409, "host_key_unknown", { error: "host_key_unknown", fingerprint: "SHA256:q1w2", subject: "nas.local", issuer: "NAS CA", not_after: 1798000000 }),
+    );
+    const first = await submitShare(body);
+    expect(first).toMatchObject({ ask: { kind: "unknown", fingerprint: "SHA256:q1w2" } });
+    mockCall.mockResolvedValueOnce({ share: savedShare, dialect: "" });
+    const second = await submitShare({ ...body, host_key: "SHA256:q1w2" });
+    expect(second).toEqual({ saved: savedShare });
+    expect(mockCall).toHaveBeenLastCalledWith("/api/smb/save", { ...body, host_key: "SHA256:q1w2", user_agent: "MyAgent/2.0" });
   });
 });

@@ -388,15 +388,15 @@ static int pump_piped(ctx_t *c, file_t *f) {
 /* ---- one file, many reads at once (#1017) ----
  *
  * One read at a time leaves the line idle between reads (a round trip, and the server's own disk),
- * however the writes overlap. A source that can (read_window) gets up to COPY_WIN_BLOCKS reads in
+ * however the writes overlap. A source that can (read_window) gets up to its runtime window's slots of reads in
  * flight on its one connection, each one block long at its own offset, from a second thread;
  * answers come back in any order and the copy's own thread writes the blocks front to back.
  *
  * Blocks are numbered from where the window starts, never wrapping: block n lives in ring slot
- * n % COPY_WIN_BLOCKS and covers [start + n * bs, start + (n + 1) * bs). The reader owns every block
+ * n % slots and covers [start + n * bs, start + (n + 1) * bs). The reader owns every block
  * from `rready` on (state, fill, its read); the writer owns [whead, rready), handed over complete
  * and in order (only the file's last block may be short). Block n is started only once block
- * n - COPY_WIN_BLOCKS is written, so the ring is all the memory however slow either side is.
+ * n - slots is written, so the ring is all the memory however slow either side is.
  *
  * A short answer asks again for the rest of that block at its own offset; an answer of 0 is the
  * end of the file there (later blocks are dropped). A failed read stops new ones; once the reads in
@@ -410,13 +410,14 @@ typedef struct {
     file_t *f;
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    uint8_t *mem; /* COPY_WIN_BLOCKS blocks of bs bytes */
+    unsigned slots; /* runtime ring slots, 1..COPY_WIN_MAX */
+    uint8_t *mem; /* slots blocks of bs bytes */
     size_t bs;
     uint64_t start;               /* the offset of block 0 */
-    int st[COPY_WIN_BLOCKS];      /* the reader's */
-    size_t fill[COPY_WIN_BLOCKS]; /* the reader's; the writer reads it once the block is handed over */
-    int last[COPY_WIN_BLOCKS];    /* likewise: the file ends with this block */
-    xread_t rq[COPY_WIN_BLOCKS];  /* the reader's */
+    int st[COPY_WIN_MAX];      /* the reader's */
+    size_t fill[COPY_WIN_MAX]; /* the reader's; the writer reads it once the block is handed over */
+    int last[COPY_WIN_MAX];    /* likewise: the file ends with this block */
+    xread_t rq[COPY_WIN_MAX];  /* the reader's */
     uint64_t rready;              /* under mu: blocks handed to the writer */
     uint64_t whead;               /* under mu: blocks written */
     int rerr;                     /* under mu: the reader's error */
@@ -425,7 +426,7 @@ typedef struct {
 } win_t;
 
 static int win_start(win_t *w, uint64_t n) {
-    unsigned b = (unsigned)(n % COPY_WIN_BLOCKS);
+    unsigned b = (unsigned)(n % w->slots);
     xread_t *r = &w->rq[b];
     int rc;
     r->buf = w->mem + (size_t)b * w->bs + w->fill[b];
@@ -459,14 +460,14 @@ static void *win_reader(void *arg) {
             /* what came back short or failed first, oldest first; then new blocks while the ring
              * has room */
             for (n = first; n < tail && n < eofn && !busy && !err; n++) {
-                if (w->st[n % COPY_WIN_BLOCKS] != WB_TODO) continue;
+                if (w->st[n % w->slots] != WB_TODO) continue;
                 rc = win_start(w, n);
                 if (rc == 1) busy = 1;
                 else if (rc < 0) err = rc;
                 else inflight++;
             }
-            while (!busy && !err && eofn == UINT64_MAX && tail - whead < COPY_WIN_BLOCKS) {
-                unsigned b = (unsigned)(tail % COPY_WIN_BLOCKS);
+            while (!busy && !err && eofn == UINT64_MAX && tail - whead < w->slots) {
+                unsigned b = (unsigned)(tail % w->slots);
                 w->st[b] = WB_TODO;
                 w->fill[b] = 0;
                 w->last[b] = 0;
@@ -510,13 +511,13 @@ static void *win_reader(void *arg) {
             }
             /* every slot holds a block the writer has not written yet */
             pthread_mutex_lock(&w->mu);
-            while (!w->stop && tail - w->whead >= COPY_WIN_BLOCKS) pthread_cond_wait(&w->cv, &w->mu);
+            while (!w->stop && tail - w->whead >= w->slots) pthread_cond_wait(&w->cv, &w->mu);
             pthread_mutex_unlock(&w->mu);
             continue;
         }
         rc = src->ops->read_wait(src);
         for (n = first; n < tail; n++) {
-            unsigned b = (unsigned)(n % COPY_WIN_BLOCKS);
+            unsigned b = (unsigned)(n % w->slots);
             xread_t *r = &w->rq[b];
             if (w->st[b] != WB_FLIGHT || !r->done) continue;
             inflight--;
@@ -535,7 +536,7 @@ static void *win_reader(void *arg) {
         if (rc < 0 && !err) err = rc;
         /* the complete blocks go to the writer in order, up to and with the last one */
         for (nf = first; nf < tail; nf++) {
-            unsigned b = (unsigned)(nf % COPY_WIN_BLOCKS);
+            unsigned b = (unsigned)(nf % w->slots);
             if (nf == eofn) {
                 w->last[b] = 1;
                 nf++;
@@ -559,22 +560,26 @@ static void *win_reader(void *arg) {
     return NULL;
 }
 
-/* The rest of the file from f->off, with up to COPY_WIN_BLOCKS reads of `bs` bytes in flight.
+/* The rest of the file from f->off, with up to the runtime window's slots of `bs`-byte reads in flight.
  * 0 = the whole file is copied, < 0 = an error, 1 = it could not be set up (no memory, no thread):
  * nothing was read or written and the caller goes on another way. */
 static int pump_window(ctx_t *c, file_t *f, size_t bs) {
     win_t *w;
     pthread_attr_t at;
     pthread_t th;
+    unsigned slots;
     int rc = 0, made;
-    if (bs == 0 || bs > SIZE_MAX / COPY_WIN_BLOCKS) return 1;
+    slots = copy_window_slots(c->o->window_blocks);
+    /* Keep the ring bounded too if a source reports an unexpectedly large read window. */
+    if (bs == 0 || slots > COPY_WIN_MAX || bs > COPY_CHUNK_MAX || bs > SIZE_MAX / slots) return 1;
     w = calloc(1, sizeof *w);
     if (!w) return 1;
     w->c = c;
     w->f = f;
     w->bs = bs;
     w->start = f->off;
-    w->mem = malloc(bs * COPY_WIN_BLOCKS);
+    w->slots = slots;
+    w->mem = malloc(bs * slots);
     if (!w->mem || pthread_mutex_init(&w->mu, NULL) != 0) {
         free(w->mem);
         free(w);
@@ -613,10 +618,10 @@ static int pump_window(ctx_t *c, file_t *f, size_t bs) {
             }
             /* blocks side by side in the ring go to the disk in one write, up to a chunk */
             n = w->whead;
-            b = (unsigned)(n % COPY_WIN_BLOCKS);
+            b = (unsigned)(n % w->slots);
             len = w->fill[b];
             last = w->last[b];
-            while (!last && n + k < w->rready && b + k < COPY_WIN_BLOCKS && len + bs <= c->chunk) {
+            while (!last && n + k < w->rready && b + k < w->slots && len + bs <= c->chunk) {
                 len += w->fill[b + k];
                 last = w->last[b + k];
                 k++;

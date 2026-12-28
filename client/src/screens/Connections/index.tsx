@@ -16,6 +16,7 @@ import {
   ConnectionFormView,
   DEFAULT_PORT,
   emptyForm,
+  formOf,
   toRequest,
   type FormValue,
 } from "./ConnectionForm";
@@ -29,22 +30,6 @@ const PROTOCOL: Record<Connection["protocol"], string> = {
   webdavs: "WebDAV (HTTPS)",
   nfs: "NFS",
 };
-
-function formOf(c: Connection): FormValue {
-  return {
-    ...emptyForm(),
-    name: c.name,
-    protocol: c.protocol,
-    host: c.host,
-    port: c.port || DEFAULT_PORT[c.protocol],
-    share: c.share,
-    guest: !c.user,
-    user: c.user,
-    startPath: c.start_path,
-    fromRoot: !!c.from_root,
-    insecureTls: !!c.insecure_tls,
-  };
-}
 
 function StatusDot({ status }: { status: ConnStatus | undefined }) {
   const tr = useTr();

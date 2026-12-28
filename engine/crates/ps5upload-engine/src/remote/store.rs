@@ -33,6 +33,11 @@ pub fn default_port(p: &Protocol) -> u16 {
     }
 }
 
+/// The WebDAV User-Agent used when a connection leaves its optional value blank.
+pub const DEFAULT_USER_AGENT: &str = "ps5upload";
+/// Longest custom WebDAV User-Agent accepted by the engine, in bytes/characters.
+pub const MAX_USER_AGENT_LEN: usize = 256;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Connection {
     #[serde(default)]
@@ -63,6 +68,51 @@ pub struct Connection {
     /// self-signed certificate). Never a default.
     #[serde(default)]
     pub insecure_tls: bool,
+    /// WebDAV only: an optional custom User-Agent. Missing, `null` or omitted from the file means
+    /// the built-in default (`ps5upload`), so connections saved by older versions need no rewrite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_agent: Option<String>,
+}
+
+impl Connection {
+    /// The effective User-Agent for a WebDAV request. Other protocols never read this field.
+    pub fn webdav_user_agent(&self) -> &str {
+        self.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT)
+    }
+}
+
+/// Validate and canonicalize a submitted WebDAV User-Agent. Only printable ASCII is accepted:
+/// this rejects CR, LF, NUL and every other control character (including tabs), as well as
+/// non-ASCII text that could not be sent verbatim in an HTTP header. Surrounding whitespace is
+/// removed; a blank value means "use the default".
+pub(crate) fn normalize_webdav_user_agent(raw: &str) -> Result<Option<String>, String> {
+    if raw.chars().any(char::is_control) {
+        return Err("User-Agent must not contain control characters.".to_string());
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_USER_AGENT_LEN {
+        return Err(format!(
+            "User-Agent must be at most {MAX_USER_AGENT_LEN} characters."
+        ));
+    }
+    if !trimmed.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        return Err("User-Agent may contain only printable ASCII characters.".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Keep the field WebDAV-only and safe regardless of which code path saves the connection.
+fn canonicalize_user_agent(conn: &mut Connection) {
+    conn.user_agent = if matches!(conn.protocol, Protocol::Webdav | Protocol::Webdavs) {
+        conn.user_agent
+            .as_deref()
+            .and_then(|raw| normalize_webdav_user_agent(raw).ok().flatten())
+    } else {
+        None
+    };
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -180,6 +230,10 @@ impl Store {
                     (conn.share, conn.start_path) =
                         super::api::split_share(&conn.share, &conn.start_path);
                 }
+                // User-Agent belongs only to WebDAV. Ignore a stale or hand-edited value on
+                // another protocol, and fall back to the default if an older file holds one
+                // that cannot safely be sent as an HTTP header.
+                canonicalize_user_agent(&mut conn);
                 state.push((conn, secret));
             }
         }
@@ -199,6 +253,7 @@ impl Store {
     }
 
     pub fn add(&self, mut conn: Connection, secret: Secret) -> anyhow::Result<ConnectionView> {
+        canonicalize_user_agent(&mut conn);
         let mut st = self.lock();
         conn.id = new_id(&conn.name, &st);
         let old = st.clone();
@@ -214,6 +269,7 @@ impl Store {
         mut conn: Connection,
         secret: Option<Secret>,
     ) -> anyhow::Result<ConnectionView> {
+        canonicalize_user_agent(&mut conn);
         let mut st = self.lock();
         let old = st.clone();
         let slot = st
@@ -499,6 +555,7 @@ pub(crate) fn conn(name: &str, protocol: Protocol) -> Connection {
         from_root: false,
         host_key: None,
         insecure_tls: false,
+        user_agent: None,
     }
 }
 
@@ -552,6 +609,139 @@ mod tests {
         assert_eq!(s.list()[0].conn.name, "Home NAS");
         s.update(&c.id, c.clone(), Some(Secret::None)).unwrap();
         assert!(!s.list()[0].has_secret);
+    }
+
+    #[test]
+    fn webdav_user_agent_normalizes_blank_whitespace_and_enforces_header_safety() {
+        assert_eq!(DEFAULT_USER_AGENT, "ps5upload");
+        assert_eq!(super::normalize_webdav_user_agent(""), Ok(None));
+        assert_eq!(super::normalize_webdav_user_agent("   "), Ok(None));
+        assert_eq!(
+            super::normalize_webdav_user_agent("  LivingRoom/2.0 (PC)  "),
+            Ok(Some("LivingRoom/2.0 (PC)".into()))
+        );
+        for unsafe_value in [
+            "Agent\rInjected",
+            "Agent\nInjected",
+            "Agent\r\nInjected: yes",
+            "Agent\0Injected",
+            "Agent\tInjected",
+            "Agent\u{7f}Injected",
+            "Agent\u{85}Injected",
+            "Agent/1.0 家庭",
+        ] {
+            assert!(
+                super::normalize_webdav_user_agent(unsafe_value).is_err(),
+                "{unsafe_value:?}"
+            );
+        }
+        let longest = "A".repeat(MAX_USER_AGENT_LEN);
+        assert_eq!(
+            super::normalize_webdav_user_agent(&longest),
+            Ok(Some(longest.clone()))
+        );
+        assert_eq!(
+            super::normalize_webdav_user_agent(&longest.trim_end()),
+            Ok(Some(longest.clone()))
+        );
+        assert!(super::normalize_webdav_user_agent(&format!("{longest}A")).is_err());
+    }
+
+    #[test]
+    fn webdav_user_agent_survives_restart_and_is_local_to_each_connection() {
+        let dir = test_dir();
+        let s = Store::open(&dir).unwrap();
+        let mut dav = conn("Living room", Protocol::Webdavs);
+        dav.user_agent = Some("  MyDav/1.0 (PC)  ".into());
+        let first = s.add(dav, pw("hunter2")).unwrap();
+        let plain = s.add(conn("Plain", Protocol::Webdav), Secret::None).unwrap();
+        assert_eq!(
+            first.conn.user_agent.as_deref(),
+            Some("MyDav/1.0 (PC)")
+        );
+        assert!(plain.conn.user_agent.is_none());
+        assert_eq!(plain.conn.webdav_user_agent(), DEFAULT_USER_AGENT);
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(raw.contains("\"user_agent\": \"MyDav/1.0 (PC)\""), "{raw}");
+        assert!(!raw.contains("hunter2"), "{raw}");
+        drop(s);
+
+        let s = Store::open(&dir).unwrap();
+        let (saved, secret) = s.get(&first.conn.id).unwrap();
+        assert_eq!(saved.user_agent.as_deref(), Some("MyDav/1.0 (PC)"));
+        assert_eq!(secret, pw("hunter2"));
+        assert!(s.get(&plain.conn.id).unwrap().0.user_agent.is_none());
+
+        // Editing only the agent, with no new password, keeps the encrypted secret and changes
+        // only this connection.
+        let mut edited = saved;
+        edited.user_agent = Some("MyDav/2.0".into());
+        s.update(&first.conn.id, edited.clone(), None).unwrap();
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(raw.contains("\"user_agent\": \"MyDav/2.0\""), "{raw}");
+        assert!(!raw.contains("MyDav/1.0"), "{raw}");
+        assert_eq!(s.get(&first.conn.id).unwrap().1, pw("hunter2"));
+        assert!(s.get(&plain.conn.id).unwrap().0.user_agent.is_none());
+
+        // An explicitly blank edit restores the default and leaves no custom value on disk.
+        edited.user_agent = Some("  ".into());
+        s.update(&first.conn.id, edited, None).unwrap();
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(!raw.contains("\"user_agent\""), "{raw}");
+        assert_eq!(
+            s.get(&first.conn.id).unwrap().0.webdav_user_agent(),
+            DEFAULT_USER_AGENT
+        );
+        assert_eq!(s.get(&first.conn.id).unwrap().1, pw("hunter2"));
+    }
+
+    #[test]
+    fn webdav_user_agent_ignores_old_and_unsafe_files_and_never_saves_on_other_protocols() {
+        let dir = test_dir();
+        std::fs::write(
+            dir.join("connections.json"),
+            r#"{"version":1,"connections":[
+                {"name":"Old WebDAV","protocol":"webdavs","host":"nas","port":443},
+                {"name":"Old SMB","protocol":"smb","host":"nas","port":445,"user_agent":"stale-agent"},
+                {"name":"Unsafe WebDAV","protocol":"webdav","host":"nas","port":80,"user_agent":"bad\r\nX-Evil: 1"}
+            ]}"#,
+        )
+        .unwrap();
+        let s = Store::open(&dir).unwrap();
+        let saved = s.list();
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved[0].conn.webdav_user_agent(), DEFAULT_USER_AGENT);
+        assert!(saved[1].conn.user_agent.is_none());
+        assert_eq!(saved[2].conn.webdav_user_agent(), DEFAULT_USER_AGENT);
+
+        // Store callers other than the HTTP form cannot persist stale fields or unsafe headers.
+        for protocol in [
+            Protocol::Smb,
+            Protocol::Ftp,
+            Protocol::Ftps,
+            Protocol::Sftp,
+            Protocol::Nfs,
+        ] {
+            let mut other = conn("Other", protocol);
+            other.user_agent = Some("must-not-be-saved".into());
+            let added = s.add(other, Secret::None).unwrap();
+            assert!(added.conn.user_agent.is_none(), "{protocol:?}");
+        }
+        let mut unsafe_dav = conn("Unsafe add", Protocol::Webdav);
+        unsafe_dav.user_agent = Some("bad\nX-Evil: 1".into());
+        let added = s.add(unsafe_dav, pw("still-secret")).unwrap();
+        assert!(added.conn.user_agent.is_none());
+        let mut stale = added.conn.clone();
+        stale.user_agent = Some("stale-direct-update".into());
+        stale.protocol = Protocol::Ftp;
+        s.update(&stale.id, stale.clone(), None).unwrap();
+        assert!(s.get(&stale.id).unwrap().0.user_agent.is_none());
+        assert_eq!(s.get(&stale.id).unwrap().1, pw("still-secret"));
+        let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        assert!(!raw.contains("must-not-be-saved"), "{raw}");
+        assert!(!raw.contains("stale-direct-update"), "{raw}");
+        assert!(!raw.contains("X-Evil"), "{raw}");
+        assert!(!raw.contains("still-secret"), "{raw}");
     }
 
     #[test]

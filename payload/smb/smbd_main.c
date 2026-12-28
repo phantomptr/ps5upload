@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 #include "config.h"
+#include "davfs.h"
 #include "rfs.h"
 #include "smbd_fs.h"
 #include "smbd_jobs.h"
@@ -57,6 +58,7 @@
 #include "smbd_log.h"
 #include "smbd_path.h"
 #include "smbd_proto.h"
+#include "smbd_user_agent.h"
 #include "smbd_partsfs.h"
 #include "smbd_serve.h"
 #include "pkg_info.h"
@@ -225,6 +227,11 @@ static int conn_from(const char *r, size_t n, rconn_t *c, int need_share) {
     if (sj_str(r, n, "user", c->user, sizeof c->user) < 0) return XE_BAD_REQUEST;
     if (sj_str(r, n, "password", c->password, sizeof c->password) < 0) return XE_BAD_REQUEST;
     if (sj_str(r, n, "domain", c->domain, sizeof c->domain) < 0) return XE_BAD_REQUEST;
+    /* Request-local WebDAV header value; the same bad_request semantics as every other field.
+     * Other protocols ignore it. It never enters a cache or job key (rfs_open uses d->c). */
+    if (smbd_user_agent_proto(rfs_proto_name(c->proto)) &&
+        smbd_user_agent_from_json(r, n, "user_agent", c->user_agent, sizeof c->user_agent) < 0)
+        return XE_BAD_REQUEST;
     c->timeout_s = INTERACTIVE_TIMEOUT_S;
     return 0;
 }
@@ -609,6 +616,7 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
     rconn_t c;
     char dir[8], src[SMBP_PATH_MAX], dst[SMBP_PATH_MAX], id[33];
     int rc, overwrite = 0, read_ahead = 0;
+    uint64_t dav_conns = DAVFS_CONNS_DEFAULT;
     job_kind_t kind;
     if ((rc = conn_from(r, n, &c, 1)) != 0) goto bad;
     if (remove) {
@@ -631,6 +639,12 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
         /* Minion's "Faster copy from network shares" (#1017); absent (turned off, or an older
          * helper) is off. */
         if (sj_bool(r, n, "read_ahead", &read_ahead) < 0) {
+            rc = XE_BAD_REQUEST;
+            goto bad;
+        }
+        /* Optional JSON integer; an absent key (older helper) is the default. */
+        rc = sj_u64(r, n, "dav_conns", &dav_conns);
+        if (rc < 0 || (rc == 1 && !davfs_conns_valid(dav_conns))) {
             rc = XE_BAD_REQUEST;
             goto bad;
         }
@@ -658,6 +672,7 @@ static void op_copy(const char *r, size_t n, sj_buf_t *b, int remove) {
             goto bad;
         }
     }
+    c.dav_conns = (int)dav_conns;
     rc = jobs_start(kind, &c, src, dst, overwrite, read_ahead, id);
     rconn_clear(&c);
     if (rc != 0) {

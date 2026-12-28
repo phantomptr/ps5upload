@@ -16,6 +16,9 @@
  * hide_rp_connection_status: 1 prevents the Remote Play connection indicator on verified 4.03
  *          at the next helper start, before P2 connects. Off by default. Saving it never changes
  *          a running UI; disabling an applied change requires a console restart to clear it.
+ * webdav_conns: concurrent WebDAV download reads (4, 6, 8, 12, 14 or 16), default 4. An absent
+ *          key is the default. An unsupported value reads as the default without garbling any other
+ *          setting, and only a non-default value is written so older helpers ignore the key.
  * tz_min:  the page's time zone in minutes ahead of UTC, chosen by hand (#978: Settings -> Time
  *          zone); absent (or null) is Automatic, the console's own zone. Only written when set. An
  *          older helper looks up its own keys only and so ignores it. A value that is no real
@@ -30,6 +33,7 @@
 #include <stddef.h>
 
 #define WEBUI_SETTINGS_PATH "/data/ps5upload/webui.json"
+#define WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT 4
 
 typedef struct {
     int lan;
@@ -40,7 +44,13 @@ typedef struct {
     int tz_min;
     int smb_read_ahead;
     int hide_rp_connection_status;
+    int webdav_conns;
 } webui_settings_t;
+
+/* Shared by the settings file, the settings API and its host tests. */
+static inline int webui_settings_webdav_conns_ok(long long n) {
+    return n == 4 || n == 6 || n == 8 || n == 12 || n == 14 || n == 16;
+}
 
 /* Only real, verified 4.03 is supported; 0 is unknown, including a failed guarded read. */
 static inline int webui_settings_rp_status_supported(unsigned int kernel_version) {
@@ -48,7 +58,7 @@ static inline int webui_settings_rp_status_supported(unsigned int kernel_version
 }
 
 /* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic, smb_read_ahead = 1,
- * hide_rp_connection_status = 0. */
+ * hide_rp_connection_status = 0, webdav_conns = 4. */
 void webui_settings_defaults(webui_settings_t *out);
 
 /* Whether the tile should be on the home screen: Minion on and its tile setting on. */

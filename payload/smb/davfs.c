@@ -1,6 +1,6 @@
 /* See davfs.h.
  *
- * Connections: up to DAV_CONNS keep-alive connections per opened server, each with its own response
+ * Connections: up to max_conns keep-alive connections per opened server, each with its own response
  * reader (http1.h). A request takes one, sends, reads the answer's head; the caller reads the body
  * and gives the connection back (or drops it when the body was not read to its end or the server
  * said Connection: close). A connection the server closed while it sat idle is found out by the next
@@ -9,7 +9,8 @@
  * Reads are GETs of exactly the asked range. A server that ignores Range answers 200 with the whole
  * file: taken at offset 0 only, and that response is then parked on its connection for the handle,
  * so the next read from where it stopped goes on with it (a copy reads front to back). Windowed
- * reads (read_window) are the same ranged GETs run by up to DAV_CONNS worker threads at once.
+ * reads (read_window) are the same ranged GETs run by up to max_conns worker threads at once
+ * (configured per connection from the supported download concurrency values, default 4).
  *
  * Writes: one PUT per file, its body sent with chunked transfer coding as the copy writes it, on a
  * connection the handle keeps until close. Under Digest the PUT asks for 100-continue first, so a
@@ -28,11 +29,14 @@
 #include <unistd.h>
 
 #include "dav_xml.h"
+#include "dav_url.h"
 #include "http1.h"
 #include "http_auth.h"
 #include "nio.h"
+#include "smbd_log.h"
 
-#define DAV_CONNS 4
+#define DAV_CONNS DAVFS_CONNS_DEFAULT
+#define DAV_MAX_CONNS DAVFS_MAX_CONNS
 #define DAV_CHUNK (4u * 1024u * 1024u)
 #define DAV_WIN_BLOCK (4u * 1024u * 1024u)
 #define DAV_WIN_QUEUE 16
@@ -41,18 +45,21 @@
 #define DAV_PUT_COMMIT_MS (5 * 60 * 1000)
 #define DAV_EXPECT_MS 1500
 #define DAV_DRAIN_MAX (256u * 1024u) /* an error body read off to keep the connection */
-#define DAV_REQ_MAX 8192u
+#define DAV_REQ_MAX (DAV_URL_MAX * 3u + 4096u)
 #define WORKER_STACK (256u * 1024u)
 
 typedef struct {
     nio_t *io;
     http1_rd *rd;
+    dav_origin_t origin; /* the origin this socket is connected to */
+    int has_origin;
     int busy;
     int dead;   /* drop when released (a reconnect happened, or it broke) */
     int reused; /* carried a request before */
     /* a 200 GET parked for a handle: its body, and where in the file it is */
     int parked;
     void *owner;
+    int parked_drop; /* its framing or Connection cannot be reused after the body ends */
     uint64_t at;
     http1_body body;
 } dconn_t;
@@ -66,11 +73,13 @@ typedef struct {
     rconn_t c;
     int https;
     int step_ms;
+    dav_origin_t origin;              /* the configured endpoint; credentials belong only here */
     char host_hdr[SMBP_HOST_MAX + 16]; /* the Host header and the Destination origin's authority */
     char root[SMBP_PATH_MAX];          /* "/" + base, no trailing slash; "" = the server's "/" */
     pthread_mutex_t mu;
     pthread_cond_t cv; /* a connection came back */
-    dconn_t conns[DAV_CONNS];
+    int max_conns; /* concurrent connections/workers, 4..16 from the supported whitelist */
+    dconn_t conns[DAV_MAX_CONNS];
     http_auth_t auth;
     /* windowed reads */
     pthread_cond_t wcv;    /* a job queued (workers) */
@@ -79,7 +88,7 @@ typedef struct {
     unsigned qhead, qlen;
     unsigned active; /* queued or running, not done */
     unsigned unseen; /* done since the last read_wait */
-    pthread_t workers[DAV_CONNS];
+    pthread_t workers[DAV_MAX_CONNS];
     unsigned nworkers;
     int stop;
     int no_expect; /* the server did not answer Expect: 100-continue: PUTs no longer ask */
@@ -139,12 +148,15 @@ static void conn_drop_locked(dconn_t *k) {
     k->io = NULL;
     k->parked = 0;
     k->owner = NULL;
+    k->parked_drop = 0;
     k->reused = 0;
     k->dead = 0;
+    k->has_origin = 0;
+    memset(&k->origin, 0, sizeof k->origin);
 }
 
 /* A connection of the pool, busy and connected. `fresh` asks for a new one (the old one closed). */
-static int take(dav_t *d, dconn_t **out, int fresh, rfs_cert_t *cert) {
+static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, rfs_cert_t *cert) {
     dconn_t *k = NULL;
     int i, rc;
     pthread_mutex_lock(&d->mu);
@@ -155,13 +167,15 @@ static int take(dav_t *d, dconn_t **out, int fresh, rfs_cert_t *cert) {
         }
         /* an idle, connected, unparked one */
         if (!fresh)
-            for (i = 0; i < DAV_CONNS && !k; i++)
-                if (!d->conns[i].busy && d->conns[i].io && !d->conns[i].parked) k = &d->conns[i];
+            for (i = 0; i < d->max_conns && !k; i++)
+                if (!d->conns[i].busy && d->conns[i].io && !d->conns[i].parked && d->conns[i].has_origin &&
+                    dav_origin_same(&d->conns[i].origin, origin))
+                    k = &d->conns[i];
         /* an empty slot */
-        for (i = 0; i < DAV_CONNS && !k; i++)
+        for (i = 0; i < d->max_conns && !k; i++)
             if (!d->conns[i].busy && !d->conns[i].io) k = &d->conns[i];
         /* an idle one whose parked answer (or connection) is given up */
-        for (i = 0; i < DAV_CONNS && !k; i++)
+        for (i = 0; i < d->max_conns && !k; i++)
             if (!d->conns[i].busy) k = &d->conns[i];
         if (k) break;
         {
@@ -172,7 +186,9 @@ static int take(dav_t *d, dconn_t **out, int fresh, rfs_cert_t *cert) {
         }
     }
     k->busy = 1;
-    if (fresh || k->parked || k->dead) conn_drop_locked(k);
+    if (fresh || k->parked || k->dead || !k->has_origin || !dav_origin_same(&k->origin, origin)) conn_drop_locked(k);
+    k->origin = *origin;
+    k->has_origin = 1;
     pthread_mutex_unlock(&d->mu);
     if (!k->rd) {
         k->rd = malloc(sizeof *k->rd);
@@ -185,9 +201,26 @@ static int take(dav_t *d, dconn_t **out, int fresh, rfs_cert_t *cert) {
         }
     }
     if (!k->io) {
-        rc = nio_connect(&k->io, d->c.host, d->c.port, d->step_ms, d->c.cancel);
-        if (rc == 0 && d->https) rc = nio_tls(k->io, d->c.host, d->c.host_key, NULL, cert);
+        rc = nio_connect(&k->io, origin->host, origin->port, d->step_ms, d->c.cancel);
+        if (rc == 0 && origin->https) {
+            /* The user's accepted key belongs to the configured origin only. A redirect
+             * to another HTTPS origin gets normal CA, hostname and date verification,
+             * never either an unverified socket or a recycled pin from this server. */
+            if (dav_origin_same(origin, &d->origin))
+                rc = nio_tls(k->io, origin->host, d->c.host_key, NULL, cert);
+            else
+                rc = nio_tls_public(k->io, origin->host, cert);
+        }
         if (rc != 0) {
+            if (rc == XE_TLS || rc == XE_HOST_KEY_UNKNOWN || rc == XE_HOST_KEY_CHANGED) {
+                const char *shown = cert && cert->subject[0] && cert->issuer[0] ? cert->issuer : "";
+                smbd_log("webdav TLS %s:%u (%s): xerr %d bearssl %d issuer \"%s\"; %s", origin->host,
+                         (unsigned)origin->port,
+                         origin->https && dav_origin_same(origin, &d->origin) ? "accepted key" : "public roots",
+                         rc, nio_tls_error(k->io), shown,
+                         origin->https && dav_origin_same(origin, &d->origin) ? "key not accepted"
+                                                                           : "certificate not trusted for this name");
+            }
             pthread_mutex_lock(&d->mu);
             conn_drop_locked(k);
             k->busy = 0;
@@ -219,8 +252,10 @@ typedef struct {
     int has_cr;
     uint64_t cr_start;
     int cr_bad;
-    char location[512];
+    char location[DAV_URL_MAX];
     int has_loc;
+    int loc_long;
+    int loc_multi;
     int close;
 } rh_t;
 
@@ -248,10 +283,13 @@ static int on_header(void *arg, const char *name, char *value, size_t vlen) {
         if (i == k || value[i] != '-' || !http1_number(value + k, i - k, 10, &a)) r->cr_bad = 1;
         else r->cr_start = a;
     } else if (!strcasecmp(name, "Location")) {
-        if (vlen < sizeof r->location) {
-            memcpy(r->location, value, vlen + 1);
+        if (r->has_loc || r->loc_long || r->loc_multi) {
+            r->loc_multi = 1;
+        } else if (vlen < sizeof r->location) {
+            memcpy(r->location, value, vlen);
+            r->location[vlen] = '\0';
             r->has_loc = 1;
-        }
+        } else r->loc_long = 1;
     } else if (!strcasecmp(name, "Connection")) {
         if (strcasestr(value, "close")) r->close = 1;
     }
@@ -264,22 +302,46 @@ static int rd_err(const dconn_t *k, int rc) {
     return XE_IO;
 }
 
+static void wipe_mem(void *p, size_t n) {
+    volatile unsigned char *q = p;
+    while (n--) *q++ = 0;
+}
+
 /* The request head into buf. -1 when it does not fit. */
-static int head_text(dav_t *d, char *buf, size_t cap, const char *method, const char *target, const char *extra,
-                     int has_body, size_t blen, int chunked) {
-    char auth[1024];
+static int head_text(dav_t *d, const dav_origin_t *origin, int auth_allowed, char *buf, size_t cap,
+                     const char *method, const char *target, const char *extra, int has_body, size_t blen, int chunked) {
+    char auth[DAV_URL_MAX + 1024];
+    char host[DAV_URL_HOST_MAX + 16];
     int k, al;
-    pthread_mutex_lock(&d->mu);
-    al = http_auth_header(&d->auth, method, target, auth, sizeof auth);
-    pthread_mutex_unlock(&d->mu);
-    if (al < 0) return -1;
-    k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: ps5upload\r\nAccept-Encoding: identity\r\n%s%s%s%s",
-                 method, target, d->host_hdr, al ? "Authorization: " : "", al ? auth : "", al ? "\r\n" : "",
-                 extra ? extra : "");
     memset(auth, 0, sizeof auth);
+    if (dav_origin_host_header(origin, host, sizeof host) != 0) return -1;
+    al = 0;
+    if (auth_allowed) {
+        pthread_mutex_lock(&d->mu);
+        al = http_auth_header(&d->auth, method, target, auth, sizeof auth);
+        pthread_mutex_unlock(&d->mu);
+        if (al < 0) {
+            wipe_mem(auth, sizeof auth);
+            return -1;
+        }
+    }
+    {
+        const char *ua = smbd_user_agent_value(d->c.user_agent);
+        k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept-Encoding: identity\r\n%s%s%s%s",
+                     method, target, host, ua, al ? "Authorization: " : "", al ? auth : "", al ? "\r\n" : "",
+                     extra ? extra : "");
+    }
+    wipe_mem(auth, sizeof auth);
     if (k < 0 || (size_t)k >= cap) return -1;
-    if (chunked) k += snprintf(buf + k, cap - (size_t)k, "Transfer-Encoding: chunked\r\n");
-    else if (has_body) k += snprintf(buf + k, cap - (size_t)k, "Content-Length: %zu\r\n", blen);
+    if (chunked) {
+        int n = snprintf(buf + k, cap - (size_t)k, "Transfer-Encoding: chunked\r\n");
+        if (n < 0 || (size_t)n >= cap - (size_t)k) return -1;
+        k += n;
+    } else if (has_body) {
+        int n = snprintf(buf + k, cap - (size_t)k, "Content-Length: %zu\r\n", blen);
+        if (n < 0 || (size_t)n >= cap - (size_t)k) return -1;
+        k += n;
+    }
     if ((size_t)k + 3 > cap) return -1;
     memcpy(buf + k, "\r\n", 3);
     return k + 2;
@@ -308,22 +370,22 @@ static void finish(dav_t *d, dconn_t *k, const http1_head *h, const rh_t *rh, in
     give(d, k, keep);
 }
 
-/* One request with a fixed body (or none), its answer's head read. 0 with *out a busy connection
- * whose body is unread (finish() it), or < 0. Sent again once on a new connection when a reused one
- * turned out closed, and once more after a 401 that renews the sign-in. `head_only`: the answer has
- * no body (HEAD). */
-static int request(dav_t *d, const char *method, const char *target, const char *extra, const void *body, size_t blen,
-                   dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
+/* One request to the exact chosen URL. 0 returns a busy connection whose body is unread (finish()
+ * it). A reused connection that the server had closed is tried once more on a fresh one, and a
+ * same-origin 401 gets one renewed sign-in. Credentials never cross an origin boundary. */
+static int request_once(dav_t *d, const dav_url_t *url, const char *method, const char *extra, const void *body,
+                        size_t blen, dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
     char *req = malloc(DAV_REQ_MAX);
     int attempt, fresh = 0, renewed = 0, rc = XE_IO;
+    int auth_allowed = dav_origin_same(&url->origin, &d->origin);
     if (!req) return XE_NOMEM;
     for (attempt = 0; attempt < 4; attempt++) {
         dconn_t *k;
         int n, was_reused;
-        rc = take(d, &k, fresh, cert);
+        rc = take(d, &k, fresh, &url->origin, cert);
         if (rc != 0) break;
         was_reused = k->reused;
-        n = head_text(d, req, DAV_REQ_MAX, method, target, extra, body != NULL, blen, 0);
+        n = head_text(d, &url->origin, auth_allowed, req, DAV_REQ_MAX, method, url->target, extra, body != NULL, blen, 0);
         if (n < 0) {
             give(d, k, 1);
             rc = XE_BAD_NAME;
@@ -347,7 +409,7 @@ static int request(dav_t *d, const char *method, const char *target, const char 
             }
             break;
         }
-        if (h->code == 401 && !renewed && renew(d, rh)) {
+        if (h->code == 401 && auth_allowed && !renewed && renew(d, rh)) {
             renewed = 1;
             finish(d, k, h, rh, !strcmp(method, "HEAD"));
             continue;
@@ -358,6 +420,71 @@ static int request(dav_t *d, const char *method, const char *target, const char 
     }
     req_free(req);
     return rc;
+}
+
+static void redirect_log(const dav_url_t *from, int code, int rc) {
+    const char *why;
+    if (rc == DAV_URL_REDIRECT_DOWNGRADE) why = "HTTPS downgrade refused";
+    else if (rc == DAV_URL_REDIRECT_TOO_LONG) why = "Location is too long";
+    else if (rc == DAV_URL_REDIRECT_BAD) why = "Location is not a safe http/https URL";
+    else why = "too many redirects";
+    smbd_log("webdav redirect: %s:%u answered HTTP %d: %s; not following",
+             from->origin.host, (unsigned)from->origin.port, code, why);
+}
+
+/* GET is allowed to follow a redirect to another origin (without its credentials). Unsafe
+ * methods stay on the configured origin so an MKCOL/DELETE/MOVE can never be replayed on a
+ * different host and a MOVE's request-local Destination header cannot become stale across
+ * origins. All methods preserve their method and fixed body on 301/302/307/308. A 303 is only
+ * followed for GET/HEAD; in particular PROPFIND never turns into GET. */
+static int request(dav_t *d, const char *method, const char *target, const char *extra, const void *body, size_t blen,
+                   dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
+    dav_url_t cur, next;
+    unsigned hops = 0;
+    int rc = dav_url_init(&cur, &d->origin, target);
+    if (rc) return rc == DAV_URL_ETOOLONG ? XE_BAD_NAME : XE_BAD_NAME;
+    for (;;) {
+        dconn_t *k;
+        rc = request_once(d, &cur, method, extra, body, blen, &k, h, rh, timeout_ms, cert);
+        if (rc != 0) return rc;
+        if (h->code != 301 && h->code != 302 && h->code != 303 && h->code != 307 && h->code != 308) {
+            *out = k;
+            return 0;
+        }
+        finish(d, k, h, rh, !strcmp(method, "HEAD"));
+        if (hops >= DAV_URL_MAX_REDIRECTS) {
+            redirect_log(&cur, h->code, 0);
+            return XE_IO;
+        }
+        if (!rh->has_loc || rh->loc_long || rh->loc_multi) {
+            smbd_log("webdav redirect: %s:%u answered HTTP %d without one unambiguous Location; not following",
+                     cur.origin.host, (unsigned)cur.origin.port, h->code);
+            return XE_IO;
+        }
+        {
+            int r = dav_url_redirect(&cur, h->code, rh->location, &next);
+            if (r != DAV_URL_FOLLOW) {
+                redirect_log(&cur, h->code, r);
+                return XE_IO;
+            }
+        }
+        if (!dav_origin_same(&cur.origin, &next.origin) && !dav_url_method_may_cross_origin(method)) {
+            smbd_log("webdav redirect: %s %s:%u answered HTTP %d for %s:%u; cross-origin refused for this method",
+                     method, cur.origin.host, (unsigned)cur.origin.port, h->code, next.origin.host,
+                     (unsigned)next.origin.port);
+            return XE_IO;
+        }
+        if (h->code == 303 && !dav_url_method_may_303(method)) {
+            smbd_log("webdav redirect: %s %s:%u answered HTTP 303; refusing to change the method to GET",
+                     method, cur.origin.host, (unsigned)cur.origin.port);
+            return XE_IO;
+        }
+        hops++;
+        smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u)", method,
+                 cur.origin.host, (unsigned)cur.origin.port, h->code, next.origin.host,
+                 (unsigned)next.origin.port, hops, DAV_URL_MAX_REDIRECTS);
+        cur = next;
+    }
 }
 
 /* An HTTP status as an xerr_t (0 for 2xx). */
@@ -466,26 +593,17 @@ static int pf_item(void *arg, const dav_item_t *it) {
     return 0;
 }
 
-/* The path of a Location value (an absolute URL or a path). */
-static const char *loc_path(const char *loc) {
-    const char *s = strstr(loc, "://");
-    if (!s) return loc;
-    s = strchr(s + 3, '/');
-    return s ? s : "/";
-}
-
 /* PROPFIND of `full`. depth 0 or 1; depth PF_QUOTA = depth 0 asking for quota-available-bytes. */
 #define PF_QUOTA 2
 static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item_t *one, char *detail, size_t dcap,
                     rfs_cert_t *cert) {
     const char *body = depth == PF_QUOTA ? DAV_PROPFIND_QUOTA_BODY : DAV_PROPFIND_BODY;
     char *target;
-    int slash_tried, rc;
+    int rc;
     if (depth == PF_QUOTA) depth = 0;
     target = target_of(full, depth == 1);
-    slash_tried = depth == 1;
     if (!target) return XE_BAD_NAME;
-    for (;;) {
+    do {
         dconn_t *k;
         http1_head h;
         rh_t rh;
@@ -497,32 +615,6 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
                                                   : "Depth: 0\r\nContent-Type: application/xml; charset=utf-8\r\n",
                      body, strlen(body), &k, &h, &rh, d->step_ms, cert);
         if (rc != 0) break;
-        if (h.code >= 300 && h.code < 400) {
-            /* the same path with a slash (a collection asked for without one): once, on this
-             * server; any other redirect is not followed */
-            const char *lp = rh.has_loc ? loc_path(rh.location) : "";
-            size_t tl = strlen(target);
-            finish(d, k, &h, &rh, 0);
-            if (!slash_tried && strlen(lp) == tl + 1 && !strncmp(lp, target, tl) && lp[tl] == '/') {
-                char *t2 = target_of(full, 1);
-                slash_tried = 1;
-                if (!t2) {
-                    rc = XE_NOMEM;
-                    break;
-                }
-                free(target);
-                target = t2;
-                continue;
-            }
-            if (detail && dcap) {
-                const char *h0 = strstr(rh.location, "://");
-                snprintf(detail, dcap, "the server redirects to %.*s; use that address", h0 ? (int)strcspn(h0 + 3, "/") : 0,
-                         h0 ? h0 + 3 : "");
-                if (!h0) snprintf(detail, dcap, "the server redirects elsewhere; use the address it names");
-            }
-            rc = XE_IO;
-            break;
-        }
         if (h.code == 405 || h.code == 501) {
             finish(d, k, &h, &rh, 0);
             if (detail && dcap)
@@ -532,6 +624,8 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
             break;
         }
         if (h.code != 207 && h.code != 200) {
+            smbd_log("webdav PROPFIND %s:%u: HTTP %d; not a usable WebDAV answer", d->origin.host,
+                     (unsigned)d->origin.port, h.code);
             finish(d, k, &h, &rh, 0);
             rc = status_err(h.code);
             if (rc == XE_AUTH && detail && dcap) snprintf(detail, dcap, "the server refused the sign-in (HTTP %d)", h.code);
@@ -576,7 +670,7 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
         give(d, k, rc == 0 && b.mode == 3 && !rh.close && (h.has_length || h.chunked));
         if (rc == 0 && depth == 0 && !pf.found) rc = XE_NOT_FOUND;
         break;
-    }
+    } while (0);
     free(target);
     return rc;
 }
@@ -654,35 +748,20 @@ static void d_closedir(xfs_t *fs, void *dir) {
     if (dir) free_dir(dir);
 }
 
-/* A bodiless request (or one with a small body) whose status is all that matters. */
-static const char *loc_path(const char *loc);
-
-/* A redirect to the same path with a slash added: a collection named without one (Apache answers
- * MKCOL and MOVE of /dir that way). Asked again once, on this server; nothing else is followed. */
+/* A request whose status is all that matters. A same-origin redirect (including a collection's
+ * trailing-slash redirect) is followed with the same method. Cross-origin redirects are refused
+ * here; only the read-only operations in request() may leave the configured origin. */
 static int simple(dav_t *d, const char *method, const char *target, const char *extra, int *code) {
-    char *slashed = NULL;
-    int rc, tries;
-    for (tries = 0; tries < 2; tries++) {
-        dconn_t *k;
-        http1_head h;
-        rh_t rh;
-        size_t tl = strlen(target);
-        rc = request(d, method, target, extra, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
-        if (rc != 0) break;
-        *code = h.code;
-        finish(d, k, &h, &rh, 0);
-        if (!slashed && h.code >= 300 && h.code < 400 && rh.has_loc) {
-            const char *lp = loc_path(rh.location);
-            if (strlen(lp) == tl + 1 && !strncmp(lp, target, tl) && lp[tl] == '/' && (slashed = malloc(tl + 2))) {
-                memcpy(slashed, target, tl);
-                memcpy(slashed + tl, "/", 2);
-                target = slashed;
-                continue;
-            }
-        }
-        break;
-    }
-    free(slashed);
+    dconn_t *k;
+    http1_head h;
+    rh_t rh;
+    int rc = request(d, method, target, extra, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
+    if (rc != 0) return rc;
+    *code = h.code;
+    finish(d, k, &h, &rh, 0);
+    if (h.code < 200 || h.code >= 300)
+        smbd_log("webdav %s %s:%u: HTTP %d (xerr %d)", method, d->origin.host,
+                 (unsigned)d->origin.port, h.code, status_err(h.code));
     return rc;
 }
 
@@ -818,7 +897,7 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     if (n == 0) return 0;
     /* a parked whole-file answer for this handle, sitting at off */
     pthread_mutex_lock(&d->mu);
-    for (i = 0; i < DAV_CONNS; i++) {
+    for (i = 0; i < d->max_conns; i++) {
         dconn_t *c = &d->conns[i];
         if (!c->busy && c->parked && c->owner == f && c->at == off && c->io && !c->dead) {
             k = c;
@@ -831,10 +910,12 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         got = read_body(d, k, buf, n);
         pthread_mutex_lock(&d->mu);
         if (got < 0 || k->body.mode == 3) {
-            int keep = got >= 0 && k->body.mode == 3;
+            int keep = got >= 0 && k->body.mode == 3 && !k->parked_drop;
             k->parked = 0;
             k->owner = NULL;
+            k->parked_drop = 0;
             if (!keep) conn_drop_locked(k);
+            else k->reused = 1;
         }
         k->busy = 0;
         pthread_cond_broadcast(&d->cv);
@@ -854,10 +935,14 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         http1_body b;
         size_t want = n;
         if (rh.has_cr && (rh.cr_bad || rh.cr_start != off)) {
+            smbd_log("webdav GET %s:%u: HTTP 206 with a mismatched Content-Range for offset %llu",
+                     d->origin.host, (unsigned)d->origin.port, (unsigned long long)off);
             give(d, k, 0); /* bytes from elsewhere must not be copied as if they were these */
             return XE_IO;
         }
         if (http1_body_init(&b, &h, 0, !h.has_length && !h.chunked) != 0) {
+            smbd_log("webdav GET %s:%u: HTTP 206 has invalid body framing", d->origin.host,
+                     (unsigned)d->origin.port);
             give(d, k, 0);
             return XE_IO;
         }
@@ -874,10 +959,14 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     }
     if (h.code == 200) {
         if (off != 0) {
+            smbd_log("webdav GET %s:%u: HTTP 200 ignored Range at offset %llu", d->origin.host,
+                     (unsigned)d->origin.port, (unsigned long long)off);
             give(d, k, 0);
             return XE_NOT_SUPPORTED; /* the server does not support partial reads */
         }
         if (http1_body_init(&k->body, &h, 0, !h.has_length && !h.chunked) != 0) {
+            smbd_log("webdav GET %s:%u: HTTP 200 has invalid body framing", d->origin.host,
+                     (unsigned)d->origin.port);
             give(d, k, 0);
             return XE_IO;
         }
@@ -892,6 +981,7 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         } else {
             k->parked = 1; /* the rest stays on this connection for the next read from here */
             k->owner = f;
+            k->parked_drop = rh.close || (!h.has_length && !h.chunked);
         }
         k->busy = 0;
         pthread_cond_broadcast(&d->cv);
@@ -899,6 +989,8 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         return got;
     }
     rc = status_err(h.code);
+    smbd_log("webdav GET %s:%u: HTTP %d at offset %llu (xerr %d)", d->origin.host,
+             (unsigned)d->origin.port, h.code, (unsigned long long)off, rc ? rc : XE_IO);
     finish(d, k, &h, &rh, 0);
     return rc ? rc : XE_IO;
 }
@@ -907,7 +999,7 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
 static void unpark(dav_t *d, dfile_t *f) {
     int i;
     pthread_mutex_lock(&d->mu);
-    for (i = 0; i < DAV_CONNS; i++)
+    for (i = 0; i < d->max_conns; i++)
         if (d->conns[i].parked && d->conns[i].owner == f) {
             if (d->conns[i].busy) d->conns[i].dead = 1;
             else conn_drop_locked(&d->conns[i]);
@@ -954,7 +1046,7 @@ static int d_read_start(xfs_t *fs, void *fh, xread_t *r) {
     dav_t *d = fs->impl;
     int rc = 0;
     pthread_mutex_lock(&d->mu);
-    if (d->active >= DAV_CONNS) {
+    if (d->active >= (unsigned)d->max_conns) {
         rc = d->active ? 1 : XE_BUSY;
     } else {
         /* a worker per read in flight, made as they are first needed */
@@ -1024,13 +1116,13 @@ static int put_start(dav_t *d, dfile_t *f) {
         int n, digest, was_reused;
         http1_head h;
         rh_t rh;
-        rc = take(d, &k, attempt > 0, NULL);
+        rc = take(d, &k, attempt > 0, &d->origin, NULL);
         if (rc != 0) break;
         was_reused = k->reused;
         pthread_mutex_lock(&d->mu);
         digest = d->auth.scheme == HTTP_AUTH_DIGEST && !d->no_expect;
         pthread_mutex_unlock(&d->mu);
-        n = head_text(d, req, DAV_REQ_MAX, "PUT", f->target,
+        n = head_text(d, &d->origin, 1, req, DAV_REQ_MAX, "PUT", f->target,
                       digest ? "Content-Type: application/octet-stream\r\nExpect: 100-continue\r\n"
                              : "Content-Type: application/octet-stream\r\n",
                       0, 0, 1);
@@ -1077,6 +1169,8 @@ static int put_start(dav_t *d, dfile_t *f) {
                 if (h.code == 401 && renew(d, &rh)) continue;
                 rc = h.code == 413 ? XE_NO_SPACE : status_err(h.code);
                 if (!rc) rc = XE_IO;
+                smbd_log("webdav PUT %s:%u: refused before body, HTTP %d (xerr %d)", d->origin.host,
+                         (unsigned)d->origin.port, h.code, rc);
                 break;
             }
         }
@@ -1134,6 +1228,9 @@ static int put_finish(dav_t *d, dfile_t *f) {
         return rc;
     }
     rc = h.code == 413 ? XE_NO_SPACE : status_err(h.code);
+    if (h.code < 200 || h.code >= 300)
+        smbd_log("webdav PUT %s:%u: commit answered HTTP %d (xerr %d)", d->origin.host,
+                 (unsigned)d->origin.port, h.code, rc);
     finish(d, k, &h, &rh, 0);
     return rc;
 }
@@ -1163,7 +1260,7 @@ static int d_close(xfs_t *fs, void *fh) {
 static void drop_all(dav_t *d) {
     int i;
     pthread_mutex_lock(&d->mu);
-    for (i = 0; i < DAV_CONNS; i++) {
+    for (i = 0; i < DAV_MAX_CONNS; i++) {
         if (d->conns[i].busy) d->conns[i].dead = 1;
         else conn_drop_locked(&d->conns[i]);
     }
@@ -1195,7 +1292,7 @@ static void dav_free(dav_t *d) {
     pthread_cond_broadcast(&d->wcv);
     pthread_mutex_unlock(&d->mu);
     for (i = 0; i < d->nworkers; i++) pthread_join(d->workers[i], NULL);
-    for (i = 0; i < DAV_CONNS; i++) {
+    for (i = 0; i < DAV_MAX_CONNS; i++) {
         if (d->conns[i].io) nio_close(d->conns[i].io);
         free(d->conns[i].rd);
     }
@@ -1215,29 +1312,34 @@ int davfs_open(xfs_t *fs, const rconn_t *c, char *detail, size_t detail_cap, rfs
     int rc;
     uint16_t defport;
     dav_item_t *it;
+    char ua[sizeof c->user_agent];
     if (detail_cap) detail[0] = '\0';
     if (cert) memset(cert, 0, sizeof *cert);
     memset(fs, 0, sizeof *fs);
     if (c->proto != RP_WEBDAV && c->proto != RP_WEBDAVS) return XE_BAD_REQUEST;
+    /* Defense in depth for direct callers: reject, never silently truncate or strip a bad value. */
+    if (smbd_user_agent_normalize_field(c->user_agent, ua, sizeof ua) != 0)
+        return XE_BAD_REQUEST;
     d = calloc(1, sizeof *d);
     if (!d) return XE_NOMEM;
     d->c = *c;
+    /* Direct callers get the default for zero or any unsupported value. */
+    d->max_conns = davfs_conns_effective(c->dav_conns);
+    memcpy(d->c.user_agent, ua, sizeof ua);
     d->https = c->proto == RP_WEBDAVS;
     defport = d->https ? 443 : 80;
     if (!d->c.port) d->c.port = defport;
     d->step_ms = (c->timeout_s > 0 ? c->timeout_s : 10) * 1000;
+    if (dav_origin_init(&d->origin, d->https, d->c.host, d->c.port) != 0 ||
+        dav_origin_host_header(&d->origin, d->host_hdr, sizeof d->host_hdr) != 0) {
+        free(d);
+        if (detail_cap) snprintf(detail, detail_cap, "the server address is not valid for WebDAV");
+        return XE_BAD_NAME;
+    }
     pthread_mutex_init(&d->mu, NULL);
     pthread_cond_init(&d->cv, NULL);
     pthread_cond_init(&d->wcv, NULL);
     pthread_cond_init(&d->donecv, NULL);
-    {
-        int v6 = strchr(c->host, ':') != NULL;
-        if (d->c.port == defport)
-            snprintf(d->host_hdr, sizeof d->host_hdr, "%s%s%s", v6 ? "[" : "", c->host, v6 ? "]" : "");
-        else
-            snprintf(d->host_hdr, sizeof d->host_hdr, "%s%s%s:%u", v6 ? "[" : "", c->host, v6 ? "]" : "",
-                     (unsigned)d->c.port);
-    }
     /* "/" + base without its slashes at either end */
     b = c->base;
     while (*b == '/') b++;

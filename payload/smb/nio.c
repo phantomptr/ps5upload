@@ -13,9 +13,11 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bearssl.h"
+#include "dl_roots.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -122,12 +124,63 @@ static const br_x509_class PIN_VTABLE = {
     sizeof(pin_x509), px_start_chain, px_start_cert, px_append, px_end_cert, px_end_chain, px_get_pkey,
 };
 
+/* Public verification and leaf capture in one pass. The minimal engine validates the
+ * chain, name and dates; px only retains the diagnostic view of what was shown. Keeping
+ * both callbacks separate means a redirect never silently turns into trust-on-first-use. */
+typedef struct {
+    const br_x509_class *vtable;
+    br_x509_minimal_context xm;
+    pin_x509 px;
+} public_x509;
+
+static void pub_start_chain(const br_x509_class **ctx, const char *server_name) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.start_chain((const br_x509_class **)(void *)&p->xm, server_name);
+    px_start_chain((const br_x509_class **)&p->px.vtable, server_name);
+}
+
+static void pub_start_cert(const br_x509_class **ctx, uint32_t length) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.start_cert((const br_x509_class **)(void *)&p->xm, length);
+    px_start_cert((const br_x509_class **)&p->px.vtable, length);
+}
+
+static void pub_append(const br_x509_class **ctx, const unsigned char *buf, size_t len) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.append((const br_x509_class **)(void *)&p->xm, buf, len);
+    px_append((const br_x509_class **)&p->px.vtable, buf, len);
+}
+
+static void pub_end_cert(const br_x509_class **ctx) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.end_cert((const br_x509_class **)(void *)&p->xm);
+    px_end_cert((const br_x509_class **)&p->px.vtable);
+}
+
+static unsigned pub_end_chain(const br_x509_class **ctx) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    unsigned rc = br_x509_minimal_vtable.end_chain((const br_x509_class **)(void *)&p->xm);
+    (void)px_end_chain((const br_x509_class **)&p->px.vtable);
+    return rc;
+}
+
+static const br_x509_pkey *pub_get_pkey(const br_x509_class *const *ctx, unsigned *usages) {
+    public_x509 *p = (public_x509 *)(uintptr_t)ctx;
+    return br_x509_minimal_vtable.get_pkey((const br_x509_class *const *)&p->xm, usages);
+}
+
+static const br_x509_class PUBLIC_VTABLE = {
+    sizeof(public_x509), pub_start_chain, pub_start_cert, pub_append, pub_end_cert,
+    pub_end_chain, pub_get_pkey,
+};
+
 /* ---- the connection ---- */
 
 typedef struct {
     br_ssl_client_context sc;
     br_x509_minimal_context xm; /* br_ssl_client_init_full wants one; replaced by the pin engine */
     pin_x509 px;
+    public_x509 public_x509;
     br_sslio_context ioc;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
 } tls_t;
@@ -139,6 +192,7 @@ struct nio {
     int err;      /* the xerr_t that ended the last low-level read or write */
     int eof;      /* the peer closed TCP */
     int resumed;
+    int tls_err;  /* BearSSL engine error for diagnostics (BR_ERR_OK when none) */
     tls_t *tls;
 };
 
@@ -290,6 +344,7 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     if (!t) return XE_NOMEM;
     t->px.der = malloc(LEAF_MAX);
     c->tls = t;
+    c->tls_err = BR_ERR_OK;
     br_ssl_client_init_full(&t->sc, &t->xm, NULL, 0);
     /* TLS 1.2 only (BearSSL has no 1.3). Servers that insist on the reuse of the control
      * connection's session for data connections need 1.2 anyway. */
@@ -317,6 +372,7 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     free(t->px.der);
     t->px.der = NULL;
     if (rc != 0) {
+        c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
         if (t->px.verdict) return t->px.verdict;
         if (c->err == XE_CANCELLED || c->err == XE_TIMEOUT) return c->err;
         return XE_TLS;
@@ -324,6 +380,66 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     c->resumed = t->px.certs == 0;
     return 0;
 }
+
+int nio_tls_public(nio_t *c, const char *sni, rfs_cert_t *cert) {
+    unsigned char seed[32];
+    struct in_addr a4;
+    struct in6_addr a6;
+    tls_t *t;
+    int rc;
+    if (cert) memset(cert, 0, sizeof *cert);
+    if (!c || c->tls) return XE_BAD_REQUEST;
+    /* The trust store checks a DNS name. An address cannot be checked by a CA and is
+     * never treated as if the configured host's pin still applied. */
+    if (!sni || !sni[0] || inet_pton(AF_INET, sni, &a4) == 1 || inet_pton(AF_INET6, sni, &a6) == 1)
+        return XE_TLS;
+    t = calloc(1, sizeof *t);
+    if (!t) return XE_NOMEM;
+    t->public_x509.px.der = malloc(LEAF_MAX);
+    if (!t->public_x509.px.der) {
+        free(t);
+        return XE_NOMEM;
+    }
+    c->tls = t;
+    c->tls_err = BR_ERR_OK;
+    /* Start with the same cipher/profile setup as the PowerShell download path, then
+     * replace its X.509 callback with our combined verifier and certificate observer. */
+    br_ssl_client_init_full(&t->sc, &t->public_x509.xm, DL_ROOTS, DL_ROOTS_NUM);
+    t->public_x509.vtable = &PUBLIC_VTABLE;
+    t->public_x509.px.vtable = &PIN_VTABLE;
+    br_ssl_engine_set_x509(&t->sc.eng, &t->public_x509.vtable);
+    br_ssl_engine_set_versions(&t->sc.eng, BR_TLS12, BR_TLS12);
+    {
+        time_t now = time(NULL);
+        br_x509_minimal_set_time(&t->public_x509.xm, (uint32_t)(now / 86400) + 719528u,
+                                 (uint32_t)(now % 86400));
+    }
+    br_ssl_engine_set_buffer(&t->sc.eng, t->iobuf, sizeof t->iobuf, 1);
+    arc4random_buf(seed, sizeof seed);
+    br_ssl_engine_inject_entropy(&t->sc.eng, seed, sizeof seed);
+    memset(seed, 0, sizeof seed);
+    if (!br_ssl_client_reset(&t->sc, sni, 0)) {
+        c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
+        free(t->public_x509.px.der);
+        free(t);
+        c->tls = NULL;
+        return XE_TLS;
+    }
+    br_sslio_init(&t->ioc, &t->sc.eng, low_read, c, low_write, c);
+    c->err = 0;
+    rc = br_sslio_flush(&t->ioc) == 0 ? 0 : -1;
+    if (cert) *cert = t->public_x509.px.seen;
+    c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
+    free(t->public_x509.px.der);
+    t->public_x509.px.der = NULL;
+    if (rc != 0) {
+        if (c->err == XE_CANCELLED || c->err == XE_TIMEOUT) return c->err;
+        return XE_TLS;
+    }
+    return 0;
+}
+
+int nio_tls_error(const nio_t *c) { return c ? c->tls_err : 0; }
 
 long nio_read(nio_t *c, void *buf, size_t len) {
     int n;

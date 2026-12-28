@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ConsoleShareError, listConsoleSharesInfo, saveConsoleShare, type ConsoleShare } from "../../api/consoleShares";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  ConsoleShareError,
+  listConsoleSharesInfo,
+  saveConsoleShare,
+  type ConsoleShare,
+  type ConsoleShareProto,
+} from "../../api/consoleShares";
 import type { Connection } from "../../api/remote";
 import type { Translator } from "../../state/lang";
 import {
+  ShareUserAgentField,
   consoleProtoOf,
   emptyShareForm,
   formOfConnection,
@@ -13,6 +21,7 @@ import {
   keyAskWords,
   shareErrorText,
   shareInput,
+  switchShareProto,
 } from "./ConsoleShares";
 
 const tr = ((k: string, a?: unknown, b?: string) => (typeof a === "string" ? a : (b ?? k))) as Translator;
@@ -174,5 +183,161 @@ describe("Servers on the PS5", () => {
     // a changed certificate is told apart
     expect(keyAskOf(new ConsoleShareError("x", "host_key_changed", { fingerprint: "SHA256:n", subject: "", issuer: "", not_after: 0 }))?.changed).toBe(true);
     expect(keyAskOf(new ConsoleShareError("x", "smb_auth"))).toBeNull();
+  });
+
+  it("echoes a WebDAV server's saved User-Agent, trims it on save, and sends a blank to restore the default", () => {
+    const protocols: ConsoleShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const saved = consoleShare({ proto: "webdav", host: "nas", port: 80, share: "", start_path: "", user_agent: " PS5Upload-Test/1.0 " });
+    const f = formOfShare(saved);
+    // the saved text is shown as it is kept, not silently rewritten while editing
+    expect(f.userAgent).toBe(" PS5Upload-Test/1.0 ");
+    expect(formProblem(f, protocols, tr)).toBeNull();
+    const body = shareInput(f, protocols);
+    expect("user_agent" in body).toBe(true);
+    expect(body).toMatchObject({ proto: "webdav", user_agent: "PS5Upload-Test/1.0" });
+    // an explicit blank (or only spaces) is still sent, and means "use the helper's default"
+    for (const blank of ["", "   "]) {
+      const cleared = shareInput({ ...f, userAgent: blank }, protocols);
+      expect("user_agent" in cleared).toBe(true);
+      expect(cleared.user_agent).toBe("");
+    }
+    // a helper that never returned the field: blank in the form, and saving still sends ""
+    const old = formOfShare(consoleShare({ proto: "webdavs", host: "nas", port: 443, share: "", start_path: "" }));
+    expect(old.userAgent).toBe("");
+    expect(formProblem(old, protocols, tr)).toBeNull();
+    expect(shareInput(old, protocols)).toMatchObject({ proto: "webdavs", user_agent: "" });
+    // the second WebDAV kind is the same way
+    expect(shareInput({ ...f, proto: "webdavs", userAgent: "\tMyAgent/2.0 " }, protocols)).toMatchObject({ proto: "webdavs", user_agent: "MyAgent/2.0" });
+  });
+
+  it("copies a PC WebDAV User-Agent, never a non-WebDAV one, and only WebDAV requests carry the field", () => {
+    const dav = formOfConnection(pc({ protocol: "webdavs", port: 443, share: "", start_path: "", host_key: null, user_agent: "LivingRoom/2.0 (PC)" }));
+    expect(dav.userAgent).toBe("LivingRoom/2.0 (PC)");
+    expect(shareInput(dav, ["smb", "webdavs"]).user_agent).toBe("LivingRoom/2.0 (PC)");
+    for (const protocol of ["smb", "ftp", "ftps", "sftp"] as const) {
+      const f = formOfConnection(pc({ protocol, user_agent: "stale-from-pc" }));
+      expect(f.userAgent).toBe("");
+      // even a stale value left on the form object is never sent for another kind
+      expect("user_agent" in shareInput(f)).toBe(false);
+      expect("user_agent" in shareInput({ ...f, userAgent: "stale" })).toBe(false);
+      expect(formOfShare(consoleShare({ proto: protocol, user_agent: "stale-from-console" })).userAgent).toBe("");
+    }
+    // an older helper is only ever sent SMB, so the field is not there either
+    const legacy = shareInput({ ...emptyShareForm(), server: "nas", userAgent: "stale" }, null);
+    expect("user_agent" in legacy).toBe(false);
+  });
+
+  it("drops the User-Agent when leaving WebDAV, keeps it between WebDAV kinds, and never resurrects it", () => {
+    const dav = {
+      ...formOfShare(consoleShare({ proto: "webdav", host: "nas", port: 80, share: "", start_path: "", user_agent: "Old/1.0" })),
+      host_key: "SHA256:cert",
+    };
+    const https = switchShareProto(dav, "webdavs");
+    expect(https).toMatchObject({ proto: "webdavs", userAgent: "Old/1.0", host_key: "" });
+    const ftp = switchShareProto(https, "ftp");
+    expect(ftp).toMatchObject({ proto: "ftp", userAgent: "", host_key: "" });
+    expect("user_agent" in shareInput(ftp)).toBe(false);
+    const back = switchShareProto(ftp, "webdav");
+    expect(back).toMatchObject({ proto: "webdav", userAgent: "" });
+    expect(shareInput(back).user_agent).toBe("");
+    // switching away from WebDAV as an edit also clears it: the helper is told to restore its default
+    const switchedBack = { ...back, userAgent: "typed-after-switch" };
+    expect(switchShareProto(switchShareProto(switchedBack, "sftp"), "webdav").userAgent).toBe("");
+  });
+
+  it("refuses a WebDAV User-Agent that is not printable ASCII or is over 256 bytes, with a readable reason", () => {
+    const protocols: ConsoleShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const withUa = (userAgent: string, proto: ConsoleShareProto = "webdav") => ({
+      ...formOfShare(consoleShare({ proto, host: "nas", port: 80, share: "", start_path: "" })),
+      userAgent,
+    });
+    for (const good of ["ps5upload", "PS5Upload-Test/1.0 (Linux; x86_64)", ` ${"a".repeat(256)} `, "~ ! #", "   "]) {
+      expect(formProblem(withUa(good), protocols, tr)).toBeNull();
+      expect(formProblem(withUa(good, "webdavs"), protocols, tr)).toBeNull();
+    }
+    for (const bad of ["Agent\r\nInjected: 1", "Agent\n1", "Agent\t1", "Agent\0", "Agent\u007f", "café/1.0", "助手/1.0", "Agënt"]) {
+      const msg = formProblem(withUa(bad), protocols, tr);
+      expect(msg).toContain("User-Agent");
+      expect(msg).toContain("ASCII");
+      expect(formProblem(withUa(bad, "webdavs"), protocols, tr)).toBe(msg);
+    }
+    for (const long of ["a".repeat(257), ` ${"a".repeat(257)} `, "a".repeat(300)]) {
+      const msg = formProblem(withUa(long), protocols, tr);
+      expect(msg).toContain("User-Agent");
+      expect(msg).toContain("256");
+    }
+    // another kind never validates or sends it
+    expect(formProblem({ ...withUa("bad\nvalue", "ftps"), server: "nas", port: "" }, protocols, tr)).toBeNull();
+    expect(formProblem({ ...withUa("bad\nvalue", "smb"), server: "nas" }, protocols, tr)).toBeNull();
+    // the helper's own refusal is worded the same way
+    expect(shareErrorText(new ConsoleShareError("nope", "bad_user_agent"), tr)).toContain("ASCII");
+    expect(shareErrorText(new ConsoleShareError("nope", "bad_user_agent"), tr, "webdavs")).toContain("User-Agent");
+  });
+
+  it("renders the User-Agent input only for WebDAV kinds, echoing the saved value with the shared wording", () => {
+    const html = (proto: ConsoleShareProto, userAgent = "") =>
+      renderToStaticMarkup(<ShareUserAgentField form={{ ...emptyShareForm(), proto, server: "nas", userAgent }} tr={tr} set={() => {}} />);
+    for (const proto of ["smb", "ftp", "ftps", "sftp"] as const) {
+      expect(html(proto, "stale")).toBe("");
+    }
+    for (const proto of ["webdav", "webdavs"] as const) {
+      const out = html(proto, " PS5Upload-Test/1.0 ");
+      expect(out).toContain('data-testid="cshares-user-agent"');
+      expect(out).toContain('data-field="user_agent"');
+      expect(out).toContain('placeholder="ps5upload"');
+      expect(out).toContain('value=" PS5Upload-Test/1.0 "');
+      expect(out).toContain("User-Agent (optional)");
+      expect(out).toContain("Leave blank to use the default: ps5upload.");
+    }
+    expect(html("webdav")).toContain('value=""');
+  });
+
+  it("serialises a WebDAV User-Agent in the save request (blank included), omits it elsewhere, and reads it back", async () => {
+    const share = (over: Record<string, unknown> = {}) => ({
+      id: "3fa2c1d0",
+      name: "NAS",
+      proto: "webdav",
+      host: "nas",
+      port: 80,
+      share: "",
+      user: "",
+      domain: "",
+      start_path: "",
+      base: "",
+      from_root: false,
+      host_key: "",
+      has_password: true,
+      ...over,
+    });
+    const protocols: ConsoleShareProto[] = ["smb", "ftp", "ftps", "webdav", "webdavs", "sftp"];
+    const f = {
+      ...formOfShare(consoleShare({ proto: "webdav", host: "nas", port: 80, share: "", start_path: "", user_agent: "old" })),
+      userAgent: "  PS5Upload-Test/1.0  ",
+    };
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true, share: share({ user_agent: "PS5Upload-Test/1.0" }) }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const sent = (call: number) => JSON.parse((fetchMock.mock.calls[call][1] as RequestInit).body as string) as Record<string, unknown>;
+    const saved = await saveConsoleShare("192.168.1.5", shareInput(f, protocols));
+    expect(saved.user_agent).toBe("PS5Upload-Test/1.0");
+    expect(sent(0)).toMatchObject({ proto: "webdav", user_agent: "PS5Upload-Test/1.0" });
+    await saveConsoleShare("192.168.1.5", shareInput({ ...f, userAgent: " " }, protocols));
+    expect("user_agent" in sent(1)).toBe(true);
+    expect(sent(1).user_agent).toBe("");
+    await saveConsoleShare("192.168.1.5", shareInput({ ...f, proto: "ftps", userAgent: "stale" }, protocols));
+    expect("user_agent" in sent(2)).toBe(false);
+    // reading the list: WebDAV keeps the saved text, other kinds drop a stale one, older replies read as blank
+    const listing = (shares: object[]) => new Response(JSON.stringify({ ok: true, protocols, shares }), { status: 200 });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(listing([share({ user_agent: " Agent/1.0 " }), share({ id: "aaaaaaaa", proto: "smb", port: 445, user_agent: "stale" })]))
+        .mockResolvedValueOnce(listing([share()])),
+    );
+    const info = await listConsoleSharesInfo("192.168.1.5");
+    expect(info?.shares[0].user_agent).toBe(" Agent/1.0 ");
+    expect(info?.shares[1].user_agent).toBe("");
+    const old = await listConsoleSharesInfo("192.168.1.5");
+    expect(old?.shares[0].user_agent).toBe("");
   });
 });

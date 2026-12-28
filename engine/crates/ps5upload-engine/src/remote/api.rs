@@ -12,7 +12,9 @@ use serde_json::json;
 use super::hints::hint_for;
 use super::path;
 use super::pool::{global, Remote};
-use super::store::{default_port, Connection, ConnectionView, Protocol, Secret};
+use super::store::{
+    default_port, normalize_webdav_user_agent, Connection, ConnectionView, Protocol, Secret,
+};
 use super::RemoteError;
 
 #[derive(Deserialize)]
@@ -34,6 +36,10 @@ pub struct ConnectionInput {
     /// WebDAV over HTTPS: accept a self-signed certificate.
     #[serde(default)]
     pub insecure_tls: bool,
+    /// WebDAV only: optional connection-level User-Agent. Missing/blank means the default.
+    /// `None` when omitted also lets an older client update other fields without clearing it.
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +136,18 @@ fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<
             .map(|password| Secret::Password { password })
     };
     let insecure_tls = protocol == Protocol::Webdavs && c.insecure_tls;
+    let user_agent = if matches!(protocol, Protocol::Webdav | Protocol::Webdavs) {
+        match c.user_agent.as_deref() {
+            Some(raw) => match normalize_webdav_user_agent(raw) {
+                Ok(value) => value,
+                Err(message) => return Err(Box::new(err(StatusCode::BAD_REQUEST, message))),
+            },
+            None => None,
+        }
+    } else {
+        // Other protocols neither validate nor retain a custom value.
+        None
+    };
     let (share, start_path) = if c.protocol == Protocol::Smb {
         split_share(&share_raw, c.start_path.trim())
     } else {
@@ -153,6 +171,7 @@ fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<
             from_root,
             host_key: None,
             insecure_tls,
+            user_agent,
         },
         secret,
     ))
@@ -324,12 +343,18 @@ async fn login_start(r: &Remote, v: ConnectionView) -> ConnectionView {
 }
 
 pub(crate) async fn update_connection(r: &Remote, id: &str, body: ConnectionBody) -> Response {
-    let (conn, secret) = match parse_body(body) {
+    // Clients predating this field omit it entirely. Keep a saved custom value in that case;
+    // updated clients always send it for WebDAV (an empty string explicitly restores the default).
+    let user_agent_omitted = body.connection.user_agent.is_none();
+    let (mut conn, secret) = match parse_body(body) {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    if r.store.get(id).is_none() {
+    let Some((existing, _)) = r.store.get(id) else {
         return remote_err(&RemoteError::UnknownConnection(id.to_string()));
+    };
+    if user_agent_omitted && matches!(conn.protocol, Protocol::Webdav | Protocol::Webdavs) {
+        conn.user_agent = existing.user_agent;
     }
     r.pool.invalidate(id);
     let updated = r.store.update(id, conn, secret);
@@ -673,6 +698,75 @@ mod tests {
     }
 
     #[test]
+    fn a_webdav_user_agent_is_optional_and_validated_for_both_schemes() {
+        let parsed = |mut body: ConnectionBody, value: Option<&str>| {
+            body.connection.user_agent = value.map(str::to_string);
+            parse_body(body).map_err(|_| "refused").unwrap().0
+        };
+        for protocol in [Protocol::Webdav, Protocol::Webdavs] {
+            let mut body = webdav_form("nas", None, "/dav");
+            body.connection.protocol = protocol.clone();
+            assert_eq!(parsed(body, None).user_agent, None);
+        }
+        let mut body = webdav_form("nas", None, "/dav");
+        body.connection.user_agent = Some("  LivingRoom/2.0 (PC)  ".into());
+        let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+        assert_eq!(
+            parsed_body.user_agent.as_deref(),
+            Some("LivingRoom/2.0 (PC)")
+        );
+        assert_eq!(parsed_body.webdav_user_agent(), "LivingRoom/2.0 (PC)");
+
+        for blank in ["", "   "] {
+            let mut body = webdav_form("nas", None, "/dav");
+            assert_eq!(parsed(body, Some(blank)).user_agent, None);
+        }
+        for unsafe_value in [
+            "Agent\rInjected",
+            "Agent\nInjected",
+            "Agent\r\nX-Injected: yes",
+            "Agent\0Injected",
+            "Agent\tInjected",
+            "Agent\u{7f}Injected",
+            "Agent/1.0 家庭",
+        ] {
+            let mut body = webdav_form("nas", None, "/dav");
+            body.connection.user_agent = Some(unsafe_value.into());
+            let response = parse_body(body).err().expect("must be refused");
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{unsafe_value:?}");
+        }
+        let longest = "A".repeat(super::super::store::MAX_USER_AGENT_LEN);
+        let body = webdav_form("nas", None, "/dav");
+        assert_eq!(parsed(body, Some(&longest)).user_agent, Some(longest.clone()));
+        let mut body = webdav_form("nas", None, "/dav");
+        body.connection.user_agent = Some(format!("{longest}A"));
+        assert!(parse_body(body).is_err());
+
+        // A pasted scheme can turn webdavs into plain webdav while keeping the valid agent.
+        let mut body = webdav_form("http://nas:8080/dav", None, "");
+        body.connection.user_agent = Some("HTTPDav/1.0".into());
+        let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+        assert_eq!(parsed_body.protocol, Protocol::Webdav);
+        assert_eq!(parsed_body.user_agent.as_deref(), Some("HTTPDav/1.0"));
+
+        // Only WebDAV interprets this field. Even unsafe or stale values on other protocols
+        // are ignored, neither validated as a header nor retained.
+        for protocol in [
+            Protocol::Smb,
+            Protocol::Ftp,
+            Protocol::Ftps,
+            Protocol::Sftp,
+            Protocol::Nfs,
+        ] {
+            let mut body = smb_form("nas", "games", "");
+            body.connection.protocol = protocol;
+            body.connection.user_agent = Some("ignored\r\nX-Injected: yes".into());
+            let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+            assert!(parsed_body.user_agent.is_none());
+        }
+    }
+
+    #[test]
     fn a_failure_says_what_to_do_on_paths_with_one_line() {
         let e = RemoteError::Io("STATUS_BAD_NETWORK_NAME during tree connect".into());
         let text = error_with_hint(&e);
@@ -847,6 +941,124 @@ mod tests {
             delete_connection(&r, &id).await.status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn webdav_user_agent_is_connection_local_persistent_and_editing_reconnects() {
+        let r = remote_with(MemFs::new(&[("/a", b"x")]), None);
+        let dav = |name: &str, user_agent: Option<&str>| {
+            let mut connection = json!({
+                "name": name, "protocol": "webdavs", "host": "nas.example",
+                "port": 5006, "user": "me", "start_path": "/dav"
+            });
+            if let Some(value) = user_agent {
+                connection["user_agent"] = json!(value);
+            }
+            form(json!({"connection": connection, "password": "hunter2"}))
+        };
+        let added = body(add_connection(&r, dav("Living room", Some("  MyDav/1.0 (PC)  "))).await).await;
+        assert_eq!(added["user_agent"], "MyDav/1.0 (PC)");
+        assert_eq!(added["has_secret"], true);
+        assert!(!added.to_string().contains("hunter2"), "{added}");
+        let id = added["id"].as_str().unwrap().to_string();
+        let listed = body(list_connections(&r).await).await;
+        assert_eq!(listed["connections"][0]["user_agent"], "MyDav/1.0 (PC)");
+        assert!(!listed.to_string().contains("hunter2"), "{listed}");
+        assert_eq!(
+            r.store.get(&id).unwrap().1,
+            Secret::Password { password: "hunter2".into() }
+        );
+
+        let opened = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(Arc::ptr_eq(&opened, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert_eq!(r.pool.connects(), 1);
+
+        // The draft Test uses its own value, does not save it or disturb the saved session.
+        let mut draft = dav("Living room", Some("  MyDav/2.0 (draft)  "));
+        draft.id = Some(id.clone());
+        let tested = body(test_form(&r, draft).await).await;
+        assert_eq!(tested["ok"], true, "{tested}");
+        assert_eq!(r.store.get(&id).unwrap().0.user_agent.as_deref(), Some("MyDav/1.0 (PC)"));
+        assert!(Arc::ptr_eq(&opened, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert_eq!(r.pool.connects(), 1);
+
+        // Saving a changed value without retyping the password keeps the secret, and the next
+        // checkout creates a new session instead of returning the already-open old one.
+        let mut edit = dav("Living room", Some("  MyDav/2.0  "));
+        edit.password = None;
+        let edited = body(update_connection(&r, &id, edit).await).await;
+        assert_eq!(edited["user_agent"], "MyDav/2.0");
+        assert_eq!(edited["has_secret"], true);
+        assert_eq!(
+            r.store.get(&id).unwrap().1,
+            Secret::Password { password: "hunter2".into() }
+        );
+        let next = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(!Arc::ptr_eq(&opened, &next), "changed UA must not reuse the old session");
+        assert_eq!(r.pool.connects(), 2);
+
+        // A rejected edit changes nothing and keeps the session usable.
+        let mut invalid = dav("Living room", Some("MyDav/3.0\r\nX-Injected: yes"));
+        invalid.password = None;
+        let refused = update_connection(&r, &id, invalid).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let refused = body(refused).await;
+        assert_eq!(refused["error"], "User-Agent must not contain control characters.");
+        assert!(!refused.to_string().contains("hunter2"), "{refused}");
+        let stored = r.store.get(&id).unwrap();
+        assert_eq!(stored.0.user_agent.as_deref(), Some("MyDav/2.0"));
+        assert_eq!(stored.1, Secret::Password { password: "hunter2".into() });
+        assert!(Arc::ptr_eq(&next, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert_eq!(r.pool.connects(), 2);
+
+        // An older client omits the field when saving other edits: keep the saved custom value.
+        let mut legacy = dav("Renamed", None);
+        legacy.password = None;
+        let legacy = body(update_connection(&r, &id, legacy).await).await;
+        assert_eq!(legacy["name"], "Renamed");
+        assert_eq!(legacy["user_agent"], "MyDav/2.0");
+        assert_eq!(legacy["has_secret"], true);
+        let after_legacy = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(!Arc::ptr_eq(&next, &after_legacy));
+        assert_eq!(r.pool.connects(), 3);
+
+        // Current clients send an explicit empty or whitespace value to restore the default.
+        let mut latest = after_legacy;
+        for (index, blank) in ["", "   "].into_iter().enumerate() {
+            let mut edit = dav("Living room", Some(blank));
+            edit.password = None;
+            let restored = body(update_connection(&r, &id, edit).await).await;
+            assert!(restored.get("user_agent").is_none(), "{restored}");
+            let stored = r.store.get(&id).unwrap();
+            assert!(stored.0.user_agent.is_none());
+            assert_eq!(stored.0.webdav_user_agent(), "ps5upload");
+            assert_eq!(stored.1, Secret::Password { password: "hunter2".into() });
+            let reopened = r.pool.fs(&r.store, &id).await.unwrap();
+            assert!(!Arc::ptr_eq(&latest, &reopened), "a reset UA must also replace its session");
+            latest = reopened;
+            assert_eq!(r.pool.connects(), 4 + index);
+        }
+        assert_eq!(r.pool.connects(), 5);
+
+        // Bad drafts and bad additions are rejected at the boundary and save nothing.
+        let mut bad_draft = dav("Draft", Some("bad\nAgent"));
+        bad_draft.id = Some(id.clone());
+        assert_eq!(test_form(&r, bad_draft).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(add_connection(&r, dav("Bad add", Some("bad\0Agent"))).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(r.store.list().len(), 1);
+
+        // A non-WebDAV form ignores the field even if it contains invalid header bytes.
+        let smb = form(json!({
+            "connection": {"name": "Share", "protocol": "smb", "host": "10.0.0.5",
+                "share": "games", "user_agent": "ignored\r\nX-Injected: yes"},
+            "password": "smb-password"
+        }));
+        let smb = body(add_connection(&r, smb).await).await;
+        assert!(smb.get("user_agent").is_none(), "{smb}");
+        assert!(!smb.to_string().contains("smb-password"), "{smb}");
+        let all = r.store.list();
+        assert_eq!(all.len(), 2);
+        assert!(all[1].conn.user_agent.is_none());
     }
 
     #[tokio::test]

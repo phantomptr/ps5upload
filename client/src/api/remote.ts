@@ -21,6 +21,8 @@ export interface Connection {
   host_key: string | null;
   /** WebDAV over HTTPS: the server's self-signed certificate is accepted unverified. */
   insecure_tls?: boolean;
+  /** WebDAV: User-Agent for every request on this connection; absent/blank uses ps5upload. */
+  user_agent?: string;
   has_secret: boolean;
 }
 
@@ -34,6 +36,8 @@ export interface ConnectionInput {
   start_path?: string;
   from_root?: boolean;
   insecure_tls?: boolean;
+  /** WebDAV only. An explicit empty string resets a saved connection to its default. */
+  user_agent?: string;
 }
 
 export interface SecretInput {

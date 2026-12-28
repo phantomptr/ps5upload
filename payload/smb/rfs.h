@@ -18,6 +18,7 @@
 
 #include "smbd_copy.h"
 #include "smbd_path.h"
+#include "smbd_user_agent.h"
 
 typedef enum { RP_SMB = 1, RP_FTP, RP_FTPS, RP_WEBDAV, RP_WEBDAVS, RP_SFTP } rproto_t;
 
@@ -36,7 +37,9 @@ typedef struct {
     char domain[256];           /* SMB only */
     char host_key[RFS_FP_MAX];  /* the accepted certificate (SFTP: host key) fingerprint; "" = none yet */
     char ssh_key[RFS_KEY_MAX];  /* SFTP: a private key's text for public-key sign-in; "" = none */
+    char user_agent[SMBD_USER_AGENT_MAX + 1]; /* WebDAV(S): custom header value; "" = default "ps5upload" */
     int timeout_s;              /* per network step; 0 = 10 */
+    int dav_conns;              /* WebDAV downloads: concurrent ranged GETs; 0 = default 4 */
     /* Set by anyone to make the connection's waits end early (a job's cancel); may be NULL. */
     const volatile int *cancel;
 } rconn_t;
@@ -56,7 +59,7 @@ const char *rfs_proto_name(rproto_t p);
 /* The protocol's usual port (445, 21, 21, 80, 443). */
 uint16_t rfs_default_port(rproto_t p);
 
-/* Wipes the password and the private key. */
+/* Wipes the password, the private key and the optional custom User-Agent. */
 void rconn_clear(rconn_t *c);
 
 /* Connect, sign in and fill `fs`. 0 or a negative xerr_t; `detail` gets a message for the user

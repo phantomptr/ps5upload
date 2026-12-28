@@ -1,12 +1,13 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import de from "../locales/de.json";
-import { _setStringsLoaderForTests, chooseLanguage, getLanguage, storedLanguage, stringsReady, t } from "../strings";
+import { _setStringsLoaderForTests, chooseLanguage, getLanguage, setLanguage, storedLanguage, stringsReady, t } from "../strings";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import {
   canTurnOff,
   firstOffset,
   hasTimeZone,
+  isWebdavConns,
   lanToggleStep,
   SettingsView,
   startSection,
@@ -15,6 +16,7 @@ import {
   tileNote,
   tileWhy,
   waitTileApplied,
+  WEBDAV_CONNS_OPTIONS,
   type SettingsViewProps,
   type WebSettings,
 } from "./Settings";
@@ -51,6 +53,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   _setStringsLoaderForTests(null);
+  // The page remembers the shown language even after the reset above. Return to English explicitly so
+  // these English assertions do not depend on the host's system language.
+  setLanguage("en");
   chooseLanguage("");
 });
 
@@ -273,6 +278,64 @@ describe("settings", () => {
 
     const on = elements(SettingsView(base({ settings: { ...settings, smb_read_ahead: true }, onToggleReadAhead })));
     expect(on.find((e) => e.props.action === "smb-read-ahead")?.props.on).toBe(true);
+  });
+
+  it("webdav_concurrency_is_optional_and_shows_only_valid_options_from_a_newer_helper", () => {
+    expect(WEBDAV_CONNS_OPTIONS).toEqual([4, 6, 8, 12, 14, 16]);
+    for (const valid of WEBDAV_CONNS_OPTIONS) expect(isWebdavConns(valid)).toBe(true);
+    for (const invalid of [undefined, null, 0, 5, 10, 18, "12", Number.NaN]) expect(isWebdavConns(invalid)).toBe(false);
+
+    // Older helpers omit webdav_conns; even with a handler there is no control to save by accident.
+    const onWebdavConns = vi.fn();
+    const old = elements(SettingsView(base({ onWebdavConns })));
+    expect(old.some((e) => e.props["data-setting"] === "webdav-conns" || e.type === "select")).toBe(false);
+
+    // A malformed response from a newer helper is also treated as unsupported.
+    for (const bad of [0, 5, 10, 18, null, "12"]) {
+      const settings = { lan: false, tile: true, webdav_conns: bad, version: "14.0.0" } as unknown as WebSettings;
+      const els = elements(SettingsView(base({ settings, onWebdavConns })));
+      expect(els.some((e) => e.props["data-setting"] === "webdav-conns" || e.type === "select")).toBe(false);
+    }
+
+    // A helper with the field but no callback wired by the page is likewise read-only.
+    const settings: WebSettings = { lan: false, tile: true, webdav_conns: 4, smb_read_ahead: false, version: "14.0.0" };
+    expect(elements(SettingsView(base({ settings }))).some((e) => e.type === "select")).toBe(false);
+
+    const els = elements(SettingsView(base({ settings, onWebdavConns })));
+    const select = els.find((e) => e.type === "select");
+    expect(select?.props.id).toBe("cw-webdav-conns");
+    expect(select?.props.value).toBe(4);
+    expect(select?.props.disabled).toBe(false);
+    expect(els.find((e) => e.type === "label")?.props.htmlFor).toBe("cw-webdav-conns");
+    expect(t("cw_settings_webdav_conns")).toBe("WebDAV download concurrency");
+    expect(t("cw_settings_webdav_conns_default")).toBe("4 (default)");
+    const options = els.filter((e) => e.type === "option");
+    expect(options.map((o) => o.props.value)).toEqual([4, 6, 8, 12, 14, 16]);
+    expect(options.map((o) => o.props.children)).toEqual(["4 (default)", "6", "8", "12", "14", "16"]);
+    const note = t("cw_settings_webdav_conns_note");
+    expect(note).toContain("each large file");
+    expect(note).toContain("default is 4");
+    expect(note).toContain("Faster copy from network shares");
+    expect(note).toContain("lower");
+    expect(note).toContain("turn that switch off");
+    expect(els.find((e) => e.type === "p" && e.props.id === "cw-webdav-conns-note")?.props.children).toBe(note);
+
+    // The select is controlled by the saved value; its callback receives only curated numbers.
+    const onChange = select?.props.onChange as (e: { target: { value: string } }) => void;
+    onChange({ target: { value: "12" } });
+    expect(onWebdavConns).toHaveBeenCalledTimes(1);
+    expect(onWebdavConns).toHaveBeenCalledWith(12);
+    onChange({ target: { value: "10" } });
+    onChange({ target: { value: "" } });
+    expect(onWebdavConns).toHaveBeenCalledTimes(1);
+    expect(elements(SettingsView(base({ settings: { ...settings, webdav_conns: 12 }, onWebdavConns }))).find((e) => e.type === "select")?.props.value).toBe(12);
+
+    const busy = elements(SettingsView(base({ settings, onWebdavConns, busy: true }))).find((e) => e.type === "select");
+    expect(busy?.props.value).toBe(4);
+    expect(busy?.props.disabled).toBe(true);
+    // The concurrency select is below read-ahead in the network section.
+    const ordered = elements(SettingsView(base({ settings, onWebdavConns })));
+    expect(ordered.findIndex((e) => e.props.action === "smb-read-ahead")).toBeLessThan(ordered.findIndex((e) => e.type === "select"));
   });
 
   it("remote_play_status_switch_requires_a_supported_helper_and_describes_startup_behavior", () => {

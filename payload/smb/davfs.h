@@ -4,11 +4,31 @@
  * only from offset 0), PUT for writes (no partial PUT exists: a write that broke restarts its file
  * from 0, open_write(resume=1) answers XE_NOT_SUPPORTED), MKCOL, MOVE (Overwrite F/T), DELETE.
  * Basic or Digest sign-in (Digest is used when the server offers it). Paths are under the
- * connection's `base`. Over https the certificate is pinned (rfs.h) and no redirect is followed. */
+ * connection's `base`. At most ten redirects are followed. GET/HEAD/PROPFIND may go to another
+ * origin; MKCOL/DELETE/MOVE stay on the configured origin so an unsafe request or its Destination
+ * cannot be replayed elsewhere. Every redirected method and body is preserved on 301/302/307/308;
+ * 303 is followed only for GET/HEAD, so PROPFIND never becomes GET. HTTPS is never downgraded to
+ * HTTP. Credentials are sent only to the original scheme/host/port. That origin keeps the user's
+ * pinned certificate; a different HTTPS origin uses the built-in CA trust store, hostname and
+ * certificate dates (nio_tls_public). */
 #ifndef PS5UPLOAD_DAVFS_H
 #define PS5UPLOAD_DAVFS_H
 
 #include "rfs.h"
+
+#define DAVFS_CONNS_DEFAULT 4
+#define DAVFS_MAX_CONNS 16
+
+/* Supported concurrent WebDAV reads. Shared by request validation, davfs and its host test. */
+static inline int davfs_conns_valid(uint64_t n) {
+    return n == 4 || n == 6 || n == 8 || n == 12 || n == 14 || n == 16;
+}
+
+/* Normalize a stored/requested count for the session. Zero, negative and unsupported values keep
+ * the default; the CLI/daemon/WebUI reject those values before they reach here. */
+static inline int davfs_conns_effective(int n) {
+    return n > 0 && davfs_conns_valid((uint64_t)n) ? n : DAVFS_CONNS_DEFAULT;
+}
 
 int davfs_open(xfs_t *fs, const rconn_t *c, char *detail, size_t detail_cap, rfs_cert_t *cert);
 void davfs_close(xfs_t *fs);

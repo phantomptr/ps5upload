@@ -25,6 +25,16 @@ int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, co
  * transport error. */
 int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs_cert_t *cert);
 
+/* TLS 1.2 with the standard Mozilla trust anchors, certificate dates and `sni` as the
+ * checked DNS name. Unlike nio_tls this is not trust-on-first-use: redirects may use it
+ * for HTTPS hosts other than the one the user pinned. An address literal is refused.
+ * `cert` (may be NULL) describes the leaf certificate, including on failure. */
+int nio_tls_public(nio_t *c, const char *sni, rfs_cert_t *cert);
+
+/* Last BearSSL error reported by nio_tls or nio_tls_public on this connection, or
+ * BR_ERR_OK. Diagnostic only; valid until the connection is closed. */
+int nio_tls_error(const nio_t *c);
+
 /* Some bytes (at most `len`): > 0, 0 = the peer closed (cleanly), or < 0. */
 long nio_read(nio_t *c, void *buf, size_t len);
 /* All `len` bytes. 0 or < 0. Buffered under TLS until nio_flush (and every nio_read flushes first). */

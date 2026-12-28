@@ -12,7 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::http_digest::Auth;
-use super::store::{Connection, Protocol, Secret};
+use super::store::{
+    normalize_webdav_user_agent, Connection, Protocol, Secret, DEFAULT_USER_AGENT,
+};
 use super::{Entry, Page, RemoteError, RemoteFile, RemoteFs};
 
 /// One request that is not a file's bytes (a listing, a delete, a rename), and how long a
@@ -119,6 +121,8 @@ pub struct WebdavFs {
     host: String,
     /// How requests are signed, when the connection has a user.
     auth: Arc<Auth>,
+    /// Connection-level User-Agent for every request, including redirected reads.
+    user_agent: String,
     pages: super::Pages,
 }
 
@@ -148,6 +152,12 @@ impl WebdavFs {
         } else {
             Auth::basic(&user, password)
         };
+        // Connections normally arrive validated from the API. Validate again here so a
+        // hand-edited connections.json cannot put a control character into an HTTP header.
+        let user_agent = match normalize_webdav_user_agent(conn.webdav_user_agent()) {
+            Ok(value) => value.unwrap_or_else(|| DEFAULT_USER_AGENT.to_string()),
+            Err(message) => return Err(RemoteError::Io(format!("WebDAV User-Agent: {message}"))),
+        };
         // A certificate the user accepted, as SFTP's host key and FTPS's certificate are. Checked
         // once per connection, then the requests don't verify: ureq has no place for a verifier
         // of our own. Weaker than checking on each request, and far stronger than the
@@ -171,6 +181,9 @@ impl WebdavFs {
                 .allow_non_standard_methods(true)
                 .max_idle_connections_per_host(8)
                 .max_redirects(redirects)
+                // ureq re-applies this configured header on every redirect hop, including
+                // requests whose original headers were dropped.
+                .user_agent(user_agent.clone())
         };
         let timed = |redirects: u32| {
             ureq::Agent::new_with_config(
@@ -189,6 +202,7 @@ impl WebdavFs {
             base: format!("{scheme}://{hostport}"),
             host: hostport,
             auth: Arc::new(auth),
+            user_agent,
             pages: Default::default(),
         };
         // Signing in = one PROPFIND of the start folder (or the root).
@@ -224,6 +238,7 @@ impl WebdavFs {
                 base: self.base.clone(),
                 host: self.host.clone(),
                 auth: Arc::clone(&self.auth),
+                user_agent: self.user_agent.clone(),
             }),
             path: normal(path),
             size,
@@ -240,13 +255,14 @@ impl WebdavFs {
     async fn digest_offered(&self, path: &str, user: &str, password: &str) -> Option<Auth> {
         let agent = self.dav.clone();
         let url = self.url(path);
+        let user_agent = self.user_agent.clone();
         let (user, password) = (user.to_string(), password.to_string());
         tokio::task::spawn_blocking(move || {
             let req = ureq::http::Request::builder()
                 .method("PROPFIND")
                 .uri(url.as_str())
                 .header("Depth", "0")
-                .header("User-Agent", "ps5upload")
+                .header("User-Agent", user_agent)
                 .body(())
                 .ok()?;
             let resp = agent.run(req).ok()?;
@@ -266,6 +282,7 @@ impl WebdavFs {
         let url = self.url(path);
         let auth = self.auth.clone();
         let host = self.host.clone();
+        let user_agent = self.user_agent.clone();
         tokio::task::spawn_blocking(move || {
             let mut resp = run_dav(&agent, &base, &url, &host, &auth, |url| {
                 let mut req = ureq::http::Request::builder()
@@ -273,7 +290,7 @@ impl WebdavFs {
                     .uri(url)
                     .header("Depth", depth.to_string())
                     .header("Content-Type", "application/xml; charset=utf-8")
-                    .header("User-Agent", "ps5upload");
+                    .header("User-Agent", user_agent.as_str());
                 if let Some(a) = auth.header("PROPFIND", url) {
                     req = req.header("Authorization", a);
                 }
@@ -316,12 +333,13 @@ impl WebdavFs {
         let url = self.url(path);
         let auth = self.auth.clone();
         let host = self.host.clone();
+        let user_agent = self.user_agent.clone();
         tokio::task::spawn_blocking(move || {
             let resp = run_dav(&agent, &base, &url, &host, &auth, |url| {
                 let mut req = ureq::http::Request::builder()
                     .method(method)
                     .uri(url)
-                    .header("User-Agent", "ps5upload");
+                    .header("User-Agent", user_agent.as_str());
                 for (k, v) in &headers {
                     req = req.header(*k, v);
                 }
@@ -789,6 +807,7 @@ struct WebdavInner {
     base: String,
     host: String,
     auth: Arc<Auth>,
+    user_agent: String,
 }
 
 /// Whether a 206's `Content-Range` (when it has one) starts where the read asked. A server or a
@@ -832,7 +851,7 @@ impl RemoteFile for WebdavFile {
                 let mut req = inner
                     .agent
                     .get(&url)
-                    .header("User-Agent", "ps5upload")
+                    .header("User-Agent", inner.user_agent.clone())
                     .header("Range", format!("bytes={offset}-{end}"));
                 if let Some(a) = inner.auth.header("GET", &url) {
                     req = req.header("Authorization", a);
@@ -938,6 +957,7 @@ impl RemoteFs for WebdavFs {
             host: self.host.clone(),
             auth: Arc::clone(&self.auth),
             pages: Default::default(),
+            user_agent: self.user_agent.clone(),
         };
         Ok(self.file(path, size, Some(ask)))
     }
@@ -1033,6 +1053,7 @@ impl RemoteFs for WebdavFs {
         let url = self.url(&normal(path));
         let auth = self.auth.clone();
         let host = self.host.clone();
+        let user_agent = self.user_agent.clone();
         let shown = path.to_string();
         let (tx, rx) = tokio::sync::mpsc::channel::<BodyPiece>(PUT_QUEUE);
         let taken = Arc::new(AtomicU64::new(0));
@@ -1048,7 +1069,7 @@ impl RemoteFs for WebdavFs {
             let mut req = ureq::http::Request::builder()
                 .method("PUT")
                 .uri(&url)
-                .header("User-Agent", "ps5upload")
+                .header("User-Agent", user_agent.as_str())
                 .header("Content-Length", size.to_string());
             if let Some(a) = auth.header("PUT", &url) {
                 req = req.header("Authorization", a);
@@ -1305,6 +1326,7 @@ mod tests {
             from_root: false,
             host_key: None,
             insecure_tls: false,
+            user_agent: None,
         };
         let secret = Secret::Password {
             password: "p".into(),
@@ -1514,6 +1536,7 @@ mod tests {
             from_root: false,
             host_key: None,
             insecure_tls: false,
+            user_agent: None,
         };
         // Wrong password: a clear sign-in error, not a listing.
         let bad = WebdavFs::connect(
@@ -1556,6 +1579,365 @@ mod tests {
         }
         let walked = fs.walk("/d", 10).await.unwrap();
         assert!(walked.iter().any(|(p, _)| p == "a b.bin"));
+    }
+
+    #[derive(Clone, Debug)]
+    struct SeenRequest {
+        method: String,
+        target: String,
+        user_agent: Option<String>,
+        range: Option<String>,
+        body: Vec<u8>,
+    }
+
+    fn dav_reply(status: &str, extra_headers: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn dav_multistatus(items: &[(&str, bool, u64)]) -> String {
+        let mut out = String::from(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+             <D:multistatus xmlns:D=\"DAV:\">",
+        );
+        for (href, is_dir, size) in items {
+            out.push_str("<D:response><D:href>");
+            out.push_str(href);
+            out.push_str("</D:href><D:propstat><D:prop>");
+            if *is_dir {
+                out.push_str("<D:resourcetype><D:collection/></D:resourcetype>");
+            } else {
+                out.push_str(&format!(
+                    "<D:resourcetype/><D:getcontentlength>{size}</D:getcontentlength>"
+                ));
+            }
+            out.push_str(
+                "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>",
+            );
+        }
+        out.push_str("</D:multistatus>");
+        out
+    }
+
+    fn dav_file_reply(req: &SeenRequest) -> Vec<u8> {
+        let data: Vec<u8> = (0..32u8).collect();
+        let Some(range) = req.range.as_deref().and_then(|v| v.strip_prefix("bytes=")) else {
+            return dav_reply("200 OK", "", &data);
+        };
+        let Some((first, last)) = range.split_once('-') else {
+            return dav_reply("400 Bad Request", "", b"");
+        };
+        let (Ok(first), Ok(last)) = (first.parse::<usize>(), last.parse::<usize>()) else {
+            return dav_reply("400 Bad Request", "", b"");
+        };
+        let end = last.min(data.len() - 1);
+        if first > end {
+            return dav_reply("416 Range Not Satisfiable", "", b"");
+        }
+        let extra = format!(
+            "Content-Range: bytes {first}-{end}/{}\r\n",
+            data.len()
+        );
+        dav_reply("206 Partial Content", &extra, &data[first..=end])
+    }
+
+    fn loopback_dav_reply(req: &SeenRequest, port: u16) -> Vec<u8> {
+        let xml = |items: &[(&str, bool, u64)]| -> Vec<u8> {
+            let body = dav_multistatus(items);
+            dav_reply(
+                "207 Multi-Status",
+                "Content-Type: application/xml; charset=utf-8\r\n",
+                body.as_bytes(),
+            )
+        };
+        match (req.method.as_str(), req.target.as_str()) {
+            // A server alias. PROPFIND must retry at the same-server target with the same UA.
+            ("PROPFIND", "/alias") => {
+                dav_reply("307 Temporary Redirect", "Location: /dav\r\n", b"")
+            }
+            ("PROPFIND", "/dav") => xml(&[
+                ("/dav/", true, 0),
+                ("/dav/a.txt", false, 32),
+                ("/dav/newdir/", true, 0),
+                ("/dav/empty/", true, 0),
+            ]),
+            ("PROPFIND", "/dav/a.txt") => xml(&[("/dav/a.txt", false, 32)]),
+            ("PROPFIND", "/dav/empty") | ("PROPFIND", "/dav/empty/") => {
+                xml(&[("/dav/empty/", true, 0)])
+            }
+            // GET lets ureq follow its own redirect. Both hops must carry the configured UA.
+            ("GET", "/dav/a.txt") => {
+                let location = format!(
+                    "Location: http://127.0.0.1:{port}/dav/redirected.txt\r\n"
+                );
+                dav_reply("302 Found", &location, b"")
+            }
+            ("GET", "/dav/redirected.txt") => dav_file_reply(req),
+            ("PUT", "/dav/new.txt") => dav_reply("201 Created", "", b""),
+            // send()/run_dav manually follows writes. Verify a redirected MKCOL too.
+            ("MKCOL", "/dav/redirect-dir") => {
+                dav_reply("307 Temporary Redirect", "Location: /dav/newdir\r\n", b"")
+            }
+            ("MKCOL", "/dav/newdir") => dav_reply("201 Created", "", b""),
+            ("MOVE", "/dav/new.txt") => dav_reply("201 Created", "", b""),
+            ("DELETE", "/dav/renamed.txt") | ("DELETE", "/dav/empty/") => {
+                dav_reply("204 No Content", "", b"")
+            }
+            _ => dav_reply("404 Not Found", "", b""),
+        }
+    }
+
+    fn read_loopback_request(stream: &mut std::net::TcpStream) -> Option<SeenRequest> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let head_end = loop {
+            if let Some(at) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 || bytes.len() + n > 1 << 20 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        };
+        let head = String::from_utf8_lossy(&bytes[..head_end - 4]).into_owned();
+        let mut lines = head.split("\r\n");
+        let mut start = lines.next()?.split_whitespace();
+        let method = start.next()?.to_string();
+        let target = start.next()?.to_string();
+        let mut user_agent = None;
+        let mut range = None;
+        let mut body_len = 0usize;
+        for line in lines {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            let value = value.trim();
+            if name.eq_ignore_ascii_case("user-agent") {
+                user_agent = Some(value.to_string());
+            } else if name.eq_ignore_ascii_case("range") {
+                range = Some(value.to_string());
+            } else if name.eq_ignore_ascii_case("content-length") {
+                body_len = value.parse().ok()?;
+            }
+        }
+        if body_len > 1 << 20 {
+            return None;
+        }
+        while bytes.len() < head_end + body_len {
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        Some(SeenRequest {
+            method,
+            target,
+            user_agent,
+            range,
+            body: bytes[head_end..head_end + body_len].to_vec(),
+        })
+    }
+
+    struct DavLoopback {
+        port: u16,
+        seen: std::sync::Arc<std::sync::Mutex<Vec<SeenRequest>>>,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl DavLoopback {
+        fn start() -> Self {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use std::sync::{Arc, Mutex};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            listener.set_nonblocking(true).unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let worker_seen = Arc::clone(&seen);
+            let worker_stop = Arc::clone(&stop);
+            let worker = std::thread::spawn(move || {
+                use std::io::Write;
+                while !worker_stop.load(Ordering::Relaxed) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            stream.set_nonblocking(false).unwrap();
+                            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                            if let Some(req) = read_loopback_request(&mut stream) {
+                                let reply = loopback_dav_reply(&req, port);
+                                worker_seen.lock().unwrap().push(req);
+                                let _ = stream.write_all(&reply);
+                                let _ = stream.flush();
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            Self {
+                port,
+                seen,
+                stop,
+                worker: Some(worker),
+            }
+        }
+
+        fn requests(&self) -> Vec<SeenRequest> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for DavLoopback {
+        fn drop(&mut self) {
+            self.stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    async fn exercise_loopback_user_agent(raw_agent: Option<&str>, expected: &str) {
+        let server = DavLoopback::start();
+        let conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port: server.port,
+            share: String::new(),
+            user: "me".into(),
+            start_path: "/alias".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: raw_agent.map(str::to_string),
+        };
+        let secret = Secret::Password {
+            password: "hunter2".into(),
+        };
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        let listed = fs.list("/dav", None).await.unwrap();
+        assert!(listed
+            .entries
+            .iter()
+            .any(|e| e.name == "a.txt" && !e.is_dir));
+        assert!(listed.entries.iter().any(|e| e.name == "newdir" && e.is_dir));
+        let file = fs.open("/dav/a.txt").await.unwrap();
+        assert_eq!(file.read_at(1, 4).await.unwrap(), vec![1, 2, 3, 4]);
+
+        let mut writer = fs.create_writer("/dav/new.txt", 8, 0).await.unwrap();
+        writer.write(b"new ").await.unwrap();
+        writer.write(b"file").await.unwrap();
+        writer.finish().await.unwrap();
+        fs.create_dir("/dav/redirect-dir").await.unwrap();
+        fs.rename("/dav/new.txt", "/dav/renamed.txt").await.unwrap();
+        fs.remove_file("/dav/renamed.txt").await.unwrap();
+        fs.remove_emptied_dir("/dav/empty").await.unwrap();
+
+        let requests = server.requests();
+        for req in &requests {
+            assert_eq!(
+                req.user_agent.as_deref(),
+                Some(expected),
+                "{} {} used the wrong User-Agent",
+                req.method,
+                req.target
+            );
+        }
+        let calls: Vec<(&str, &str)> = requests
+            .iter()
+            .map(|r| (r.method.as_str(), r.target.as_str()))
+            .collect();
+        for wanted in [
+            ("PROPFIND", "/alias"),
+            ("PROPFIND", "/dav"),
+            ("PROPFIND", "/dav/a.txt"),
+            ("GET", "/dav/a.txt"),
+            ("GET", "/dav/redirected.txt"),
+            ("PUT", "/dav/new.txt"),
+            ("MKCOL", "/dav/redirect-dir"),
+            ("MKCOL", "/dav/newdir"),
+            ("MOVE", "/dav/new.txt"),
+            ("DELETE", "/dav/renamed.txt"),
+            ("PROPFIND", "/dav/empty"),
+            ("DELETE", "/dav/empty/"),
+        ] {
+            assert!(
+                calls.contains(&wanted),
+                "{wanted:?} was not exercised; requests: {calls:?}"
+            );
+        }
+        // The unsigned Digest probe and the signed-in PROPFIND both hit the alias first.
+        assert!(
+            requests
+                .iter()
+                .filter(|r| r.method == "PROPFIND" && r.target == "/alias")
+                .count()
+            >= 2
+        );
+        // The redirected GET really was followed and served on the second hop.
+        assert!(calls.contains(&("GET", "/dav/redirected.txt")));
+        let put = requests
+            .iter()
+            .find(|r| r.method == "PUT")
+            .expect("PUT request");
+        assert_eq!(put.body.as_slice(), b"new file");
+    }
+
+    #[tokio::test]
+    async fn every_request_uses_the_default_user_agent() {
+        exercise_loopback_user_agent(None, "ps5upload").await;
+        exercise_loopback_user_agent(Some("   "), "ps5upload").await;
+    }
+
+    #[tokio::test]
+    async fn every_request_uses_its_connections_custom_user_agent_across_redirects() {
+        exercise_loopback_user_agent(
+            Some("  LivingRoom/2.7 (PC)  "),
+            "LivingRoom/2.7 (PC)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_hand_edited_connection_with_an_unsafe_agent_is_refused_before_sending() {
+        let mut conn = crate::remote::store::conn("t", Protocol::Webdav);
+        for (raw, reason) in [
+            ("bad\r\nX-Injected: yes", "control characters"),
+            ("bad\0agent", "control characters"),
+            ("Agent/1.0 家庭", "printable ASCII"),
+        ] {
+            conn.user_agent = Some(raw.into());
+            match WebdavFs::connect(&conn, &Secret::None).await {
+                Err(RemoteError::Io(message)) => {
+                    assert!(message.starts_with("WebDAV User-Agent:"), "{message}");
+                    assert!(message.contains(reason), "{message}");
+                }
+                Err(other) => panic!("unexpected error: {other}"),
+                Ok(_) => panic!("an unsafe connection User-Agent was accepted: {raw:?}"),
+            }
+        }
+        conn.user_agent = Some("A".repeat(crate::remote::store::MAX_USER_AGENT_LEN + 1));
+        match WebdavFs::connect(&conn, &Secret::None).await {
+            Err(RemoteError::Io(message)) => {
+                assert!(message.starts_with("WebDAV User-Agent:"), "{message}");
+                assert!(message.contains("at most"), "{message}");
+            }
+            Err(other) => panic!("unexpected error: {other}"),
+            Ok(_) => panic!("an overlong connection User-Agent was accepted"),
+        }
     }
 
     /// A real server: `docker run -d -p 8088:80 -e AUTH_TYPE=Basic -e USERNAME=t -e PASSWORD=t

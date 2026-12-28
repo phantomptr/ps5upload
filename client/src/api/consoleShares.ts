@@ -27,6 +27,8 @@ export interface ConsoleShare {
   from_root: boolean;
   /** FTPS / WebDAV over https: the trusted certificate fingerprint; SFTP: the server key's; "" none. */
   host_key: string;
+  /** WebDAV: the saved User-Agent ("" = the helper's default ps5upload); absent from an older helper. */
+  user_agent?: string;
   has_password: boolean;
   /** SFTP: a private key is saved on the console (never sent back). */
   has_key?: boolean;
@@ -52,6 +54,8 @@ export interface ConsoleShareInput {
   from_root?: boolean;
   /** The certificate (SFTP: server key) fingerprint the user trusted (absent when editing: the saved one stays). */
   host_key?: string;
+  /** WebDAV only: the trimmed User-Agent to send; "" clears it back to the default (ps5upload). */
+  user_agent?: string;
   /** SFTP: a private key's text (absent when editing: the saved one stays). */
   ssh_key?: string;
 }
@@ -129,6 +133,8 @@ function toShare(v: unknown): ConsoleShare | null {
     base: typeof s.base === "string" ? s.base : "",
     from_root: s.from_root === true,
     host_key: typeof s.host_key === "string" ? s.host_key : "",
+    // Only WebDAV uses a User-Agent; an older helper omits it ("" = the default).
+    user_agent: proto === "webdav" || proto === "webdavs" ? (typeof s.user_agent === "string" ? s.user_agent : "") : "",
     has_password: s.has_password === true,
     has_key: s.has_key === true,
   };

@@ -13,12 +13,14 @@ vi.mock("../../state/lang", () => ({
 import {
   ConnectionFormView,
   emptyForm,
+  formOf,
   switchProtocol,
   tidySmbAddress,
   toRequest,
   type ConnectionFormProps,
   type FormValue,
 } from "./ConnectionForm";
+import type { Connection } from "../../api/remote";
 
 const noop = () => {};
 
@@ -93,6 +95,65 @@ describe("connection form", () => {
     const req = toRequest({ ...emptyForm(), protocol: "webdavs", port: 443, insecureTls: true, name: "n", host: "h" });
     expect(req.connection.insecure_tls).toBe(true);
     expect(toRequest({ ...emptyForm(), protocol: "webdav", insecureTls: true, name: "n", host: "h" }).connection.insecure_tls).toBe(false);
+  });
+
+  it("offers User-Agent only on WebDAV connections and sends its trimmed value", () => {
+    for (const protocol of ["webdav", "webdavs"] as const) {
+      const out = html({ protocol, port: protocol === "webdav" ? 80 : 443, userAgent: "LivingRoom/2.0" });
+      expect(out).toContain("User-Agent (optional)");
+      expect(out).toContain("Leave blank to use the default: ps5upload");
+      expect(out).toContain('value="LivingRoom/2.0"');
+      const request = toRequest({
+        ...emptyForm(),
+        protocol,
+        name: "n",
+        host: "h",
+        userAgent: "  LivingRoom/2.0 (PC)  ",
+      }).connection;
+      expect(request.user_agent).toBe("LivingRoom/2.0 (PC)");
+    }
+
+    for (const protocol of ["smb", "ftp", "ftps", "sftp", "nfs"] as const) {
+      const form = { ...emptyForm(), protocol, userAgent: "must-not-leak" };
+      expect(html(form)).not.toContain("User-Agent");
+      expect(toRequest(form).connection).not.toHaveProperty("user_agent");
+    }
+  });
+
+  it("sends an explicit blank User-Agent to reset a WebDAV connection to the default", () => {
+    const form = { ...emptyForm(), protocol: "webdavs" as const, name: "n", host: "h", userAgent: "  LivingRoom/2.0  " };
+    expect(toRequest(form).connection.user_agent).toBe("LivingRoom/2.0");
+    for (const blank of ["", " \t "]) {
+      expect(toRequest({ ...form, userAgent: blank }).connection.user_agent).toBe("");
+    }
+  });
+
+  it("reopens a saved WebDAV User-Agent for editing and keeps it across test and save drafts", () => {
+    const saved: Connection = {
+      id: "nas-1",
+      name: "NAS",
+      protocol: "webdavs",
+      host: "nas",
+      port: 443,
+      share: "",
+      user: "",
+      start_path: "",
+      host_key: null,
+      insecure_tls: false,
+      user_agent: "LivingRoom/2.0",
+      has_secret: false,
+    };
+    const reopened = formOf(saved);
+    expect(reopened.userAgent).toBe("LivingRoom/2.0");
+    expect(html(reopened)).toContain('value="LivingRoom/2.0"');
+    // Test drafts and Save both serialize this same form through toRequest.
+    const draft = toRequest(reopened).connection;
+    expect(draft.user_agent).toBe("LivingRoom/2.0");
+    expect(toRequest({ ...reopened, userAgent: "Den Studio/3.0" }).connection.user_agent).toBe("Den Studio/3.0");
+    expect(toRequest({ ...reopened, userAgent: " " }).connection.user_agent).toBe("");
+    // Older responses have no value, and non-WebDAV responses never populate the field.
+    expect(formOf({ ...saved, user_agent: undefined }).userAgent).toBe("");
+    expect(formOf({ ...saved, protocol: "smb", user_agent: "stale" }).userAgent).toBe("");
   });
 
   it("asks for the share only on SMB and hides credentials for guests", () => {

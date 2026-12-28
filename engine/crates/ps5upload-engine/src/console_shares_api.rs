@@ -5,7 +5,7 @@
 //! * `GET  /api/ps5/console-shares?addr=`   -> `{ok, shares[], max, protocols?}` (no `protocols`:
 //!   a helper that keeps SMB shares only)
 //! * `POST /api/ps5/console-shares/save`    `{addr, id?, name, proto?, server, port?, share, user,
-//!   password?, domain, start_path, base?, from_root?, host_key?}` -> `{ok, share, dialect}`: the
+//!   password?, domain, start_path, base?, from_root?, host_key?, user_agent?}` -> `{ok, share, dialect}`: the
 //!   console signs in to the server first
 //! * `POST /api/ps5/console-shares/remove`  `{addr, id}` -> `{ok}`
 //!

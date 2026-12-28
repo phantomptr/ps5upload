@@ -14,6 +14,10 @@
  * WebDAV over https: the accepted certificate fingerprint; SFTP: the accepted host key's, both
  * "SHA256:<base64>"; not a secret); "share" and "domain" are "". An SFTP server signed in to with a key
  * adds "key_secret": the private key's text sealed exactly like the password.
+ * WebDAV and WebDAVS lines may also add "user_agent": a custom HTTP User-Agent, trimmed
+ * printable ASCII, at most 256 bytes. Missing or empty means the default "ps5upload";
+ * it is never emitted for, nor kept on, another protocol. Old lines without it load
+ * unchanged.
  * The field names follow the desktop app's saved connections (engine remote/store.rs Connection:
  * id, name, host, port, share, user, start_path), plus "domain"; a later import between the two can
  * map them one to one.
@@ -32,6 +36,7 @@
 #include <stdint.h>
 
 #include "smbd_proto.h"
+#include "smbd_user_agent.h"
 
 #define SMB_SHARES_PATH SMBD_DIR "/shares.jsonl"
 #define SMB_SOURCES_PATH SMBD_DIR "/sources.jsonl"
@@ -59,6 +64,7 @@ typedef struct {
     char base[1024];                  /* WebDAV */
     int from_root;                    /* FTP */
     char host_key[SMB_HOST_KEY_MAX];  /* FTPS, WebDAV over https: the certificate; SFTP: the host key */
+    char user_agent[SMBD_USER_AGENT_MAX + 1]; /* WebDAV(S) only: custom header value; "" = ps5upload */
     char password[SMB_FIELD_MAX];
     int has_password;
     char ssh_key[SMB_KEY_MAX];        /* SFTP: a private key's text (stored encrypted, "key_secret") */
@@ -91,7 +97,9 @@ int smb_share_from_line(const char *line, size_t n, const uint8_t key[32], smb_s
  * base shape, host_key form, name). Fills in defaults: the protocol's port, a name from host/share
  * when empty; clears the fields another protocol has no use for. 0 or -1 (`why` names the field:
  * "bad_proto", "bad_host", "bad_share", "bad_name", "bad_user", "bad_domain", "bad_path",
- * "bad_base", "bad_host_key"). */
+ * "bad_base", "bad_host_key", "bad_user_agent"). The optional WebDAV user_agent is trimmed of
+ * ASCII spaces, must then be at most 256 printable ASCII (0x20..0x7E) bytes, and is cleared
+ * to mean the default "ps5upload"; other protocols always clear it. */
 int smb_share_check(smb_share_t *s, const char **why);
 
 /* An FTP or WebDAV server as typed: "nas", "nas:2121", "[fe80::1]:21", "ftps://nas/games",

@@ -3,7 +3,7 @@
 import { AlertTriangle, CheckCircle2, KeyRound, ShieldAlert, XCircle } from "lucide-react";
 
 import { Button, Input, SegmentedControl, Toggle } from "../../components";
-import type { ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
+import type { Connection, ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
 import { useTr } from "../../state/lang";
 
 export interface FormValue {
@@ -24,6 +24,8 @@ export interface FormValue {
   fromRoot: boolean;
   /** WebDAV over HTTPS: accept a self-signed certificate. */
   insecureTls: boolean;
+  /** WebDAV: User-Agent for this connection; blank uses the default. */
+  userAgent: string;
 }
 
 export const DEFAULT_PORT: Record<Protocol, number> = {
@@ -63,6 +65,25 @@ export function emptyForm(): FormValue {
     startPath: "",
     fromRoot: true,
     insecureTls: false,
+    userAgent: "",
+  };
+}
+
+/** A saved connection as the edit form, including its per-connection WebDAV User-Agent. */
+export function formOf(c: Connection): FormValue {
+  return {
+    ...emptyForm(),
+    name: c.name,
+    protocol: c.protocol,
+    host: c.host,
+    port: c.port || DEFAULT_PORT[c.protocol],
+    share: c.share,
+    guest: !c.user,
+    user: c.user,
+    startPath: c.start_path,
+    fromRoot: !!c.from_root,
+    insecureTls: !!c.insecure_tls,
+    userAgent: isWebdav(c.protocol) ? (c.user_agent ?? "") : "",
   };
 }
 
@@ -128,6 +149,7 @@ export function toRequest(form: FormValue): { connection: ConnectionInput; secre
     start_path: v.startPath.trim(),
     from_root: hasServerRoot(v.protocol) && v.fromRoot,
     insecure_tls: v.protocol === "webdavs" && v.insecureTls,
+    ...(isWebdav(v.protocol) ? { user_agent: v.userAgent.trim() } : {}),
   };
   const secret: SecretInput = {};
   if (!v.guest && v.protocol !== "nfs") {
@@ -299,6 +321,23 @@ export function ConnectionFormView(p: ConnectionFormProps) {
           data-testid="conn-start-path"
         />
       </div>
+
+      {isWebdav(v.protocol) && (
+        <Input
+          label={tr("conn_user_agent", undefined, "User-Agent (optional)")}
+          value={v.userAgent}
+          placeholder={tr("conn_user_agent_placeholder", undefined, "ps5upload")}
+          autoComplete="off"
+          spellCheck={false}
+          hint={tr(
+            "conn_user_agent_hint",
+            undefined,
+            "Leave blank to use the default: ps5upload. Applies only to this WebDAV connection.",
+          )}
+          onChange={(e) => set({ userAgent: e.target.value })}
+          data-testid="conn-user-agent"
+        />
+      )}
 
       {hasServerRoot(v.protocol) && (
         <div className="space-y-1" data-testid="conn-from-root">

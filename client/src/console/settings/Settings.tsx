@@ -28,6 +28,14 @@ import { DevicesSection } from "./Devices";
 const LEGAL_EMAIL = "phantomptr@gmail.com";
 const ISSUES_URL = "github.com/phantomptr/ps5upload/issues";
 
+/** Per-file WebDAV download concurrency choices offered by helpers that support it. */
+export const WEBDAV_CONNS_OPTIONS = [4, 6, 8, 12, 14, 16] as const;
+
+/** Whether `n` is a concurrency this page and helper support (not merely a positive integer). */
+export function isWebdavConns(n: unknown): n is (typeof WEBDAV_CONNS_OPTIONS)[number] {
+  return typeof n === "number" && (WEBDAV_CONNS_OPTIONS as readonly number[]).includes(n);
+}
+
 /** /api/settings (payload/src/webui_api.c send_settings). */
 export interface WebSettings {
   lan: boolean;
@@ -49,6 +57,8 @@ export interface WebSettings {
   /** Copies from a network share read ahead on a second thread (#1017, experimental, off by
    *  default); older helpers send none and have no such setting. */
   smb_read_ahead?: boolean;
+  /** Maximum simultaneous requests for each large WebDAV download; older helpers send none. */
+  webdav_conns?: number;
   /** Startup-only FW 4.03 banner preference; absent on unsupported firmware/older helpers. */
   hide_rp_connection_status?: boolean;
   /** "native": the PS5's own setting (FW 9.20+), changed at once; "restart": the 4.03 startup path. */
@@ -174,6 +184,8 @@ export interface SettingsViewProps {
   onTimeZone?: (min: number | null) => void;
   /** Faster copy from network shares (#1017). Absent, or a helper without the setting: hidden. */
   onToggleReadAhead?: () => void;
+  /** Save the per-file WebDAV download concurrency. Absent, or a helper without the setting: hidden. */
+  onWebdavConns?: (n: number) => void;
   /** Save the startup-only Remote Play banner preference; no immediate UI change. */
   onToggleRpConnectionStatus?: () => void;
   onLanguage: (code: string) => void;
@@ -495,6 +507,37 @@ export function SettingsView(p: SettingsViewProps) {
                 />
               </div>
             ) : null}
+            {isWebdavConns(s.webdav_conns) && p.onWebdavConns ? (
+              <div className="cw-setting" data-setting="webdav-conns">
+                <label
+                  htmlFor="cw-webdav-conns"
+                  style={{ display: "block", fontWeight: 600, marginBottom: ".35rem" }}
+                >
+                  {t("cw_settings_webdav_conns")}
+                </label>
+                <select
+                  id="cw-webdav-conns"
+                  className="cw-focusable cw-input"
+                  style={{ marginTop: 0 }}
+                  aria-describedby="cw-webdav-conns-note"
+                  value={s.webdav_conns}
+                  disabled={p.busy}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (isWebdavConns(next)) p.onWebdavConns?.(next);
+                  }}
+                >
+                  {WEBDAV_CONNS_OPTIONS.map((n) => (
+                    <option key={n} value={n}>
+                      {n === 4 ? t("cw_settings_webdav_conns_default") : String(n)}
+                    </option>
+                  ))}
+                </select>
+                <p id="cw-webdav-conns-note" className="cw-dim cw-setting-note">
+                  {t("cw_settings_webdav_conns_note")}
+                </p>
+              </div>
+            ) : null}
             {typeof s.hide_rp_connection_status === "boolean" && p.onToggleRpConnectionStatus ? (
               <div data-setting="hide-rp-connection-status">
                 <Switch
@@ -682,7 +725,7 @@ export function Settings({
       });
   }, []);
 
-  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "hide_rp_connection_status" | "tz_min">>) => {
+  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "webdav_conns" | "hide_rp_connection_status" | "tz_min">>) => {
     setBusy(true);
     setError(null);
     call<WebSettings>("/api/settings/set", change)
@@ -743,6 +786,10 @@ export function Settings({
       }}
       onToggleReadAhead={() => {
         if (settings && !busy && typeof settings.smb_read_ahead === "boolean") save({ smb_read_ahead: !settings.smb_read_ahead });
+      }}
+      onWebdavConns={(n) => {
+        if (settings && !busy && isWebdavConns(settings.webdav_conns) && isWebdavConns(n) && settings.webdav_conns !== n)
+          save({ webdav_conns: n });
       }}
       onToggleRpConnectionStatus={() => {
         if (settings && !busy && typeof settings.hide_rp_connection_status === "boolean")
