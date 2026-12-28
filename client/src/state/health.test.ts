@@ -4,6 +4,7 @@ const api = vi.hoisted(() => ({ healthScan: vi.fn() }));
 vi.mock("../api/ps5", () => api);
 
 import {
+  answered,
   healthFor,
   healthProblems,
   KEPT_HEALTH_KEY,
@@ -106,6 +107,12 @@ describe("healthProblems with a malformed report", () => {
   });
 });
 
+it("knows a report made while the PS5 was away", () => {
+  expect(answered(report([{ id: "mgmt_reachable", status: "pass" }]) as never)).toBe(true);
+  expect(answered(report([{ id: "mgmt_reachable", status: "fail" }]) as never)).toBe(false);
+  expect(answered(null)).toBe(false);
+});
+
 describe("the last check, kept for a PS5 that has crashed since (#1382)", () => {
   const up = { id: "mgmt_reachable", status: "pass" };
   const bad = { id: "ps4_addon_ids", status: "warn" };
@@ -126,6 +133,10 @@ describe("the last check, kept for a PS5 that has crashed since (#1382)", () => 
     await scanHealth(A, 6000);
     api.healthScan.mockRejectedValue(new Error("gone"));
     await scanHealth(A, 7000);
+    // Gone in the middle of it: the rest was skipped, which is not "everything looks right".
+    const cut = { id: "internal_free_space", status: "skip", detail_id: "storage_failed" };
+    api.healthScan.mockResolvedValue(report([up, cut]));
+    await scanHealth(A, 7500);
     expect(keptHealth(A)?.at).toBe(5000);
     api.healthScan.mockResolvedValue(report([up]));
     await scanHealth(A, 8000);
@@ -137,7 +148,7 @@ describe("the last check, kept for a PS5 that has crashed since (#1382)", () => 
     for (let i = 1; i <= 9; i++) await scanHealth(`10.0.1.${i}`, i);
     expect(keptHealth("10.0.1.1")).toBeNull();
     expect(keptHealth("10.0.1.9")?.at).toBe(9);
-    for (const junk of ["{", "null", '{"10.0.0.5":null}', '{"10.0.0.5":{"at":1,"report":{}}}']) {
+    for (const junk of ["{", "null", '{"10.0.0.5":null}', '{"10.0.0.5":{"at":1,"report":{}}}', '{"10.0.0.5":{"at":1,"report":{"checks":[null]}}}']) {
       kept.set(KEPT_HEALTH_KEY, junk);
       expect(keptHealth(A)).toBeNull();
     }

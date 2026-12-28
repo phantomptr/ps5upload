@@ -691,7 +691,7 @@ fn copy_to_file(
     // The install that follows reads this file back immediately; make sure
     // what it reads is what we fetched, not what is still in the page cache
     // of a machine that might be about to sleep.
-    file.sync_all()?;
+    ps5upload_pkg::durable::sync_all(&file)?;
     drop(file);
     if dl.cancelled.load(Ordering::Relaxed) {
         return Ok(false);
@@ -753,7 +753,7 @@ fn whole_to_file(
         )));
     }
     file.flush()?;
-    file.sync_all()?;
+    ps5upload_pkg::durable::sync_all(&file)?;
     drop(file);
     if dl.cancelled.load(Ordering::Relaxed) {
         return Ok(false);

@@ -710,13 +710,18 @@ pub(crate) fn spawn_presence(jobs: JobMap) {
                 let target = addr.clone();
                 // Renamed since its last hello, with nothing new to show: it would go on with the old
                 // name until something calls it. Only over a connection that is there anyway.
+                let mut heard = true;
                 if unheard(&addr) && ps5upload_ava1::pool::pool().has_session(&addr).await {
                     let target = addr.clone();
-                    let _ = tokio::task::spawn_blocking(move || hello(&target)).await;
+                    heard = tokio::task::spawn_blocking(move || hello(&target))
+                        .await
+                        .is_ok_and(|r| r.is_ok());
                 }
-                let pushed = tokio::task::spawn_blocking(move || push_presence(&target))
-                    .await
-                    .is_ok_and(|r| r.is_ok());
+                // A console that refuses the hello is left alone for a while too.
+                let pushed = heard
+                    && tokio::task::spawn_blocking(move || push_presence(&target))
+                        .await
+                        .is_ok_and(|r| r.is_ok());
                 if pushed {
                     wait_until.remove(&addr);
                 } else {

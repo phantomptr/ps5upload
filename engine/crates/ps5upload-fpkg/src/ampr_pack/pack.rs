@@ -242,7 +242,7 @@ impl Volume {
                 payload,
                 self.flags,
             ))?;
-            file.sync_all()?;
+            ps5upload_pkg::durable::sync_all(file)?;
             if file.metadata()?.len() != size {
                 return format_err(format!("{} has an unexpected size", self.name));
             }

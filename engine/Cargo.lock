@@ -2412,6 +2412,7 @@ dependencies = [
  "ps5-dump-forge-patch",
  "ps5-dump-forge-ufs2",
  "ps5upload-fpkg",
+ "ps5upload-pkg",
 ]
 
 [[package]]

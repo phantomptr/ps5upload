@@ -4544,6 +4544,7 @@ dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
+ "ps5upload-pkg",
 ]
 
 [[package]]
@@ -4672,6 +4673,7 @@ dependencies = [
  "png",
  "ps5upload-core",
  "ps5upload-engine",
+ "ps5upload-pkg",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

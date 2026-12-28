@@ -36,7 +36,10 @@ function readKept(): Record<string, KeptHealth> {
     if (!all || typeof all !== "object") return {};
     return Object.fromEntries(
       Object.entries(all as Record<string, Partial<KeptHealth> | null>).filter(
-        ([, k]) => typeof k?.at === "number" && Array.isArray(k.report?.checks),
+        ([, k]) =>
+          typeof k?.at === "number" &&
+          Array.isArray(k.report?.checks) &&
+          k.report.checks.every((c: unknown) => !!c && typeof c === "object"),
       ),
     ) as Record<string, KeptHealth>;
   } catch {
@@ -44,15 +47,21 @@ function readKept(): Record<string, KeptHealth> {
   }
 }
 
+/** Whether the PS5 answered when `report` was made. */
+export function answered(report: HealthReport | null): boolean {
+  const checks = Array.isArray(report?.checks) ? report.checks : [];
+  return checks.some((c) => c.id === "mgmt_reachable" && c.status === "pass");
+}
+
 export function keptHealth(host: string): KeptHealth | null {
   return readKept()[hostOf(host)] ?? null;
 }
 
-/** Keeps `report`, unless the PS5 did not answer: that one must not take the place of one that says
- *  something. */
+/** Keeps `report`, unless the PS5 did not answer, or stopped answering on the way: that one must not
+ *  take the place of one that says something, or read as "everything looks right". */
 function keep(host: string, report: HealthReport, at: number) {
   const checks = Array.isArray(report?.checks) ? report.checks : [];
-  if (!checks.some((c) => c.id === "mgmt_reachable" && c.status === "pass")) return;
+  if (!answered(report) || checks.some((c) => c.detail_id?.endsWith("_failed"))) return;
   const all = { ...readKept(), [hostOf(host)]: { report, at } };
   const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
   safeSetItem(KEPT_HEALTH_KEY, JSON.stringify(Object.fromEntries(newest.slice(0, KEPT_MAX))));

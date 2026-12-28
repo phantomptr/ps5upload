@@ -31,7 +31,7 @@ import {
   type HealthJunkFile,
 } from "../../api/ps5";
 import { useConnectionStore } from "../../state/connection";
-import { healthFor, healthProblems, keptHealth, scanHealth, scanHealthIfStale, useHealthStore, type KeptHealth } from "../../state/health";
+import { answered, healthFor, healthProblems, keptHealth, scanHealth, scanHealthIfStale, useHealthStore, type KeptHealth } from "../../state/health";
 import { useFormatDate } from "../../lib/formatDate";
 import { NetworkDoctorCard } from "./NetworkDoctorCard";
 import { SpeedTestCard } from "./SpeedTestCard";
@@ -128,9 +128,11 @@ export default function HealthScreen() {
   const kept = useMemo(() => (up && report ? null : keptHealth(host)), [up, report, host]);
 
   // On opening: a report a few minutes old is shown as it is; "Scan again" forces one.
+  // One from while the PS5 was away says nothing once it is back.
   useEffect(() => {
-    void scanHealthIfStale(host, 2 * 60_000);
-  }, [host]);
+    const held = healthFor(useHealthStore.getState(), host)?.report ?? null;
+    void scanHealthIfStale(host, up && held && !answered(held) ? 0 : 2 * 60_000);
+  }, [host, up]);
 
   const runFix = useCallback(
     async (action: HealthFixAction) => {

@@ -322,7 +322,7 @@ fn extract_file<R: Read + Seek>(
             f.write_all(&chunk).map_err(Ufs2Error::Io)?;
             off += chunk.len() as u64;
         }
-        f.sync_all().map_err(Ufs2Error::Io)?;
+        durable::sync_all(&f).map_err(Ufs2Error::Io)?;
         Ok(off)
     })();
     match copied {
