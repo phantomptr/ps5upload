@@ -109,7 +109,11 @@ if ((Has-Cmd rustc) -and (Has-Cmd cargo)) {
   $tmpDir = Join-Path $env:TEMP "rustup-$(Get-Random)"
   New-Item -ItemType Directory -Path $tmpDir | Out-Null
   $rustupExe = Join-Path $tmpDir 'rustup-init.exe'
-  Invoke-WebRequest -UseBasicParsing -Uri 'https://win.rustup.rs/x86_64' -OutFile $rustupExe
+  # By version and SHA-256, as scripts/install-rustup.sh (update both together).
+  $rustupSha256 = '0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b'
+  $rustupUrl = 'https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windows-msvc/rustup-init.exe'
+  Invoke-WebRequest -UseBasicParsing -Uri $rustupUrl -OutFile $rustupExe
+  if ((Get-FileHash -Algorithm SHA256 $rustupExe).Hash -ne $rustupSha256) { Die 'rustup-init does not have the expected SHA-256' }
   & $rustupExe -y --default-toolchain stable --profile default
   if ($LASTEXITCODE -ne 0) { Die "rustup-init failed (exit $LASTEXITCODE)" }
   Remove-Item $tmpDir -Recurse -Force

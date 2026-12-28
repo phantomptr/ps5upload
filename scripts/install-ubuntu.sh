@@ -95,7 +95,9 @@ if require node; then
   ok "Node.js already installed: $(node --version)"
 else
   log "Installing Node.js ${NODE_MAJOR} LTS via NodeSource"
-  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | $SUDO -E bash -
+  require gpg || $SUDO apt-get install -y gnupg
+  $SUDO bash "$REPO_ROOT/scripts/install-nodesource-apt.sh" "$NODE_MAJOR"
+  $SUDO apt-get update
   $SUDO apt-get install -y nodejs
   ok "Node.js installed: $(node --version)"
 fi
@@ -105,8 +107,7 @@ if require rustc && require cargo; then
   ok "Rust already installed: $(rustc --version)"
 else
   log "Installing Rust via rustup"
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-    sh -s -- -y --default-toolchain stable --profile default
+  bash "$REPO_ROOT/scripts/install-rustup.sh" -y --default-toolchain stable --profile default
   # shellcheck disable=SC1091
   source "$HOME/.cargo/env"
   ok "Rust installed: $($HOME/.cargo/bin/rustc --version)"
