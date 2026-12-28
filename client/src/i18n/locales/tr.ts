@@ -2060,9 +2060,9 @@ err_install_defrag:
 err_install_leftover_download:
   "PS5 bildirimlerinde kalıntı indirme. PS5'in bildirim panelini açın (PS düğmesi → Notifications → Downloads), takılı girişi temizleyin, sonra kurulumu tekrar deneyin.",
 err_install_drm_mismatch:
-  "DRM uyuşmazlığı — bu PKG bu konsol için geçerli değil. Pkg farklı bir hesap veya bölge için oluşturulmuş.",
+  "PS5 bu paketi reddetti (0x80990036). Hata, paketin sertifikasının denetlenemediği anlamına gelebilir. Paketin başka bir kopyasını deneyin.",
 err_install_entitlement:
-  "PKG hak kontrolü başarısız oldu. Oturum açan PSN hesabı bu başlığa sahip değil veya bölge eşleşmiyor.",
+  "PS5 bu paketi reddetti (0x80990038). Hata, içerik kimliğinin PS5'in beklediği kimlik olmadığı anlamına gelebilir; örneğin oyunun başka bir bölgedeki sürümü için bir güncelleme veya eklenti.",
 err_install_no_free_space:
   "PS5'te boş alan kalmadı. Settings → Storage → yer açın, sonra tekrar deneyin.",
 err_install_parental:

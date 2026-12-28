@@ -2875,9 +2875,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Maradék letöltés a PS5 értesítéseiben. Nyisd meg a PS5 értesítési panelét (PS gomb → Notifications → Downloads), töröld a beragadt bejegyzést, majd próbáld újra a telepítést.",
 err_install_drm_mismatch:
-  "DRM-eltérés — ez a PKG nem érvényes erre a konzolra. A pkg egy másik fiókhoz vagy régióhoz készült.",
+  "A PS5 elutasította ezt a csomagot (0x80990036). A hiba azt jelentheti, hogy a csomag tanúsítványát nem sikerült ellenőrizni. Próbáld meg a csomag egy másik példányával.",
 err_install_entitlement:
-  "A PKG entitlement-ellenőrzése sikertelen. A bejelentkezett PSN-fiók nem birtokolja ezt a címet, vagy a régió nem egyezik.",
+  "A PS5 elutasította ezt a csomagot (0x80990038). A hiba azt jelentheti, hogy a tartalomazonosítója nem az, amit a PS5 várt, például a játék másik régióbeli változatához való frissítés vagy kiegészítő.",
 err_install_no_free_space:
   "Nincs szabad hely a PS5-ön. Settings → Storage → szabadíts fel helyet, majd próbáld újra.",
 err_install_parental:

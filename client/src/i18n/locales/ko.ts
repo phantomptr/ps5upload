@@ -2061,9 +2061,9 @@ err_install_defrag:
 err_install_leftover_download:
   "PS5 알림에 남아 있는 다운로드가 있습니다. PS5의 알림 패널(PS 버튼 → 알림 → 다운로드)을 열어 멈춰 있는 항목을 정리한 뒤 설치를 다시 시도하세요.",
 err_install_drm_mismatch:
-  "DRM 불일치 — 이 PKG는 이 콘솔에 유효하지 않습니다. 이 pkg는 다른 계정이나 지역용으로 만들어졌습니다.",
+  "PS5가 이 패키지를 거부했습니다(0x80990036). 패키지의 인증서를 확인할 수 없었다는 뜻일 수 있습니다. 다른 패키지 사본으로 시도해 보세요.",
 err_install_entitlement:
-  "PKG 엔타이틀먼트 검사에 실패했습니다. 로그인된 PSN 계정이 이 타이틀을 소유하고 있지 않거나 지역이 일치하지 않습니다.",
+  "PS5가 이 패키지를 거부했습니다(0x80990038). 콘텐츠 ID가 PS5가 예상한 것과 다르다는 뜻일 수 있습니다. 예를 들어 다른 지역 버전 게임용 업데이트나 추가 콘텐츠일 수 있습니다.",
 err_install_no_free_space:
   "PS5의 여유 공간이 부족합니다. Settings → Storage → 공간 확보 후 다시 시도하세요.",
 err_install_parental:

@@ -2588,9 +2588,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Pozostałość po pobieraniu w powiadomieniach PS5. Otwórz panel powiadomień PS5 (Przycisk PS → Powiadomienia → Pobrane), wyczyść zawieszony wpis, a następnie ponów próbę instalacji.",
 err_install_drm_mismatch:
-  "Niezgodność DRM — ten pakiet PKG nie jest prawidłowy dla tej konsoli. Pakiet został utworzony dla innego konta lub regionu.",
+  "PS5 odrzuciła ten pakiet (0x80990036). Błąd może oznaczać, że nie udało się sprawdzić certyfikatu pakietu. Spróbuj z inną kopią pakietu.",
 err_install_entitlement:
-  "Weryfikacja uprawnień pakietu PKG nie powiodła się. Zalogowane konto PSN nie jest właścicielem tego tytułu lub region się nie zgadza.",
+  "PS5 odrzuciła ten pakiet (0x80990038). Błąd może oznaczać, że jego identyfikator zawartości nie jest tym, którego oczekiwała PS5, na przykład to aktualizacja lub dodatek do wersji gry z innego regionu.",
 err_install_no_free_space:
   "Brak wolnego miejsca na PS5. Przejdź do Ustawienia → Pamięć masowa → Zwolnij miejsce, a następnie ponów próbę.",
 err_install_parental:

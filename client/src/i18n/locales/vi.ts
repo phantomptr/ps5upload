@@ -2055,9 +2055,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Còn một bản tải sót trong thông báo PS5. Hãy mở bảng thông báo của PS5 (nút PS → Notifications → Downloads), xóa mục bị kẹt, rồi thử cài lại.",
 err_install_drm_mismatch:
-  "DRM không khớp — PKG này không hợp lệ cho máy này. Gói được tạo cho tài khoản hoặc khu vực khác.",
+  "PS5 đã từ chối gói này (0x80990036). Lỗi này có thể có nghĩa là không kiểm tra được chứng chỉ của gói. Hãy thử một bản sao khác của gói.",
 err_install_entitlement:
-  "Kiểm tra quyền sở hữu PKG thất bại. Tài khoản PSN đang đăng nhập không sở hữu tựa này, hoặc khu vực không khớp.",
+  "PS5 đã từ chối gói này (0x80990038). Lỗi này có thể có nghĩa là ID nội dung của gói không phải là ID mà PS5 chờ đợi, ví dụ bản cập nhật hoặc nội dung bổ sung cho phiên bản trò chơi của vùng khác.",
 err_install_no_free_space:
   "Hết dung lượng trống trên PS5. Settings → Storage → Free up space, rồi thử lại.",
 err_install_parental:

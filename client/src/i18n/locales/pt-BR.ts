@@ -2060,9 +2060,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Download remanescente nas notificações do PS5. Abra o painel de notificações do PS5 (botão PS → Notifications → Downloads), limpe a entrada travada e tente a instalação de novo.",
 err_install_drm_mismatch:
-  "Incompatibilidade de DRM — este PKG não é válido para este console. O pkg foi criado para outra conta ou região.",
+  "O PS5 recusou este pacote (0x80990036). O erro pode significar que não foi possível verificar o certificado do pacote. Tente outra cópia do pacote.",
 err_install_entitlement:
-  "Falha na verificação de direitos do PKG. A conta PSN conectada não possui este título, ou a região não corresponde.",
+  "O PS5 recusou este pacote (0x80990038). O erro pode significar que o ID de conteúdo dele não é o que o PS5 esperava, por exemplo uma atualização ou um complemento para a versão do jogo de outra região.",
 err_install_no_free_space:
   "Sem espaço livre no PS5. Settings → Storage → libere espaço e tente de novo.",
 err_install_parental:

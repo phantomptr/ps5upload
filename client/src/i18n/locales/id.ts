@@ -2060,9 +2060,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Unduhan tersisa di notifikasi PS5. Buka panel notifikasi PS5 (tombol PS → Notifications → Downloads), bersihkan entri yang macet, lalu coba ulang pemasangan.",
 err_install_drm_mismatch:
-  "Ketidakcocokan DRM — PKG ini tidak valid untuk konsol ini. Pkg dibuat untuk akun atau wilayah yang berbeda.",
+  "PS5 menolak paket ini (0x80990036). Kesalahan ini mungkin berarti sertifikat paket tidak dapat diperiksa. Coba salinan lain dari paket ini.",
 err_install_entitlement:
-  "Pemeriksaan entitlement PKG gagal. Akun PSN yang masuk tidak memiliki judul ini, atau wilayahnya tidak cocok.",
+  "PS5 menolak paket ini (0x80990038). Kesalahan ini mungkin berarti ID kontennya bukan yang diharapkan PS5, misalnya pembaruan atau add-on untuk versi game dari wilayah lain.",
 err_install_no_free_space:
   "Kehabisan ruang kosong di PS5. Settings → Storage → kosongkan ruang, lalu coba lagi.",
 err_install_parental:

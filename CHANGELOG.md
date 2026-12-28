@@ -32,6 +32,7 @@ What's new in ps5upload, written for humans.
 - **A folder download says "The PS5 is reading the folder…" at the start.** With very many files or a slow drive that can take minutes, and it looked stuck.
 - **A download that ends because the connection keeps breaking says so in plain words,** and how much had arrived. Start the same download into the same folder again, and it goes on from there.
 - **"Keep my set-up on this PS5" now knows the PS5 itself, not only its address.** If another PS5 has the same address, for example in a friend's network, it gets nothing, also when you confirmed it as a new one on another device.
+- **The install errors 0x80990036 and 0x80990038 are explained differently.** The app said that the package is for another account or region. By their names, they may mean that its certificate couldn't be checked, or that it has another content ID than expected.
 
 ## 14.0.14
 

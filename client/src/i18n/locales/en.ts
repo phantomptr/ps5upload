@@ -3327,9 +3327,9 @@ err_install_defrag:
 err_install_leftover_download:
   "Leftover download in PS5 notifications. Open the PS5's notification panel (PS button → Notifications → Downloads), clear the stuck entry, then retry the install.",
 err_install_drm_mismatch:
-  "DRM mismatch — this PKG isn't valid for this console. The pkg was created for a different account or region.",
+  "The PS5 refused this package (0x80990036). The error may mean that the package's certificate could not be checked. Try another copy of the package.",
 err_install_entitlement:
-  "PKG entitlement check failed. The signed-in PSN account doesn't own this title, or the region doesn't match.",
+  "The PS5 refused this package (0x80990038). The error may mean that its content ID isn't the one the PS5 expected, for example an update or add-on for another region's version of the game.",
 err_install_no_free_space:
   "Out of free space on the PS5. Settings → Storage → Free up space, then retry.",
 err_install_parental:
