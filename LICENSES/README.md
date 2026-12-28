@@ -35,7 +35,7 @@ License texts kept next to the code:
 | `apps/play/third_party/qrcodegen/` (file headers), `apps/play/third_party/jetbrains-mono/OFL.txt`, `apps/play/third_party/noto/*-OFL.txt` | MIT; SIL OFL 1.1 |
 | `payload/usbnet/NOTICE.md` | The experimental USB adapter daemon: tom-ps5-usbnet (GPL-3.0-or-later), Linux `r8152` as its reference (GPL-2.0), lwIP |
 | `third_party/lwip/COPYING` | BSD-3-Clause (lwIP, used by `tailnet/` and `payload/usbnet/`) |
-| Source file headers | ps5-app-dumper, PS5 Dump Forge, ampr_emu and elf-arsenal ports (GPL-3.0-or-later / GPL-3.0); the ProsperoSunshine `/dev/hid` pad requests in `payload/src/vpad.c` (GPL-3.0-only, Darkatek7); FreeBSD `newfs` portions (BSD-3-Clause) |
+| Source file headers | ps5-app-dumper (including its GPU companion under `payload/gpudec/`), PS5 Dump Forge, ampr_emu and elf-arsenal ports (GPL-3.0-or-later / GPL-3.0); the ProsperoSunshine `/dev/hid` pad requests in `payload/src/vpad.c` (GPL-3.0-only, Darkatek7); FreeBSD `newfs` portions (BSD-3-Clause) |
 
 Every release's complete source is this repository at the release's tag; clone it with
 `git clone --recursive --branch <tag>` so the `third_party/ava1`, `third_party/bearssl` and

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { aboveDecryptLimit, canDumpToComputer, dumpDrives, dumpSwitchedOff, firstLocalRoot, isDumpable } from "./DumpThisGame";
+import { canDumpToComputer, cpuDecrypts, decryptUnsupported, dumpDrives, firstLocalRoot, isDumpable } from "./DumpThisGame";
 import { dumpErrorKey, dumpKeptIn } from "../../state/appDump";
 
 describe("dumping from the game page", () => {
@@ -25,14 +25,12 @@ describe("dumping from the game page", () => {
     expect(isDumpable({ system: true })).toBe(false);
   });
 
-  it("knows the firmware the helper no longer decrypts on", () => {
-    expect(aboveDecryptLimit("13.60")).toBe(false);
-    expect(aboveDecryptLimit("9.60")).toBe(false);
-    expect(aboveDecryptLimit("14.00")).toBe(true);
-    expect(aboveDecryptLimit("14.23")).toBe(true);
-    expect(aboveDecryptLimit("14.40")).toBe(true);
-    expect(aboveDecryptLimit("14.42")).toBe(true);
-    expect(aboveDecryptLimit(null)).toBe(false);
+  it("knows which firmware can decrypt an on-console dump", () => {
+    for (const fw of ["13.60", "9.60", "14.00", "14.10", "14.20", "14.22", "14.23", "14.40"])
+      expect(decryptUnsupported(fw), fw).toBe(false);
+    for (const fw of ["14.01", "14.42", "15.00"]) expect(decryptUnsupported(fw), fw).toBe(true);
+    expect(decryptUnsupported("14.00", true)).toBe(true);
+    expect(decryptUnsupported(null)).toBe(false);
   });
 
   // #1263
@@ -69,8 +67,8 @@ describe("dumping from the game page", () => {
     expect(dumpErrorKey("console_gone: dump_io_failed: no durable progress for 600s; giving up").key).toBe("dump_err_gone");
   });
 
-  it("warns before a dump on the firmware where PS5s switched off", () => {
-    for (const fw of ["14.40", "14.42", "15.00"]) expect(dumpSwitchedOff(fw), fw).toBe(true);
-    for (const fw of ["13.60", "14.00", "14.23", "9.60", null]) expect(dumpSwitchedOff(fw), String(fw)).toBe(false);
+  it("says that decrypting can freeze the console only where the processor does it", () => {
+    for (const fw of ["9.60", "13.60", null]) expect(cpuDecrypts(fw), String(fw)).toBe(true);
+    for (const fw of ["14.00", "14.40", "14.42", "15.00"]) expect(cpuDecrypts(fw), fw).toBe(false);
   });
 });

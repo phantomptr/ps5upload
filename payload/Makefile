@@ -230,6 +230,12 @@ EXTRACTOR_DIR := extractor
 EXTRACTOR_ELF := $(EXTRACTOR_DIR)/ps5upload-extractor.elf
 EXTRACTOR_ELF_C := build/extractor_elf.c
 
+# The 14.xx GPU decryption helper (gpudec/, see include/gpudec.h), embedded as gpudec_elf[] +
+# gpudec_elf_len and started through the console's ELF loader by src/app_dump_gpu.c.
+GPUDEC_DIR := gpudec
+GPUDEC_ELF := $(GPUDEC_DIR)/ps5upload-gpudec.elf
+GPUDEC_ELF_C := build/gpudec_elf.c
+
 # The on-console converter (convert/, its own payload like the extractor: see include/console_convert.h),
 # embedded as ps5upload_convert_elf[] + ps5upload_convert_elf_len, which src/console_convert.c sends to
 # the console's ELF loader for each job. It is Rust built in Docker (`make console-convert` at the
@@ -271,7 +277,7 @@ SRCS :=src/rp_banner_sdk.c src/rp_banner_sdk_policy.c src/main.c src/life_port.c
         src/content_db.c src/mgmt_rpc.c src/mgmt_page_keep.c src/fs_jobs.c src/net_probe.c src/net_ports.c src/mgmt_fs.c src/path_policy.c \
         src/webui_http.c src/webui_auth.c src/webui_server.c src/webui_codec.c src/webui_api.c src/console_tasks.c src/console_queue.c src/webui_queue.c \
         src/webui_settings.c src/webui_inputlog.c src/webui_files.c src/webui_cheats_store.c src/webui_tile.c src/webui_strings.c src/webui_offline.c src/files_prefs.c src/files_handoff.c src/install_help.c src/vinput.c src/vinput_ps5.c src/vinput_relay.c src/vinput_wire.c $(VINPUT_ELF_C) src/vpad.c src/mesh.c src/storage_cleanup.c src/cleanup_rules.c src/archive_extract.c src/console_convert.c src/console_convert_wire.c $(CONVERT_ELF_C) \
-        src/app_dump.c src/app_dump_core.c src/app_dump_journal.c src/app_dump_pkg.c src/app_dump_fself.c src/app_dump_self.c src/app_dump_sha256.c $(WEBUI_TILE_ICON_C) $(EXTRACTOR_ELF_C) \
+        src/app_dump.c src/app_dump_core.c src/app_dump_journal.c src/app_dump_pkg.c src/app_dump_fself.c src/app_dump_self.c src/app_dump_gpu.c src/app_dump_sha256.c $(GPUDEC_ELF_C) $(WEBUI_TILE_ICON_C) $(EXTRACTOR_ELF_C) \
         src/pkg_info.c src/pkg_name.c src/pkg_parts.c src/webui_pkg.c src/install_cancel.c src/install_cancel_ps5.c $(WEBUI_INSTALLER_C) \
         src/leases.c src/lease_guard.c src/lease_runtime.c src/console_events.c src/library_manifest.c \
         src/webui_smb.c src/smb_shares.c src/smb_client.c smb/smbd_json.c smb/smbd_path.c $(SMBD_ELF_C) \
@@ -353,6 +359,14 @@ $(EXTRACTOR_ELF): FORCE
 $(EXTRACTOR_ELF_C): $(EXTRACTOR_ELF) Makefile
 	@mkdir -p $(dir $@)
 	(cd $(EXTRACTOR_DIR) && xxd -i ps5upload-extractor.elf) > $@.tmp && mv $@.tmp $@
+
+$(GPUDEC_ELF): FORCE
+	$(MAKE) -C $(GPUDEC_DIR) PS5_PAYLOAD_SDK="$(PS5_PAYLOAD_SDK)"
+
+$(GPUDEC_ELF_C): $(GPUDEC_ELF) Makefile
+	@mkdir -p $(dir $@)
+	cp $(GPUDEC_ELF) build/gpudec.elf
+	(cd build && xxd -i gpudec.elf) > $@.tmp && mv $@.tmp $@
 
 # Rewritten when the ELF appears, changes or goes away (FORCE: a file that may not exist cannot be
 # a prerequisite); the C file itself only when its content changed, so the helper relinks only then.
@@ -444,6 +458,8 @@ clean:
 	rm -rf build/ava1 build/blake3 $(SDK_CRT_BUILD)
 	$(MAKE) -C $(EXTRACTOR_DIR) clean
 	rm -f $(EXTRACTOR_ELF_C)
+	$(MAKE) -C $(GPUDEC_DIR) clean
+	rm -f $(GPUDEC_ELF_C) build/gpudec.elf
 	rm -f $(CONVERT_ELF_C)
 	rm -f $(WEBUI_TILE_ICON_C) $(WEBUI_PAGE_C) $(WEBUI_STRINGS_C) $(WEBUI_OFFLINE_C) build/webui_page.gz \
 		build/webui_sw.js build/webui_cache.appcache $(WEBUI_INSTALLER_C) build/webui_installer.elf $(SMBD_ELF_C) build/smbd.elf \

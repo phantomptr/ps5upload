@@ -910,7 +910,9 @@ int lease_runtime_list_json(char *out, size_t cap) {
     return leases_call(LEASE_DEVICE_CONSOLE, "{\"op\":\"list\"}", 13, out, cap);
 }
 
-const char *lease_runtime_caps_json(void) { return "{\"leases\":1,\"events\":1,\"library\":1,\"installer\":1}"; }
+const char *lease_runtime_caps_json(void) {
+    return "{\"leases\":1,\"events\":1,\"library\":1,\"installer\":1,\"gpu_decrypt\":1}";
+}
 
 static uint64_t wall_now(void) { return mesh_wall_ms(); }
 

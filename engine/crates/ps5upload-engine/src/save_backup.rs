@@ -396,10 +396,8 @@ pub(crate) fn save<T: Serialize>(name: &str, value: &T) -> std::io::Result<()> {
 /// loss soon after can leave the new name on an empty file (a backup whose older copies were
 /// already pruned, or settings read back as damaged and replaced by defaults).
 pub(crate) fn sync_file(path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)?
-        .sync_all()
+    let file = std::fs::OpenOptions::new().write(true).open(path)?;
+    ps5upload_pkg::durable::sync_all(&file)
 }
 
 /// Writes `value` to `path` through a temporary file; an error names the file.

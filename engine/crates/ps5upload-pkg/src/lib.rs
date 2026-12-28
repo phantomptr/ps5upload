@@ -12,6 +12,7 @@
 //! a CNT magic alone does not prove that a package is Sony-retail signed.
 
 pub mod addon_ids;
+pub mod durable;
 pub mod kind;
 pub mod ps3;
 

@@ -67,10 +67,63 @@ fn valid_title_id(id: &str) -> bool {
         && id[4..].bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Whether the helper may be asked to decrypt on this firmware. Never on 14.xx: consoles crashed as
-/// the first file was decrypted, and helpers up to 14.0.3 still try. Not on a firmware that can't be
-/// told either: a plain copy is better than a crash.
+/// Whether this firmware has a supported decryption path. Up to 13.60 the helper uses its CPU
+/// self-pager. On 14.xx the first attempts with that method crashed consoles; the helper now
+/// carries a GPU companion for these exact versions. A 14.xx helper is asked only when its status
+/// advertises that companion, so an older helper never gets a request that would make it try the
+/// CPU path. Unknown and newer firmware stay plain copies.
 fn may_decrypt_on(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool {
+    use ps5upload_fpkg::package_limit::Firmware;
+    firmware.is_some_and(|f| {
+        f < Firmware::new(14, 0)
+            || [
+                Firmware::new(14, 0),
+                Firmware::new(14, 10),
+                Firmware::new(14, 20),
+                Firmware::new(14, 22),
+                Firmware::new(14, 23),
+                Firmware::new(14, 40),
+            ]
+            .contains(&f)
+    })
+}
+
+/// Whether the running helper advertises its 14.xx GPU companion. Helpers before this capability
+/// do not send it and must stay on plain dumps: their 14.xx decrypt path is the CPU one that
+/// crashed consoles.
+fn status_flag(value: Option<&serde_json::Value>) -> bool {
+    value.is_some_and(|v| {
+        v.as_bool()
+            .unwrap_or_else(|| v.as_u64().is_some_and(|n| n > 0))
+    })
+}
+
+fn helper_has_gpu_decrypt(addr: &str) -> bool {
+    let m = ps5upload_core::mgmt::m::NODE_STATUS;
+    let wait = Some(ps5upload_ava1::mgmt::STATUS_TIMEOUT);
+    ps5upload_core::mgmt::call_with(addr, m, m.label, b"", wait)
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .map(|status| status_flag(status.get("caps").and_then(|c| c.get("gpu_decrypt"))))
+        .unwrap_or(false)
+}
+
+fn may_decrypt_with_capability(
+    firmware: Option<ps5upload_fpkg::package_limit::Firmware>,
+    gpu_decrypt: bool,
+) -> bool {
+    let Some(firmware) = firmware else {
+        return false;
+    };
+    firmware < ps5upload_fpkg::package_limit::Firmware::new(14, 0)
+        || (may_decrypt_on(Some(firmware)) && gpu_decrypt)
+}
+
+/// The computer-direct path fetches the mounted title after the helper answers. The 14.xx GPU
+/// companion must close the title before it can copy the code out, so that path stays a plain
+/// copy there; writing the dump on the console (USB, extended storage or /data) uses the GPU
+/// companion normally.
+fn may_decrypt_to_computer(firmware: Option<ps5upload_fpkg::package_limit::Firmware>) -> bool {
     firmware.is_some_and(|f| f < ps5upload_fpkg::package_limit::Firmware::new(14, 0))
 }
 
@@ -80,7 +133,16 @@ fn decrypt_allowed(addr: &str, want: bool) -> bool {
         return false;
     }
     let firmware = crate::game_doctor::console_firmware(addr);
-    let may = may_decrypt_on(firmware);
+    let wants_gpu = firmware.is_some_and(|f| {
+        f >= ps5upload_fpkg::package_limit::Firmware::new(14, 0) && may_decrypt_on(Some(f))
+    });
+    let gpu_cap = wants_gpu && helper_has_gpu_decrypt(addr);
+    let may = may_decrypt_with_capability(firmware, gpu_cap);
+    if wants_gpu && !gpu_cap {
+        crate::log_warn!(
+            "app_dump: {addr}: helper has no 14.xx GPU decryption capability; keeping a plain dump"
+        );
+    }
     if !may {
         crate::log_warn!(
             "app_dump: {addr}: not decrypting on firmware {}: the dump is a plain copy",
@@ -499,7 +561,15 @@ mod to_computer {
         req: &DumpReq,
         op: &ps5upload_ava1::copy::EngineOp,
     ) -> anyhow::Result<ps5upload_core::fs_ops::AppDumpResult> {
-        let decrypt = super::decrypt_allowed(addr, req.decrypt);
+        let firmware = crate::game_doctor::console_firmware(addr);
+        let decrypt =
+            super::decrypt_allowed(addr, req.decrypt) && super::may_decrypt_to_computer(firmware);
+        if req.decrypt
+            && !decrypt
+            && firmware.is_some_and(|f| f >= ps5upload_fpkg::package_limit::Firmware::new(14, 0))
+        {
+            crate::log_warn!("app_dump: {addr}: computer-direct dumps stay plain on 14.xx because the GPU companion closes the game");
+        }
         let x = ps5upload_core::fs_ops::AppDumpRequest {
             title_id: req.title_id.clone(),
             dest: STAGE.into(),
@@ -1081,15 +1151,20 @@ mod tests {
     }
 
     #[test]
-    fn decrypting_is_left_out_on_14_and_on_unknown_firmware() {
+    fn decrypting_uses_exact_14xx_gpu_versions_and_unknown_ones_stay_plain() {
         use ps5upload_fpkg::package_limit::Firmware;
         for (major, minor, may) in [
             (5, 10, true),
             (13, 60, true),
-            (14, 0, false),
-            (14, 10, false),
-            (14, 23, false),
+            (14, 0, true),
+            (14, 10, true),
+            (14, 20, true),
+            (14, 22, true),
+            (14, 23, true),
+            (14, 40, true),
+            (14, 1, false),
             (14, 42, false),
+            (14, 50, false),
             (15, 0, false),
         ] {
             assert_eq!(
@@ -1099,6 +1174,20 @@ mod tests {
             );
         }
         assert!(!may_decrypt_on(None));
+        let fw = |major, minor| Some(Firmware::new(major, minor));
+        assert!(may_decrypt_with_capability(fw(13, 60), false));
+        assert!(may_decrypt_with_capability(fw(14, 0), true));
+        assert!(may_decrypt_with_capability(fw(14, 40), true));
+        assert!(!may_decrypt_with_capability(fw(14, 0), false));
+        assert!(!may_decrypt_with_capability(fw(14, 42), true));
+        assert!(!may_decrypt_with_capability(None, true));
+        assert!(may_decrypt_to_computer(fw(13, 60)));
+        assert!(!may_decrypt_to_computer(fw(14, 0)));
+        assert!(status_flag(Some(&serde_json::json!(1))));
+        assert!(status_flag(Some(&serde_json::json!(true))));
+        assert!(!status_flag(Some(&serde_json::json!(0))));
+        assert!(!status_flag(Some(&serde_json::json!("yes"))));
+        assert!(!status_flag(None));
 
         let result = |skipped: &str| ps5upload_core::fs_ops::AppDumpResult {
             decrypt_skipped: skipped.into(),

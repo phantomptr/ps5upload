@@ -39,6 +39,7 @@
 #include <unistd.h>
 
 #include "app_dump_int.h"
+#include "app_dump_gpu.h"
 #include "webui_codec.h"
 
 const char *app_dump_root = "";
@@ -396,7 +397,8 @@ typedef struct {
     const app_dump_args_t *a;
     const app_dump_hooks_t *h;
     app_dump_result_t *r;
-    int decrypt_on; /* decrypt asked and this firmware can */
+    int decrypt_on;     /* decrypt asked and the CPU self pager can do it on this firmware */
+    int gpu_decrypt_on; /* decrypt asked and the 14.xx GPU companion can do it */
     int fself_on;
     const char *root_out; /* the folder decrypted/ goes under */
     const char *list_out; /* the folder of the title or DLC being copied: dump-missing.txt is in it */
@@ -791,6 +793,45 @@ static int decrypt_tree(dump_t *d, const char *src, const char *dst, int depth) 
     return rc;
 }
 
+/* 14.xx: the companion decrypts after the title and its add-ons were copied: it closes the game, and the
+ * mounted files go with it. Its output is already checked against
+ * the digest in each SELF, so a placed file counts as decrypted; anything unplaced or read back
+ * wrong makes the dump incomplete rather than silently claiming success. */
+static int gpu_decrypt(dump_t *d, const char *app_dir, const char *dump, const char *patch_dir,
+                       const char *patch_dump) {
+    gpudec_result_t g;
+    app_dump_hooks_t quiet = *d->h;
+    char why[160] = "";
+    int rc, undone;
+    /* What it counts are the encrypted ones; the total has every file named like one (gpu_title's caller
+     * adds those at the end). */
+    quiet.add = NULL;
+    if (ad_cancelled(d->h)) return -2;
+    note(d->h, "decrypting with the GPU - keep the game open");
+    rc = gpudec_run(&quiet, app_dir, dump, patch_dir ? patch_dir : "", patch_dump ? patch_dump : "",
+                    d->a->fself, &g, why, sizeof why);
+    undone = g.encrypted > g.misplaced ? g.encrypted : g.misplaced;
+    d->r->decrypted += (uint64_t)gpudec_placed(&g);
+    d->r->decrypt_failed += (uint64_t)(undone > 0 ? undone : 0);
+    fprintf(stderr,
+            "app_dump: GPU decryption: %d of %d placed (%d good, %d cannot be checked, %d unverified), "
+            "%d misplaced, %d still encrypted%s%s\n",
+            gpudec_placed(&g), g.files, g.good, g.uncheckable, g.unverified, g.misplaced, g.encrypted,
+            rc ? ", stopped: " : "", rc ? why : "");
+    if (rc == -2) return -2;
+    if (rc != 0) {
+        if (!d->r->cause[0])
+            fmt_cut(d->r->cause, sizeof d->r->cause, "dump_decrypt_failed: %s", why[0] ? why : "GPU helper failed");
+        return -1;
+    }
+    if (undone) {
+        fmt_cut(d->r->cause, sizeof d->r->cause,
+                "dump_decrypt_incomplete: %d executable(s) still encrypted or damaged", undone);
+        return -1;
+    }
+    return 0;
+}
+
 /* ---- package entries, appmeta, trophies ---- */
 
 static const char *const k_app_pkgs[] = {"/user/app/%s/app.pkg", "/mnt/ext1/user/app/%s/app.pkg",
@@ -896,8 +937,7 @@ static int ps5_dump(dump_t *d, const char *out) {
     }
     note(d->h, "copying appmeta and trophies");
     if ((rc = ps5_extras(d, out)) != 0) return rc;
-    if (d->decrypt_on) return decrypt_tree(d, src, out, 0);
-    return 0;
+    return d->decrypt_on ? decrypt_tree(d, src, out, 0) : 0;
 }
 
 static int ps4_meta(dump_t *d, const char *out) {
@@ -1058,6 +1098,15 @@ static int dlc_dump(dump_t *d, const char *name, const char *out) {
 }
 
 /* ---- the run ---- */
+
+/* The title's own mounts, and for a PS4 game its update's, both in `out`. */
+static int gpu_title(dump_t *d, const char *out, int ps4) {
+    char app[32], patch[32], full[APP_DUMP_PATH_MAX];
+    snprintf(app, sizeof app, "%s-app0", d->a->title_id);
+    snprintf(patch, sizeof patch, "%s-patch0", d->a->title_id);
+    if (!ps4 || cpath(full, sizeof full, "/mnt/sandbox/pfsmnt/%s", patch) != 0 || !is_dir(full)) patch[0] = '\0';
+    return gpu_decrypt(d, app, out, patch, patch[0] ? out : "");
+}
 
 static void mark_incomplete(const char *out, const char *why) {
     char path[APP_DUMP_PATH_MAX + 32], text[400];
@@ -1224,7 +1273,7 @@ static int begin_folder(dump_t *d, const char *out, int st, uint64_t job, uint64
             return rc;
     }
     /* Only the title is decrypted, not its add-ons. */
-    ad_jn_open(out, job, fp, base, st == F_GO, d->decrypt_on && out == d->root_out, &files, &bytes);
+    ad_jn_open(out, job, fp, base, st == F_GO, (d->decrypt_on || d->gpu_decrypt_on) && out == d->root_out, &files, &bytes);
     if (st == F_GO)
         fprintf(stderr, "app_dump: %s: going on; %llu files (%llu MiB) have arrived\n", out, (unsigned long long)files,
                 (unsigned long long)(bytes >> 20));
@@ -1298,7 +1347,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
                ad_base_t *base) {
     char sand[APP_DUMP_PATH_MAX], path[APP_DUMP_PATH_MAX], last[APP_DUMP_PATH_MAX];
     unsigned ndlc = 0, todo = 0, i;
-    int ps4 = app_dump_is_ps4(a->title_id), rc = 0, status, main_done = 0, main_st = F_NEW, begun = 0;
+    int ps4 = app_dump_is_ps4(a->title_id), rc = 0, status, main_done = 0, main_st = F_NEW, begun = 0, gpu_last;
     uint32_t fw;
     uint64_t job, there = 0, need;
     sizes_t sz, all;
@@ -1349,6 +1398,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
 
     if (a->decrypt) {
         if (app_dump_platform.decrypt_supported && app_dump_platform.decrypt_supported()) d.decrypt_on = 1;
+        else if (!a->lite && gpudec_available()) d.gpu_decrypt_on = 1; /* lite: the engine still needs the game open */
         else snprintf(r->decrypt_skipped, sizeof r->decrypt_skipped, "dump_decrypt_unsupported_fw");
     }
     d.fself_on = d.decrypt_on && a->fself;
@@ -1398,7 +1448,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
                 memset(&dec, 0, sizeof dec);
                 rc = app_dump_unpfs(img, NULL, 1, h, &ss.files, &ss.bytes);
                 if (rc == -1) rc = 0; /* an unreadable image fails at the copy, with its cause */
-                if (rc == 0 && d.decrypt_on) rc = size_tree(h, mnt, strlen(mnt), 0, &dec);
+                if (rc == 0 && (d.decrypt_on || d.gpu_decrypt_on)) rc = size_tree(h, mnt, strlen(mnt), 0, &dec);
                 ss.self_files = dec.self_files;
                 ss.self_bytes = dec.self_bytes;
                 ss.fp = dec.fp + file_fp("pfs_image.dat", &st, 0);
@@ -1419,7 +1469,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
         snprintf(r->cause, sizeof r->cause, "dump_cancelled");
         return APP_DUMP_E_CANCELLED;
     }
-    if (!d.decrypt_on) sz.self_files = sz.self_bytes = 0;
+    if (!d.decrypt_on && !d.gpu_decrypt_on) sz.self_files = sz.self_bytes = 0;
 
     /* The very same dump as the one that was cut off: the title, its version, the options, and every
      * file's name, size and date. Anything else starts over. */
@@ -1429,7 +1479,8 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
                         sz.bytes,
                         sz.missing,
                         sz.missing_bytes,
-                        (uint64_t)((a->decrypt ? 1 : 0) | (d.decrypt_on ? 2 : 0) | (d.fself_on ? 4 : 0) | (a->dlc ? 8 : 0))};
+                        (uint64_t)((a->decrypt ? 1 : 0) | (d.decrypt_on ? 2 : 0) | (d.fself_on ? 4 : 0) | (a->dlc ? 8 : 0) |
+                                   (d.gpu_decrypt_on ? 16 : 0) | (d.gpu_decrypt_on && a->fself ? 32 : 0))};
         job = ad_hash(ad_hash(AD_HASH_START, a->title_id, strlen(a->title_id)), v, sizeof v);
         job = hash_params(job, sand);
         if (ps4 && cpath(path, sizeof path, "/mnt/sandbox/pfsmnt/%s-patch0", a->title_id) == 0)
@@ -1480,6 +1531,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
     }
     if (h && h->set_total) h->set_total(h->arg, all.files + sz.self_files, all.bytes + sz.self_bytes);
 
+    gpu_last = d.gpu_decrypt_on && !main_done;
     if (main_done) {
         /* The title and its first add-ons are finished: their numbers, and on to the rest. */
         r->files = base->files;
@@ -1509,7 +1561,7 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
         base_now(r, &all, base);
         rc = begin_folder(&d, od, dlcs[i].st, job, dlcs[i].sz.fp, base);
         /* Only now, so that at every moment one unfinished folder says how far the dump is. */
-        if (last[0]) finish_folder(&d, last);
+        if (last[0] && !(gpu_last && strcmp(last, r->path) == 0)) finish_folder(&d, last);
         last[0] = '\0';
         if (rc == 0) rc = dlc_dump(&d, dlcs[i].name, od);
         if (ad_jn_close() != 0 && rc == 0) rc = fail_io(&d, "copy", od);
@@ -1520,6 +1572,18 @@ static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_res
             fmt_cut(last, sizeof last, "%s", od);
         } else {
             mark_incomplete(od, rc == -2 ? "stopped" : r->cause);
+        }
+    }
+    if (rc == 0 && gpu_last) {
+        /* Last of all, because it closes the game. Until it is through the title stays unfinished, with
+         * its journal: what was copied is kept if the console goes off now. */
+        if (last[0] && strcmp(last, r->path) != 0) finish_folder(&d, last);
+        fmt_cut(last, sizeof last, "%s", r->path);
+        main_done = 0;
+        rc = gpu_title(&d, r->path, ps4);
+        if (rc == 0) {
+            ad_add(h, sz.self_files, sz.self_bytes);
+            main_done = begun = 1;
         }
     }
     /* What the title and its add-ons came to, before the last of them is finished. */

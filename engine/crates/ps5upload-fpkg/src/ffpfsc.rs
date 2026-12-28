@@ -603,7 +603,7 @@ fn write_image(
     out.set_len(image_size)?;
     out.seek(SeekFrom::Start(0))?;
     out.write_all(&metadata(inner, stored, raw_size, compressed, time))?;
-    out.sync_all()?;
+    ps5upload_pkg::durable::sync_all(&out)?;
     Ok((
         WrapReport {
             output: out_path.to_path_buf(),

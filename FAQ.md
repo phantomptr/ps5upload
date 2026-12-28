@@ -2624,8 +2624,11 @@ Open a game for everything you can do with it:
 - **On <console>**: the installed game's upkeep: **Suspend** and **Resume** while it runs,
   **Uninstall**, **Hide from home screen** / **Show on home screen**, **Fix permissions**,
   **Backport**, **Copy to Collection** and **Dump this game** (copy it to a USB drive or the
-  console, a plain copy or, on firmware up to 13.60, with its executables decrypted; its progress shows on the page and in
-  the progress bar). It warns when the game needs ShadowMount+ running.
+  console, a plain copy or with its executables decrypted. Firmware up to 13.60 uses the CPU
+  pager; 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40 use the GPU companion, which closes the
+  game after preparing the executables. Other firmware and dumps sent straight to the computer
+  remain plain copies; progress shows on the page and in the progress bar). It warns when the
+  game needs ShadowMount+ running.
 - **On the PS5's drives**: each folder and image the game is in, with **Play**, **Mount**,
   **Unmount**, **Edit files**, **Details**, and in **⋯**: **Add to home screen** (and **patch
   DRM**), **Remove from home screen**, **Backup to folder…**, **Permission 777**, **Convert…**,

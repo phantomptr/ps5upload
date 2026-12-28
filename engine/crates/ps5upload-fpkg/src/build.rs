@@ -1128,7 +1128,7 @@ fn build_mode(
                 out.write_all(&outer.image)?;
                 out.write_all(&cnt.bytes)?;
                 out.write_all(&si)?;
-                out.sync_all()?;
+                ps5upload_pkg::durable::sync_all(&out)?;
             }
             let total = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
             notes.extend(fit_of(total, false).note);
@@ -1834,7 +1834,7 @@ fn probe_write_rate(dir: &Path, fill: &[u8]) -> Option<f64> {
         for _ in 0..WRITE_PROBE / chunk.len() {
             f.write_all(&chunk)?;
         }
-        f.sync_all()?;
+        ps5upload_pkg::durable::sync_all(&f)?;
         Ok(WRITE_PROBE as f64 / started.elapsed().as_secs_f64().max(1e-6))
     })();
     let _ = std::fs::remove_file(&path);

@@ -448,6 +448,19 @@ fn kept_manifest(m: &Manifest) -> io::Result<Manifest> {
     Ok(kept)
 }
 
+/// What a Mac says when the folder is on a network share: AVA1 has synced every file of the batch, and
+/// then asks the drive to empty its cache, which a share can't (#1393).
+fn share_on_a_mac(e: &io::Error) -> bool {
+    cfg!(target_vendor = "apple") && ps5upload_pkg::durable::cannot_flush(e)
+}
+
+fn no_drive_flush(done: io::Result<()>) -> io::Result<()> {
+    match done {
+        Err(e) if share_on_a_mac(&e) => Ok(()),
+        done => done,
+    }
+}
+
 impl Sink for CheckedSink {
     /// The checks that need nothing from the disk, run by the library before the job's journal
     /// or manifest is written (ava1 1.0.13): a manifest refused here leaves no trace. `prepare`
@@ -500,7 +513,7 @@ impl Sink for CheckedSink {
         self.inner.write_whole_root(id, root, data)
     }
     fn sync(&self, ids: &[u32]) -> io::Result<()> {
-        self.inner.sync(ids)
+        no_drive_flush(self.inner.sync(ids))
     }
     // The durable-by-log hooks go to the `LocalSink` too (the log is its decision: on by
     // default off macOS, `AVA1_LOG_SMALL` to override), or a download would never
@@ -509,7 +522,13 @@ impl Sink for CheckedSink {
         self.inner.enable_log(dir)
     }
     fn sync_batch(&self, small: &[u32], large: &[u32]) -> io::Result<Vec<LoggedGroup>> {
-        self.inner.sync_batch(small, large)
+        match self.inner.sync_batch(small, large) {
+            Err(e) if share_on_a_mac(&e) => {
+                let all: Vec<u32> = small.iter().chain(large).copied().collect();
+                self.sync(&all).map(|()| Vec::new())
+            }
+            done => done,
+        }
     }
     fn batch_journaled(&self, groups: &[LoggedGroup]) {
         self.inner.batch_journaled(groups)
@@ -876,7 +895,7 @@ impl Sink for ZipSink {
         let mut out = zip.finish().map_err(zip_err)?;
         out.flush()?;
         let f = out.into_inner().map_err(|e| e.into_error())?;
-        f.sync_all()?;
+        ps5upload_pkg::durable::sync_all(&f)?;
         drop(f);
         std::fs::rename(&self.part, &self.dest)?; // same directory by construction
         st.finished = true;

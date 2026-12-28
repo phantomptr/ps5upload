@@ -1266,7 +1266,7 @@ fn write_log(path: &Path, log: &UndoLog) -> std::io::Result<()> {
     {
         let mut f = std::fs::File::create(&tmp)?;
         std::io::Write::write_all(&mut f, &bytes)?;
-        f.sync_all()?;
+        ps5upload_pkg::durable::sync_all(&f)?;
     }
     std::fs::rename(&tmp, path)?;
     // The rename itself. A folder cannot be opened for this on Windows, which journals it anyway.

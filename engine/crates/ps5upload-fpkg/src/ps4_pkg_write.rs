@@ -2580,7 +2580,7 @@ pub fn write(
     // On the drive before the package is read back and named: `File::flush` does nothing, and
     // a write the system only reports late (a full or failing drive, a network share) then
     // went unseen, leaving a package under its name that was not all there.
-    out.sync_all()?;
+    ps5upload_pkg::durable::sync_all(&out)?;
 
     // What the package reads back as: the image's files, then the container's.
     for (f, file) in inner.tree.files.iter().enumerate() {

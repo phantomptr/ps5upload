@@ -42,9 +42,9 @@ export function firstLocalRoot(roots: string[]): string {
   return roots.find((r) => r && !r.includes("://")) ?? "";
 }
 
-/** The last firmware the helper decrypts on (pagertab_offset in payload/src/app_dump_self.c); above it a
- *  dump is a plain copy, because decrypting crashed consoles on 14.xx. */
-const LAST_DECRYPT_FW = [13, 60];
+/** 14.x versions with the helper's GPU companion; it closes the title, so computer-direct dumps
+ *  (which fetch it afterwards) stay plain there. */
+const GPU_DECRYPT_MINOR = [0, 10, 20, 22, 23, 40];
 
 /** Drives a dump can go to: USB and extended storage first, the internal drive last. */
 export function dumpDrives(vols: Volume[]): Volume[] {
@@ -72,22 +72,19 @@ export function isDumpable(t: Pick<InstalledTitle, "system">): boolean {
   return !t.system;
 }
 
-/** Firmware on which PS5s switched off in the middle of a dump (#1380: 14.40 and 14.42; newer is
- *  not known to be better). */
-export function dumpSwitchedOff(fw: string | null): boolean {
-  const [major, minor] = (fw ?? "").split(".").map(Number);
-  return major > 14 || (major === 14 && minor >= 40);
+/** Whether decryption stays a plain copy on this firmware and destination. */
+export function decryptUnsupported(fw: string | null, toComputer = false): boolean {
+  if (!fw) return false;
+  const [maj, min] = fw.split(".").map(Number);
+  if (!Number.isFinite(maj)) return false;
+  if (maj < 14) return false;
+  return maj > 14 || toComputer || !GPU_DECRYPT_MINOR.includes(min || 0);
 }
 
-/** Firmware ("14.00") above the last one the helper decrypts on. */
-export function aboveDecryptLimit(fw: string | null): boolean {
-  if (!fw) return false;
-  const [maj, min] = fw.split(".").map((n) => Number.parseInt(n, 10));
-  if (!Number.isFinite(maj)) return false;
-  return (
-    maj > LAST_DECRYPT_FW[0] ||
-    (maj === LAST_DECRYPT_FW[0] && (min || 0) > LAST_DECRYPT_FW[1])
-  );
+/** Up to 13.60 (and when the firmware isn't known) the helper decrypts while the game runs, which can
+ *  freeze the console; from 14.00 it never does it that way. */
+export function cpuDecrypts(fw: string | null): boolean {
+  return !((Number.parseInt(fw ?? "", 10) || 0) >= 14);
 }
 
 /** This console's dumps of this title, oldest first. */
@@ -366,7 +363,7 @@ export function DumpOptions({
 
   const start = () => {
     if (toComputer ? !localDir : !root) return;
-    const canDecrypt = decrypt && !aboveDecryptLimit(fw);
+    const canDecrypt = decrypt && !decryptUnsupported(fw, toComputer);
     add(host, name || titleId, {
       titleId,
       dest: root,
@@ -425,7 +422,7 @@ export function DumpOptions({
           {tr(
             "dump_needs",
             { size: formatBytes(needs) },
-            "Needs about {size}. The exact size is known once the dump has started.",
+            "At least {size}. Games are stored compressed on the PS5, so the dump can be more than twice as big. The exact size is known once the dump has started.",
           )}
         </p>
       )}
@@ -462,15 +459,6 @@ export function DumpOptions({
             `The game's files are copied to ${root || `…/${DUMP_FOLDER}`}. Its files exist only while it runs, so it is started if it is not running; leave it running until the dump finishes.`,
           )}
         </p>
-      )}
-      {dumpSwitchedOff(fw) && (
-        <Callout tone="warn" title={tr("dump_off_risk", undefined, "A dump can switch this PS5 off")}>
-          {tr(
-            "dump_off_risk_body",
-            undefined,
-            "On firmware 14.40 and 14.42, several PS5s switched off while Grand Theft Auto VI was being dumped. The cause isn't known yet. For others the same dump finished without trouble. A drive that is being written to at that moment can be damaged.",
-          )}
-        </Callout>
       )}
       {existing && !toComputer && (
         <Callout
@@ -538,19 +526,19 @@ export function DumpOptions({
         />
         {decrypt && (
           <Callout
-            tone="warn"
-            title={tr(
-              "dump_decrypt_risk",
-              undefined,
-              "Decrypting can freeze the console",
-            )}
+            tone={cpuDecrypts(fw) ? "warn" : "info"}
+            title={
+              cpuDecrypts(fw)
+                ? tr("dump_decrypt_risk", undefined, "Decrypting can freeze the console")
+                : tr("dump_decrypt", undefined, "Decrypt the game's executables")
+            }
           >
             {tr(
               "dump_decrypt_risk_body",
               undefined,
-              "To decrypt, the helper briefly swaps a part of the system every program uses for each executable. If the game reads a file at that moment the console can freeze and need a hard power-off. Stay on the game's start screen while it runs. Firmware up to 13.60 only; on newer firmware the dump is a plain copy.",
+              "Up to 13.60, the helper uses the CPU pager and you should stay on the game's start screen. On 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40 it uses the GPU and closes the game first. Other firmware and dumps sent straight to the computer remain plain copies.",
             )}
-            {aboveDecryptLimit(fw) && (
+            {decryptUnsupported(fw, toComputer) && (
               <p className="mt-1 font-medium">
                 {tr(
                   "dump_decrypt_fw_over",
