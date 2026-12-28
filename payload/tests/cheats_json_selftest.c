@@ -168,7 +168,23 @@ static void version_lock_and_silent_keys(void) {
     CHECK(cj_version_lock_ok(1, NULL, NULL, NULL) == 0);
 }
 
+/* What a location's offset counts from (#1401). */
+static void a_named_section_is_not_a_module(void) {
+    /* From a published file: the offset is the whole way from the start of the game. */
+    CHECK(cj_loc_module("{\"offset\":\"A2A3F00\",\"on\":\"01\",\"off\":\"00\",\"sectionName\":\"executable\","
+                        "\"sectionProtection\":3,\"logicalOffset\":\"4F3F00\",\"section\":6,"
+                        "\"sectionOffset\":\"4B3F00\"}", 6) == 0);
+    CHECK(cj_loc_module("{\"sectionOffset\" : \"4B3F00\",\"section\":6}", 6) == 0);
+    /* An older file's section is a module, as before. */
+    CHECK(cj_loc_module("{\"offset\":\"A0\",\"section\":2}", 2) == 2);
+    CHECK(cj_loc_module("{\"offset\":\"A0\"}", 0) == 0);
+    /* Only the key itself counts. */
+    CHECK(cj_has_key("{\"name\":\"sectionOffset\"}", "sectionOffset") == 0);
+    CHECK(cj_has_key("{\"mysectionOffset\":1}", "sectionOffset") == 0);
+}
+
 int main(void) {
+    a_named_section_is_not_a_module();
     version_lock_and_silent_keys();
     game_name_is_the_files_own();
     slips_do_not_lose_it();

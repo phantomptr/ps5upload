@@ -12,6 +12,7 @@
 
 use std::time::{Duration, Instant};
 
+use ps5upload_core::diagnostics::{loader_port_on_console, LoaderPort};
 use ps5upload_core::health::{CheckCategory, CheckStatus, HealthCheck};
 use ps5upload_core::payload_lifecycle::{probe_port, INSTALLER_PORT, PS5_LOADER_PORT};
 
@@ -26,7 +27,13 @@ fn check(id: &str, title: &str, status: CheckStatus, detail: impl Into<String>) 
 
 /// The console's ELF loader port. Closed is a warning, not a failure: everything already
 /// running keeps working, but the helper cannot be sent again and no payload can be loaded.
-pub(crate) fn loader_port_check(open: Result<(), String>) -> HealthCheck {
+///
+/// `on_ps5`: how the port looks on the PS5 itself, when its helper said. A loader that is there but
+/// takes payloads only from the PS5 is not fixed by running the jailbreak's loader again (#1397).
+pub(crate) fn loader_port_check(
+    open: Result<(), String>,
+    on_ps5: Option<LoaderPort>,
+) -> HealthCheck {
     match open {
         // #1006: a helper is being sent or is still starting: the loader is left alone.
         Err(e) if e == ps5upload_core::loader_gate::NOT_CHECKED => check(
@@ -48,11 +55,23 @@ pub(crate) fn loader_port_check(open: Result<(), String>) -> HealthCheck {
             CheckStatus::Warn,
             format!("Nothing answered on port {PS5_LOADER_PORT} ({e})."),
         )
-        .with_remedy(
-            "The helper that is already running keeps working, but it cannot be sent again or \
-             updated, and no other payload can be loaded, until a loader listens again. Run \
-             your jailbreak's loader (or its autoloader) on the PS5.",
-        ),
+        .with_remedy(match on_ps5 {
+            Some(LoaderPort::ConsoleOnly) => format!(
+                "The helper that is already running keeps working. {} To update only the helper, \
+                 press Send helper, then Update for the next restart.",
+                LoaderPort::ConsoleOnly.meaning()
+            ),
+            Some(LoaderPort::Open) => format!(
+                "The helper that is already running keeps working. {}",
+                LoaderPort::Open.meaning()
+            ),
+            Some(LoaderPort::Closed) | None => {
+                "The helper that is already running keeps working, but it cannot be sent again or \
+                 updated, and no other payload can be loaded, until a loader listens again. Run \
+                 your jailbreak's loader (or its autoloader) on the PS5."
+                    .to_string()
+            }
+        }),
     }
 }
 
@@ -290,8 +309,18 @@ pub(crate) fn data_dir_check(
 
 /// The loader's line: its port probed, unless a helper is being sent there or was a moment ago
 /// (then "not checked", #1006: the scan Home runs had connected inside that window).
-fn loader_check(host: &str, port: u16) -> HealthCheck {
-    loader_port_check(probe_port(host, port, PORT_TIMEOUT))
+///
+/// `helper`: the management address of a helper that answers, asked how the port looks there when it
+/// can't be reached from here.
+fn loader_check(host: &str, port: u16, helper: Option<&str>) -> HealthCheck {
+    let open = probe_port(host, port, PORT_TIMEOUT);
+    let on_ps5 = match (&open, helper) {
+        (Err(e), Some(addr)) if e != ps5upload_core::loader_gate::NOT_CHECKED => {
+            loader_port_on_console(addr)
+        }
+        _ => None,
+    };
+    loader_port_check(open, on_ps5)
 }
 
 /// Runs the network checks against `addr` (the console's management address).
@@ -301,7 +330,11 @@ pub(crate) fn network_checks(addr: &str, helper_up: bool) -> Vec<HealthCheck> {
     let host = crate::pkg_install::strip_host_port(addr);
     let mut out = Vec::new();
 
-    out.push(loader_check(&host, PS5_LOADER_PORT));
+    out.push(loader_check(
+        &host,
+        PS5_LOADER_PORT,
+        helper_up.then_some(addr),
+    ));
 
     let in_container = crate::pkg_install::in_container();
     if let Some(c) = container_address_check(
@@ -394,7 +427,7 @@ mod tests {
         let host = TestLoader::HOST;
         loader.sent_helper();
 
-        let scan = loader_check(host, loader.port);
+        let scan = loader_check(host, loader.port, None);
         assert_eq!(scan.status, CheckStatus::Skip, "{scan:?}");
         assert!(scan.detail.starts_with("Not checked"), "{}", scan.detail);
 
@@ -422,7 +455,10 @@ mod tests {
         );
 
         loader.settled();
-        assert_eq!(loader_check(host, loader.port).status, CheckStatus::Pass);
+        assert_eq!(
+            loader_check(host, loader.port, None).status,
+            CheckStatus::Pass
+        );
         let path = crate::tailnet_api::tests_probe_all(host, &[loader.port]);
         assert_eq!(
             (path[0]["open"].clone(), path[0]["checked"].clone()),
@@ -433,10 +469,24 @@ mod tests {
 
     #[test]
     fn a_closed_loader_port_is_a_warning_that_says_what_still_works() {
-        let c = loader_port_check(Err("connection refused".into()));
+        let c = loader_port_check(Err("connection refused".into()), None);
         assert_eq!(c.status, CheckStatus::Warn);
         assert!(c.remedy.contains("keeps working"));
-        assert_eq!(loader_port_check(Ok(())).status, CheckStatus::Pass);
+        assert!(c.remedy.contains("jailbreak's loader"));
+        assert_eq!(loader_port_check(Ok(()), None).status, CheckStatus::Pass);
+    }
+
+    /// #1397: the loader was running and took payloads only from the PS5 itself; the advice was to
+    /// run it.
+    #[test]
+    fn a_loader_only_the_ps5_reaches_gets_its_own_advice() {
+        let of = |p| loader_port_check(Err("timed out".into()), Some(p)).remedy;
+        let only = of(LoaderPort::ConsoleOnly);
+        assert!(only.contains("only by the PS5 itself"), "{only}");
+        assert!(only.contains("Update for the next restart"), "{only}");
+        assert!(!only.contains("jailbreak's loader"), "{only}");
+        assert!(of(LoaderPort::Open).contains("firewall"));
+        assert!(of(LoaderPort::Closed).contains("jailbreak's loader"));
     }
 
     #[test]

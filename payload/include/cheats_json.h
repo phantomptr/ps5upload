@@ -127,6 +127,27 @@ static inline int cj_str(const char *json, const char *key, char *out, size_t ca
     return cj_str_before(json, NULL, key, out, cap);
 }
 
+/* Whether an object has `"key":` at all, whatever its value. */
+static inline int cj_has_key(const char *json, const char *key) {
+    size_t klen = strlen(key);
+    for (const char *p = json; (p = strstr(p, key)); p += klen) {
+        const char *q = p + klen;
+        if (p == json || p[-1] != '"' || *q != '"') continue;
+        for (q++; *q == ' ' || *q == '\t' || *q == '\r' || *q == '\n'; q++) {}
+        if (*q == ':') return 1;
+    }
+    return 0;
+}
+
+/* The module a location's offset counts from, given its "section" number: 0 is the game itself.
+ * Newer files name the memory section a location lies in ("sectionName", "sectionOffset") beside an
+ * "offset" that already counts from the start of the game, like one with no section at all. Their
+ * "section" is that section's number, not a module's: the 72 published files that have it (2026-12-28)
+ * point at those places from the game's own code by exactly that offset (#1401). */
+static inline int cj_loc_module(const char *location, int section) {
+    return cj_has_key(location, "sectionOffset") ? 0 : section;
+}
+
 /* p at the opening quote: the byte after the closing one, or NULL when the text ends first. */
 static inline const char *cj_skip_string(const char *p) {
     for (p++; *p; p++) {

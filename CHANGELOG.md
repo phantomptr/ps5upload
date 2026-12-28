@@ -6,6 +6,13 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Cheats no longer stop with "module 6 is not loaded" (#1401).** Newer cheat files describe a place in the game in a new way, and the helper took a part of it for something else. That hit 72 of the files the app offers, such as LEGO Batman. Needs the new helper; not tried on a real PS5.
+- **iPhone and iPad: the app keeps asking for the controller while you play (#1400).** It asked only once when Play opened, which can be too early after the app was started again. The log now also says which controllers the app sees. Not tried on a real iPad.
+- **Health Check gives the right advice when the PS5's loader only takes payloads from the PS5 itself (#1397).** It told you to run the loader, which was already running. Now it names **Update for the next restart**.
+
+## 14.0.14
+
+
 - **Game dumps can decrypt on firmware 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40.** The executables are read through the graphics chip there, not in the way that crashed the PS5 before. The game closes by itself for it, after everything else is copied. This is for a dump to a drive on the PS5; a dump straight to the computer stays a plain copy on 14.xx, and so does every dump on 14.42. Needs the new helper; not tried on a real PS5.
 - **On firmware 14 you can allow cheats that change a game's program code (#1389).** The switch is in **Cheats** and is off until you turn it on. On some PS5s such a cheat crashes the PS5, on others they worked. If it crashes at the start of a game, the helper pauses that game's cheats by itself. Needs the new helper; not tried on a real PS5.
 - **The space shown before a dump is now "at least" (#1380).** Games are stored compressed on the PS5, so a dump can be more than twice as big. The exact size is known once it has started.
