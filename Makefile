@@ -498,6 +498,12 @@ elfldr: setup-payload
 	@rm -f third_party/elfldr/*.o
 	@echo "✓ Built third_party/elfldr/elfldr-ps5.elf"
 
+# The checked-in ELF is still what those sources build: scripts/check-elfldr-build.mjs builds them
+# in a temporary folder and compares strings, symbols and entry points. Never writes the ELF.
+.PHONY: check-elfldr
+check-elfldr: setup-payload
+	@node scripts/check-elfldr-build.mjs
+
 send-payload: payload
 	@echo "Sending payload to $(PS5_HOST):$(PS5_LOADER_PORT) ..."
 	@if ! command -v python3 >/dev/null 2>&1; then \
@@ -1037,7 +1043,7 @@ $(BEARSSL_HOST_LIB): $(BEARSSL_HOST_OBJS)
 	@rm -f $@
 	@ar rcs $@ $^
 
-test-payload: payload
+test-payload: payload check-elfldr
 	@echo "Validating payload binaries..."
 	@for elf in "$(PAYLOAD_ELF)" "$(INSTALLER_ELF)"; do \
 		if [ ! -s "$$elf" ]; then \
