@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "เซฟจาก {when} กลับมาแล้ว เซฟที่ถูกแทนที่เก็บไว้เป็นข้อมูลสำรองในไดรฟ์ภายใน",
   "cw_saves_restoring": "กำลังกู้คืนเซฟของ {name}…",
   "cw_saves_running": "{name} กำลังทำงานอยู่ ปิดเกมก่อนกู้คืนเซฟ",
+  "cw_saves_sort_backup": "สำรองล่าสุด",
   "cw_saves_title": "เซฟ",
   "cw_saves_where": "เก็บไว้ใน PS5 เครื่องนี้ที่ {path}",
   "cw_saves_where_usb": "เก็บไว้ในไดรฟ์ USB ที่ {path}",

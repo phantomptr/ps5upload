@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "Visszakerült a(z) {when} mentés. A lecserélt mentés biztonsági másolatként a belső meghajtón van.",
   "cw_saves_restoring": "{name} mentésének visszaállítása…",
   "cw_saves_running": "A(z) {name} fut. Zárd be, mielőtt mentést állítasz vissza.",
+  "cw_saves_sort_backup": "Utolsó másolat",
   "cw_saves_title": "Mentések",
   "cw_saves_where": "Ezen a PS5-ön: {path}",
   "cw_saves_where_usb": "Az USB-meghajtón: {path}",

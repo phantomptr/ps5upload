@@ -4,6 +4,7 @@ import { ApiError } from "../api";
 import { SECTIONS } from "../sections";
 import { t } from "../strings";
 import { backupPlaces, SavesView, type SavesViewProps } from "./Saves";
+import { loadSavesOrder, orderSaves, togglePin, type SavesOrder } from "./view";
 import {
   BACKUP_ROOT,
   backUp,
@@ -259,6 +260,9 @@ const view = (over: Partial<SavesViewProps> = {}): SavesViewProps => ({
   askError: null,
   places: backupPlaces([]),
   place: BACKUP_ROOT,
+  order: { sort: "backup", pins: [] },
+  onSort: vi.fn(),
+  onPin: vi.fn(),
   onPlace: vi.fn(),
   onUser: vi.fn(),
   onOpen: vi.fn(),
@@ -331,6 +335,68 @@ describe("Saves section", () => {
     expect(out).toContain(`data-place="${usb}"`);
     expect(out).toMatch(new RegExp(`aria-pressed="true"[^>]*data-place="${usb}"`));
     expect(out).toContain(t("cw_saves_where_usb", { path: `${usb}/${U}/PPSA04609` }));
+  });
+});
+
+describe("a long list of backups or games (#1396)", () => {
+  it("has Close above the backups, outside the part that scrolls, and says where the backups are", () => {
+    const h = html({ open: "PPSA04609" });
+    const close = h.indexOf('data-action="save-sheet-close"');
+    expect(close).toBeGreaterThan(-1);
+    expect(close).toBeLessThan(h.indexOf('class="cw-saves-body"'));
+    expect(h.indexOf('class="cw-saves-body"')).toBeLessThan(h.indexOf("data-backup="));
+    expect(h).toContain(`data-shown-place="${BACKUP_ROOT}">${t("cw_saves_place")} ${t("cw_home_vol_internal")}<`);
+    const usb = usbBackupRoot("/mnt/usb0");
+    const onUsb = html({ places: [...backupPlaces([]), { root: usb, label: "USB drive (usb0)" }], place: usb, open: "PPSA04609" });
+    expect(onUsb).toContain(`${t("cw_saves_place")} USB drive (usb0)<`);
+  });
+
+  it("marks a pinned game on its card and in its window", () => {
+    const order: SavesOrder = { sort: "name", pins: ["PPSA04609"] };
+    expect(html({ order })).toContain("cw-saves-pin");
+    expect(html()).not.toContain("cw-saves-pin");
+    expect(html({ order, open: "PPSA04609" })).toMatch(/data-action="save-pin" aria-pressed="true"/);
+    expect(html({ open: "PPSA04609" })).toMatch(/data-action="save-pin" aria-pressed="false"/);
+  });
+
+  const save = (titleId: string) => ({ titleId, kinds: ["savedata" as const] });
+  const list = ["CUSA00001", "CUSA00002", "CUSA00003", "CUSA00004"].map(save);
+  const names = new Map([
+    ["CUSA00001", "Zelos"],
+    ["CUSA00002", "Astro"],
+    ["CUSA00003", "Moss"],
+  ]);
+  const made = new Map([
+    ["CUSA00001", [{ name: "b", when: 200, auto: false }, { name: "a", when: 1, auto: false }]],
+    ["CUSA00002", []],
+    ["CUSA00003", [{ name: "c", when: 100, auto: true }]],
+  ]);
+  const ids = (o: SavesOrder, b: typeof made | null) => orderSaves(list, o, names, b).map((s) => s.titleId.slice(-1)).join("");
+
+  it("puts the last backed up game first, or goes A to Z, the pinned ones on top either way", () => {
+    expect(ids({ sort: "backup", pins: [] }, made)).toBe("1324");
+    expect(ids({ sort: "name", pins: [] }, made)).toBe("2314");
+    expect(ids({ sort: "name", pins: ["CUSA00004", "CUSA00001"] }, made)).toBe("1423");
+    expect(ids({ sort: "backup", pins: ["CUSA00002"] }, made)).toBe("2134");
+    // still reading: A to Z, so the cards move once
+    expect(ids({ sort: "backup", pins: [] }, null)).toBe("2314");
+  });
+
+  it("pins and unpins, and reads only what it can use of what the browser kept", () => {
+    const one = togglePin({ sort: "name", pins: [] }, "CUSA00001");
+    expect(one).toEqual({ sort: "name", pins: ["CUSA00001"] });
+    expect(togglePin(one, "CUSA00001").pins).toEqual([]);
+    const kept = (v: string | null) => vi.stubGlobal("localStorage", { getItem: () => v });
+    try {
+      kept(JSON.stringify({ sort: "name", pins: ["CUSA00001", 7, "../x"] }));
+      expect(loadSavesOrder()).toEqual({ sort: "name", pins: ["CUSA00001"] });
+      kept("{");
+      expect(loadSavesOrder()).toEqual({ sort: "backup", pins: [] });
+      kept(null);
+      expect(loadSavesOrder()).toEqual({ sort: "backup", pins: [] });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

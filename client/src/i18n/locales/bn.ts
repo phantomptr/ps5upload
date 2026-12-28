@@ -6590,6 +6590,7 @@ c2c_test_deep_bad: "4 KiB-এর পরীক্ষামূলক পাঠা�
 "cw_sync_stale": "{when} থেকে আপডেট হয়নি। {device}-এ কি PS5Upload চলছে?",
 "cw_saves_none": "এই PS5-এ {name}-এর কোনো গেম সেভ নেই।",
 "cw_saves_refresh": "রিফ্রেশ",
+"cw_saves_sort_backup": "সর্বশেষ ব্যাকআপ",
 "cw_saves_backups_none": "এখনও কোনো ব্যাকআপ নেই",
 "cw_saves_backups_one": "১টি ব্যাকআপ",
 "cw_saves_backups_n": "{n}টি ব্যাকআপ",

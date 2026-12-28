@@ -1718,6 +1718,11 @@ button {
     flex-direction: column;
     align-items: stretch;
   }
+  /* Over the buttons now: its 16rem beside them would be its height (#1396). */
+  .cw-libpart-text {
+    flex: none;
+    min-width: 0;
+  }
   .cw-libpart-actions {
     justify-content: flex-start;
     margin: 0.4rem 0 0;
@@ -1735,6 +1740,10 @@ button {
   flex: 1;
   min-width: 0;
 }
+.cw-saves-place {
+  margin: 0 0 0.4rem;
+  margin-inline-end: 0.6rem;
+}
 .cw-saves-users .cw-button {
   margin: 0 0 0.4rem;
   margin-inline-end: 0.6rem;
@@ -1744,11 +1753,56 @@ button {
   color: var(--color-accent);
   box-shadow: inset 0 0 0 2px var(--color-accent);
 }
+/* The game and Close stay, the backups scroll under them (#1396). With too little height for that,
+   the dialog scrolls as a whole, as .cw-confirm does. */
 .cw-dialog.cw-saves-sheet {
+  display: flex;
+  flex-direction: column;
   width: 56rem;
 }
+.cw-saves-sheet > .cw-game-sheet-head {
+  flex: none;
+}
+.cw-saves-sheet > .cw-game-sheet-head > .cw-game-text {
+  flex: 1;
+  min-width: 0;
+}
+.cw-saves-sheet > .cw-game-sheet-head > .cw-button {
+  flex: none;
+  align-self: flex-start;
+  margin-inline-start: 0.8rem;
+}
+.cw-saves-body {
+  flex: 1 1 auto;
+  min-height: 12rem;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  /* room for the focus ring of what is inside, which a scroll box would cut */
+  margin: 0 -0.5rem;
+  padding: 0.3rem 0.5rem 0;
+}
 .cw-saves-actions {
-  margin: 0 0 0.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 0.4rem;
+}
+.cw-saves-actions .cw-button {
+  margin: 0 0 0.4rem;
+}
+/* At the far side, under Close: ↓ from Close goes here, not to the first backup's Delete. */
+.cw-saves-actions .cw-button + .cw-button {
+  margin-inline-start: auto;
+}
+.cw-saves-pin {
+  position: absolute;
+  top: 0.8rem;
+  inset-inline-end: 0.8rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0.25rem;
+  border-radius: var(--radius-control);
+  background: var(--color-float);
+  color: var(--color-accent);
 }
 .cw-saves-list {
   max-height: none;
@@ -1759,6 +1813,87 @@ button {
 .cw-saves-where {
   font-size: 0.75rem;
   word-break: break-all;
+}
+/* A phone (#1396): the backups are one flat list of low rows, the date and size beside the buttons
+   (over them where the words are long). */
+@media (max-width: 40rem) {
+  /* As wide as its buttons: at nothing it shared a line with the toolbar's others and lay over them. */
+  .cw-saves-users {
+    flex: 1 1 auto;
+  }
+  .cw-dialog.cw-saves-sheet {
+    padding: 0.8rem 0.9rem;
+  }
+  .cw-saves-sheet .cw-gcover.is-big {
+    width: 3rem;
+    padding-top: 3rem;
+    margin-inline-end: 0.7rem;
+  }
+  /* two lines of a long name, as on its card */
+  .cw-saves-sheet .cw-sheet-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    font-size: 1.05rem;
+    line-height: 1.2;
+  }
+  .cw-saves-sheet > .cw-game-sheet-head > .cw-button,
+  .cw-saves-refresh {
+    padding: 0.6rem;
+  }
+  .cw-saves-actions .cw-button {
+    padding: 0.45rem 0.8rem;
+  }
+  .cw-saves-sheet > .cw-game-sheet-head > .cw-button span,
+  .cw-saves-refresh span,
+  .cw-saves-list .is-danger span,
+  .cw-saves-list .cw-button:not(.is-danger) svg {
+    display: none;
+  }
+  .cw-saves-list .cw-button span {
+    margin: 0;
+  }
+  .cw-saves-sheet .cw-info dt {
+    width: 7.5rem;
+  }
+  .cw-saves-list .cw-libpart {
+    flex-direction: row;
+    align-items: center;
+    margin: 0;
+    padding: 0.3rem 0;
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+    border-radius: 0;
+    background: none;
+    font-size: 0.875rem;
+  }
+  .cw-saves-list .cw-libpart-text {
+    display: flex;
+    flex: 1 1 10.5rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  .cw-saves-list .cw-libpart-name,
+  .cw-saves-list .cw-libpart-name + .cw-tag {
+    margin: 0;
+    margin-inline-end: 0.5rem;
+  }
+  .cw-saves-list .cw-libpart-meta {
+    margin: 0;
+    font-size: 0.8rem;
+  }
+  .cw-saves-list .cw-libpart-actions {
+    flex: none;
+    margin: 0;
+    margin-inline-start: auto;
+  }
+  .cw-saves-list .cw-libpart-actions .cw-button {
+    min-height: 2.5rem;
+    margin: 0;
+    margin-inline-start: 0.4rem;
+    padding: 0 0.75rem;
+  }
 }
 
 /* ---- Processes ---- */

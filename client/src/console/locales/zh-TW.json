@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "已還原 {when} 的存檔。被取代的存檔已作為備份保存在內建儲存空間上。",
   "cw_saves_restoring": "正在還原 {name} 的存檔…",
   "cw_saves_running": "《{name}》正在執行。還原存檔前請先關閉它。",
+  "cw_saves_sort_backup": "最近備份",
   "cw_saves_title": "存檔",
   "cw_saves_where": "保存在本機的 {path}",
   "cw_saves_where_usb": "保存在 USB 磁碟的 {path}",

@@ -6606,6 +6606,7 @@ c2c_test_deep_bad: "4 KiB 테스트 전송이 도착하지 않았습니다: {det
 "cw_sync_stale": "{when} 이후 업데이트되지 않았습니다. {device}에서 PS5Upload가 실행 중인가요?",
 "cw_saves_none": "이 PS5에 {name}의 게임 세이브가 없습니다.",
 "cw_saves_refresh": "새로 고침",
+"cw_saves_sort_backup": "최근 백업순",
 "cw_saves_backups_none": "아직 백업이 없습니다",
 "cw_saves_backups_one": "백업 1개",
 "cw_saves_backups_n": "백업 {n}개",

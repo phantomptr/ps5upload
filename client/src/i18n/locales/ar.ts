@@ -6590,6 +6590,7 @@ c2c_test_deep_bad: "لم يصل الإرسال التجريبي بحجم 4 KiB: 
 "cw_sync_stale": "لم يُحدَّث منذ {when}. هل يعمل PS5Upload على {device}؟",
 "cw_saves_none": "لا توجد حفظات ألعاب لـ {name} على هذا الـ PS5.",
 "cw_saves_refresh": "تحديث",
+"cw_saves_sort_backup": "آخر نسخة احتياطية",
 "cw_saves_backups_none": "لا توجد نسخ احتياطية بعد",
 "cw_saves_backups_one": "نسخة احتياطية واحدة",
 "cw_saves_backups_n": "{n} نسخ احتياطية",

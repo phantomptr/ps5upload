@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "{when} का सेव वापस आ गया। जिसे बदला गया, वह अंदरूनी ड्राइव पर बैकअप के रूप में रखा है।",
   "cw_saves_restoring": "{name} का सेव वापस लाया जा रहा है…",
   "cw_saves_running": "{name} चल रहा है। सेव वापस लाने से पहले इसे बंद करें।",
+  "cw_saves_sort_backup": "आख़िरी बैकअप",
   "cw_saves_title": "सेव",
   "cw_saves_where": "इस PS5 पर {path} में रखे हैं",
   "cw_saves_where_usb": "USB ड्राइव पर {path} में रखा गया",

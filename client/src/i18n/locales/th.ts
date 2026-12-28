@@ -6596,6 +6596,7 @@ c2c_test_deep_bad: "การส่งทดสอบ 4 KiB ไปไม่ถ�
 "cw_sync_stale": "ไม่ได้อัปเดตตั้งแต่ {when} PS5Upload กำลังทำงานบน {device} อยู่ไหม",
 "cw_saves_none": "{name} ไม่มีเซฟเกมใน PS5 เครื่องนี้",
 "cw_saves_refresh": "รีเฟรช",
+"cw_saves_sort_backup": "สำรองล่าสุด",
 "cw_saves_backups_none": "ยังไม่มีข้อมูลสำรอง",
 "cw_saves_backups_one": "ข้อมูลสำรอง 1 รายการ",
 "cw_saves_backups_n": "ข้อมูลสำรอง {n} รายการ",

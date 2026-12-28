@@ -6603,6 +6603,7 @@ c2c_test_deep_bad: "4 KiB का परीक्षण नहीं पहुँ
 "cw_sync_stale": "{when} से अपडेट नहीं हुआ। क्या {device} पर PS5Upload चल रहा है?",
 "cw_saves_none": "इस PS5 पर {name} का कोई गेम सेव नहीं है।",
 "cw_saves_refresh": "रीफ़्रेश",
+"cw_saves_sort_backup": "आख़िरी बैकअप",
 "cw_saves_backups_none": "अभी कोई बैकअप नहीं",
 "cw_saves_backups_one": "1 बैकअप",
 "cw_saves_backups_n": "{n} बैकअप",

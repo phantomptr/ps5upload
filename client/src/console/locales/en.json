@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "The save from {when} is back. The one it replaced is kept as a backup on the internal drive.",
   "cw_saves_restoring": "Restoring the save of {name}…",
   "cw_saves_running": "{name} is running. Close it before restoring a save.",
+  "cw_saves_sort_backup": "Last backup",
   "cw_saves_title": "Saves",
   "cw_saves_where": "Kept on this PS5 in {path}",
   "cw_saves_where_usb": "Kept on the USB drive in {path}",

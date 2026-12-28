@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "Zapis z {when} wrócił. Zastąpiony zapis jest zachowany jako kopia na dysku wewnętrznym.",
   "cw_saves_restoring": "Przywracanie zapisu {name}…",
   "cw_saves_running": "{name} jest uruchomiona. Zamknij ją przed przywróceniem zapisu.",
+  "cw_saves_sort_backup": "Ostatnia kopia",
   "cw_saves_title": "Zapisy",
   "cw_saves_where": "Na tej PS5 w {path}",
   "cw_saves_where_usb": "Na dysku USB w {path}",

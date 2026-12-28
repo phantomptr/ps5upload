@@ -6936,6 +6936,7 @@ upload_rest_detail2: "Uploads and installs wait for it to wake and carry on by t
 "cw_sync_stale": "Not updated since {when}. Is PS5Upload running on {device}?",
 "cw_saves_none": "{name} has no game saves on this PS5.",
 "cw_saves_refresh": "Refresh",
+"cw_saves_sort_backup": "Last backup",
 "cw_saves_backups_none": "No backups yet",
 "cw_saves_backups_one": "1 backup",
 "cw_saves_backups_n": "{n} backups",

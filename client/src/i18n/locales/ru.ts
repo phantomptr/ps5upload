@@ -6544,6 +6544,7 @@ c2c_test_deep_bad: "Тестовая отправка 4 КиБ не дошла: 
 "cw_sync_stale": "Не обновлялось с {when}. Запущен ли PS5Upload на {device}?",
 "cw_saves_none": "У {name} нет сохранений игр на этой PS5.",
 "cw_saves_refresh": "Обновить",
+"cw_saves_sort_backup": "Последняя копия",
 "cw_saves_backups_none": "Копий пока нет",
 "cw_saves_backups_one": "1 копия",
 "cw_saves_backups_n": "Копий: {n}",

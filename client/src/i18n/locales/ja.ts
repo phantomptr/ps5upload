@@ -6608,6 +6608,7 @@ c2c_test_deep_bad: "4 KiB のテスト送信が届きませんでした: {detail
 "cw_sync_stale": "{when} 以降更新されていません。{device} で PS5Upload は動いていますか？",
 "cw_saves_none": "この PS5 には {name} のセーブデータがありません。",
 "cw_saves_refresh": "更新",
+"cw_saves_sort_backup": "バックアップが新しい順",
 "cw_saves_backups_none": "バックアップはまだありません",
 "cw_saves_backups_one": "バックアップ 1 件",
 "cw_saves_backups_n": "バックアップ {n} 件",

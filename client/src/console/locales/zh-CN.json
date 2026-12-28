@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "已恢复 {when} 的存档。被替换的存档已作为备份保存在内置存储上。",
   "cw_saves_restoring": "正在恢复 {name} 的存档…",
   "cw_saves_running": "《{name}》正在运行。恢复存档前请先关闭它。",
+  "cw_saves_sort_backup": "最近备份",
   "cw_saves_title": "存档",
   "cw_saves_where": "保存在本机的 {path}",
   "cw_saves_where_usb": "保存在 USB 驱动器的 {path}",
