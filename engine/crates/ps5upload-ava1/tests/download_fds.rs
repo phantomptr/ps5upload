@@ -116,12 +116,8 @@ async fn scenario(tag: &str, log_small: &str, hog: bool) {
     let out = d.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let c = Counters {
-        bytes: Arc::default(),
-        files: Arc::default(),
-        files_finalized: Arc::default(),
-        bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
-        changed: Arc::default(),
+        ..Default::default()
     };
     // A hog takes every free descriptor for a moment once bytes are arriving, then lets go: the
     // sink's next open fails with EMFILE and the download must wait and finish.

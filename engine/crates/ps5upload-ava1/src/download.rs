@@ -47,6 +47,9 @@ pub struct Counters {
     /// read: the copy may mix old and new. Filled when the download is done. A small file is
     /// read again by the console until it holds still, so these are large ones.
     pub changed: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Set for good once the connection to the console was lost, or could not be made: what the
+    /// console says after that may come from one that was off in between.
+    pub dropped: Arc<AtomicBool>,
 }
 
 /// Copies AVA1's progress into the counters every 200 ms until dropped, and once more on
@@ -1055,6 +1058,7 @@ fn run(
             let session = match pool.session(console).await {
                 Ok(s) => s,
                 Err(e) => {
+                    counters.dropped.store(true, Ordering::Relaxed);
                     if let Some(failure) = gate.failed(&e) {
                         return Err(failure.into());
                     }
@@ -1105,7 +1109,10 @@ fn run(
                     let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                     return Ok(r.bytes);
                 }
-                Err(SendError::Disconnected(why)) => (why, true),
+                Err(SendError::Disconnected(why)) => {
+                    counters.dropped.store(true, Ordering::Relaxed);
+                    (why, true)
+                }
                 // The console answered BUSY to the JobOpen: not now. Same bounded backoff, same attempt.
                 Err(SendError::Refused { status, message }) if status == gen::ERR_BUSY => {
                     busy += 1;
@@ -1289,7 +1296,7 @@ struct Wanted<'a> {
 }
 
 /// The reasons of a download that the same request can go on with: the console was away.
-fn connection_lost(e: &anyhow::Error) -> bool {
+pub fn connection_lost(e: &anyhow::Error) -> bool {
     e.downcast_ref::<UploadFailure>().is_some_and(|f| {
         matches!(
             f.reason.as_str(),
@@ -1305,9 +1312,26 @@ fn connection_lost(e: &anyhow::Error) -> bool {
 /// A running game's files (a dump) are gone because the console restarted in between: once the game
 /// runs again, the same request goes on. The receiver starts over by itself if they changed.
 fn game_gone(src: &str, e: &anyhow::Error) -> bool {
-    src.starts_with("/mnt/sandbox/pfsmnt/")
-        && e.downcast_ref::<UploadFailure>()
-            .is_some_and(|f| f.detail.contains("No such file or directory"))
+    src.starts_with("/mnt/sandbox/pfsmnt/") && source_gone(e)
+}
+
+/// The console said that what was asked for is not there.
+pub fn source_gone(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>()
+        .is_some_and(|f| !this_computer(f) && f.detail.contains("No such file or directory"))
+}
+
+/// What went wrong is on this computer: its drive is full, or not there any more.
+fn this_computer(f: &UploadFailure) -> bool {
+    matches!(
+        f.reason.as_str(),
+        "ava1_local_io" | "ava1_local_path" | "ava1_bad_manifest"
+    )
+}
+
+/// The download failed on this computer, whatever the console does meanwhile.
+pub fn failed_here(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>().is_some_and(this_computer)
 }
 
 /// `<target>.ava-part`: the staging folder of a new folder, the part file of a single file.

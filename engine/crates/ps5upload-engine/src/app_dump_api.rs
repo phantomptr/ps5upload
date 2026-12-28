@@ -169,9 +169,17 @@ fn mount_path(title_id: &str) -> String {
 
 /// Why copying a running game to the computer failed, from what the console says about the game's
 /// folder right after: `Ok(true)` it is still there. A console that switched off and is on again
-/// answers that the file is missing, which says nothing to a person (#1380).
-fn why_it_ended(e: anyhow::Error, mounted: anyhow::Result<bool>) -> anyhow::Error {
+/// answers that the file is missing, which says nothing to a person (#1380). `away`: the console
+/// was gone for a while during this dump. The game may be open again by the time of the look, so
+/// what the console was missing says nothing then either.
+fn why_it_ended(e: anyhow::Error, away: bool, mounted: anyhow::Result<bool>) -> anyhow::Error {
+    use ps5upload_ava1::download::{connection_lost, failed_here, source_gone};
+    if failed_here(&e) {
+        return e;
+    }
     match mounted {
+        Ok(true) if away && connection_lost(&e) => e.context("console_gone"),
+        Ok(true) if away && (source_gone(&e) || e.is::<Listing>()) => e.context("job_lost"),
         Ok(true) => e,
         // The helper answers, and the game's files are not there any more.
         Ok(false) => e.context("job_lost"),
@@ -183,6 +191,28 @@ fn why_it_ended(e: anyhow::Error, mounted: anyhow::Result<bool>) -> anyhow::Erro
         }
         Err(_) => e.context("console_gone"),
     }
+}
+
+/// Listing this folder of the console's failed.
+#[derive(Debug)]
+struct Listing(String);
+
+impl std::fmt::Display for Listing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "dump_io_failed: listing {}", self.0)
+    }
+}
+
+/// When the console was started (its clock, Unix seconds); `None` when it does not say.
+fn boot_time(addr: &str) -> Option<u64> {
+    let p = ps5upload_core::hw::hw_power(addr).ok()?;
+    (p.boot_time_sec > 0).then_some(p.boot_time_sec)
+}
+
+/// Whether the console was started again between two [`boot_time`]s. The time moves a little when the
+/// console sets its clock; a start takes longer than that.
+fn started_again(before: Option<u64>, now: Option<u64>) -> bool {
+    matches!((before, now), (Some(b), Some(n)) if n > b.saturating_add(20))
 }
 
 /// Start the game if its files are not mounted, and wait until they are.
@@ -306,6 +336,7 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
 mod to_computer {
     //! The dump to a folder on the computer (#1263): see the module notes.
 
+    use std::cell::Cell;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -409,7 +440,7 @@ mod to_computer {
         }
     }
 
-    fn run(
+    pub(super) fn run(
         addr: &str,
         req: &DumpReq,
         local: &Path,
@@ -428,8 +459,13 @@ mod to_computer {
             &out.to_string_lossy(),
         )?;
         let work = work_dir(local, id);
+        // Until this try has looked at what an earlier one left, that is not its to delete: a game
+        // that does not start would throw away hours of copying.
+        let opened = Cell::new(false);
+        let dropped = Arc::new(AtomicBool::new(false));
         let outcome = (|| {
             ensure_running(addr, id)?;
+            let boot = super::boot_time(addr);
             if op.cancelled() {
                 anyhow::bail!("cancelled");
             }
@@ -439,6 +475,7 @@ mod to_computer {
             let total = lite.source_bytes + lite.bytes;
             // What an earlier try of this dump left, when the console went away in the middle.
             let what = Going::what(id, &lite);
+            opened.set(true);
             let mut going = Going::open(&work, &what);
             if !going.still_the_same(&work.join("m"), &mut |p| source_of(addr, p)) {
                 crate::log_info!(
@@ -461,14 +498,23 @@ mod to_computer {
                     &made,
                     &[],
                     &mut |_| Ok(Vec::new()),
-                    &mut |s, into, kind| download(addr, s, into, kind, false, &op, &mut got, total),
+                    &mut |s, into, kind| {
+                        download(addr, s, into, kind, false, &op, &dropped, &mut got, total)
+                    },
                 )?;
                 let missing = missing_files(&made.join(staged))?;
                 copy_around(
                     src,
                     &mounted,
                     &missing,
-                    &mut |dir| list_folder(addr, dir),
+                    &mut |dir| {
+                        list_folder(addr, dir).inspect_err(|e| {
+                            // Not a refusal: the console did not answer.
+                            if !e.is::<ps5upload_core::mgmt::MgmtError>() {
+                                dropped.store(true, Ordering::Relaxed);
+                            }
+                        })
+                    },
                     &mut |s, into, kind| {
                         let landed = into.join(s.rsplit('/').next().unwrap_or(s));
                         if going.borrow().has(s) && landed.exists() {
@@ -476,7 +522,7 @@ mod to_computer {
                             op.progress(got, total);
                             return Ok(());
                         }
-                        download(addr, s, into, kind, true, &op, &mut got, total)?;
+                        download(addr, s, into, kind, true, &op, &dropped, &mut got, total)?;
                         going.borrow_mut().done(s);
                         Ok(())
                     },
@@ -488,7 +534,9 @@ mod to_computer {
                     return e;
                 }
                 let now = ps5upload_core::fs_ops::fs_stat(addr, &mount_path(id));
-                super::why_it_ended(e, now.map(|s| s.kind == "dir"))
+                let away = dropped.load(Ordering::Relaxed)
+                    || now.is_ok() && super::started_again(boot, super::boot_time(addr));
+                super::why_it_ended(e, away, now.map(|s| s.kind == "dir"))
             };
             fetch(&mount_path(id), &format!("{id}-app")).map_err(why)?;
             let game = work.join("m").join(format!("{id}-app0"));
@@ -541,8 +589,10 @@ mod to_computer {
             write_info(&out, id, &done);
             Ok(done)
         })();
-        // Off, away or restarted: the same dump into the same folder goes on from here.
-        let went = matches!(&outcome, Err(e) if !op.cancelled() && console_went(e));
+        // Off, away or restarted: the same dump into the same folder goes on from here. So it does
+        // after a try that ended before it got to what is there.
+        let went =
+            matches!(&outcome, Err(e) if !op.cancelled() && (!opened.get() || console_went(e)));
         let outcome = if went && on_disk(&work.join("m")) > 0 {
             outcome.map_err(|e| e.context(format!("dump_kept[{}]", work.display())))
         } else {
@@ -640,7 +690,7 @@ mod to_computer {
             )?;
             Ok((l.entries, l.truncated))
         })
-        .map_err(|e| e.context(format!("dump_io_failed: listing {dir}")))?;
+        .map_err(|e| e.context(super::Listing(dir.to_string())))?;
         Ok(all
             .into_iter()
             .filter(|e| e.kind == "dir" || e.kind == "file")
@@ -694,10 +744,14 @@ mod to_computer {
         kind: DownloadKind,
         unsafe_read: bool,
         op: &ps5upload_ava1::copy::EngineOp,
+        dropped: &Arc<AtomicBool>,
         got: &mut u64,
         total: u64,
     ) -> anyhow::Result<()> {
-        let counters = ps5upload_ava1::download::Counters::default();
+        let counters = ps5upload_ava1::download::Counters {
+            dropped: dropped.clone(),
+            ..Default::default()
+        };
         let bytes = counters.bytes.clone();
         let base = *got;
         let stop = AtomicBool::new(false);
@@ -1314,11 +1368,116 @@ mod tests {
             status: 1,
             cause: "not_found".into(),
         };
-        let says = |m: anyhow::Result<bool>| format!("{:#}", why_it_ended(failed(), m));
+        let says = |m: anyhow::Result<bool>| format!("{:#}", why_it_ended(failed(), false, m));
         assert!(says(Ok(true)).starts_with("dump_io_failed"));
         assert!(says(Ok(false)).starts_with("job_lost: dump_io_failed"));
         assert!(says(Err(refused.into())).starts_with("job_lost: "));
         assert!(says(Err(anyhow::anyhow!("timed out"))).starts_with("console_gone: "));
+    }
+
+    /// The PS5 was off and on again, and the game is open again by the time of the look: what had
+    /// arrived is kept whatever the look says. Not after a failure of this computer's own.
+    #[test]
+    fn a_console_that_was_away_is_named_though_the_game_is_open_again() {
+        use ps5upload_ava1::upload::UploadFailure;
+        let failed = |reason: &str, detail: &str| {
+            anyhow::Error::from(UploadFailure {
+                reason: reason.into(),
+                detail: detail.into(),
+            })
+            .context("dump_io_failed: copying /x")
+        };
+        let gone = || {
+            failed(
+                "ava1_not_allowed",
+                "console refused the transfer (1): /x: No such file or directory",
+            )
+        };
+        let full = || failed("ava1_local_io", "No space left on device (os error 28)");
+        let unplugged = || failed("ava1_local_io", "No such file or directory (os error 2)");
+        let stalled = || {
+            failed(
+                "ava1_no_progress",
+                "no durable progress for 600s; giving up",
+            )
+        };
+        let listing = || anyhow::anyhow!("not_found").context(Listing("/x".into()));
+        let ends = |e, away| why_it_ended(e, away, Ok(true));
+        for (e, word) in [
+            (gone(), "job_lost: "),
+            (listing(), "job_lost: "),
+            (stalled(), "console_gone: "),
+        ] {
+            let e = ends(e, true);
+            assert!(to_computer::console_went(&e), "{e:#}");
+            assert!(format!("{e:#}").starts_with(word), "{e:#}");
+        }
+        for e in [
+            ends(gone(), false),
+            ends(listing(), false),
+            ends(full(), true),
+            ends(unplugged(), true),
+            ends(failed("ava1_refused_5", "/x: Input/output error"), true),
+            // The game was closed as well: a full drive is still a full drive.
+            why_it_ended(full(), true, Ok(false)),
+        ] {
+            assert!(!to_computer::console_went(&e), "{e:#}");
+        }
+        assert_eq!(
+            format!("{:#}", listing()),
+            "dump_io_failed: listing /x: not_found"
+        );
+
+        assert!(started_again(Some(1_000), Some(1_100)));
+        assert!(!started_again(Some(1_000), Some(1_003)), "a set clock");
+        assert!(!started_again(None, Some(1_100)));
+        assert!(!started_again(Some(1_000), None));
+    }
+
+    /// A try that ends before it got to what an earlier one left (the game did not start, the helper
+    /// refused) leaves that for the next.
+    #[test]
+    fn a_try_that_fails_early_does_not_delete_what_an_earlier_one_left() {
+        use ps5upload_core::mgmt::{self, m};
+        struct Refuses;
+        impl mgmt::MgmtTransport for Refuses {
+            fn call(
+                &self,
+                _: &str,
+                method: mgmt::Method,
+                label: &str,
+                _: &[u8],
+                _: Duration,
+            ) -> anyhow::Result<Option<Vec<u8>>> {
+                if method.id == m::FS_STAT.id {
+                    let dir = r#"{"kind":"dir","size":0,"mtime":0,"mode":0,"dev":0}"#;
+                    return Ok(Some(dir.into()));
+                }
+                Err(mgmt::MgmtError {
+                    label: label.into(),
+                    status: 1,
+                    cause: "no".into(),
+                }
+                .into())
+            }
+        }
+        let _scoped = mgmt::scoped_transport(std::sync::Arc::new(Refuses));
+        let d = std::env::temp_dir().join(format!("p5u-dump-early-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let work = to_computer::work_dir(&d, "PPSA01234");
+        let mut g = to_computer::Going::open(&work, "x");
+        std::fs::create_dir_all(work.join("m")).unwrap();
+        std::fs::write(work.join("m/big"), vec![1u8; 20_000]).unwrap();
+        g.done("/m/big");
+        let req: DumpReq = serde_json::from_value(serde_json::json!({
+            "title_id": "PPSA01234", "dest": "", "op_id": 991_001,
+        }))
+        .unwrap();
+        let e = to_computer::run("127.0.0.1:1", &req, &d).unwrap_err();
+        assert!(format!("{e:#}").starts_with("dump_kept["), "{e:#}");
+        assert!(work.join("m/big").exists());
+        assert!(to_computer::Going::open(&work, "x").has("/m/big"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

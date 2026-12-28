@@ -83,12 +83,8 @@ async fn host(dir: &Path) -> Arc<Pool> {
 
 fn counters() -> Counters {
     Counters {
-        bytes: Arc::default(),
-        files: Arc::default(),
-        files_finalized: Arc::default(),
-        bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
-        changed: Arc::default(),
+        ..Default::default()
     }
 }
 

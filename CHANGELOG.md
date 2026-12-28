@@ -17,6 +17,7 @@ What's new in ps5upload, written for humans.
 - **On a phone you can look at the PS5's screenshots and clips before downloading them.** Tap one in **Captures**, or press **Preview**. HDR screenshots are turned into an ordinary picture on the phone, and a clip plays straight from the PS5. This also works in a browser. Tried on an Android emulator; not tried on an iPhone, an iPad or with a real PS5.
 - **Share a screenshot or clip from the Android app without saving it first.** **Share** in **Captures** hands it to the phone's share sheet, a screenshot as a JPEG. A clip shows its progress and can be stopped. The copy it is shared from is removed afterwards. Tried on an Android emulator.
 - **Preview of a clip in the desktop app could stay empty.** The app's own security rules did not name the place the downloaded copy plays from.
+- **A game dump to the computer goes on after a break, also when the game is open again right away.** If the PS5 went off and came back at the wrong moment, everything that had arrived was deleted. The same happened when the next try stopped before copying, for example because the game didn't start. Not tried on a real PS5.
 
 ## 14.0.14
 

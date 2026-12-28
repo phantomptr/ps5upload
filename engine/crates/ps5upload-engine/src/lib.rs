@@ -13218,6 +13218,7 @@ fn start_ava1_download(
         bytes_finalized: Arc::clone(&progress_bytes_finalized),
         total: Some(dynamic_total),
         changed: Arc::default(),
+        dropped: Arc::default(),
     };
     let changed = Arc::clone(&counters.changed);
     // POST /api/jobs/{id}/cancel flips this; the download stops at its next check and

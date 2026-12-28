@@ -160,12 +160,8 @@ async fn host(dir: &Path) -> (Pool, String) {
 
 fn counters() -> Counters {
     Counters {
-        bytes: Arc::default(),
-        files: Arc::default(),
-        files_finalized: Arc::default(),
-        bytes_finalized: Arc::default(),
         total: Some(Arc::default()),
-        changed: Arc::default(),
+        ..Default::default()
     }
 }
 
@@ -2013,4 +2009,35 @@ async fn a_file_written_to_while_it_is_read_is_named() {
         let want: &[&str] = if written { &["save.img"] } else { &[] };
         assert_eq!(changed, want);
     }
+}
+
+/// The console goes in the middle of a download, and what is downloaded is gone when it is back (a
+/// game that is not open yet). The error is the console's plain refusal; that the connection was
+/// lost before it is said beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_download_says_that_the_connection_was_lost() {
+    let d = temp("dropped");
+    let total = tree(&d.join("share/Game"), 24, |_| 1 << 20);
+    let (mut flaky, pool) = Flaky::start(&d).await;
+    let pool = Arc::new(pool);
+    let (out, c) = (d.join("out"), counters());
+    std::fs::create_dir_all(&out).unwrap();
+    let bytes = c.bytes.clone();
+    let breaks = async {
+        while bytes.load(Ordering::Relaxed) < total / 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!c.dropped.load(Ordering::Relaxed), "not lost yet");
+        flaky.host.abort();
+        flaky.proxy.kill_all();
+        std::fs::remove_dir_all(d.join("share/Game")).unwrap();
+        flaky.restart(&d).await;
+    };
+    let (r, ()) = tokio::join!(
+        kept(&pool, "Game", DownloadKind::Folder, &out, &c, 73),
+        breaks
+    );
+    let e = r.unwrap_err();
+    assert!(c.dropped.load(Ordering::Relaxed), "{e:#}");
+    assert!(!download::failed_here(&e) && !download::connection_lost(&e));
 }
