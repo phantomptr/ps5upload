@@ -327,6 +327,38 @@ test.describe("phone sideways", () => {
   });
 });
 
+// A PlayStation Portal's own controls play, on the page and in full screen (#1358).
+test.describe("a PlayStation Portal", () => {
+  test.use({
+    viewport: { width: 960, height: 540 },
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      "Mozilla/5.0 (Linux; Android 13; Bengal for arm64 Build/7.3.0-20261002.r1-rel; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/109.0.5414.123 Safari/537.36",
+  });
+
+  test("no on-screen controller unless it is switched on, and never 'View only'", async ({ page }) => {
+    await mockConsole(page);
+    await startPlaying(page);
+    const stage = page.getByTestId("rp-stage");
+    await expect(page.getByTestId("rp-toolbar")).toContainText("Living room");
+    await expect(page.getByTestId("rp-touch-in-full")).toHaveCount(0);
+    await page.getByTestId("rp-fullscreen").filter({ visible: true }).tap();
+    await expect(stage).toHaveAttribute("data-full", /./);
+    await expect(page.getByTestId("rp-touch")).toHaveCount(0);
+
+    // The menu still has the switch.
+    await page.getByTestId("rp-menu-handle").tap();
+    await page.getByTestId("rp-menu-touch").tap();
+    await expect(page.getByTestId("rp-touch")).toHaveCount(1);
+    // Back on the page, with it switched on: the text stays away.
+    if ((await page.getByTestId("rp-menu").count()) === 0) await page.getByTestId("rp-menu-handle").tap();
+    await page.getByTestId("rp-menu").getByTestId("rp-fullscreen").tap();
+    await expect(page.getByTestId("rp-toolbar")).toBeVisible();
+    await expect(page.getByTestId("rp-touch-in-full")).toHaveCount(0);
+  });
+});
+
 test.describe("computer", () => {
   test("double-click is full screen with the bar on the picture; the bar leaves it", async ({
     page,

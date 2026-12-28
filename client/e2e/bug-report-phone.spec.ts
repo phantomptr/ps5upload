@@ -83,3 +83,40 @@ test("phone: Activity & logs links to the bug report zip", async ({ page }) => {
   await expect(page).toHaveURL(/\/bug-report$/);
   await expect(page.getByRole("main").getByRole("button", { name: "Create report" })).toBeVisible();
 });
+
+// #1358: on a PlayStation Portal the keyboard came up as the page opened. Nothing in the page asks
+// for it; a field the device puts the cursor in by itself gives it back, and a touch still types.
+for (const touch of [true, false]) {
+  test.describe(touch ? "a touch screen" : "a computer", () => {
+    test.use({ viewport: { width: 960, height: 540 }, hasTouch: touch, isMobile: touch });
+
+    test(touch ? "Bug Report opens without the keyboard" : "Bug Report leaves the cursor alone", async ({ page }) => {
+      await page.route(
+        (u) => u.pathname.startsWith("/api/"),
+        (route) => json(route, new URL(route.request().url()).pathname === "/api/jobs" ? [] : {}),
+      );
+      // The device's part: the first text field takes the cursor as soon as it is there.
+      await page.addInitScript(() => {
+        const seen = new MutationObserver(() => {
+          const el = document.querySelector<HTMLElement>("#br-what-went-wrong");
+          if (!el) return;
+          seen.disconnect();
+          setTimeout(() => {
+            el.focus();
+            document.documentElement.dataset.tried = "1";
+          }, 200);
+        });
+        seen.observe(document, { childList: true, subtree: true });
+      });
+      await page.goto("/bug-report", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("html[data-tried]")).toHaveCount(1, { timeout: 30_000 });
+      const what = page.getByRole("main").getByLabel("What went wrong?");
+      if (!touch) return expect(what).toBeFocused();
+      await expect(what).not.toBeFocused();
+      await what.tap();
+      await expect(what).toBeFocused();
+      await page.keyboard.type("It froze");
+      await expect(what).toHaveValue("It froze");
+    });
+  });
+}

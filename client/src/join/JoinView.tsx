@@ -18,6 +18,7 @@ import { isTesla, noteTried, teslaFullscreen, teslaTripWanted } from "./tesla";
 import { TeslaSteps, useTeslaFull } from "./TeslaFull";
 import { tvNavActive } from "../lib/tvNav";
 import { gamepadsOf } from "../lib/nativePad";
+import { isPlayStationPortal } from "../lib/platform";
 import { isWeak8BitDo, padPlatform, type PadKind } from "../lib/padMappings";
 import { padKind } from "../lib/padProfiles";
 import { EightBitDoHint } from "../screens/Play/PadHint";
@@ -1138,7 +1139,9 @@ export function JoinView({
   const delay = snap.rttMs ?? status?.rttMs ?? null;
   const tone = toneOfTier(snap.tier ?? tierOfMs(delay));
   const coarse = coarsePointer();
-  const showTouch = live && !viewer && !reconnecting && !pad.ready && coarse && (!inApp || full);
+  // A PlayStation Portal has its own controls: no on-screen controller, and no word of one (#1358).
+  const onScreenPad = coarse && !isPlayStationPortal();
+  const showTouch = live && !viewer && !reconnecting && !pad.ready && onScreenPad && (!inApp || full);
   const showGuide = !viewer && !owner && showsGuide({ player, guided, movedOff, reconnecting });
   const onSeat = !viewer && (player === STREAM_SEAT || owner);
   // Seated in the profile the host chose: nothing to pick on the TV.
@@ -1570,7 +1573,7 @@ export function JoinView({
                   )}
                 </span>
               )
-              : coarse && inApp && !full
+              : onScreenPad && inApp && !full
                 ? tr("join_full_to_play", undefined, "Tap full screen to play with the on-screen controller.")
                 : (
                   <span className="flex flex-col">
