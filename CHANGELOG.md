@@ -38,6 +38,7 @@ What's new in ps5upload, written for humans.
 - **FAQ: what to do when your virus scanner warns about PS5Upload (#1404).** How to check that your file is the one we published, and how to report a false alarm. **We never ask you to paste a command into PowerShell or a terminal to fix the app.**
 - **Windows: the app no longer starts PowerShell to read how much memory the computer has.** It asks Windows directly, which is faster.
 - **Unpacking on the PS5: large RAR files made with a 4 GB dictionary.** When a file repeats something from more than 2 GB earlier in it, unpacking ended with an error about a damaged archive. It now unpacks. Not tried on a real PS5.
+- **Every file of a release is compared with its signed build record before it becomes the latest.** Each download has to be exactly the file that our build made, or the release isn't promoted.
 
 ## 14.0.14
 

@@ -13,6 +13,11 @@
 # release. The Android APKs and the iPhone IPA are optional there (their jobs are
 # continue-on-error) and only warn here.
 #
+# Also checks that each asset is the file publish.yml built: GitHub's SHA-256 of it must be the one
+# in the release's build attestation. One attestation names every asset, so only latest.json (a
+# few KB, different in every release) is downloaded, for `gh attestation verify`, which checks the
+# signature and that publish.yml made it. Read only.
+#
 # --promote runs `gh release edit vX.Y.Z --prerelease=false --latest` once every check
 # passes, and refuses a version older than the current latest release. That also fires docker-engine.yml's `promote` job (:latest and :<major.minor>), and it
 # redeploys the website (its release snapshot and iPhone source list promoted releases only).
@@ -145,6 +150,37 @@ extra="$(cut -f1 <<<"$assets" | grep -vxF -f <(printf '%s\n' "$required" "$manif
 if [[ -n "$extra" ]]; then
   echo "note  not in publish.yml's list (left alone):"
   while IFS= read -r n; do echo "        $n"; done <<<"$extra"
+fi
+
+# The attested digests: "sha256<TAB>name" for every file in latest.json's attestation(s). More than
+# one when publish ran again for the tag without changing latest.json.
+attested=""
+if [[ -n "$(size_of latest.json)" ]]; then
+  repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || repo=""
+  tmp="$(mktemp -d)"
+  if [[ -n "$repo" ]] \
+      && gh release download "$tag" --pattern latest.json --dir "$tmp" >&2 \
+      && gh attestation verify "$tmp/latest.json" --repo "$repo" \
+        --signer-workflow "$repo/.github/workflows/publish.yml" --format json > "$tmp/attestation.json"; then
+    attested="$(jq -r '.[].verificationResult.statement.subject[] | "\(.digest.sha256)\t\(.name)"' "$tmp/attestation.json")" || attested=""
+  fi
+  rm -rf "$tmp"
+fi
+if [[ -z "$attested" ]]; then
+  echo "FAIL  no build attestation of $tag's latest.json could be verified (above)"; fail=1
+else
+  n_attested=0
+  while IFS=$'\t' read -r n digest; do
+    [[ -n "$n" ]] || continue
+    if [[ "$digest" != sha256:* ]]; then
+      echo "FAIL  GitHub gives no SHA-256 for: $n"; fail=1
+    elif grep -qxF "${digest#sha256:}"$'\t'"$n" <<<"$attested"; then
+      n_attested=$((n_attested + 1))
+    else
+      echo "FAIL  not the file publish.yml attested ($digest): $n"; fail=1
+    fi
+  done <<<"$(jq -r '.assets[] | "\(.name)\t\(.digest // "")"' <<<"$json")"
+  echo "ok    $n_attested assets have the SHA-256 that publish.yml attested"
 fi
 
 total="$(grep -c . <<<"$assets" || true)"

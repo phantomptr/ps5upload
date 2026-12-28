@@ -182,7 +182,7 @@ time, it had 0-20 %. It has no Windows legs, because sccache is off on Windows.
 ## 4. Verify
 
 ```sh
-scripts/release/verify-release.sh v12.1.0      # every asset there, none empty
+scripts/release/verify-release.sh v12.1.0      # every asset there, none empty, each the one publish.yml attested
 ```
 
 The Mac `.dmg` must have no licence agreement, because the updater mounts it with nobody there
