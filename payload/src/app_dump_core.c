@@ -1345,7 +1345,7 @@ static int exists_already(app_dump_result_t *r) {
 }
 
 /* dlcs (APP_DUMP_MAX_DLC of them) and base come zeroed. */
-static int run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r, dlc_t *dlcs,
+static int dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_result_t *r, dlc_t *dlcs,
                ad_base_t *base) {
     char sand[APP_DUMP_PATH_MAX], path[APP_DUMP_PATH_MAX], last[APP_DUMP_PATH_MAX];
     unsigned ndlc = 0, todo = 0, i;
@@ -1619,7 +1619,7 @@ int app_dump_run(const app_dump_args_t *a, const app_dump_hooks_t *h, app_dump_r
     ad_base_t *base = calloc(1, sizeof *base);
     int status = APP_DUMP_E_IO;
     if (dlcs && base) {
-        status = run(a, h, r, dlcs, base);
+        status = dump_run(a, h, r, dlcs, base);
     } else {
         memset(r, 0, sizeof *r);
         snprintf(r->cause, sizeof r->cause, "dump_io_failed: out of memory");
