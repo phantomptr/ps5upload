@@ -58,6 +58,8 @@ pub struct Counters {
 
 /// Making the files permanent is said once it has taken this long: mostly it is over at once.
 const SAVING_AFTER: Duration = Duration::from_secs(1);
+/// And that the console still goes through the folder: a small one is listed at once.
+const READING_AFTER: Duration = Duration::from_secs(1);
 
 fn shown(s: Saving) -> Option<(u64, u64)> {
     (s.since >= SAVING_AFTER).then_some((s.left as u64, s.total as u64))
@@ -79,6 +81,9 @@ struct TickState {
     c: Counters,
     base_bytes: u64,
     base_files: u64,
+    /// A folder: the console lists all of it before anything else happens.
+    folder: bool,
+    since: Instant,
 }
 
 impl TickState {
@@ -113,17 +118,30 @@ impl TickState {
             // The shown bytes stay the permanent ones: a connection lost now brings what was not made
             // permanent again, and a total shown before that would stand still all the while.
             live.set_saving(now);
+            let reading = self.folder
+                && total_files == 0
+                && total_bytes == 0
+                && self.since.elapsed() >= READING_AFTER;
+            live.reading_folder.store(reading, Ordering::Relaxed);
         }
     }
 }
 
 impl Ticker {
-    fn start(p: Arc<Progress>, c: &Counters, base_bytes: u64, base_files: u64) -> Ticker {
+    fn start(
+        p: Arc<Progress>,
+        c: &Counters,
+        base_bytes: u64,
+        base_files: u64,
+        folder: bool,
+    ) -> Ticker {
         let state = Arc::new(TickState {
             p,
             c: c.clone(),
             base_bytes,
             base_files,
+            folder,
+            since: Instant::now(),
         });
         let s = state.clone();
         let handle = tokio::spawn(async move {
@@ -143,6 +161,7 @@ impl Drop for Ticker {
         self.state.store();
         if let Some(live) = &self.state.c.live {
             live.set_saving(None);
+            live.reading_folder.store(false, Ordering::Relaxed);
         }
     }
 }
@@ -1182,7 +1201,13 @@ fn run(
             let _live_attempt = pool.live_job(&id);
             let mut link = session.job(id);
             counters.arrivals.clear();
-            let _ticker = Ticker::start(progress.clone(), counters, base_bytes, base_files);
+            let _ticker = Ticker::start(
+                progress.clone(),
+                counters,
+                base_bytes,
+                base_files,
+                flags & gen::JF_SINGLE_FILE == 0,
+            );
             let o = RecvOptions {
                 credit: CREDIT,
                 flags,
@@ -1851,6 +1876,8 @@ mod tests {
             c: c.clone(),
             base_bytes: 800, // an earlier attempt already spent 800 of them
             base_files: 8,
+            folder: true,
+            since: Instant::now(),
         };
         st.store();
         assert_eq!(c.bytes.load(Ordering::Relaxed), 1000);
@@ -1866,6 +1893,8 @@ mod tests {
             c: c2.clone(),
             base_bytes: 0,
             base_files: 0,
+            folder: true,
+            since: Instant::now(),
         }
         .store();
         assert_eq!(c2.bytes.load(Ordering::Relaxed), 5000);
@@ -3075,6 +3104,33 @@ mod tests {
         assert_eq!(std::fs::read(target.join("big.bin")).unwrap(), b"old");
         assert!(target.join("other.ava-part").exists(), "not the job's");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_the_console_still_goes_through_is_said_until_its_listing_is_here() {
+        let live = Arc::new(ps5upload_core::transfer::LiveNotes::default());
+        let said = |folder: bool, waited: Duration, files: u64| {
+            let p = Arc::new(Progress::default());
+            p.files_total.store(files, Ordering::Relaxed);
+            TickState {
+                p,
+                c: Counters {
+                    live: Some(live.clone()),
+                    ..Default::default()
+                },
+                base_bytes: 0,
+                base_files: 0,
+                folder,
+                since: Instant::now().checked_sub(waited).unwrap(),
+            }
+            .store();
+            live.reading_folder.load(Ordering::Relaxed)
+        };
+        let long = Duration::from_secs(5);
+        assert!(said(true, long, 0));
+        assert!(!said(true, long, 2000), "the listing is here");
+        assert!(!said(false, long, 0), "a file");
+        assert!(!said(true, Duration::ZERO, 0), "not at once");
     }
 
     /// Many small files on a drive that is slow to flush: all of them have arrived, and what is

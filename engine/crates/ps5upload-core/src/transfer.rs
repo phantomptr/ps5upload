@@ -239,6 +239,9 @@ pub struct LiveNotes {
     /// A download: every byte is here, and this computer still makes its files permanent. How many
     /// it has left, and the most it had. Read with [`LiveNotes::saving_now`].
     saving: std::sync::Mutex<Option<(u64, u64)>>,
+    /// A folder download: the console is still going through the folder, and nothing is known of it
+    /// yet. Its listing comes in one go at the end, so there is no count.
+    pub reading_folder: std::sync::atomic::AtomicBool,
     /// The stretch after the last byte (#873): milliseconds since the console acknowledged
     /// every byte it needed (0 = bytes are still on their way), and milliseconds since it last
     /// confirmed anything new in that stretch (a durable byte, a finished file, a file saved in

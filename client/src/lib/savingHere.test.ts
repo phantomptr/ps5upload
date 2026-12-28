@@ -8,6 +8,7 @@ describe("a download this computer is still saving", () => {
     expect(savingHere({ saving: true })).toEqual({ left: 0, total: 0 });
     expect(savingHere({ saving: false, save_files_left: 3, save_files_total: 3 })).toBeUndefined();
     expect(savingHere({})).toBeUndefined();
+    expect(savingHere({ reading_folder: true })).toEqual({ left: 0, total: 0, reading: true });
     expect(savingHere(null)).toBeUndefined();
   });
 
@@ -21,6 +22,9 @@ describe("a download this computer is still saving", () => {
     const saving = { left: 7, total: 20 };
     expect(savingOfEntry(savingPhase(saving))).toEqual(saving);
     expect(savingOfEntry(savingPhase(undefined))).toBeUndefined();
+    const reading = { left: 0, total: 0, reading: true as const };
+    expect(savingOfEntry(savingPhase(reading))).toEqual(reading);
+    expect(savingHereText(reading)).toBe("The PS5 is reading the folder…");
     expect(savingOfEntry({ phase: "finalizing", filesFinalized: 1, filesFinalizingTotal: 2 })).toBeUndefined();
   });
 });

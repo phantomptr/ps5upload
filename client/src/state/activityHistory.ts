@@ -68,11 +68,13 @@ export type ActivityOutcome = "running" | "done" | "failed" | "stopped";
  *  - `"saving"`: a download, all of which has arrived, while this computer still makes its files
  *    permanent (`lib/savingHere`).
  *
+ *  - `"reading"`: a folder download whose folder the PS5 still goes through; nothing has come yet.
+ *
  *  Absent on terminal outcomes (done/failed/stopped) and on entries
  *  from older versions of the app — both rendering paths must treat
  *  `undefined` as "no special phase", i.e. the default uploading copy.
  */
-export type ActivityPhase = "uploading" | "finalizing" | "saving";
+export type ActivityPhase = "uploading" | "finalizing" | "saving" | "reading";
 
 export interface ActivityEntry {
   id: string;

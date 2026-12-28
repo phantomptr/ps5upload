@@ -5109,6 +5109,8 @@ export interface JobSnapshot {
    *  Absent on engines that do not send the counts. */
   settle_files_left?: number;
   settle_files_total?: number;
+  /** A folder download: the PS5 still goes through the folder. Sent once it has taken a second. */
+  reading_folder?: boolean;
   /** A download: every byte has arrived, and this computer still makes the files permanent. How
    *  many it has left, and the most it had. Sent once it has taken a second. */
   saving?: boolean;

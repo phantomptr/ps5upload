@@ -61,7 +61,7 @@ export function installLibraryTaskBridge(): void {
             progress: { current: e.bytes ?? 0, total: e.totalBytes, unit: "bytes" },
             stage: saving && savingHereText(saving),
           });
-        }
+        } else if (saving) tasks.updateTask(taskId, { stage: savingHereText(saving) });
         continue;
       }
       if (e.outcome === "done") tasks.finishTask(taskId, "done");

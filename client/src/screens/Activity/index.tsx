@@ -301,7 +301,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
   // the long silent prep phase that used to read as a misleading "Uploading N
   // files" with no speed. Surface it honestly. Gate on running + zero bytes.
   const saving = savingOfEntry(entry);
-  const preparing = isRunning && entry.phase !== "finalizing" && !entry.bytes;
+  const preparing = isRunning && entry.phase !== "finalizing" && !saving && !entry.bytes;
   // For finished rows we have a fixed end timestamp (pure subtract).
   // For running rows we tick `now` every second so the elapsed
   // counter advances; this also drives the speed/percent re-renders.

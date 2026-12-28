@@ -29,6 +29,7 @@ What's new in ps5upload, written for humans.
 - **Editing a game image is easy to find now (#246).** The **Workshop** has a button **View or edit an image** at the top, also before you pick a game, and the search finds it by words like "exfat" or "edit image".
 - **WebDAV servers on the usual port work when they redirect a folder.** Some, such as Apache, leave the port out of the new address, and the app answered "redirected to another server".
 - **Uploads from a very slow server no longer stop with "progress stalled: the sender sent no data".** The PS5 waited 36 seconds for the first piece of a file, and a server at 0.06 MB/s needs longer for it. Now the PS5 is told that data is still coming in. This works for FTP and SFTP, with the helper you have. Not tried on a real PS5.
+- **A folder download says "The PS5 is reading the folder…" at the start.** With very many files or a slow drive that can take minutes, and it looked stuck.
 
 ## 14.0.14
 

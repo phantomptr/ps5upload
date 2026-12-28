@@ -1760,6 +1760,7 @@ fn attach_live_notes(cfg: &mut TransferConfig, job_id: Uuid) {
 
 /// Adds a running job's live notes to its snapshot JSON: `phase` (`"skipping"` with
 /// `skip_done_bytes` / `skip_total_bytes`), `bottleneck` (AVA1's word), `settling`,
+/// `reading_folder` (a folder download: the console still goes through the folder),
 /// `saving` (a download: this computer makes the files that have arrived permanent, with
 /// `save_files_left` of `save_files_total`), `verifying` (the console reads its last large files
 /// back, #783), `link` (`usb` with
@@ -1862,6 +1863,9 @@ pub(crate) fn merge_live_notes(
             o.insert("link".into(), "console".into());
         }
         _ => {}
+    }
+    if n.reading_folder.load(Relaxed) {
+        o.insert("reading_folder".into(), true.into());
     }
     if let Some((left, total)) = n.saving_now() {
         o.insert("saving".into(), true.into());
@@ -17985,6 +17989,12 @@ mod helpers_tests {
             "a console getting on with it: present and small"
         );
         n.all_sent_ms.store(0, Relaxed);
+        // A download whose folder the console still goes through.
+        assert!(v.get("reading_folder").is_none());
+        n.reading_folder.store(true, Relaxed);
+        let v = merge_live_notes(Some(&n), running.clone());
+        assert_eq!(v["reading_folder"], true);
+        n.reading_folder.store(false, Relaxed);
         // A download whose files this computer still makes permanent.
         assert!(v.get("saving").is_none());
         n.set_saving(Some((1200, 2000)));
