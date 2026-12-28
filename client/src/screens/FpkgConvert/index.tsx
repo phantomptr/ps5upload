@@ -1406,7 +1406,7 @@ export default function WorkshopScreen() {
           "Make a package, a game image or a folder from a game, or look inside an image. The work runs on this computer. To send a game as it is, use {send}.",
         )}
         right={
-          <>
+          <div className="flex flex-wrap gap-2">
             {/* Also without a game picked: it was only offered once one was (#246). */}
             <Button
               variant="secondary"
@@ -1420,7 +1420,7 @@ export default function WorkshopScreen() {
             <Button variant="secondary" size="sm" leftIcon={<Send size={14} />} onClick={() => navigate("/send")}>
               {tr("send_title_v2", undefined, "Upload & Install")}
             </Button>
-          </>
+          </div>
         }
       />
 

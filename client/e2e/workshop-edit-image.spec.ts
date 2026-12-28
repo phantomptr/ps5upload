@@ -42,6 +42,10 @@ for (const [lang, width] of [["en", 360], ["de", 360], ["ru", 390], ["ar", 360],
     const box = (await button.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // Not touching the button beside or below it.
+    const next = (await button.locator("xpath=following-sibling::button[1]").boundingBox())!;
+    const apart = Math.max(Math.abs(next.x - box.x) - (next.x > box.x ? box.width : next.width), next.y - box.y - box.height);
+    expect(apart).toBeGreaterThanOrEqual(6);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/workshop-${lang}-${width}.png` });
   });
