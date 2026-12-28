@@ -1,3 +1,4 @@
+// @ts-expect-error -- the app tsconfig has no node types; Vitest runs this under Node.
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
