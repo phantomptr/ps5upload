@@ -6081,6 +6081,9 @@ struct DdpStatusQuery {
 /// Needs no credential and no payload: it answers whether the console is
 /// reachable at all, which is exactly the question the app cannot otherwise
 /// tell apart from "the helper is not running".
+///
+/// `code`: 200 awake, 620 rest mode, 0 no answer, 1 the PS5 is on but seems to wait on its "The
+/// PS5 was not turned off properly" screen.
 async fn ps5_power_ddp_status(Query(q): Query<DdpStatusQuery>) -> impl IntoResponse {
     let host = q.host.clone();
     let r = tokio::task::spawn_blocking(move || {
@@ -8243,8 +8246,9 @@ async fn ps5_link_history(
 /// `unreachable`) when the engine asked it, and absent otherwise. `helper_too_old: true` is
 /// added (with `reason` still `helper_not_ava1`, which older clients key on) when a helper
 /// answered but is too old for this app, rather than nothing listening (#877). `loader` says what
-/// this check already knew of the console's payload loader: `up`, `down`, `helper_starting` or
-/// `console_starting` ([`ps5upload_ava1::console::loader_word`]).
+/// this check already knew of the console's payload loader: `up`, `down`, `helper_starting`,
+/// `console_starting` or `power_loss_screen` (#1386: the PS5 is on, but seems to wait on its "The
+/// PS5 was not turned off properly" screen for someone to continue) ([`ps5upload_ava1::console::loader_word`]).
 fn status_failure_body(
     e: &anyhow::Error,
     power: Option<ps5upload_core::ddp::Power>,
@@ -8547,6 +8551,7 @@ mod status_failure_body_tests {
             (c::HELPER_DOWN_LOADER_DOWN_MESSAGE, "down"),
             (c::HELPER_STARTING_MESSAGE, "helper_starting"),
             (c::CONSOLE_STARTING_MESSAGE, "console_starting"),
+            (c::POWER_LOSS_SCREEN_MESSAGE, "power_loss_screen"),
         ] {
             let e = mgmt::helper_not_ava1_because("NODE_STATUS", message);
             let b = status_failure_body(&e, None);

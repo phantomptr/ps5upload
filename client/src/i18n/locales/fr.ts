@@ -12276,6 +12276,7 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "console_next_helper_starting": "Il vient d'être envoyé. L'affichage change tout seul, en général en moins d'une minute.",
 "console_next_starting_title": "Votre PS5 vient de démarrer",
 "console_next_starting": "Elle charge peut-être encore ses propres payloads. Si l'assistant en fait partie, il démarre tout seul. Sinon, envoyez-le dans quelques minutes.",
+"console_next_power_loss": "La PS5 est allumée, mais elle semble attendre sur son écran « La PS5 n’a pas été éteinte correctement » : appuyez sur la touche PS de la manette, continuez à l’écran, puis relancez le jailbreak.",
 "cs_setup_loader_up": "Le loader de la PS5 est prêt. Appuyez sur Envoyer l'assistant : il démarre en quelques secondes.",
 "cs_setup_loader_down_v2": "Cet appareil ne peut joindre aucun chargeur sur la PS5. Lancez-y l’elfldr standard, par exemple dans Payload Manager, et ceci changera tout seul.",
 "upload_reconnect_after_rest_hint": "Activé : quand l'assistant de cette PS5 a disparu (mode repos, redémarrage, plantage), l'app essaie de le renvoyer toute seule, pour que l'assistant, le seuil du ventilateur de cette PS5 et vos envois reprennent sans rien presser. Jamais pendant un jeu ouvert ni sur un transfert en cours. Désactivé : l'app n'envoie rien toute seule. Elle indique que l'assistant est arrêté, avec un bouton Envoyer l'assistant. Désactivé par défaut.",

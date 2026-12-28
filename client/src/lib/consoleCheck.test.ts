@@ -63,6 +63,15 @@ describe("checkConsole", () => {
     expect(r.kind).toBe("helper");
   });
 
+  // #1386: nothing listens there until someone continues on the PS5.
+  it("names the power loss screen instead of a missing loader", async () => {
+    const d = deps({ helper: { reason: "helper_not_ava1", power: "awake", loader: "power_loss_screen" } as Partial<Helper> });
+    const r = await checkConsole("h", d);
+    expect(r).toEqual({ kind: "power-loss" });
+    expect(d.probed).toEqual([9021]);
+    expect(closedPortText(tr, "h", { kind: "power-loss" })).toContain("not turned off properly");
+  });
+
   it("says rest mode, and asks nothing else of a resting console", async () => {
     const d = deps({ helper: { power: "rest" } as Partial<Helper> });
     expect((await checkConsole("h", d)).kind).toBe("rest");

@@ -657,6 +657,13 @@ fn hint_for(
             "The console is in rest mode. Wake it only if the user wants that (power_wake).",
         );
     }
+    if says(&["not turned off properly"]) {
+        return Some(
+            "The console is on, but seems to wait on its \"The PS5 was not turned off properly\" \
+             screen. Ask the user to press the PS button and continue there, then to run the \
+             jailbreak again.",
+        );
+    }
     if reason_is("helper_not_ava1") || says(&["helper_not_ava1"]) {
         return Some(
             "The console has no PS5Upload helper running, or an old one. Ask the user to open the \

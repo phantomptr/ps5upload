@@ -3753,7 +3753,7 @@
         "description": "What a console said about itself.",
         "properties": {
           "code": {
-            "description": "200 = awake, 620 = standby. Kept raw so an unknown code is reported\nrather than flattened into a guess.",
+            "description": "200 = awake, 620 = standby. Kept raw so an unknown code is reported\nrather than flattened into a guess. 1 is this app's own: the console is on, but seems to\nwait on its power loss screen (it answered 3 bytes that name no code).",
             "minimum": 0,
             "type": "integer"
           },
@@ -54147,7 +54147,7 @@
     },
     "/api/ps5/power/ddp-status": {
       "get": {
-        "description": "GET /api/ps5/power/ddp-status — is the console awake, in standby, or gone?\n\nNeeds no credential and no payload: it answers whether the console is\nreachable at all, which is exactly the question the app cannot otherwise\ntell apart from \"the helper is not running\".",
+        "description": "GET /api/ps5/power/ddp-status — is the console awake, in standby, or gone?\n\nNeeds no credential and no payload: it answers whether the console is\nreachable at all, which is exactly the question the app cannot otherwise\ntell apart from \"the helper is not running\".\n\n`code`: 200 awake, 620 rest mode, 0 no answer, 1 the PS5 is on but seems to wait on its \"The\nPS5 was not turned off properly\" screen.",
         "parameters": [
           {
             "in": "query",

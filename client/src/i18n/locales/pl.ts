@@ -12498,6 +12498,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "console_next_helper_starting": "Został wysłany przed chwilą. To zmieni się samo, zwykle w ciągu minuty.",
 "console_next_starting_title": "Twoja PS5 właśnie się uruchomiła",
 "console_next_starting": "Może jeszcze ładować własne payloady. Jeśli jest wśród nich pomocnik, uruchomi się sam. Jeśli nie, wyślij go za kilka minut.",
+"console_next_power_loss": "PS5 jest włączone, ale wygląda na to, że czeka na ekranie „PS5 nie zostało prawidłowo wyłączone”: naciśnij przycisk PS na kontrolerze, przejdź tam dalej, a potem uruchom jailbreak ponownie.",
 "cs_setup_loader_up": "Loader PS5 jest gotowy. Naciśnij Wyślij pomocnika: uruchomi się w kilka sekund.",
 "cs_setup_loader_down_v2": "To urządzenie nie może połączyć się z żadnym loaderem na PS5. Uruchom tam standardowy elfldr, na przykład w Payload Managerze, a to zmieni się samo.",
 "upload_reconnect_after_rest_hint": "Włączone: gdy pomocnik tej PS5 zniknie (tryb spoczynku, ponowne uruchomienie, awaria), aplikacja sama próbuje wysłać go ponownie, więc pomocnik, próg wentylatora tej PS5 i przesyłanie wracają bez naciskania czegokolwiek. Nigdy przy otwartej grze ani w trakcie transferu. Wyłączone: aplikacja niczego nie wysyła sama. Informuje, że pomocnik nie działa, i pokazuje przycisk Wyślij pomocnika. Domyślnie wyłączone.",

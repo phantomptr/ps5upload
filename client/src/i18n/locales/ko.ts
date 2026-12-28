@@ -12277,6 +12277,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "console_next_helper_starting": "방금 보냈습니다. 보통 1분 안에 자동으로 바뀝니다.",
 "console_next_starting_title": "PS5가 방금 켜졌습니다",
 "console_next_starting": "아직 자체 페이로드를 로드 중일 수 있습니다. 헬퍼가 그중 하나라면 자동으로 시작됩니다. 아니라면 몇 분 뒤에 보내세요.",
+"console_next_power_loss": "PS5는 켜져 있지만 “PS5가 올바르게 꺼지지 않았습니다” 화면에서 기다리는 것 같습니다. 컨트롤러의 PS 버튼을 눌러 그 화면을 넘긴 다음 탈옥을 다시 실행하세요.",
 "cs_setup_loader_up": "PS5의 로더가 준비되었습니다. 헬퍼 보내기를 누르면 몇 초 안에 시작됩니다.",
 "cs_setup_loader_down_v2": "이 기기에서 PS5의 로더에 연결할 수 없습니다. PS5에서 표준 elfldr를 실행하면(예: Payload Manager) 여기가 자동으로 바뀝니다.",
 "upload_reconnect_after_rest_hint": "켜짐: 이 PS5의 헬퍼가 사라지면(휴식 모드, 재시작, 충돌) 앱이 자동으로 계속 다시 보내려고 하므로 헬퍼, 이 PS5의 팬 임계값, 업로드가 누르지 않아도 돌아옵니다. 게임이 열려 있거나 전송 중일 때는 보내지 않습니다. 꺼짐: 앱이 자동으로 아무것도 보내지 않습니다. 헬퍼가 실행 중이 아니라고 알리고 헬퍼 보내기 버튼을 보여 줍니다. 기본값은 꺼짐입니다.",

@@ -418,6 +418,10 @@ pub fn prepare(
             );
             r
         }
+        ddp::CODE_POWER_LOSS_SCREEN => bail!(
+            "the PS5 seems to wait on its \"The PS5 was not turned off properly\" screen: press the \
+             PS button on the controller and continue there"
+        ),
         c => bail!("the PS5 answered discovery with {c} {}", status.status_text),
     }
 }

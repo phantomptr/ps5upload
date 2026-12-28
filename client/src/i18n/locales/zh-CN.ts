@@ -12221,6 +12221,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "console_next_helper_starting": "刚刚已发送。这里会自动更新，通常在一分钟内。",
 "console_next_starting_title": "你的 PS5 刚刚启动",
 "console_next_starting": "它可能还在加载自己的有效负载。如果其中有助手，它会自动启动；如果没有，请过几分钟再发送。",
+"console_next_power_loss": "PS5 已开机，但似乎停在“PS5 未正确关闭”的画面：请按手柄上的 PS 键，在那里继续，然后重新运行越狱。",
 "cs_setup_loader_up": "PS5 的加载器已就绪。按“发送助手”，几秒内即可启动。",
 "cs_setup_loader_down_v2": "此设备无法连接 PS5 上的加载器。请在 PS5 上启动标准版 elfldr(例如在 Payload Manager 中),这里会自动更新。",
 "upload_reconnect_after_rest_hint": "开启：当这台 PS5 的助手消失时（待机模式、重启、崩溃），应用会自动不断尝试重新发送，这样助手、这台 PS5 的风扇阈值和你的上传无需操作即可恢复。绝不会在游戏打开时或传输进行中发送。关闭：应用不会自动发送任何内容，只会提示助手未运行，并提供“发送助手”按钮。默认关闭。",

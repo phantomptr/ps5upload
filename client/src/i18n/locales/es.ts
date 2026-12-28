@@ -12215,6 +12215,7 @@ backup_restore_partial: "Se restauraron {count} archivos; {missed} no se pudiero
 "console_next_helper_starting": "Se envió hace un momento. Esto cambia solo, normalmente en menos de un minuto.",
 "console_next_starting_title": "Tu PS5 acaba de arrancar",
 "console_next_starting": "Puede que aún esté cargando sus propios payloads. Si el ayudante es uno de ellos, arranca solo. Si no, envíalo dentro de un par de minutos.",
+"console_next_power_loss": "La PS5 está encendida, pero parece que espera en su pantalla «La PS5 no se apagó correctamente»: pulsa el botón PS del mando, continúa allí y luego vuelve a ejecutar el jailbreak.",
 "cs_setup_loader_up": "El loader de la PS5 está listo. Pulsa Enviar ayudante: arranca en unos segundos.",
 "cs_setup_loader_down_v2": "Este dispositivo no puede acceder a ningún cargador en la PS5. Inicia allí el elfldr estándar, por ejemplo en Payload Manager, y esto cambiará solo.",
 "upload_reconnect_after_rest_hint": "Activado: cuando falta el ayudante de esta PS5 (modo reposo, un reinicio, un fallo), la app intenta enviarlo de nuevo por su cuenta, para que el ayudante, el umbral del ventilador de esta PS5 y tus subidas vuelvan sin pulsar nada. Nunca con un juego abierto ni sobre una transferencia en curso. Desactivado: la app no envía nada por su cuenta. Dice que el ayudante no está en marcha, con un botón Enviar ayudante. Desactivado por defecto.",

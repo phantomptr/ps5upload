@@ -1259,6 +1259,7 @@ function useAutoRedeployDownHelpers() {
           delivered,
           stopped,
           power,
+          loader: runtimeByHost[key]?.loader,
           lastDeliveredAgoMs: lastDelivered === undefined ? null : Date.now() - lastDelivered,
         });
         if (decision === "hold") {

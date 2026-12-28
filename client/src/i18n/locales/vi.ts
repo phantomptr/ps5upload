@@ -12263,6 +12263,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "console_next_helper_starting": "Nó vừa được gửi. Trạng thái sẽ tự thay đổi, thường trong vòng một phút.",
 "console_next_starting_title": "PS5 của bạn vừa khởi động",
 "console_next_starting": "Máy có thể vẫn đang tải các payload riêng. Nếu có trình trợ giúp trong số đó, nó sẽ tự chạy. Nếu không, hãy gửi sau vài phút.",
+"console_next_power_loss": "PS5 đang bật, nhưng có vẻ đang chờ ở màn hình “PS5 không được tắt đúng cách”: nhấn nút PS trên tay cầm, tiếp tục ở đó, rồi chạy lại jailbreak.",
 "cs_setup_loader_up": "Trình tải của PS5 đã sẵn sàng. Nhấn Gửi trình trợ giúp: nó khởi động trong vài giây.",
 "cs_setup_loader_down_v2": "Thiết bị này không kết nối được tới loader nào trên PS5. Hãy chạy elfldr tiêu chuẩn ở đó, ví dụ trong Payload Manager, và mục này sẽ tự thay đổi.",
 "upload_reconnect_after_rest_hint": "Bật: khi trình trợ giúp của PS5 này mất (chế độ nghỉ, khởi động lại, bị lỗi), ứng dụng tự tiếp tục thử gửi lại, để trình trợ giúp, ngưỡng quạt của PS5 này và các lượt tải lên trở lại mà không cần nhấn gì. Không bao giờ gửi khi đang mở trò chơi hoặc đang truyền dữ liệu. Tắt: ứng dụng không tự gửi gì. Ứng dụng báo trình trợ giúp chưa chạy, kèm nút Gửi trình trợ giúp. Mặc định tắt.",

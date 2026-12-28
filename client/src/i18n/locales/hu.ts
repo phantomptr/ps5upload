@@ -12553,6 +12553,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "console_next_helper_starting": "Az imént lett elküldve. Ez magától megváltozik, általában egy percen belül.",
 "console_next_starting_title": "A PS5 most indult el",
 "console_next_starting": "Lehet, hogy még a saját payloadjait tölti be. Ha a segédprogram köztük van, magától elindul. Ha nem, küldd el pár perc múlva.",
+"console_next_power_loss": "A PS5 be van kapcsolva, de úgy tűnik, „A PS5 nem lett megfelelően kikapcsolva” képernyőn vár: nyomd meg a kontroller PS gombját, folytasd ott, majd futtasd újra a jailbreaket.",
 "cs_setup_loader_up": "A PS5 betöltője készen áll. Nyomd meg a Segédprogram küldése gombot: néhány másodperc alatt elindul.",
 "cs_setup_loader_down_v2": "Ez az eszköz nem ér el betöltőt a PS5-ön. Indítsd el ott a szabványos elfldr-t, például a Payload Managerben, és ez magától megváltozik.",
 "upload_reconnect_after_rest_hint": "Be: ha ennek a PS5-nek a segédprogramja eltűnik (pihenő mód, újraindítás, összeomlás), az app magától próbálja újra elküldeni, így a segédprogram, a PS5 ventilátorküszöbe és a feltöltéseid gombnyomás nélkül visszatérnek. Soha nem nyitott játék vagy futó átvitel közben. Ki: az app semmit sem küld magától. Jelzi, hogy a segédprogram nem fut, és ad egy Segédprogram küldése gombot. Alapból ki van kapcsolva.",

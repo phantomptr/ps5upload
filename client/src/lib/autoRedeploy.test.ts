@@ -29,6 +29,8 @@ describe("autoRedeployDecision", () => {
   it("never sends during a transfer, or to a helper the user stopped", () => {
     expect(autoRedeployDecision({ ...down, busy: true })).toBe("hold");
     expect(autoRedeployDecision({ ...down, stopped: true })).toBe("hold");
+    // Waiting on its power loss screen (#1386): nothing there takes a helper.
+    expect(autoRedeployDecision({ ...down, loader: "power_loss_screen" })).toBe("hold");
   });
 });
 

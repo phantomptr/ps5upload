@@ -23,6 +23,7 @@ What's new in ps5upload, written for humans.
 - **Restoring a game waits and asks again when the PS5 says "not now" (error 0x80020002, #1378).** It gave up at once, game after game.
 - **Replacing a user's account ID now also says that games and videos bought with the old ID can stop working.** PS5Upload never changes an account by itself.
 - **Sending a payload to an FTP port (21 or 2121) is refused with the reason.** It only said "Broken pipe".
+- **The app says when a PS5 waits on its "The PS5 was not turned off properly" screen (#1386).** After a power cut it only said that the helper isn't running. Now it tells you to continue on the PS5 and run the jailbreak again. Seen on one PS5 so far; not tried on a real PS5 here.
 
 ## 14.0.14
 

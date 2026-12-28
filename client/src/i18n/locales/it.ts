@@ -12215,6 +12215,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "console_next_helper_starting": "È stato inviato poco fa. Qui cambia da solo, di solito entro un minuto.",
 "console_next_starting_title": "La tua PS5 si è appena avviata",
 "console_next_starting": "Forse sta ancora caricando i suoi payload. Se l'helper è tra questi, si avvia da solo. Altrimenti invialo tra un paio di minuti.",
+"console_next_power_loss": "La PS5 è accesa, ma sembra in attesa sulla schermata «La PS5 non è stata spenta correttamente»: premi il tasto PS sul controller, continua da lì, poi esegui di nuovo il jailbreak.",
 "cs_setup_loader_up": "Il loader della PS5 è pronto. Premi Invia helper: si avvia in pochi secondi.",
 "cs_setup_loader_down_v2": "Questo dispositivo non raggiunge alcun loader sulla PS5. Avvia lì l'elfldr standard, per esempio in Payload Manager, e questo cambierà da solo.",
 "upload_reconnect_after_rest_hint": "Attivo: quando l'helper di questa PS5 non c'è più (modalità riposo, riavvio, arresto anomalo), l'app continua a provare a inviarlo da sola, così l'helper, la soglia della ventola di questa PS5 e i tuoi caricamenti tornano senza premere nulla. Mai con un gioco aperto o sopra un trasferimento in corso. Disattivo: l'app non invia nulla da sola. Dice che l'helper non è in esecuzione, con un pulsante Invia helper. Disattivato per impostazione predefinita.",

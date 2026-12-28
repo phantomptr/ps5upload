@@ -6169,11 +6169,14 @@ export function parseHelperBusy(v: unknown): HelperBusy | null {
 
 /** What a status check knew of the payload loader on a console whose helper does not run: `up`
  *  takes a helper now, `down` nothing does, `helper_starting` one was sent moments ago,
- *  `console_starting` the PS5 itself just started (the loader is left alone in both). */
-export type LoaderState = "up" | "down" | "helper_starting" | "console_starting";
+ *  `console_starting` the PS5 itself just started (the loader is left alone in both),
+ *  `power_loss_screen` the PS5 is on but seems to wait on its "not turned off properly" screen. */
+export type LoaderState = "up" | "down" | "helper_starting" | "console_starting" | "power_loss_screen";
 
 function isLoaderState(v: unknown): v is LoaderState {
-  return v === "up" || v === "down" || v === "helper_starting" || v === "console_starting";
+  return (
+    v === "up" || v === "down" || v === "helper_starting" || v === "console_starting" || v === "power_loss_screen"
+  );
 }
 
 /**

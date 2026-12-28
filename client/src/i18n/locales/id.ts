@@ -12270,6 +12270,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "console_next_helper_starting": "Baru saja dikirim. Ini berubah sendiri, biasanya dalam satu menit.",
 "console_next_starting_title": "PS5 Anda baru saja menyala",
 "console_next_starting": "PS5 mungkin masih memuat payload miliknya. Jika helper termasuk di dalamnya, helper menyala sendiri. Jika tidak, kirim beberapa menit lagi.",
+"console_next_power_loss": "PS5 menyala, tetapi tampaknya menunggu di layar “PS5 tidak dimatikan dengan benar”: tekan tombol PS di controller, lanjutkan di sana, lalu jalankan jailbreak lagi.",
 "cs_setup_loader_up": "Loader PS5 sudah siap. Tekan Kirim helper: helper menyala dalam beberapa detik.",
 "cs_setup_loader_down_v2": "Perangkat ini tidak bisa menjangkau loader di PS5. Jalankan elfldr standar di sana, misalnya di Payload Manager, dan ini akan berubah sendiri.",
 "upload_reconnect_after_rest_hint": "Aktif: saat helper PS5 ini hilang (mode istirahat, mulai ulang, crash), aplikasi terus mencoba mengirimnya lagi sendiri, sehingga helper, ambang kipas PS5 ini, dan unggahan Anda kembali tanpa menekan apa pun. Tidak pernah saat game terbuka atau saat transfer berjalan. Mati: aplikasi tidak mengirim apa pun sendiri. Aplikasi memberi tahu bahwa helper tidak berjalan, dengan tombol Kirim helper. Mati secara bawaan.",

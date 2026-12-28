@@ -12269,6 +12269,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "console_next_helper_starting": "Er wurde gerade gesendet. Die Anzeige ändert sich von selbst, meist innerhalb einer Minute.",
 "console_next_starting_title": "Deine PS5 ist gerade gestartet",
 "console_next_starting": "Sie lädt vielleicht noch ihre eigenen Payloads. Ist der Helfer dabei, startet er von selbst. Wenn nicht, sende ihn in ein paar Minuten.",
+"console_next_power_loss": "Die PS5 ist an, scheint aber auf ihrem Bildschirm „Die PS5 wurde nicht richtig ausgeschaltet“ zu warten: Drücke die PS-Taste am Controller, mach dort weiter und starte dann den Jailbreak erneut.",
 "cs_setup_loader_up": "Der Loader der PS5 ist bereit. Drücke Helfer senden: Er startet in ein paar Sekunden.",
 "cs_setup_loader_down_v2": "Dieses Gerät erreicht keinen Loader auf der PS5. Starte dort das normale elfldr, zum Beispiel im Payload Manager, dann ändert sich das hier von selbst.",
 "upload_reconnect_after_rest_hint": "An: Wenn der Helfer dieser PS5 weg ist (Ruhemodus, Neustart, Absturz), versucht die App immer wieder, ihn von selbst zu senden. So kommen der Helfer, die Lüfterschwelle dieser PS5 und deine Uploads ohne Tastendruck zurück. Nie in ein offenes Spiel oder eine laufende Übertragung hinein. Aus: Die App sendet nichts von selbst. Sie sagt, dass der Helfer nicht läuft, und zeigt „Helfer senden“. Standardmäßig aus.",

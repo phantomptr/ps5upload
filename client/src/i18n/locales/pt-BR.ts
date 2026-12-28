@@ -12275,6 +12275,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "console_next_helper_starting": "Ele acabou de ser enviado. Isto muda sozinho, normalmente em um minuto.",
 "console_next_starting_title": "Seu PS5 acabou de ligar",
 "console_next_starting": "Ele talvez ainda esteja carregando os próprios payloads. Se o auxiliar for um deles, inicia sozinho. Se não, envie-o daqui a alguns minutos.",
+"console_next_power_loss": "O PS5 está ligado, mas parece esperar na tela “O PS5 não foi desligado corretamente”: pressione o botão PS no controle, continue por lá e depois execute o jailbreak de novo.",
 "cs_setup_loader_up": "O loader do PS5 está pronto. Toque em Enviar auxiliar: ele inicia em alguns segundos.",
 "cs_setup_loader_down_v2": "Este dispositivo não consegue acessar um loader no PS5. Inicie lá o elfldr padrão, por exemplo no Payload Manager, e isto muda sozinho.",
 "upload_reconnect_after_rest_hint": "Ativado: quando o auxiliar deste PS5 some (modo de repouso, reinício, falha), o app continua tentando enviá-lo sozinho, para que o auxiliar, o limite da ventoinha deste PS5 e seus envios voltem sem tocar em nada. Nunca com um jogo aberto nem por cima de uma transferência em andamento. Desativado: o app não envia nada sozinho. Ele avisa que o auxiliar não está rodando, com um botão Enviar auxiliar. Desativado por padrão.",

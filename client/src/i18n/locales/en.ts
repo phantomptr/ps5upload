@@ -12602,6 +12602,7 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "console_next_helper_starting": "It was sent moments ago. This changes by itself, usually within a minute.",
 "console_next_starting_title": "Your PS5 just started",
 "console_next_starting": "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
+"console_next_power_loss": "The PS5 is on, but it seems to wait on its “The PS5 was not turned off properly” screen: press the PS button on the controller, continue there, then run the jailbreak again.",
 "cs_setup_loader_up": "The PS5's loader is open. Press Send helper: it starts in a few seconds.",
 "cs_setup_loader_down_v2": "This device can't reach a loader on the PS5. Start the standard elfldr there, for example in Payload Manager, and this changes by itself.",
 "upload_reconnect_after_rest_hint": "On: when this PS5's helper is gone (rest mode, a restart, a crash), the app keeps trying to send it again by itself, so the helper, this PS5's fan threshold and your uploads come back without a press. Never into an open game or over a running transfer. Off: the app sends nothing by itself. It says the helper isn't running, with a Send helper button. Off by default.",

@@ -12268,6 +12268,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "console_next_helper_starting": "Az önce gönderildi. Bu kendiliğinden değişir, genellikle bir dakika içinde.",
 "console_next_starting_title": "PS5'iniz yeni açıldı",
 "console_next_starting": "Kendi payload'larını hâlâ yüklüyor olabilir. Yardımcı bunlardan biriyse kendiliğinden açılır. Değilse birkaç dakika sonra gönderin.",
+"console_next_power_loss": "PS5 açık, ama “PS5 düzgün kapatılmadı” ekranında bekliyor gibi görünüyor: kontrolcüdeki PS düğmesine basın, oradan devam edin, sonra jailbreak’i yeniden çalıştırın.",
 "cs_setup_loader_up": "PS5'in yükleyicisi hazır. Yardımcıyı gönder'e basın: birkaç saniyede başlar.",
 "cs_setup_loader_down_v2": "Bu cihaz PS5'te bir yükleyiciye ulaşamıyor. Orada standart elfldr'yi başlatın, örneğin Payload Manager'da; burası kendiliğinden değişir.",
 "upload_reconnect_after_rest_hint": "Açık: bu PS5'in yardımcısı gittiğinde (dinlenme modu, yeniden başlatma, çökme) uygulama onu kendiliğinden yeniden göndermeyi dener; böylece yardımcı, bu PS5'in fan eşiği ve yüklemeleriniz hiçbir şeye basmadan geri gelir. Açık bir oyuna ya da süren bir aktarımın üzerine asla göndermez. Kapalı: uygulama kendiliğinden hiçbir şey göndermez. Yardımcının çalışmadığını söyler ve Yardımcıyı gönder düğmesini gösterir. Varsayılan olarak kapalıdır.",
