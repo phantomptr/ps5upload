@@ -141,6 +141,11 @@ pub struct CheatsStatusResponse {
     /// (#550). Helpers before 9.5.0 never send it.
     #[serde(default)]
     pub held: bool,
+    /// Whether cheats that change the game's program code are allowed on this console (#1389). Only
+    /// on firmware 14.00 and later, where they are refused unless this is on: absent on older
+    /// firmware and from helpers without the setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_cheats: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +159,9 @@ pub struct CheatsEngineSetResponse {
     pub ok: bool,
     #[serde(default)]
     pub enabled: bool,
+    /// The program-code setting, when it was set (see `CheatsStatusResponse`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_cheats: Option<bool>,
 }
 
 fn send_recv(addr: &str, method: Method, label: &str, body: Option<&[u8]>) -> Result<Vec<u8>> {
@@ -230,6 +238,52 @@ pub fn cheats_engine_set(addr: &str, enabled: bool) -> Result<CheatsEngineSetRes
         Some(&serde_json::to_vec(&req)?),
     )?;
     Ok(serde_json::from_slice(&resp)?)
+}
+
+/// Allow (or refuse again) cheats that change the game's program code on firmware 14.00 and later
+/// (#1389). The console keeps it. The status is asked first: a helper without the setting would read
+/// this as "turn the cheat engine off".
+pub fn cheats_code_set(addr: &str, allow: bool) -> Result<CheatsEngineSetResponse> {
+    anyhow::ensure!(
+        cheats_status(addr)?.code_cheats.is_some(),
+        "This PS5 has no such setting: it is for firmware 14.00 and later, with an up-to-date helper"
+    );
+    let resp = send_recv(
+        addr,
+        m::CHEATS_ENGINE_SET,
+        "CheatsEngineSet",
+        Some(&serde_json::to_vec(
+            &serde_json::json!({ "code_cheats": allow }),
+        )?),
+    )?;
+    code_set_reply(&resp)
+}
+
+/// The engine switch and the program-code setting, whichever is given; the reply is the last one's.
+pub fn cheats_settings_set(
+    addr: &str,
+    enabled: Option<bool>,
+    code_cheats: Option<bool>,
+) -> Result<CheatsEngineSetResponse> {
+    let engine = enabled.map(|on| cheats_engine_set(addr, on)).transpose()?;
+    let code = code_cheats
+        .map(|on| cheats_code_set(addr, on))
+        .transpose()?;
+    code.or(engine)
+        .ok_or_else(|| anyhow::anyhow!("nothing to set"))
+}
+
+fn code_set_reply(resp: &[u8]) -> Result<CheatsEngineSetResponse> {
+    let v: serde_json::Value = serde_json::from_slice(resp)?;
+    if v["ok"] != true {
+        anyhow::bail!(
+            "{}",
+            v["err"]
+                .as_str()
+                .unwrap_or("the PS5 didn't change the setting")
+        );
+    }
+    Ok(serde_json::from_value(v)?)
 }
 
 // ─── Community cheat download system ─────────────────────────────────
@@ -1648,6 +1702,31 @@ mod tests {
         let resp: CheatsEngineSetResponse = serde_json::from_str(json).unwrap();
         assert!(resp.ok);
         assert!(!resp.enabled);
+        assert!(resp.code_cheats.is_none());
+    }
+
+    #[test]
+    fn the_code_setting_is_absent_not_off_without_support() {
+        let old: CheatsStatusResponse = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert_eq!(old.code_cheats, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("code_cheats"));
+        let fw14: CheatsStatusResponse =
+            serde_json::from_str(r#"{"enabled":true,"code_cheats":false}"#).unwrap();
+        assert_eq!(fw14.code_cheats, Some(false));
+        assert!(serde_json::to_string(&fw14)
+            .unwrap()
+            .contains(r#""code_cheats":false"#));
+    }
+
+    #[test]
+    fn a_refused_code_setting_is_an_error() {
+        let set = code_set_reply(br#"{"ok":true,"enabled":false,"code_cheats":true}"#).unwrap();
+        assert_eq!((set.enabled, set.code_cheats), (false, Some(true)));
+        let e =
+            code_set_reply(br#"{"ok":false,"err":"the setting could not be saved on the PS5"}"#)
+                .unwrap_err();
+        assert!(e.to_string().contains("could not be saved"));
+        assert!(code_set_reply(br#"{}"#).is_err());
     }
 
     /// An index file is fetched once for many searches, and again once it is old.

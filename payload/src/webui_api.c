@@ -3324,12 +3324,12 @@ static int need_title(int fd, const char *b, size_t n, char *out, size_t cap) {
     return -1;
 }
 
-/* CHEATS_STATUS (empty request): {"engine":bool,"game":{"title_id":..}|null}. Cheap (the helper
- * caches the running game): the page polls it. */
+/* CHEATS_STATUS (empty request): {"engine":bool,"game":{"title_id":..}|null}, and "code_cheats":bool
+ * from firmware 14.00 on. Cheap (the helper caches the running game): the page polls it. */
 static void r_cheats_status(const char *b, size_t n, uint8_t *out, int fd) {
     const uint8_t *t;
     size_t ol, tl;
-    char json[96];
+    char json[160];
     int st;
     (void)b;
     (void)n;
@@ -3372,7 +3372,7 @@ static void r_cheats_list(const char *b, size_t n, uint8_t *out, int fd) {
 
 static int cheats_error_http(const char *token) {
     if (strcmp(token, "game_not_running") == 0 || strcmp(token, "module_missing") == 0 ||
-        strcmp(token, "game_busy") == 0)
+        strcmp(token, "game_busy") == 0 || strcmp(token, "code_refused") == 0 || strcmp(token, "code_stays") == 0)
         return 409;
     if (strcmp(token, "no_cheats") == 0) return 404;
     if (strcmp(token, "bad_index") == 0) return 400;
@@ -3381,7 +3381,8 @@ static int cheats_error_http(const char *token) {
 
 /* {title_id, index, on}: CHEATS_TOGGLE as the engine sends it. The helper refuses unless that game
  * is running (it patches the live process) and turns its cheat engine on with any switch-on. A
- * refusal is {"error":"game_not_running"|"no_cheats"|"bad_index"|"module_missing"|"toggle_failed"}. */
+ * refusal is {"error":"game_not_running"|"no_cheats"|"bad_index"|"module_missing"|"code_refused"|"code_stays"|
+ * "toggle_failed"}. */
 static void r_cheats_toggle(const char *b, size_t n, uint8_t *out, int fd) {
     char title[32], req[96];
     const uint8_t *t;
@@ -3418,11 +3419,21 @@ static void r_cheats_toggle(const char *b, size_t n, uint8_t *out, int fd) {
 
 /* {enabled}: CHEATS_ENGINE_SET, as the PC app sends it: the helper's cheat engine on or off, which it
  * remembers across restarts (#550). On, it applies the running game's switched-on cheats within a few
- * seconds. {"ok":true,"enabled":bool}. */
+ * seconds. {"ok":true,"enabled":bool}. Or {code_cheats}: allow cheats that change program code (#1389),
+ * with the engine left as it is; {"ok":true,"code_cheats":bool}. */
 static void r_cheats_engine(const char *b, size_t n, uint8_t *out, int fd) {
     const uint8_t *t;
     size_t ol, tl;
     int on, st;
+    if (webui_json_bool(b, n, "code_cheats", &on) == 1) {
+        const char *set = on ? "{\"code_cheats\":true}" : "{\"code_cheats\":false}";
+        const char *ok = on ? "{\"ok\":true,\"code_cheats\":true}" : "{\"ok\":true,\"code_cheats\":false}";
+        st = call_text(AVA1_METHOD_CHEATS_ENGINE_SET, set, strlen(set), out, &ol, &t, &tl);
+        if (st == AVA1_STATUS_OK) send_json(fd, 200, ok, strlen(ok));
+        else if (ol && out[0] == '{') send_error(fd, 500, "not_set", 7);
+        else send_status_error(fd, st, out, ol);
+        return;
+    }
     if (webui_json_bool(b, n, "enabled", &on) != 1) {
         send_bad(fd, "bad_enabled");
         return;

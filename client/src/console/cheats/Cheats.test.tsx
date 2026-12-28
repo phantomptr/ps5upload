@@ -37,7 +37,7 @@ const mod = (over: Partial<CheatMod> = {}): CheatMod => ({
 });
 
 /** A fake helper: status says `game` runs; list answers `mods`; toggle flips in place. */
-function helper(opts: { game: string | null; mods?: CheatMod[]; toggleError?: ApiError; engine?: boolean; held?: boolean }) {
+function helper(opts: { game: string | null; mods?: CheatMod[]; toggleError?: ApiError; engine?: boolean; held?: boolean; code?: boolean }) {
   const h = { ...opts, mods: (opts.mods ?? []).map((m) => ({ ...m })), calls: [] as [string, unknown][] };
   mockCall.mockImplementation(async (route: string, body?: object) => {
     h.calls.push([route, body]);
@@ -45,7 +45,12 @@ function helper(opts: { game: string | null; mods?: CheatMod[]; toggleError?: Ap
       return {
         engine: h.engine ?? false,
         game: h.game ? { title_id: h.game, ...(h.held ? { held: true } : {}) } : null,
+        ...(h.code === undefined ? {} : { code_cheats: h.code }),
       } as never;
+    if (route === "/api/cheats/engine" && "code_cheats" in body!) {
+      h.code = (body as { code_cheats: boolean }).code_cheats;
+      return { ok: true, code_cheats: h.code } as never;
+    }
     if (route === "/api/cheats/engine") {
       h.engine = (body as { enabled: boolean }).enabled;
       return { ok: true, enabled: h.engine } as never;
@@ -277,6 +282,39 @@ describe("cheats section", () => {
     expect(view(c.get(), { onEngine })).toContain('data-action="cheats-engine"');
     // Without a handler (tests elsewhere), no switch.
     expect(view(c.get())).not.toContain('data-action="cheats-engine"');
+  });
+
+  it("the_program_code_switch_shows_only_where_the_helper_has_it", async () => {
+    const onCode = () => {};
+    helper({ game: GAME, mods: [mod()] });
+    let c = createCheatsController(() => {});
+    await c.loadStatus();
+    expect(view(c.get(), { onCode })).not.toContain('data-action="cheats-code"');
+    const h = helper({ game: GAME, mods: [mod()], code: false });
+    c = createCheatsController(() => {});
+    await c.loadStatus();
+    const html = view(c.get(), { onCode });
+    expect(html).toContain('data-action="cheats-code"');
+    expect(html).toContain(t("cw_cheats_code_allow_hint"));
+    h.calls.length = 0;
+    await c.setCode(true);
+    // Only this setting is sent (the engine stays as it is), and the list is read again.
+    expect(h.calls).toEqual([
+      ["/api/cheats/engine", { code_cheats: true }],
+      ["/api/cheats/status", undefined],
+      ["/api/cheats/list", { title_id: GAME }],
+    ]);
+    expect(c.get().status?.codeCheats).toBe(true);
+    // Before a game runs, too.
+    expect(view({ status: { engine: false, game: null, codeCheats: true } }, { onCode })).toContain('aria-checked="true"');
+  });
+
+  it("a_cheat_refused_for_program_code_names_the_switch", () => {
+    const name = t("cw_cheats_code_allow");
+    expect(toggleErrorText(new ApiError(409, "code_refused"))).toContain(name);
+    expect(toggleErrorText(new ApiError(409, "code_stays"))).toBe(t("cw_cheats_err_code_stays"));
+    const reason = "this cheat changes the game's program code; on firmware 14 a switch in Cheats allows that; nothing was written";
+    expect(appliedText(mod({ on: true, applied: "failed", appliedReason: reason }))).toContain(name);
   });
 
   it("toggle_calls_the_route_and_reflects_the_result", async () => {

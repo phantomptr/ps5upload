@@ -163,6 +163,8 @@ int cheat_page_locked(int fw, uint64_t pte) {
     return fw >= 0x1400 && ((pte & execute_only) || !(pte & no_execute));
 }
 
+int cheat_code_refused(int fw, int allowed) { return fw >= 0x1400 && !allowed; }
+
 int cheat_module_is_game(uint64_t handle, const char *path) {
     if (!path) path = "";
     if (strstr(path, "/app0/") != NULL) return 1;

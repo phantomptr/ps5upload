@@ -176,6 +176,10 @@ static void test_page_locked(void) {
     CHECK(!cheat_page_locked(0x1442, present | nx));     /* data stays open to cheats */
     CHECK(!cheat_page_locked(0x1360, present));          /* older firmware: as before */
     CHECK(!cheat_page_locked(0x1360, present | xo));
+    /* the setting (#1389): only from 14.00 on is there anything to allow */
+    CHECK(cheat_code_refused(0x1400, 0) && cheat_code_refused(0x1442, 0));
+    CHECK(!cheat_code_refused(0x1400, 1) && !cheat_code_refused(0x1442, 1));
+    CHECK(!cheat_code_refused(0x1360, 0) && !cheat_code_refused(0, 0));
 }
 
 static void test_module_is_game(void) {

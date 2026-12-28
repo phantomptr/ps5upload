@@ -1,5 +1,5 @@
 import { formatDate } from "../../lib/formatDate";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Download, Trash2 } from "lucide-react";
 
 import {
@@ -27,7 +27,7 @@ import { humanizePs5Error } from "../../lib/humanizeError";
 import { hasVersionMatch, rankCheatFiles, sameVersion, type CheatGame } from "../../lib/cheatGames";
 import { platformForTitleId } from "../../lib/titleDetails";
 import { useTr } from "../../state/lang";
-import { afterToggle, anyWaiting } from "./cheatApplied";
+import { afterToggle, anyWaiting, codeCheatText } from "./cheatApplied";
 import { CheatAppliedLine } from "./CheatAppliedLine";
 import { useWaitingPoll } from "./waitingPoll";
 import { lockedOff, versionLocks } from "./versionLock";
@@ -57,6 +57,7 @@ export function CheatGameDetail({
   addr,
   game,
   details,
+  codeAllowed,
   onChanged,
   onBack,
 }: {
@@ -64,6 +65,8 @@ export function CheatGameDetail({
   addr: string;
   game: CheatGame;
   details: AppInfoDetails | null | undefined;
+  /** "Allow cheats that change program code" on this PS5 (absent: it has no such setting). */
+  codeAllowed?: boolean;
   onChanged: () => Promise<void> | void;
   onBack: () => void;
 }) {
@@ -105,6 +108,14 @@ export function CheatGameDetail({
   useEffect(() => {
     void loadMods();
   }, [loadMods]);
+
+  // Switched on: the helper tries the running game's refused cheats again, so read how they stand.
+  const wasAllowed = useRef(codeAllowed);
+  useEffect(() => {
+    const before = wasAllowed.current;
+    wasAllowed.current = codeAllowed;
+    if (codeAllowed && before === false) void loadMods();
+  }, [codeAllowed, loadMods]);
 
   // A cheat waiting for the game to load (#627): read the list again quietly until it applies.
   const waiting = game.running && anyWaiting(mods);
@@ -157,7 +168,7 @@ export function CheatGameDetail({
     try {
       const r = await cheatsToggle(game.titleId, m.index, !m.on, addr);
       if (!r.ok) {
-        setError(r.err || tr("cheats_toggle_failed", undefined, "The PS5 didn't switch that cheat."));
+        setError(codeCheatText(r.err, tr) ?? (r.err || tr("cheats_toggle_failed", undefined, "The PS5 didn't switch that cheat.")));
         // What the console has now (an off that went through but could not be saved is off).
         void cheatsGet(game.titleId, addr)
           .then((x) => setMods(x.mods ?? []))

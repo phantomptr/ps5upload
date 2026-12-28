@@ -457,6 +457,16 @@ void cheats_session_manual(cheats_session_t *s, uint64_t key, int on) {
     }
 }
 
+void cheats_session_retry(cheats_session_t *s, const char *reason) {
+    for (int i = 0; i < s->n; i++) {
+        cheats_entry_t *e = &s->e[i];
+        if (e->status != CHEATS_ST_FAILED || strcmp(e->reason, reason) != 0) continue;
+        e->status = CHEATS_ST_WAITING;
+        e->reason[0] = '\0';
+        e->tries = e->skip = 0;
+    }
+}
+
 int cheats_session_status(const cheats_session_t *s, int flat, const char **reason) {
     if (reason) *reason = "";
     if (flat < 0) return CHEATS_ST_NONE;

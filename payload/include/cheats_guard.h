@@ -34,6 +34,11 @@ int cheats_engine_load(const char *root);
 /* Remember the switch (same-folder temp + rename). 0, or -1. */
 int cheats_engine_save(const char *root, int on);
 
+/* "Allow cheats that change program code" (firmware 14.00 and later, #1389), kept the same way in
+ * `<root>/code.json` ({"allowed":true}). 0 when the file is missing or unreadable. */
+int cheats_code_load(const char *root);
+int cheats_code_save(const char *root, int on);
+
 /* A paused game: `<state_dir>/<title>.held`. 1 when paused. */
 int cheats_held(const char *state_dir, const char *title);
 /* Pause (0 or -1) / lift (always fine: a missing file is no pause). */

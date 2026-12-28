@@ -11148,7 +11148,11 @@ fn default_true() -> bool {
 struct CheatsEngineSetReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
-    enabled: bool,
+    /// The cheat engine on or off. Absent: left as it is.
+    enabled: Option<bool>,
+    /// Allow cheats that change a game's program code, on firmware 14.00 and later (some of these
+    /// PS5s crash from them). Absent: left as it is.
+    code_cheats: Option<bool>,
 }
 
 async fn cheats_list_handler(
@@ -11259,9 +11263,16 @@ async fn cheats_engine_set_handler(Json(req): Json<CheatsEngineSetReq>) -> impl 
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
     };
-    let enabled = req.enabled;
+    let (enabled, code_cheats) = (req.enabled, req.code_cheats);
+    if enabled.is_none() && code_cheats.is_none() {
+        return json_err(
+            StatusCode::BAD_REQUEST,
+            "enabled or code_cheats is required",
+        )
+        .into_response();
+    }
     let r = tokio::task::spawn_blocking(move || {
-        ps5upload_core::cheats::cheats_engine_set(&addr, enabled)
+        ps5upload_core::cheats::cheats_settings_set(&addr, enabled, code_cheats)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -18658,8 +18669,17 @@ mod cheats_route_tests {
     fn cheats_engine_set_req_deserializes() {
         let json = r#"{"enabled":true}"#;
         let req: CheatsEngineSetReq = serde_json::from_str(json).unwrap();
-        assert!(req.enabled);
+        assert_eq!((req.enabled, req.code_cheats), (Some(true), None));
         assert!(req.addr.is_none());
+        let req: CheatsEngineSetReq = serde_json::from_str(r#"{"code_cheats":true}"#).unwrap();
+        assert_eq!((req.enabled, req.code_cheats), (None, Some(true)));
+    }
+
+    #[tokio::test]
+    async fn cheats_engine_set_with_nothing_to_set_is_a_bad_request() {
+        let req = serde_json::from_str(r#"{"addr":"192.0.2.1"}"#).unwrap();
+        let r = cheats_engine_set_handler(Json(req)).await.into_response();
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
     }
 }
 

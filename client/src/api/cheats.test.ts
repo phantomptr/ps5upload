@@ -7,6 +7,7 @@ import {
   cheatsDelete,
   cheatsReload,
   cheatsStatus,
+  cheatsCodeSet,
   cheatsEngineSet,
   cheatsReposList,
   cheatsReposSearch,
@@ -111,6 +112,16 @@ describe("cheats API", () => {
       req: { addr: "192.168.1.50:9021", enabled: false },
     });
     expect(result.enabled).toBe(false);
+  });
+
+  it("cheatsCodeSet names only the program-code setting, never the engine", async () => {
+    mockedInvoke.mockResolvedValueOnce({ ok: true, enabled: false, code_cheats: true });
+    await cheatsCodeSet(true, "192.168.1.50:9021");
+    expect(mockedInvoke).toHaveBeenCalledWith("cheats_engine_set", {
+      req: { addr: "192.168.1.50:9021", code_cheats: true },
+    });
+    mockedInvoke.mockResolvedValueOnce({ ok: false, error: "no such setting" });
+    await expect(cheatsCodeSet(true)).rejects.toThrow("no such setting");
   });
 
   it("cheatsList defaults addr to null", async () => {

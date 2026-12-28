@@ -6,6 +6,7 @@
 
 #include "ava1_app_gen.h"
 #include "ava1_wire.h"
+#include "cheats_plan.h" /* the marks of its two program-code errors */
 #include "config.h"
 
 /* ---- a bounded JSON scanner (never reads past `e`, never recurses) ---- */
@@ -946,18 +947,22 @@ int webui_cheats_title_ok(const char *tid) {
 
 int webui_cheats_status_to_json(const char *json, size_t n, char *out, size_t cap) {
     char tid[32];
-    int enabled = 0, running = 0, held = 0, game, k;
+    int enabled = 0, running = 0, held = 0, allow = 0, game, k;
+    const char *code = "";
     if (cap) out[0] = '\0';
     if (webui_json_bool(json, n, "enabled", &enabled) != 1) return -1;
     if (webui_json_bool(json, n, "game_running", &running) != 1) running = 0;
     if (webui_json_bool(json, n, "held", &held) != 1) held = 0; /* helpers before 9.5.0 */
+    /* only from firmware 14.00 on (#1389): without it the page has no such switch */
+    if (webui_json_bool(json, n, "code_cheats", &allow) == 1)
+        code = allow ? ",\"code_cheats\":true" : ",\"code_cheats\":false";
     game = running && webui_json_str(json, n, "game_title_id", tid, sizeof tid) == 1 && webui_cheats_title_ok(tid) &&
            strcmp(tid, WEBUI_TILE_TITLE_ID) != 0;
     if (game)
-        k = snprintf(out, cap, "{\"engine\":%s,\"game\":{\"title_id\":\"%s\"%s}}", enabled ? "true" : "false", tid,
-                     held ? ",\"held\":true" : "");
+        k = snprintf(out, cap, "{\"engine\":%s,\"game\":{\"title_id\":\"%s\"%s}%s}", enabled ? "true" : "false", tid,
+                     held ? ",\"held\":true" : "", code);
     else
-        k = snprintf(out, cap, "{\"engine\":%s,\"game\":null}", enabled ? "true" : "false");
+        k = snprintf(out, cap, "{\"engine\":%s,\"game\":null%s}", enabled ? "true" : "false", code);
     if (k < 0 || (size_t)k >= cap) {
         if (cap) out[0] = '\0';
         return -1;
@@ -1089,6 +1094,9 @@ const char *webui_cheats_toggle_error(const char *cause, size_t n) {
     if (strstr(msg, "index out of range")) return "bad_index";
     if (strstr(msg, "is not loaded in the target process")) return "module_missing";
     if (strstr(msg, "is attached to the game")) return "game_busy";
+    /* program code on firmware 14 (#1389): refused, or written before the setting went off */
+    if (strstr(msg, CHEAT_CODE_MARK)) return "code_refused";
+    if (strstr(msg, CHEAT_CODE_STAYS_MARK)) return "code_stays";
     /* switched in the game, but the saved switches could not be written */
     if (strstr(msg, "the change could not be saved")) return "not_saved";
     /* XML game patches (#527): made for another version or executable of the game */

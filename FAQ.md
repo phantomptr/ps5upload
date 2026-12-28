@@ -3565,10 +3565,22 @@ a cheat that crashes a game can't do it again on every start. Switch any of that
 resume.
 
 **Q: Why does the app refuse a cheat on firmware 14?**
-Most cheats change a game's program code. On firmware 14.00 and later the PS5 crashes as soon as
-that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why the cheat
-wasn't switched on. Cheats that only change values in the game's memory, such as money or health,
-can still work. Older firmware isn't affected.
+Most cheats change a game's program code. On some PS5s with firmware 14.00 and later, the PS5 crashes
+as soon as that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why
+the cheat wasn't switched on. Cheats that only change values in the game's memory, such as money or
+health, can still work. Older firmware isn't affected.
+
+For others these cheats worked on firmware 14. From 14.0.14 you can allow them: turn on **Allow cheats
+that change program code** in **Cheats**, in the app or in Minion on the PS5. It is off until you turn
+it on, and each PS5 keeps its own setting. It's shown only on firmware 14.00 and later, with an
+up-to-date helper.
+
+- **Your PS5 can crash** the moment such a cheat is switched on, or when its game starts with the cheat
+  left on. Save your game first.
+- **If it crashes, turn the setting off again** before you start the game. The helper then leaves
+  program code alone, as before.
+- If you turn the setting off while such a cheat is on, the cheat can stay in the game until you close
+  the game.
 
 **Q: My cheat is On but doesn't seem to work.**
 Look at the small line under its switch (Cheats, the game's page, Play's Game panel, Minion ›

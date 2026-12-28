@@ -238,6 +238,10 @@ void cheats_session_before_write(cheats_session_t *s);
  * itself), off is forgotten. Either way its counters start over. */
 void cheats_session_manual(cheats_session_t *s, uint64_t key, int on);
 
+/* What made cheats fail with exactly `reason` is gone (a setting changed): the next pass tries them
+ * again. */
+void cheats_session_retry(cheats_session_t *s, const char *reason);
+
 /* The status of the mod at flat index `flat` (CHEATS_ST_NONE when not tracked), and its
  * reason. */
 int cheats_session_status(const cheats_session_t *s, int flat, const char **reason);

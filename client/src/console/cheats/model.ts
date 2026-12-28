@@ -7,11 +7,13 @@
  *   /api/cheats/list   {title_id} → {mods: [{index,name,desc,button,on,applied?,applied_reason?}], truncated} (CHEATS_GET)
  *   /api/cheats/toggle {title_id, index, on} → {ok, on}                  (CHEATS_TOGGLE)
  *   /api/cheats/engine {enabled}  → {ok, enabled}                       (CHEATS_ENGINE_SET)
+ *   /api/cheats/engine {code_cheats} → {ok, code_cheats}, only where the status has code_cheats
  * A toggle needs that game running (the helper patches the live process); a
  * switch-on also turns the helper's cheat engine on. The helper remembers the
  * engine switch across restarts (#550).
  */
 import { ApiError, call, isOffline } from "../api";
+import { codeCheatError } from "../../lib/cheatCode";
 import { t } from "../strings";
 
 export interface CheatsStatus {
@@ -19,6 +21,13 @@ export interface CheatsStatus {
   engine: boolean;
   /** `held`: the helper paused this game's cheats (it closed right after they were applied). */
   game: { title_id: string; held?: boolean } | null;
+  /** Cheats that change program code are allowed (#1389); absent before firmware 14.00. */
+  codeCheats?: boolean;
+}
+
+/** A cheat in program code was refused: why, and which switch allows it. */
+export function codeRefusedText(): string {
+  return t("cw_cheats_err_code", { name: t("cw_cheats_code_allow") });
 }
 
 export interface CheatMod {
@@ -61,7 +70,9 @@ export function appliedText(mod: CheatMod): string | null {
     case "waiting":
       return t("cw_cheats_applied_waiting");
     case "failed":
-      return t("cw_cheats_applied_failed", { reason: mod.appliedReason || "?" });
+      return t("cw_cheats_applied_failed", {
+        reason: codeCheatError(mod.appliedReason) === "refused" ? codeRefusedText() : mod.appliedReason || "?",
+      });
     case "changed":
       return t("cw_cheats_applied_changed");
   }
@@ -141,6 +152,8 @@ export function toggleErrorText(err: unknown): string | null {
     if (err.code === "module_missing") return t("cw_cheats_err_module");
     if (err.code === "game_busy") return t("cw_cheats_err_busy");
     if (err.code === "wrong_version") return t("cw_cheats_err_version");
+    if (err.code === "code_refused") return codeRefusedText();
+    if (err.code === "code_stays") return t("cw_cheats_err_code_stays");
     if (err.code === "not_saved") return t("cw_cheats_err_not_saved");
     if (err.code === "bad_index" || err.code === "no_cheats") return t("cw_cheats_err_changed");
     return t("cw_cheats_err_toggle", { code: err.code });
@@ -152,11 +165,15 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** The status reply, checked (a helper that answered nonsense reads as "no game"). */
 export function readStatus(r: unknown): CheatsStatus {
-  const o = (r ?? {}) as { engine?: unknown; game?: unknown };
+  const o = (r ?? {}) as { engine?: unknown; game?: unknown; code_cheats?: unknown };
   const g = o.game as { title_id?: unknown; held?: unknown } | null | undefined;
   const title = g && typeof g.title_id === "string" && g.title_id ? g.title_id : null;
   const game = title ? (g?.held === true ? { title_id: title, held: true } : { title_id: title }) : null;
-  return { engine: o.engine === true, game };
+  return {
+    engine: o.engine === true,
+    game,
+    ...(typeof o.code_cheats === "boolean" ? { codeCheats: o.code_cheats } : {}),
+  };
 }
 
 /** The list reply, checked: entries without an index or a name are dropped. */
@@ -196,6 +213,8 @@ export interface CheatsController {
   toggle(mod: CheatMod): Promise<void>;
   /** Turn the helper's cheat engine on or off (it remembers it across restarts). */
   setEngine(on: boolean): Promise<void>;
+  /** Allow cheats that change program code, or refuse them again (the PS5 keeps it). */
+  setCode(allow: boolean): Promise<void>;
   /** Create / coming back: the status and the cheats again. */
   refresh(): Promise<void>;
   /** Stop reporting (the section closed). */
@@ -301,11 +320,25 @@ export function createCheatsController(onChange: (s: CheatsState) => void): Chea
     await loadStatus();
   };
 
+  const setCode = async (allow: boolean) => {
+    if (s.engineBusy) return;
+    set({ engineBusy: true, message: null });
+    try {
+      await call("/api/cheats/engine", { code_cheats: allow });
+    } catch (e) {
+      set({ message: toggleErrorText(e) });
+    }
+    set({ engineBusy: false });
+    await loadStatus();
+    await loadList(); // a refused cheat is tried again once it is allowed
+  };
+
   return {
     loadStatus,
     loadList,
     toggle,
     setEngine,
+    setCode,
     refresh: async () => {
       const before = title();
       await loadStatus();
