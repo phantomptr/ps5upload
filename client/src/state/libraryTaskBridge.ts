@@ -3,6 +3,7 @@
 // operations already reach the task store through taskWiring, and bridging them would count them
 // twice.
 
+import { savingHereText, savingOfEntry } from "../lib/savingHere";
 import { useActivityHistoryStore, type ActivityEntry } from "./activityHistory";
 import { useTaskStore, type TaskKind } from "./tasks";
 
@@ -54,9 +55,11 @@ export function installLibraryTaskBridge(): void {
         linked.set(e.id, taskId);
       }
       if (e.outcome === "running") {
+        const saving = savingOfEntry(e);
         if (e.totalBytes && e.totalBytes > 0) {
           tasks.updateTask(taskId, {
             progress: { current: e.bytes ?? 0, total: e.totalBytes, unit: "bytes" },
+            stage: saving && savingHereText(saving),
           });
         }
         continue;

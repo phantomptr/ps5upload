@@ -5,6 +5,7 @@ import { hostOf } from "../lib/addr";
 import { beginTask } from "./trackTask";
 import type { TaskKind } from "./tasks";
 import { readWithRetries } from "../lib/pollRead";
+import { savingHere, savingHereText, type SavingHere } from "../lib/savingHere";
 
 /**
  * One engine job started from a screen and watched to its end, kept outside the screen.
@@ -23,6 +24,8 @@ export interface WatchedJob {
   jobId: string;
   sent: number;
   total: number;
+  /** A download: all of it has arrived, and this computer still makes the files permanent. */
+  saving?: SavingHere;
   /** Where the engine says the result landed, once done. */
   dest: string | null;
   /** The engine's error, raw, when failed. */
@@ -86,7 +89,7 @@ export interface WatchedJobInit {
 
 /** For a caller that mirrors the run elsewhere. Called whichever screen is open. */
 export interface WatchedJobHooks {
-  onProgress?: (sent: number, total: number) => void;
+  onProgress?: (sent: number, total: number, saving?: SavingHere) => void;
   onEnd?: (job: WatchedJob) => void;
 }
 
@@ -154,9 +157,11 @@ export async function watchJob(
         if (stopRequested() || snap.error_reason === "cancelled") break;
         throw new Error(snap.error ?? "The job failed.");
       }
-      store.put(key, { sent, total });
-      hooks.onProgress?.(sent, total);
+      const saving = savingHere(snap);
+      store.put(key, { sent, total, saving });
+      hooks.onProgress?.(sent, total, saving);
       task?.report({
+        stage: saving && savingHereText(saving),
         progress:
           total > 0 ? { current: sent, total, unit: "bytes" } : undefined,
       });

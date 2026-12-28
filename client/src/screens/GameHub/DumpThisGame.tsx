@@ -17,6 +17,7 @@ import { transferAddr } from "../../lib/addr";
 import { formatBytes, formatDuration } from "../../lib/format";
 import { parsePS5Firmware } from "../../lib/ps5Firmware";
 import { pickPath } from "../../lib/pickPath";
+import { savingHereText } from "../../lib/savingHere";
 import {
   dumpedAgain, dumpErrorKey, dumpKeptIn,
   useAppDumpStore,
@@ -200,6 +201,11 @@ export function DumpJobRow({ job }: { job: DumpJob }) {
                   "Starting the game so its files can be read…",
                 )}
           </p>
+          {job.saving && (
+            <p className="text-xs text-[var(--color-warn)]" role="status" data-testid="dump-saving">
+              {savingHereText(job.saving)}
+            </p>
+          )}
           {!!job.silentMs && (
             <p className="text-xs text-[var(--color-bad)]" role="status" data-testid="dump-silent">
               {tr(

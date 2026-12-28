@@ -58,3 +58,29 @@ describe("an upload picked back up after a reload (#954)", () => {
     expect(tasksFor()[0].status).toBe("done");
   });
 });
+
+describe("a download whose files this computer is still saving", () => {
+  it("says so in its task and its Activity entry, and stops when bytes come again", async () => {
+    const { installTaskWiring } = await import("./taskWiring");
+    const { installActivityWiring } = await import("./activityWiring");
+    const { useTaskStore } = await import("./tasks");
+    const { useActivityHistoryStore } = await import("./activityHistory");
+    const { fsDownloadOpHandle } = await import("./fsBulkOp");
+    installTaskWiring();
+    installActivityWiring();
+    const dl = fsDownloadOpHandle("192.168.0.3");
+    dl.begin({ jobId: "j", rootName: "Saves", rootSrcPath: "/data/Saves", destDir: "/dumps" });
+    const task = () => useTaskStore.getState().tasks.find((t) => t.origin === "files.download")!;
+    const entry = () => useActivityHistoryStore.getState().entries.find((e) => e.kind === "download")!;
+
+    dl.setProgress({ bytesReceived: 100, totalBytes: 100, saving: { left: 1200, total: 2000 } });
+    expect(task().stage).toBe("Saving on this computer… 1,200 of 2,000 files left");
+    expect(entry()).toMatchObject({ phase: "saving", filesFinalized: 800, filesFinalizingTotal: 2000 });
+    dl.setProgress({ bytesReceived: 100, totalBytes: 100, saving: { left: 700, total: 2000 } });
+    expect(task().stage).toContain("700 of 2,000");
+    dl.setProgress({ bytesReceived: 100, totalBytes: 100 });
+    expect(task().stage).toBeUndefined();
+    expect(entry().phase).toBeUndefined();
+    dl.end();
+  });
+});

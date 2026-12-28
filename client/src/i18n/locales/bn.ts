@@ -6202,6 +6202,7 @@ save_moment_played: "তখন পর্যন্ত খেলা হয়ে�
 save_backup_show_fewer: "কম দেখান",
 save_backup_show_all: "সব {n}টি দেখান",
 upload_phase_settling_count: "{total}টির মধ্যে {left}টি ফাইল বাকি",
+download_saving_here: "এই কম্পিউটারে সংরক্ষণ করা হচ্ছে…",
 upload_phase_settling_eta: "প্রায় {time} বাকি",
 upload_phase_settling_rate: "ফাইল/সে",
 upload_status_resuming: "আবার শুরু হচ্ছে: {total}টির মধ্যে {done}টি ফাইল আগে থেকেই আছে ({have}); {send} পাঠানো বাকি।",

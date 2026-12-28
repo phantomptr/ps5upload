@@ -1833,6 +1833,10 @@ export interface FsOpStatusSnapshot {
   cancel_requested: boolean;
   /** How long nothing has come from the console, in milliseconds. */
   silent_ms?: number;
+  /** As on a job: a dump to this computer, between its last byte and its last file. */
+  saving?: boolean;
+  save_files_left?: number;
+  save_files_total?: number;
 }
 
 export async function fsOpStatus(
@@ -5102,6 +5106,11 @@ export interface JobSnapshot {
    *  Absent on engines that do not send the counts. */
   settle_files_left?: number;
   settle_files_total?: number;
+  /** A download: every byte has arrived, and this computer still makes the files permanent. How
+   *  many it has left, and the most it had. Sent once it has taken a second. */
+  saving?: boolean;
+  save_files_left?: number;
+  save_files_total?: number;
   /** Once the console has acknowledged every byte (#873): milliseconds since then, and
    *  milliseconds since it last confirmed anything new (a durable byte, a finished file, a file
    *  saved in place). Absent while bytes are still on their way and on older engines. */

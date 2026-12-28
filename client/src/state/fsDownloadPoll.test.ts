@@ -46,6 +46,17 @@ describe("pollFsDownload", () => {
     expect(h.onDone).toHaveBeenCalledTimes(1);
   });
 
+  it("says while this computer still saves what has arrived", async () => {
+    const saving = { ...running(100), saving: true, save_files_left: 4, save_files_total: 9 } as JobSnapshot;
+    const answers = [running(100), saving, done];
+    const h = hooks();
+    await pollFsDownload("j1", h, { jobStatus: async () => answers.shift()!, sleep: async () => {} });
+    expect(vi.mocked(h.onProgress).mock.calls.map(([p]) => p.saving)).toEqual([
+      undefined,
+      { left: 4, total: 9 },
+    ]);
+  });
+
   it("does not report lost contact for a single dropped read", async () => {
     const answers: Array<JobSnapshot | Error> = [new Error("blip"), done];
     const h = hooks();

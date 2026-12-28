@@ -748,8 +748,10 @@ mod to_computer {
         got: &mut u64,
         total: u64,
     ) -> anyhow::Result<()> {
+        let live = Arc::new(ps5upload_core::transfer::LiveNotes::default());
         let counters = ps5upload_ava1::download::Counters {
             dropped: dropped.clone(),
+            live: Some(live.clone()),
             ..Default::default()
         };
         let bytes = counters.bytes.clone();
@@ -759,6 +761,7 @@ mod to_computer {
             let told = s.spawn(|| {
                 while !stop.load(Ordering::Relaxed) {
                     op.progress(base + bytes.load(Ordering::Relaxed), total);
+                    op.saving(live.saving_now());
                     std::thread::park_timeout(Duration::from_millis(500));
                 }
             });
@@ -783,6 +786,7 @@ mod to_computer {
             // At once, not at its next look: thousands of small files come one by one here.
             told.thread().unpark();
             let _ = told.join();
+            op.saving(None);
             match r {
                 Ok(n) => {
                     *got = base + n;

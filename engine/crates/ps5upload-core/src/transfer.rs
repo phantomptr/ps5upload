@@ -236,6 +236,9 @@ pub struct LiveNotes {
     /// most it reported: the numerator and denominator of "Finishing on the console: N left".
     pub unswept: std::sync::atomic::AtomicU32,
     pub unswept_peak: std::sync::atomic::AtomicU32,
+    /// A download: every byte is here, and this computer still makes its files permanent. How many
+    /// it has left, and the most it had. Read with [`LiveNotes::saving_now`].
+    saving: std::sync::Mutex<Option<(u64, u64)>>,
     /// The stretch after the last byte (#873): milliseconds since the console acknowledged
     /// every byte it needed (0 = bytes are still on their way), and milliseconds since it last
     /// confirmed anything new in that stretch (a durable byte, a finished file, a file saved in
@@ -276,6 +279,16 @@ pub const LIVE_LINK_CONSOLE: u8 = 1;
 pub const LIVE_LINK_USB: u8 = 2;
 
 impl LiveNotes {
+    pub fn set_saving(&self, files: Option<(u64, u64)>) {
+        *self.saving.lock().unwrap_or_else(|e| e.into_inner()) = files;
+    }
+
+    /// The files of a download this computer still has to make permanent, and the most it had;
+    /// `None` while bytes are on their way.
+    pub fn saving_now(&self) -> Option<(u64, u64)> {
+        *self.saving.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The link a session went through (`crate::route::link_of`; None leaves nothing to say).
     pub fn note_link(&self, link: Option<crate::route::Link>) {
         use crate::route::Link;

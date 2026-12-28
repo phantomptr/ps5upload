@@ -6156,6 +6156,7 @@ save_moment_played: "Время в игре к этому моменту: {time}
 save_backup_show_fewer: "Показать меньше",
 save_backup_show_all: "Показать все ({n})",
 upload_phase_settling_count: "Осталось {left} из {total} файлов",
+download_saving_here: "Сохранение на этом компьютере…",
 upload_phase_settling_eta: "осталось около {time}",
 upload_phase_settling_rate: "файлов/с",
 upload_status_resuming: "Возобновление: {done} из {total} файлов уже на месте ({have}); осталось отправить {send}.",

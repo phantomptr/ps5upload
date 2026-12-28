@@ -18,6 +18,7 @@ What's new in ps5upload, written for humans.
 - **Share a screenshot or clip from the Android app without saving it first.** **Share** in **Captures** hands it to the phone's share sheet, a screenshot as a JPEG. A clip shows its progress and can be stopped. The copy it is shared from is removed afterwards. Tried on an Android emulator.
 - **Preview of a clip in the desktop app could stay empty.** The app's own security rules did not name the place the downloaded copy plays from.
 - **A game dump to the computer goes on after a break, also when the game is open again right away.** If the PS5 went off and came back at the wrong moment, everything that had arrived was deleted. The same happened when the next try stopped before copying, for example because the game didn't start. Not tried on a real PS5.
+- **A download of many small files no longer looks stuck at the end.** When everything has arrived, a slow drive can need a while to save it all. The app now says **Saving on this computer…** and how many files are left. Not tried on a real PS5.
 
 ## 14.0.14
 

@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { jobCancel } from "../api/ps5";
 import { fetchRunningJobs, unclaimedJobs, type RunningEngineJob } from "../lib/engineJobs";
 import { formatBytes } from "../lib/format";
+import { savingHereText } from "../lib/savingHere";
 import { formatEtaSeconds } from "../lib/uploadEta";
 import { useRateEta } from "../lib/useRateEta";
 import { useDocumentVisible } from "../lib/visibility";
@@ -114,7 +115,7 @@ export const RunningEngineJobs = memo(function RunningEngineJobs() {
 
 function RunningJobRow({ job, onGone }: { job: RunningEngineJob; onGone: () => void }) {
   const tr = useTr();
-  const { bytesSent, totalBytes, filesFinalized, filesFinalizingTotal } = job;
+  const { bytesSent, totalBytes, filesFinalized, filesFinalizingTotal, saving } = job;
   const { rate, etaSeconds } = useRateEta(job.jobId, bytesSent, totalBytes);
   const pct = totalBytes > 0 ? Math.min(100, (bytesSent / totalBytes) * 100) : null;
   const finishing = totalBytes > 0 && bytesSent >= totalBytes;
@@ -159,7 +160,8 @@ function RunningJobRow({ job, onGone }: { job: RunningEngineJob; onGone: () => v
             )}
           </span>
         )}
-        {finishing && (
+        {saving && <span className="text-[var(--color-warn)]">{savingHereText(saving)}</span>}
+        {finishing && !saving && (
           <span className="text-[var(--color-warn)]">
             {tr("upload_phase_settling", undefined, "Finishing on the console…")}
             {filesFinalizingTotal > 0 &&

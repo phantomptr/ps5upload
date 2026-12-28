@@ -1,4 +1,5 @@
 import type { JobSnapshot } from "../api/ps5";
+import { savingHere, type SavingHere } from "../lib/savingHere";
 import { LOST_POLL_INTERVAL_MS, MAX_POLL_FAILURES } from "./transfer";
 
 const POLL_MS = 500;
@@ -6,7 +7,7 @@ const POLL_MS = 500;
 export interface FsDownloadPollHooks {
   /** False once the user stopped this download or started another one. */
   isLive: () => boolean;
-  onProgress: (p: { bytesReceived: number; totalBytes: number }) => void;
+  onProgress: (p: { bytesReceived: number; totalBytes: number; saving?: SavingHere }) => void;
   /** The engine stopped answering (an error message), or answers again (null). */
   onLostContact: (error: string | null) => void;
   onDone: () => void;
@@ -63,7 +64,11 @@ export async function pollFsDownload(
       hooks.onFailed(snap.error ?? "download failed");
       return;
     }
-    hooks.onProgress({ bytesReceived: snap.bytes_sent ?? 0, totalBytes: snap.total_bytes ?? 0 });
+    hooks.onProgress({
+      bytesReceived: snap.bytes_sent ?? 0,
+      totalBytes: snap.total_bytes ?? 0,
+      saving: savingHere(snap),
+    });
     await sleep(POLL_MS);
   }
 }

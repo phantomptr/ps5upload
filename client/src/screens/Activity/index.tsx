@@ -34,6 +34,7 @@ import {
 } from "../../state/activityHistory";
 import { formatBytes } from "../../lib/format";
 import { averageRate } from "../../lib/rollingRate";
+import { savingHereText, savingOfEntry } from "../../lib/savingHere";
 import { fsOpCancel } from "../../api/ps5";
 import { hostOf } from "../../lib/addr";
 import { useFsBulkOpStore, useFsDownloadOpStore } from "../../state/fsBulkOp";
@@ -299,6 +300,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
   // which the engine extracts to a host temp dir BEFORE any transfer) this is
   // the long silent prep phase that used to read as a misleading "Uploading N
   // files" with no speed. Surface it honestly. Gate on running + zero bytes.
+  const saving = savingOfEntry(entry);
   const preparing = isRunning && entry.phase !== "finalizing" && !entry.bytes;
   // For finished rows we have a fixed end timestamp (pure subtract).
   // For running rows we tick `now` every second so the elapsed
@@ -429,6 +431,11 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
               : tr("activity_phase_finalizing", undefined, "Finalizing on PS5")}
           </span>
         )}
+        {isRunning && saving && (
+          <span className="rounded-full bg-[var(--color-warn)]/15 px-1.5 py-0.5 text-xs font-medium text-[var(--color-warn)]">
+            {savingHereText(saving)}
+          </span>
+        )}
         {entry.files !== undefined && entry.files > 1 && (
           <Badge tone="neutral" variant="soft">
             {tr(
@@ -557,7 +564,7 @@ function ActivityRow({ entry }: { entry: ActivityEntry }) {
             {pct !== null && ` (${pct.toFixed(0)}%)`}
           </span>
         )}
-        {speed > 0 && isRunning && entry.phase !== "finalizing" && (
+        {speed > 0 && isRunning && entry.phase !== "finalizing" && !saving && (
           // Hide the speed chip during the finalize phase — the byte
           // counter is pegged at 100% so the speed math collapses to a
           // total-average and the readout is meaningless ("0 B/s" or a
@@ -656,8 +663,10 @@ function ActivityDetailModal({
   const consoleName = entry.addr
     ? profileNameForAddr(entry.addr, profiles)
     : null;
-  const phaseLabel =
-    entry.outcome === "running" && entry.phase !== "finalizing" && !entry.bytes
+  const saving = entry.outcome === "running" ? savingOfEntry(entry) : undefined;
+  const phaseLabel = saving
+    ? savingHereText(saving)
+    : entry.outcome === "running" && entry.phase !== "finalizing" && !entry.bytes
       ? tr("activity_phase_preparing", undefined, "Preparing (no transfer yet)")
       : entry.phase === "finalizing"
         ? tr("activity_phase_finalizing", undefined, "Finalizing on PS5")

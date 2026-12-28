@@ -48996,6 +48996,11 @@
                     "from": {},
                     "kind": {},
                     "op_id": {},
+                    "save_files_left": {},
+                    "save_files_total": {},
+                    "saving": {
+                      "type": "boolean"
+                    },
                     "silent_ms": {},
                     "to": {},
                     "total_bytes": {}

@@ -1039,6 +1039,10 @@ pub struct FsOpSnapshot {
     /// How long the console has not answered, in milliseconds; 0 while it does.
     #[serde(default)]
     pub silent_ms: u64,
+    /// Everything has arrived, and this computer still makes its files permanent: how many are
+    /// left, and the most there were (`LiveNotes::saving_now`). Never from the console.
+    #[serde(default)]
+    pub saving: Option<(u64, u64)>,
 }
 
 /// Ask the console for the current state of an in-flight job (a delete, a checksum, ...).
@@ -1056,6 +1060,7 @@ pub fn fs_op_status(addr: &str, op_id: u64) -> Result<FsOpSnapshot> {
                 bytes_copied: p.bytes_done,
                 cancel_requested: p.cancel_requested,
                 silent_ms: p.silent_ms,
+                saving: None,
             },
             None => FsOpSnapshot {
                 found: false,
@@ -1067,6 +1072,7 @@ pub fn fs_op_status(addr: &str, op_id: u64) -> Result<FsOpSnapshot> {
                 bytes_copied: 0,
                 cancel_requested: false,
                 silent_ms: 0,
+                saving: None,
             },
         });
     }

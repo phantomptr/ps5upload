@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { appDump, dumpGoesOn, type AppDumpRequest, type AppDumpResult } from "../api/appDump";
 import { fsOpCancel, fsOpStatus } from "../api/ps5";
 import { transferAddr } from "../lib/addr";
+import { savingHere, savingHereText, type SavingHere } from "../lib/savingHere";
 import { beginTask } from "./trackTask";
 import { trStatic } from "../lib/trStatic";
 
@@ -20,6 +21,8 @@ export interface DumpJob {
   copying: boolean;
   /** How long nothing has come from the PS5, in milliseconds (0 when it is not worth a word). */
   silentMs?: number;
+  /** What was copied has arrived, and this computer still makes the files permanent. */
+  saving?: SavingHere;
   result?: AppDumpResult;
   error?: string;
   /** The folder on the PS5 of a dump that was cut off or stopped, when the next try goes on there. */
@@ -58,8 +61,14 @@ async function runNext(host: string): Promise<void> {
         const silent = snap.silent_ms ?? 0;
         patch(job.id, { silentMs: silent >= SILENT_AFTER_MS ? silent : 0 });
         if (snap.total_bytes > 0) {
-          patch(job.id, { copying: true, done: snap.bytes_copied, total: snap.total_bytes });
-          task.report({ progress: { current: snap.bytes_copied, total: snap.total_bytes, unit: "bytes" } });
+          const saving = savingHere(snap);
+          patch(job.id, { copying: true, done: snap.bytes_copied, total: snap.total_bytes, saving });
+          // No bytes come meanwhile, which is not a dump that has stalled.
+          if (saving) task.report({ stage: savingHereText(saving) });
+          else {
+            const progress = { current: snap.bytes_copied, total: snap.total_bytes, unit: "bytes" as const };
+            task.report({ stage: undefined, progress });
+          }
         }
       } catch {
         // Not registered yet (the game is starting) or already finished.

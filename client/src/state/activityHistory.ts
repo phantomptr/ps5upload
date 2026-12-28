@@ -65,11 +65,14 @@ export type ActivityOutcome = "running" | "done" | "failed" | "stopped";
  *    1h+ at 100% on 84,216 files. Renderers branch on this to show
  *    "Finalizing on PS5…" instead of a frozen "Uploading 100%" row.
  *
+ *  - `"saving"`: a download, all of which has arrived, while this computer still makes its files
+ *    permanent (`lib/savingHere`).
+ *
  *  Absent on terminal outcomes (done/failed/stopped) and on entries
  *  from older versions of the app — both rendering paths must treat
  *  `undefined` as "no special phase", i.e. the default uploading copy.
  */
-export type ActivityPhase = "uploading" | "finalizing";
+export type ActivityPhase = "uploading" | "finalizing" | "saving";
 
 export interface ActivityEntry {
   id: string;
@@ -108,7 +111,7 @@ export interface ActivityEntry {
    *  compatible (older app versions persist entries without this
    *  field; renderers treat `undefined` as "uploading"). */
   phase?: ActivityPhase;
-  /** Only meaningful when phase === "finalizing". The console's
+  /** Only meaningful when phase === "finalizing" (or "saving", for this computer). The console's
    *  "Finalized N of M files" progress while it makes the last files
    *  durable. Both undefined until the console reports a durable file,
    *  and the UI degrades to the plain "Finalizing on PS5…" pill without

@@ -57,6 +57,7 @@ import {
   FilePenLine,
 } from "lucide-react";
 import { pickPath } from "../../lib/pickPath";
+import { savingHereText, savingPhase } from "../../lib/savingHere";
 import { openExternalUrl as openExternal } from "../../lib/openExternalUrl";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
@@ -1360,8 +1361,8 @@ function LibraryRowImpl({
       () => startTransferDownload(entry.path, picked, addr, kind),
       libraryWatchDeps,
       {
-        onProgress: (sent, total) =>
-          history().update(activityId, { bytes: sent, totalBytes: total }),
+        onProgress: (sent, total, saving) =>
+          history().update(activityId, { bytes: sent, totalBytes: total, ...savingPhase(saving) }),
         onEnd: (job) => {
           if (job.phase === "done") {
             history().finish(activityId, "done", {
@@ -2638,7 +2639,8 @@ function LibraryRowImpl({
                 ` · ${formatBytes(downloadProgress.bytesReceived)}`}
               {/* Speed over the last seconds and the time left (#981): the
                 same figures as the Activity panel, not an average since the start. */}
-              {busy === "download" && downloadProgress && (
+              {busy === "download" && dl?.saving && ` · ${savingHereText(dl.saving)}`}
+              {busy === "download" && downloadProgress && !dl?.saving && (
                 <RateFigures
                   id={`lib-download:${entry.name}`}
                   done={downloadProgress.bytesReceived}

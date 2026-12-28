@@ -109,6 +109,7 @@ fn register(op_id: u64, kind: &str, from: &str, to: &str) -> Result<(Registered,
                 bytes_copied: 0,
                 cancel_requested: early,
                 silent_ms: 0,
+                saving: None,
             },
             cancel: cancel.clone(),
             moved: None,
@@ -145,6 +146,17 @@ impl EngineOp {
             }
             op.snap.total_bytes = total;
             op.snap.bytes_copied = done;
+        }
+    }
+
+    /// This computer makes what it read permanent (`LiveNotes::saving_now`). Nothing is read from
+    /// the console meanwhile.
+    pub fn saving(&self, files: Option<(u64, u64)>) {
+        if let Some(op) = ops().lock().unwrap().get_mut(&self.op_id) {
+            op.snap.saving = files;
+            if files.is_some() {
+                op.moved = None;
+            }
         }
     }
 
@@ -766,6 +778,22 @@ mod tests {
             copy_job_id(&n, "/a", "b/c", false, false),
             copy_job_id(&n, "/ab", "/c", false, false)
         );
+    }
+
+    /// While this computer makes a dump's files permanent, nothing coming from the console is not
+    /// a console that has gone quiet.
+    #[test]
+    fn an_operation_that_saves_here_is_not_waiting_for_the_console() {
+        let id = 7_700_001;
+        let op = register_engine_op(id, "app_dump", "/a", "/b").unwrap();
+        op.progress(5, 10);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(op_snapshot(id).unwrap().silent_ms > 0);
+        op.saving(Some((3, 9)));
+        let s = op_snapshot(id).unwrap();
+        assert_eq!((s.saving, s.silent_ms), (Some((3, 9)), 0));
+        op.saving(None);
+        assert_eq!(op_snapshot(id).unwrap().saving, None);
     }
 
     // Two calls with the same operation id and paths must not share a console job.

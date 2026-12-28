@@ -14,6 +14,7 @@ import {
 import { setBackgroundWorkHold, setTransferKeepAwake } from "../lib/keepAwakeHold";
 import { anyWorkRunning } from "./runningWork";
 import { useTaskStore } from "./tasks";
+import { savingPhase } from "../lib/savingHere";
 import { trStatic } from "../lib/trStatic";
 import { bulkOpLabel } from "./taskWiring";
 
@@ -274,11 +275,13 @@ export function installActivityWiring() {
       if (cur.active && existingId !== null) {
         if (
           cur.bytesReceived !== old.bytesReceived ||
-          cur.totalBytes !== old.totalBytes
+          cur.totalBytes !== old.totalBytes ||
+          cur.saving?.left !== old.saving?.left
         ) {
           useActivityHistoryStore.getState().update(existingId, {
             bytes: cur.bytesReceived,
             totalBytes: cur.totalBytes,
+            ...savingPhase(cur.saving),
           });
         }
         continue;

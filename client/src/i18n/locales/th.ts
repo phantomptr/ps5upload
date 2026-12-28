@@ -6208,6 +6208,7 @@ save_moment_played: "เล่นไปแล้ว {time} ในตอนนั
 save_backup_show_fewer: "แสดงน้อยลง",
 save_backup_show_all: "แสดงทั้งหมด {n} รายการ",
 upload_phase_settling_count: "เหลือ {left} จาก {total} ไฟล์",
+download_saving_here: "กำลังบันทึกลงคอมพิวเตอร์เครื่องนี้…",
 upload_phase_settling_eta: "เหลืออีกประมาณ {time}",
 upload_phase_settling_rate: "ไฟล์/วินาที",
 upload_status_resuming: "กำลังทำต่อ: มีไฟล์อยู่แล้ว {done} จาก {total} ไฟล์ ({have}); ต้องส่ง {send}",
