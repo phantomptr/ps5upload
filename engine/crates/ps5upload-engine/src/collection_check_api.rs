@@ -370,7 +370,7 @@ fn run(job: &Job, path: &Path, kind: &str, parts: &[String]) -> Result<(), Strin
             if !remote && package(job, path)? {
                 return Ok(());
             }
-            package_header(job, path, None);
+            package_header(job, path, &[], None);
             bytes(job, path)
         }
         "zip" | "7z" | "rar" if !remote => archive(job, path),
@@ -439,8 +439,13 @@ fn package(job: &Job, path: &Path) -> Result<bool, String> {
 /// file is cut short. That is asked of the sizes the header declares, not of whether the header
 /// reads: a PS4 package's header sits at the start and reads perfectly well from a file that
 /// stops half way. `whole` is the length of a split package, all its parts together.
-fn package_header(job: &Job, path: &Path, whole: Option<u64>) {
-    if let Some((have, need)) = crate::collection::identify::cut_short(path, whole) {
+/// `later`: a split package's other files, with their sizes.
+fn package_header(job: &Job, path: &Path, later: &[(std::path::PathBuf, u64)], whole: Option<u64>) {
+    use crate::collection::identify::{cut_short, open_set};
+    let Some((mut f, size)) = open_set(path, later) else {
+        return;
+    };
+    if let Some((have, need)) = cut_short(&mut f, size, whole) {
         job.problem_of(
             "truncated",
             "",
@@ -456,9 +461,6 @@ fn package_header(job: &Job, path: &Path, whole: Option<u64>) {
         });
         return;
     }
-    let Ok((mut f, size)) = open(path) else {
-        return;
-    };
     if let Err(e) = ps5upload_pkg::parse_pkg_from(&mut f, size, path) {
         job.problem("", format!("the package header can't be read: {e}"));
     }
@@ -620,9 +622,13 @@ fn name_of(path: &Path) -> String {
 /// `Game_2.pkg` miss `Game_1.pkg`; `Game.pkg` and `Game.pkg.1` miss `Game.pkg.0`. Parts missing
 /// after the last one there leave no gap in the names: the package's declared length finds those.
 fn missing_from_run(lead: &Path, parts: &[String]) -> Vec<String> {
-    use crate::collection::split::{named_part, suffix_part};
+    use crate::collection::split::{container_stem, named_part, suffix_part};
     let lead = name_of(lead);
-    let names: Vec<String> = parts.iter().map(|p| name_of(Path::new(p))).collect();
+    let names: Vec<String> = parts
+        .iter()
+        .map(|p| name_of(Path::new(p)))
+        .filter(|n| container_stem(n).is_none())
+        .collect();
     let suffixed: Option<Vec<u32>> = names
         .iter()
         .map(|n| suffix_part(n).map(|(_, k)| k))
@@ -699,7 +705,13 @@ fn split_package(job: &Job, lead: &Path, parts: &[String]) -> Result<(), String>
         s.files_total = all.len() as u64;
         s.bytes_total = total;
     });
-    package_header(job, lead, Some(total));
+    // Where each part starts is known only when all of them could be opened.
+    let later: Option<Vec<(std::path::PathBuf, u64)>> = all[1..]
+        .iter()
+        .zip(&sizes[1..])
+        .map(|(p, n)| Some((p.to_path_buf(), (*n)?)))
+        .collect();
+    package_header(job, lead, &later.unwrap_or_default(), Some(total));
     let mut before = 0u64;
     for (part, size) in all.iter().zip(&sizes) {
         let Some(size) = *size else {
@@ -1093,6 +1105,20 @@ mod tests {
             "{:?}",
             s.problems
         );
+    }
+
+    /// A PS5 package's container in a file of its own (#1391) is where its header is read.
+    #[test]
+    fn a_set_with_its_container_apart_is_checked_as_one_package() {
+        let t = Scratch::new("split-sc");
+        let [p0, p1, sc] = crate::inspect::test_fixtures::write_ps5_set(t.path(), "Up");
+        let s = checked_set(&p0, &[&p1, &sc]);
+        assert_eq!(s.problems_total, 0, "{:?}", s.problems);
+        assert_eq!((s.files_done, s.files_total), (3, 3));
+        let p2 = t.path().join("Up_2.pkg");
+        std::fs::rename(&p1, &p2).unwrap();
+        let s = checked_set(&p0, &[&p2, &sc]);
+        assert_eq!(s.problems[0].file, "Up_1.pkg", "{:?}", s.problems);
     }
 
     #[test]

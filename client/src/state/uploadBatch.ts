@@ -25,7 +25,7 @@ import {
 } from "../lib/archiveParts";
 import { invoke } from "../lib/invokeLogged";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
-import { isPartOf, namedAsLaterPart } from "../lib/pkgParts";
+import { isLonePart, isPartOf } from "../lib/pkgParts";
 import { loadPkgChoice, savePkgChoice, type PkgChoice } from "../lib/pkgUploadChoice";
 import { isRemotePath } from "../lib/remotePath";
 import { archiveFormat, isImagePath, isSplitPkg, laterPartText, useUploadStore, type PickedSource } from "./upload";
@@ -94,12 +94,12 @@ export async function inspectSource(
   }
   if (isInstallPackagePath(path) && pkgChoice !== "copy") {
     const meta = (await invoke("pkg_metadata_split", { path })) as {
-      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string };
+      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string; kind?: unknown };
       parts?: unknown[];
       total_size?: number;
     };
     const cid = meta.head?.content_id ?? "";
-    if (!cid && namedAsLaterPart(path.split(/[/\\]/).pop() ?? path)) throw new Error(laterPartText());
+    if (isLonePart(path, meta.head)) throw new Error(laterPartText());
     return {
       ...base,
       kind: "pkg",

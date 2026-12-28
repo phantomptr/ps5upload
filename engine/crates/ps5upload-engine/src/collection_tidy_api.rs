@@ -210,28 +210,29 @@ pub struct TrashPreview {
 /// folder: `Some(names)` for its first file (empty when it is a package on its own), `None` when
 /// it is itself a later part.
 fn split_parts(
-    listed: &[String],
+    listed: &[(String, u64)],
     name: &str,
     head: &mut dyn FnMut(&str) -> Option<[u8; 4]>,
+    start: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 ) -> Option<Vec<String>> {
     let names: Vec<&str> = listed
         .iter()
-        .map(String::as_str)
+        .map(|(n, _)| n.as_str())
         .filter(|n| !n.starts_with('.'))
         .collect();
-    let sets = split::split_sets(&names, &mut |n| {
-        head(n).is_some_and(|h| split::is_package_head(&h))
-    });
-    if sets
-        .iter()
-        .any(|s| s.parts.iter().any(|(part, _)| part == name))
-    {
+    let sets = split::split_sets(
+        &names,
+        &mut |n| head(n).is_some_and(|h| split::is_package_head(&h)),
+        &|n| listed.iter().find(|(l, _)| l == n).map_or(0, |(_, s)| *s),
+        start,
+    );
+    if sets.iter().any(|s| s.later().any(|part| part == name)) {
         return None;
     }
     Some(
         sets.into_iter()
             .find(|s| s.lead == name)
-            .map(|s| s.parts.into_iter().map(|(part, _)| part).collect())
+            .map(|s| s.later().map(str::to_string).collect())
             .unwrap_or_default(),
     )
 }
@@ -241,19 +242,19 @@ fn split_parts_now(path: &FsPath) -> Option<Vec<String>> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
         return Some(Vec::new());
     };
-    let listed: Vec<String> = std::fs::read_dir(dir)
+    let listed: Vec<(String, u64)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .map(|e| {
+            let size = e.metadata().map_or(0, |m| m.len());
+            (e.file_name().to_string_lossy().into_owned(), size)
+        })
         .collect();
-    let parts = split_parts(&listed, name, &mut |n| {
-        let mut head = [0u8; 4];
-        std::fs::File::open(dir.join(n))
-            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-            .ok()
-            .map(|()| head)
+    let tree = organize_fs::LocalTree;
+    let parts = split_parts(&listed, name, &mut |n| tree.head(&dir.join(n)), &mut |n| {
+        tree.start(&dir.join(n))
     })?;
     Some(
         parts
@@ -267,14 +268,19 @@ fn split_parts_now(path: &FsPath) -> Option<Vec<String>> {
 fn split_parts_on_server(server: &Server, path: &str) -> Result<Option<Vec<String>>, Stopped> {
     let file = on_server(path)?;
     let (dir, name) = file.rsplit_once('/').unwrap_or(("", &file));
-    let listed: Vec<String> = server
+    let listed: Vec<(String, u64)> = server
         .list(if dir.is_empty() { "/" } else { dir })
         .map_err(|e| (Why::Offline, e.to_string()))?
         .into_iter()
         .filter(|e| !e.is_dir)
-        .map(|e| e.name)
+        .map(|e| (e.name, e.size))
         .collect();
-    let parts = split_parts(&listed, name, &mut |n| server.head(&format!("{dir}/{n}")));
+    let parts = split_parts(
+        &listed,
+        name,
+        &mut |n| server.head(&format!("{dir}/{n}")),
+        &mut |n| server.start(&format!("{dir}/{n}")),
+    );
     let base = path.rsplit_once('/').map_or("", |(b, _)| b);
     Ok(parts.map(|names| {
         names
@@ -1161,23 +1167,33 @@ fn joins_other_files(t: &RenameTarget, new: &[String]) -> bool {
         .collect();
     names.extend(new.iter().cloned());
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let sets = split::split_sets(&refs, &mut |n| {
-        if let Some(i) = new.iter().position(|x| x == n) {
-            return i == 0;
-        }
-        t.tree
-            .head(&dir.join(n))
-            .is_some_and(|h| split::is_package_head(&h))
-    });
+    // A new name is still the file under its old one.
+    let file = |n: &str| match new.iter().position(|x| x == n) {
+        Some(i) => t.raw[i].clone(),
+        None => dir.join(n),
+    };
+    let sets = split::split_sets(
+        &refs,
+        &mut |n| {
+            if let Some(i) = new.iter().position(|x| x == n) {
+                return i == 0;
+            }
+            t.tree
+                .head(&dir.join(n))
+                .is_some_and(|h| split::is_package_head(&h))
+        },
+        &|n| t.tree.meta(&file(n)).map_or(0, |m| m.size),
+        &mut |n| t.tree.start(&file(n)),
+    );
     let parts_now: Vec<&str> = sets
         .iter()
         .find(|s| s.lead == new[0])
-        .map(|s| s.parts.iter().map(|(p, _)| p.as_str()).collect())
+        .map(|s| s.later().collect())
         .unwrap_or_default();
     let in_another = sets
         .iter()
         .filter(|s| s.lead != new[0])
-        .any(|s| s.parts.iter().any(|(p, _)| new.contains(p)) || new.contains(&s.lead));
+        .any(|s| s.later().any(|p| new.iter().any(|x| x == p)) || new.contains(&s.lead));
     in_another || parts_now != new[1..].iter().map(String::as_str).collect::<Vec<_>>()
 }
 
@@ -3193,6 +3209,41 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_container_in_a_file_of_its_own_is_deleted_with_its_set() {
+        let mut lead = vec![0u8; 0x60];
+        lead[..4].copy_from_slice(b"\x7fFIH");
+        lead[0x58..].copy_from_slice(&0x62u64.to_le_bytes());
+        let (fs, root, at) = server(&[
+            ("G_0.pkg", &lead),
+            ("G_1.pkg", b"11"),
+            ("G_sc.pkg", PKG),
+            ("H_sc.pkg", PKG),
+        ]);
+        blocking(move || {
+            let p = |n: &str| format!("{root}/{n}");
+            let size = 0x62 + PKG.len() as u64;
+            let left = copy(&p("G_0.pkg"), "pkg", 0x62, vec![p("G_1.pkg")]);
+            assert_eq!(take(left, &root).unwrap_err().code, Some("changed"));
+            let set = copy(
+                &p("G_0.pkg"),
+                "pkg",
+                size,
+                vec![p("G_1.pkg"), p("G_sc.pkg")],
+            );
+            let (_, out) = take(set, &root).unwrap();
+            assert!(out.problems.is_empty(), "{out:?}");
+            for gone in ["G_0.pkg", "G_1.pkg", "G_sc.pkg"] {
+                assert!(fs.bytes(&format!("{at}/{gone}")).is_none(), "{gone}");
+            }
+            // One with no set beside it goes as the one file it is.
+            assert!(fs.bytes(&format!("{at}/H_sc.pkg")).is_some());
+            take(copy(&p("H_sc.pkg"), "pkg", PKG.len() as u64, vec![]), &root).unwrap();
+            assert!(fs.bytes(&format!("{at}/H_sc.pkg")).is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_game_folder_on_a_server_goes_with_everything_in_it() {
         let files: &[(&str, &[u8])] = &[
             ("G-app/sce_sys/param.json", b"{}"),
@@ -3537,6 +3588,40 @@ mod tests {
         assert_eq!(names_in(&d2), vec!["New.pkg", "New.pkg.0"]);
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn a_container_in_a_file_of_its_own_is_renamed_with_its_set() {
+        use crate::inspect::test_fixtures::write_ps5_set;
+        let d = scratch("rename-sc");
+        let files = write_ps5_set(&d, "Up").map(|p| p.to_string_lossy().into_owned());
+        let size = files
+            .iter()
+            .map(|f| std::fs::metadata(f).unwrap().len())
+            .sum();
+        // The index of an older version lists it on its own: neither is touched as that.
+        assert!(measure(&copy(&files[2], "pkg", 1, vec![])).is_err());
+        let old = copy(&files[0], "pkg", 0x300, vec![files[1].clone()]);
+        assert!(measure(&old).is_err());
+        assert!(rename_one(old, &d, "New").is_err());
+        let set = copy(&files[0], "pkg", size, files[1..].to_vec());
+        assert_eq!(bytes_of(&set), size);
+        let r = rename_one(set, &d, "New").unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(r.files, vec!["New_0.pkg", "New_1.pkg", "New_sc.pkg"]);
+        assert_eq!(names_in(&d), vec!["New_0.pkg", "New_1.pkg", "New_sc.pkg"]);
+
+        // On its own it is one file, and a set without it is not given another one's.
+        std::fs::remove_file(d.join("New_sc.pkg")).unwrap();
+        let lone = file(&d, "Lone_sc.pkg", 10);
+        let new = |n: &str| d.join(n).to_string_lossy().into_owned();
+        let bare = || copy(&new("New_0.pkg"), "pkg", 0x300, vec![new("New_1.pkg")]);
+        assert_eq!(bytes_of(&bare()), 0x300);
+        let joins = rename_one(bare(), &d, "Lone").err().and_then(|r| r.code);
+        assert_eq!(joins, Some("joins_set"));
+        let r = rename_one(copy(&lone, "pkg", 10, vec![]), &d, "Solo")
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(r.files, vec!["Solo.pkg"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

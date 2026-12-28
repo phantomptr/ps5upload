@@ -10,8 +10,7 @@
  *                                              as wide as the first one's)
  *
  * After the last _N.pkg can come Game_sc.pkg (#1391), which holds the package's container: it is the
- * last part when it starts as a container and the package's header puts the container right where
- * the numbered parts end.
+ * last part when the package's header puts the container right where the numbered parts end.
  *
  * A later _N.pkg with a package header of its own is another package: it ends the set. The
  * layouts never mix, and parts are taken in order up to the first number that is not there.

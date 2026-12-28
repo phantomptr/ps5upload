@@ -183,12 +183,12 @@ describe("packageSendItems", () => {
   });
 
   it("sends every part of a split package side by side", () => {
-    const l = loc("pkg", "/g/Big_0.pkg", 90, { parts: ["/g/Big_1.pkg", "/g/Big_2.pkg"], pkg: { kind: "base" } });
+    const l = loc("pkg", "/g/Big_0.pkg", 90, { parts: ["/g/Big_1.pkg", "/g/Big_sc.pkg"], pkg: { kind: "base" } });
     const items = packageSendItems({ title: "Big" }, l, plan);
     expect(items.map((i) => i.resolvedDest)).toEqual([
       "/mnt/ext0/homebrew/Big_0.pkg",
       "/mnt/ext0/homebrew/Big_1.pkg",
-      "/mnt/ext0/homebrew/Big_2.pkg",
+      "/mnt/ext0/homebrew/Big_sc.pkg",
     ]);
     expect(items.every((i) => i.sourceKind === "file")).toBe(true);
   });
