@@ -103,9 +103,9 @@ static void note_fmt(const app_dump_hooks_t *h, const char *fmt, ...) {
     note(h, msg);
 }
 
-static void toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void gpu_toast(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
-static void toast(const char *fmt, ...) {
+static void gpu_toast(const char *fmt, ...) {
     char msg[300];
     va_list ap;
     va_start(ap, fmt);
@@ -390,15 +390,15 @@ static void on_line(run_t *r, char *line) {
         sleep(3);
         if (close_running_game(why, sizeof why) == 0) {
             note(r->hooks, "closing the game - if it stays open, close it yourself");
-            toast("Closing the game.\nStill open after 30 seconds? Close it yourself.\nThen stay on the home screen.");
+            gpu_toast("Closing the game.\nStill open after 30 seconds? Close it yourself.\nThen stay on the home screen.");
         } else {
             fprintf(stderr, "app_dump_gpu: %s\n", why);
             note(r->hooks, "close the game now (PS button, Options, Close Game)");
-            toast("Close the game now.\nPS button, Options, Close Game.\nThen stay on the home screen.");
+            gpu_toast("Close the game now.\nPS button, Options, Close Game.\nThen stay on the home screen.");
         }
     } else if (!strncmp(line, "game closed", 11)) {
         note(r->hooks, "game closed - wait 20 seconds and do not touch the console");
-        toast("Game closed.\nDo not touch anything.\nPlease wait 20 seconds...");
+        gpu_toast("Game closed.\nDo not touch anything.\nPlease wait 20 seconds...");
     } else if (!strncmp(line, "STEP C", 6)) {
         note(r->hooks, "decrypting through the GPU - stay on the home screen");
     } else if (!strncmp(line, "GOOD ", 5) || !strncmp(line, "PART ", 5) || !strncmp(line, "BAD  ", 5)) {
@@ -576,7 +576,7 @@ int gpudec_run(const app_dump_hooks_t *h, const char *app_dir, const char *dump,
     else if (r.ended && r.right_game) rc = 0;
     if (r.ended && !r.cancelled) {
         int undone = res->encrypted > res->misplaced ? res->encrypted : res->misplaced;
-        toast("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
+        gpu_toast("Dump %s, %d of %d executables decrypted.%s", undone ? "INCOMPLETE" : "finished",
               gpudec_placed(res), res->files, gpudec_used() ? "\nRestart the PS5 now." : "");
     }
     return rc;

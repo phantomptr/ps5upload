@@ -32,6 +32,7 @@
  *   src/cheats.c          1  dir    cheat state: tmp -> final
  *   src/cheats_guard.c    1  dir    engine switch, paused game, apply marker: <path>.tmp -> <path>
  *   src/app_dump_core.c   3  dir    a dump's decrypted file, its fself, or the plain copy when that fails: <name>.part -> <name> (same folder)
+ *   src/app_dump_gpu.c    3  dir    a dump's decrypted file and its fself: <name>.part or <name>.tmp -> <name> and back (same folder)
  *   src/app_dump_journal.c 1 dir    what of a dump has arrived: <name>.ps5u-part -> <name> (same folder)
  *   src/main.c            1  dir    stderr.log -> stderr.log.old
  *   src/power_phase.c     2  dir    power.log -> power.log.old, stderr.log -> stderr.log.old (same folder)
