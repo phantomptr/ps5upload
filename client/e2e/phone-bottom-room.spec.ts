@@ -38,3 +38,31 @@ test("phone: a log viewer keeps the screen's height", async ({ page }) => {
     .poll(() => root.evaluate((el) => el.querySelector(".app-page")?.className ?? ""))
     .toContain("h-full");
 });
+
+// #936: the bar is lower than it was (72px, 11px from the edge), each tab still as tall as a finger
+// needs, and it stays over the room Android keeps for its own buttons.
+test("phone: the tab bar is low, with finger-sized tabs, over the system's buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/more", { waitUntil: "domcontentloaded" });
+  const nav = page.locator("[data-bottom-nav]");
+  await expect(nav).toBeVisible({ timeout: 30_000 });
+  const check = async (inset: number) => {
+    const box = (await nav.boundingBox())!;
+    expect(box.height).toBeLessThanOrEqual(60);
+    const under = 844 - inset - (box.y + box.height);
+    expect(under).toBeGreaterThanOrEqual(4);
+    expect(under).toBeLessThanOrEqual(8);
+    const tabs = await nav.locator("a").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+    expect(tabs).toHaveLength(6);
+    for (const h of tabs) expect(h).toBeGreaterThanOrEqual(44);
+  };
+  await check(0);
+  await page.evaluate(() => document.documentElement.style.setProperty("--nav-inset-bottom", "48px"));
+  await check(48);
+  // At a small text size too.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--nav-inset-bottom", "0px");
+    document.documentElement.style.setProperty("font-size", "14px", "important");
+  });
+  await check(0);
+});

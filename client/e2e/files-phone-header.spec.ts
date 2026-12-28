@@ -269,6 +269,8 @@ for (const phone of PHONES) {
       await row(page, "apps").getByRole("button", { name: "apps", exact: true }).tap();
       await expect(count(page)).toHaveText("2 selected");
       await expect(title(page)).toBeHidden();
+      // Clear of the bar of actions first: on a short screen the row starts out behind it.
+      await row(page, "file-02.pkg").evaluate((el) => el.scrollIntoView({ block: "center" }));
       await row(page, "file-02.pkg").getByText("file-02.pkg").tap({ force: true });
       await expect(count(page)).toHaveText("3 selected");
       await shot(page, `selecting-${phone.viewport.width}x${phone.viewport.height}`);

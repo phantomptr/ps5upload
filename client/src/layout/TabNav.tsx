@@ -196,7 +196,7 @@ export function TabBottomNav() {
         aria-label={tr("v5_tab_primary_nav", undefined, "Primary")}
         // Floats above the gesture bar: the safe area is a margin here, not
         // padding, so the pill keeps its shape on every phone.
-        className="glass-float elev-2 md:hidden fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_0.6rem)] z-40 flex h-16 items-stretch justify-around gap-0.5 rounded-full p-1.5"
+        className="glass-float elev-2 md:hidden fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_var(--nav-bar-gap))] z-40 flex h-(--nav-bar-h) items-stretch justify-around gap-0.5 rounded-full p-1"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -251,7 +251,7 @@ export function TabBottomNav() {
           data-update-dot={settingsDot ? "1" : undefined}
           aria-current={activeTab === null ? "page" : undefined}
           className={[
-            "nav-pill flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[0.6875rem] font-medium",
+            "nav-pill flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[0.6875rem] font-medium [container-type:inline-size]",
             "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]",
           ].join(" ")}
         >
@@ -264,7 +264,7 @@ export function TabBottomNav() {
               />
             )}
           </span>
-          <span className="max-w-full truncate tracking-tight">{tr("v5_tab_more", undefined, "More")}</span>
+          <span className="max-w-full truncate text-[min(0.6875rem,17.5cqw)] tracking-tight">{tr("v5_tab_more", undefined, "More")}</span>
         </Link>
       </nav>
     </>

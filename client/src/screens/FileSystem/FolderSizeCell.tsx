@@ -86,15 +86,18 @@ export function folderSizeTitle(size: FolderSize, tr: Translator, now = Date.now
   return lines.join("\n");
 }
 
-/** The cell itself. `className` carries the row's own layout classes. */
+/** The cell itself. `className` carries the row's own layout classes. `sizeOnly`: without when it
+ *  was measured (a phone's row has the folder's own date; its Info still says it, #936). */
 export function FolderSizeCell({
   state,
   tr,
   className = "",
+  sizeOnly = false,
 }: {
   state: FolderSizeState;
   tr: Translator;
   className?: string;
+  sizeOnly?: boolean;
 }) {
   const base = `shrink-0 whitespace-nowrap text-xs text-[var(--color-muted)] tabular-nums ${className}`;
   switch (state.kind) {
@@ -116,7 +119,7 @@ export function FolderSizeCell({
             {state.size.partial ? "≥ " : ""}
             {formatBytes(state.size.bytes)}
           </span>
-          <span className="opacity-70"> · {formatAgo(state.size.measured_at_ms)}</span>
+          {!sizeOnly && <span className="opacity-70"> · {formatAgo(state.size.measured_at_ms)}</span>}
         </span>
       );
     case "running":

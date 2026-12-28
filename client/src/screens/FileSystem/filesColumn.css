@@ -43,6 +43,9 @@ html[data-files-column] [data-files-scroll] {
   overflow-y: auto;
   overscroll-behavior: contain !important;
 }
+/* The rows go from one edge of the screen to the other (#936); each keeps the page's padding
+   as its own. */
+html[data-files-column] [data-files-rows] { margin-inline: calc(-1 * var(--files-pad-x)) !important; }
 /* As the page's own scroller (`.tab-room`, index.css): what is scrolled into view stops above the
    floating bars, where they float. */
 @media (max-width: 767.98px) {

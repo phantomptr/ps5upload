@@ -1411,11 +1411,18 @@ body {
    keeps this much room under its content (the shell's scroll area) and a bar that sticks to the
    bottom of a screen stays clear of it (Upload's actions): until 12.6.32 such a bar stuck 8px
    from the screen's edge, behind the tab bar. 0 where nothing floats (`md` and wider). */
-:root { --float-bottom: 0px; }
+:root {
+  --float-bottom: 0px;
+  /* The tab bar's own height, and its distance from the safe area (#936: lower, so more of the
+     page shows). Everything over or in place of the bar is placed by these two. Never under 54px:
+     less its padding and edge, a tab keeps the 44px a finger needs, at every text size. */
+  --nav-bar-h: max(3.25rem, 54px);
+  --nav-bar-gap: 0.375rem;
+}
 @media (max-width: 767.98px) {
-  :root { --float-bottom: calc(88px + var(--safe-bottom)); }
+  :root { --float-bottom: calc(var(--nav-bar-gap) + var(--nav-bar-h) + 0.375rem + var(--safe-bottom)); }
   html[data-activity-pill] {
-    --float-bottom: calc(5.1rem + var(--safe-bottom) + var(--activity-pill-h, 2.75rem) + 0.375rem);
+    --float-bottom: calc(var(--nav-bar-gap) + var(--nav-bar-h) + 0.5rem + var(--safe-bottom) + var(--activity-pill-h, 2.75rem) + 0.375rem);
   }
   /* What is scrolled into view (a field that takes focus, a line that appears) stops above the
      floating bars and one row of sticky actions, not under them. */
@@ -1467,7 +1474,7 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
 }
 @media (max-width: 767px) {
   [data-bottom-nav][data-rail] {
-    top: max(calc(var(--safe-top) + 9.75rem), calc(100dvh - var(--safe-bottom) - 0.6rem - 24rem));
+    top: max(calc(var(--safe-top) + 9.75rem), calc(100dvh - var(--safe-bottom) - var(--nav-bar-gap) - 24rem));
     height: auto;
     flex-direction: column;
     border-radius: 2rem;
@@ -1484,11 +1491,11 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
     width: calc(var(--safe-left) - 0.75rem);
   }
   html[data-tab-rail] [data-testid="activity-pill"] {
-    bottom: calc(var(--safe-bottom) + 0.6rem);
+    bottom: calc(var(--safe-bottom) + var(--nav-bar-gap));
   }
   html[data-tab-rail] { --float-bottom: calc(1rem + var(--safe-bottom)); }
   html[data-tab-rail][data-activity-pill] {
-    --float-bottom: calc(0.6rem + var(--safe-bottom) + var(--activity-pill-h, 2.75rem) + 0.375rem);
+    --float-bottom: calc(var(--nav-bar-gap) + var(--safe-bottom) + var(--activity-pill-h, 2.75rem) + 0.375rem);
   }
 }
 .safe-left { padding-left: var(--safe-left); }
@@ -1499,10 +1506,7 @@ html[data-keyboard] [data-testid="activity-pill"] { display: none !important; }
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
 }
-/* Fixed-height chrome that needs to account for the inset in its height
- * (bottom nav = 56px + inset, top bar = 44px + inset). */
-.h-bottom-nav { height: calc(56px + var(--safe-bottom)); }
-/* min-height, not height: the buttons inside are taller than 44px less the bar's padding, and on a
+/* The top bar: 44px and the inset. min-height, not height: the buttons inside are taller than 44px less the bar's padding, and on a
    screen with no top inset (an iPhone Duo folded and held sideways) they stuck out past the top. */
 .h-top-bar {
   min-height: calc(44px + var(--safe-top));
