@@ -75,6 +75,7 @@
 #     the app in the background after asking, #976). See step (16) below.
 # 18) Remote Play decoded by the device itself where the WebView has no H.264 (#1358):
 #     NativeVideo.kt and PS5UploadVideo. See step (18) below.
+# 19) A check that the FileProvider Captures › Share uses is there. See step (19) below.
 #
 # A WebView renderer crash is handled in wry's generated RustWebViewClient, which this script
 # cannot patch (it is written during the Rust build): see client/.cargo/config.toml.
@@ -3153,6 +3154,16 @@ src = src[:brace + 1] + "\n  // Remote Play decoded by the device itself (step 1
 open(path, "w", encoding="utf-8").write(src)
 print("patched MainActivity.kt to expose PS5UploadVideo")
 PY
+fi
+
+# --- (19) the FileProvider that shares screenshots and clips --------------
+# Captures › Share gives the other app an address under the template's FileProvider
+# (commands/share_sheet.rs `provider_uri`). Only checked: with another authority or path name the
+# share sheet would open and every app in it would find nothing.
+if ! grep -q 'android:authorities="${applicationId}.fileprovider"' "$manifest" ||
+  ! grep -q '<cache-path name="my_cache_images" path="." />' "$xmldir/file_paths.xml"; then
+  echo "::error::the project's FileProvider is not the one commands/share_sheet.rs builds addresses for" >&2
+  exit 1
 fi
 
 echo "android post-init patches applied"

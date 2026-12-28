@@ -1811,6 +1811,7 @@ videos_bulk_partial:
   "Pobrano {ok}; {failed} nie powiodło się — niepowodzenia pozostają zaznaczone do ponowienia.",
 videos_bulk_progress: "Pobieranie {n} z {total}",
 videos_preview_stopped: "Pobieranie podglądu zostało zatrzymane.",
+videos_preview_unplayable: "Tego klipu nie można tu odtworzyć. Pobierz go, aby obejrzeć go w innej aplikacji.",
 search_export_csv: "Eksportuj CSV",
 search_export_json: "Eksportuj JSON",
 search_remove: "Usuń zapisane wyszukiwanie",

@@ -36,8 +36,8 @@ export default defineConfig({
     // what only breaks in the packaged apps. Needs a build (npm run build:vite) first.
     {
       name: "app-csp",
-      testMatch: /remote-play\.spec\.ts/,
-      grep: /microphone sends|game.s sound plays/,
+      testMatch: /(remote-play|see-captures)\.spec\.ts/,
+      grep: /microphone sends|game.s sound plays|see-captures/,
       use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${cspPort}` },
     },
   ],

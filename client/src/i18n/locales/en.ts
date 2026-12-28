@@ -2252,6 +2252,7 @@ videos_bulk_partial:
   "Downloaded {ok}; {failed} failed — failed ones stay selected to retry.",
 videos_bulk_progress: "Downloading {n} of {total}",
 videos_preview_stopped: "The preview download stopped.",
+videos_preview_unplayable: "This clip can't be played here. Download it to watch it in another app.",
 search_export_csv: "Export CSV",
 search_export_json: "Export JSON",
 search_exported_title: "Search results exported",

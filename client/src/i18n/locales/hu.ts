@@ -1902,6 +1902,7 @@ videos_bulk_partial:
   "{ok} letöltve; {failed} sikertelen — a sikertelenek kijelölve maradnak az újrapróbáláshoz.",
 videos_bulk_progress: "Letöltés: {n} / {total}",
 videos_preview_stopped: "Az előnézet letöltése leállt.",
+videos_preview_unplayable: "Ez a klip itt nem játszható le. Töltsd le, hogy egy másik alkalmazásban megnézhesd.",
 search_export_csv: "CSV exportálása",
 search_export_json: "JSON exportálása",
 search_remove: "Mentett keresés eltávolítása",

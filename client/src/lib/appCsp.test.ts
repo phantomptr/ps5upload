@@ -39,6 +39,19 @@ describe("the app's content security policy", () => {
     });
   }
 
+  /* Captures: a clip plays from the engine on a phone and through the asset protocol on a computer
+     (http://asset.localhost on Windows); a decoded screenshot is a blob: URL (lib/captureView). */
+  for (const key of ["csp", "devCsp"] as const) {
+    it(`${key} lets screenshots and clips show`, () => {
+      const csp = conf.app.security[key];
+      for (const from of ["asset:", "http:", "https:"]) {
+        expect(directive(csp, "media-src")).toContain(from);
+        expect(directive(csp, "img-src")).toContain(from);
+      }
+      expect(directive(csp, "img-src")).toContain("blob:");
+    });
+  }
+
   /* #720: the WebAssembly Opus decoder (lib/rpOpusWasm) is the sound where neither WebCodecs nor
      MSE has Opus. Compiling WebAssembly is allowed, eval is not. */
   it("still allows scripts from the app alone, plus compiling WebAssembly", () => {

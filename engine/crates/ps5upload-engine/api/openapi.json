@@ -48444,7 +48444,7 @@
     },
     "/api/ps5/fs/get": {
       "get": {
-        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. Read-only; a folder is refused.",
+        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. `inline=1` answers a screenshot or clip of the Capture Gallery under its own media type,\nto show in a page. Read-only; a folder is refused.",
         "parameters": [
           {
             "in": "query",
@@ -48468,6 +48468,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "`1`: a screenshot or clip of the Capture Gallery under its own media type, to show in a\npage. Changes nothing for any other file.",
+            "in": "query",
+            "name": "inline",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],

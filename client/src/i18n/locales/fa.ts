@@ -2135,6 +2135,7 @@ videos_bulk_partial:
   "{ok} دانلود شد؛ {failed} ناموفق — ناموفق‌ها برای تلاش دوباره انتخاب‌شده می‌مانند.",
 videos_bulk_progress: "در حال دانلود {n} از {total}",
 videos_preview_stopped: "دانلود پیش‌نمایش متوقف شد.",
+videos_preview_unplayable: "این کلیپ اینجا پخش نمی‌شود. برای تماشا در برنامه‌ای دیگر آن را دانلود کنید.",
 search_export_csv: "خروجی CSV",
 search_export_json: "خروجی JSON",
 search_remove: "حذف جستجوی ذخیره‌شده",

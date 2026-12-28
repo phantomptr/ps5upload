@@ -313,7 +313,8 @@ pub fn child_mode() -> bool {
 
 /// Mobile fallback: the JPEG XR codec is a desktop-only dependency, so on
 /// Android/iOS the command exists (the shared frontend can always call it)
-/// but reports that conversion isn't available there.
+/// but reports that conversion isn't available there. Preview and Share decode
+/// a screenshot in the page instead (client/src/lib/captureView.ts).
 #[cfg(any(
     target_os = "android",
     target_os = "ios",

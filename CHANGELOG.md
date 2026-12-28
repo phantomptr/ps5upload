@@ -14,6 +14,9 @@ What's new in ps5upload, written for humans.
 - **Copying a save to a user who isn't activated: the app tells you first.** Where you pick the user, it says that the save may show as damaged on the PS5 until you activate that user in **Accounts**. We have this from one report and didn't check it on a real PS5.
 - **Save Data in the app shows more saves on a phone (#1396).** A row is about a third lower, and the buttons in **Restore…** no longer run past the edge of the window.
 - **The ⋯ menu of a save shows whole.** With only one or two saves in the list it was cut off after the first lines.
+- **On a phone you can look at the PS5's screenshots and clips before downloading them.** Tap one in **Captures**, or press **Preview**. HDR screenshots are turned into an ordinary picture on the phone, and a clip plays straight from the PS5. This also works in a browser. Tried on an Android emulator; not tried on an iPhone, an iPad or with a real PS5.
+- **Share a screenshot or clip from the phone apps without saving it first.** **Share** in **Captures** hands it to the phone's share sheet, a screenshot as a JPEG. A clip shows its progress and can be stopped. The copy it is shared from is removed afterwards. Tried on an Android emulator; not tried on an iPhone or iPad.
+- **Preview of a clip in the desktop app could stay empty.** The app's own security rules did not name the place the downloaded copy plays from.
 
 ## 14.0.14
 

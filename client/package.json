@@ -42,6 +42,7 @@
     "@tauri-apps/plugin-opener": "^2.7.3",
     "clsx": "^2.1.1",
     "html-to-image": "^1.11.13",
+    "jpegxr": "0.3.0",
     "lucide-react": "^1.95.0",
     "mediabunny": "1.66.8",
     "opus-decoder": "0.7.12",
