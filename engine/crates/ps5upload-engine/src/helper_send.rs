@@ -1173,9 +1173,9 @@ mod tests {
         use std::io::Read;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
-        let host = format!("127.0.0.1:{port}");
-        // The gate sends to :9021; this test drives the pieces it is made of instead.
-        let console = console_host(&host);
+        // The gate sends to :9021; this test drives the pieces it is made of instead. A name of its
+        // own: another test sends to 127.0.0.1, and its send held these two back.
+        let console = "two-sends.invalid".to_string();
         let lock = crate::elfldr_guard::loader_lock(&console);
         let accepted = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();

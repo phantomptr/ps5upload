@@ -19,6 +19,9 @@ What's new in ps5upload, written for humans.
 - **Preview of a clip in the desktop app could stay empty.** The app's own security rules did not name the place the downloaded copy plays from.
 - **A game dump to the computer goes on after a break, also when the game is open again right away.** If the PS5 went off and came back at the wrong moment, everything that had arrived was deleted. The same happened when the next try stopped before copying, for example because the game didn't start. Not tried on a real PS5.
 - **A download of many small files no longer looks stuck at the end.** When everything has arrived, a slow drive can need a while to save it all. The app now says **Saving on this computer…** and how many files are left. Not tried on a real PS5.
+- **"The PS5 stopped answering right after the helper was sent" no longer comes up when the PS5 is fine (#1403).** One missed answer was enough for it, and after a restart of the app it came again every 10 seconds. Now nothing on the PS5 may answer for 20 seconds, and it's said once. **You don't need to restart the PS5 if the helper is connected.**
+- **Restoring a game waits and asks again when the PS5 says "not now" (error 0x80020002, #1378).** It gave up at once, game after game.
+- **Replacing a user's account ID now also says that games and videos bought with the old ID can stop working.** PS5Upload never changes an account by itself.
 
 ## 14.0.14
 

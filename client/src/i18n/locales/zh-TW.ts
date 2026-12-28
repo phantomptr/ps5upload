@@ -3723,6 +3723,7 @@ library_mount_tooltip_smp: "把此映像檔交給 ShadowMount+，由它掛載並
 "profile.accountId.invalid": "請輸入 1–16 位十六進位數（不可為零）。",
 "profile.accountId.confirm_title": "變更帳號 ID？",
 "profile.accountId.confirm_replace": "欄位 {slot} 已有帳號 ID {old}。\n\n改為 {next} 後，以 {old} 建立的存檔將不再被識別為屬於此設定檔。它們不會被刪除——改回 {old} 即可恢復存取。\n\n繼續之前請先記下。要變更帳號 ID 嗎？",
+"profile.accountId.bought": "使用 {old} 購買的遊戲和影片也可能無法再使用。",
 "profile.accountId.confirm_set": "將欄位 {slot} 的帳號 ID 設為 {next}？\n\n這會啟用離線帳號。從現在起建立的存檔都與此 ID 綁定——若之後變更，在改回之前將無法被識別。",
 "profile.accountId.region_language_warning": "鎖區版或鎖語言版的 PS5（例如日版）如果改過系統語言，修改該使用者的帳號資訊（帳號 ID 或離線登入）前，請務必先切回原本的語言，否則 PS5 會刪除該使用者。改完後可以再切回現在的語言。",
 "profile.accountId.user_gone_body": "本應用程式曾為 {user} 設定帳號 ID {id}，但 PS5 的使用者清單裡已經沒有這個使用者了。如果不是你自己刪除的，那就是 PS5 在變更之後把它移除了。",

@@ -3784,6 +3784,7 @@ library_mount_tooltip_smp: "Confier cette image à ShadowMount+, qui la monte et
 "profile.accountId.invalid": "Saisissez 1 à 16 chiffres hexadécimaux (pas zéro).",
 "profile.accountId.confirm_title": "Modifier l’ID de compte ?",
 "profile.accountId.confirm_replace": "L’emplacement {slot} a déjà l’ID de compte {old}.\n\nLe changer en {next} signifie que les sauvegardes faites sous {old} ne seront plus reconnues comme appartenant à ce profil. Elles ne sont pas supprimées — remettre {old} en rétablit l’accès.\n\nNotez-le avant de continuer. Modifier l’ID de compte ?",
+"profile.accountId.bought": "Les jeux et vidéos achetés avec {old} peuvent aussi cesser de fonctionner.",
 "profile.accountId.confirm_set": "Définir l’ID de compte de l’emplacement {slot} sur {next} ?\n\nCela active le compte hors ligne. Les sauvegardes faites à partir de maintenant sont liées à cet ID — si vous le changez plus tard, elles ne seront plus reconnues tant que vous ne l’aurez pas remis.",
 "profile.accountId.region_language_warning": "Si cette PS5 vient d'un marché verrouillé par région (comme le Japon) et que sa langue système a été changée, remettez la langue d'origine avant de modifier les informations du compte de cet utilisateur (l'ID de compte ou la connexion hors ligne). Sinon la PS5 supprime l'utilisateur. Vous pourrez rechanger la langue ensuite.",
 "profile.accountId.user_gone_body": "Cette application a défini l'ID de compte {id} pour {user}, et la PS5 ne liste plus cet utilisateur. Si vous ne l'avez pas supprimé vous-même, la PS5 l'a retiré après la modification.",

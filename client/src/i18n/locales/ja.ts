@@ -3787,6 +3787,7 @@ library_mount_tooltip_smp: "このイメージを ShadowMount+ に渡します�
 "profile.accountId.invalid": "16 進数を 1〜16 桁入力してください（0 以外）。",
 "profile.accountId.confirm_title": "アカウント ID を変更しますか？",
 "profile.accountId.confirm_replace": "スロット {slot} にはすでにアカウント ID {old} があります。\n\n{next} に変更すると、{old} で作成したセーブデータはこのプロフィールのものとして認識されなくなります。削除はされず、{old} に戻せばアクセスできます。\n\n続ける前に控えておいてください。アカウント ID を変更しますか？",
+"profile.accountId.bought": "{old} で購入したゲームや動画も使えなくなることがあります。",
 "profile.accountId.confirm_set": "スロット {slot} のアカウント ID を {next} に設定しますか？\n\nオフラインアカウントが有効になります。今後作成するセーブデータはこの ID に結び付き、後で変更すると元に戻すまで認識されなくなります。",
 "profile.accountId.region_language_warning": "リージョンや言語が固定された PS5（日本版など）でシステム言語を変更している場合は、このユーザーのアカウント情報（アカウント ID やオフラインサインイン）を変更する前に、必ず購入時の言語に戻してください。戻さないと PS5 からユーザーが削除されます。変更後は言語を元に戻してかまいません。",
 "profile.accountId.user_gone_body": "このアプリは {user} にアカウント ID {id} を設定しましたが、PS5 のユーザー一覧にそのユーザーがいなくなっています。ご自分で削除していない場合は、変更のあとに PS5 が削除したものです。",

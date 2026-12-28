@@ -3723,6 +3723,7 @@ library_mount_tooltip_smp: "Affida questa immagine a ShadowMount+, che la monta 
 "profile.accountId.invalid": "Inserisci da 1 a 16 cifre esadecimali (non zero).",
 "profile.accountId.confirm_title": "Cambiare l’ID account?",
 "profile.accountId.confirm_replace": "Lo slot {slot} ha già l’ID account {old}.\n\nCambiarlo in {next} significa che i salvataggi fatti con {old} non verranno più riconosciuti come appartenenti a questo profilo. Non vengono eliminati: rimettere {old} ne ripristina l’accesso.\n\nAnnotalo prima di continuare. Cambiare l’ID account?",
+"profile.accountId.bought": "Anche i giochi e i video acquistati con {old} potrebbero smettere di funzionare.",
 "profile.accountId.confirm_set": "Impostare l’ID account dello slot {slot} su {next}?\n\nQuesto attiva l’account offline. I salvataggi fatti da ora in poi sono legati a questo ID: se lo cambi in seguito, non verranno più riconosciuti finché non lo reimposti.",
 "profile.accountId.region_language_warning": "Se questa PS5 proviene da un mercato con blocco regionale (come il Giappone) e la lingua di sistema è stata cambiata, riportala alla lingua con cui è stata venduta prima di modificare le informazioni dell'account di questo utente (l'ID account o l'accesso offline). Altrimenti la PS5 rimuove l'utente. Dopo puoi cambiare di nuovo la lingua.",
 "profile.accountId.user_gone_body": "Questa app ha impostato l'ID account {id} per {user}, e la PS5 non elenca più quell'utente. Se non l'hai eliminato tu, la PS5 l'ha rimosso dopo la modifica.",

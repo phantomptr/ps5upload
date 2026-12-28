@@ -3778,6 +3778,7 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "profile.accountId.invalid": "Masukkan 1–16 digit heksadesimal (bukan nol).",
 "profile.accountId.confirm_title": "Ubah ID akun?",
 "profile.accountId.confirm_replace": "Slot {slot} sudah punya ID akun {old}.\n\nMengubahnya ke {next} berarti data simpanan yang dibuat dengan {old} tidak lagi dikenali sebagai milik profil ini. Data itu tidak dihapus — mengembalikan {old} memulihkan akses.\n\nCatat dulu sebelum lanjut. Ubah ID akun?",
+"profile.accountId.bought": "Game dan video yang dibeli dengan {old} juga bisa berhenti berfungsi.",
 "profile.accountId.confirm_set": "Setel ID akun slot {slot} ke {next}?\n\nIni mengaktifkan akun offline. Data simpanan yang dibuat mulai sekarang terikat ke ID ini — jika Anda mengubahnya nanti, data itu tidak dikenali lagi sampai Anda mengembalikannya.",
 "profile.accountId.region_language_warning": "Jika PS5 ini berasal dari pasar dengan kunci wilayah (seperti Jepang) dan bahasa sistemnya pernah diubah, kembalikan ke bahasa saat PS5 dijual sebelum mengubah informasi akun pengguna ini (ID akun atau masuk offline). Jika tidak, PS5 akan menghapus pengguna. Setelah itu Anda bisa mengganti bahasanya lagi.",
 "profile.accountId.user_gone_body": "Aplikasi ini mengatur ID akun {id} untuk {user}, dan PS5 tidak lagi mencantumkan pengguna itu. Jika bukan Anda yang menghapusnya, PS5 menghapusnya setelah perubahan itu.",

@@ -892,6 +892,22 @@ fn refused_code(decision: AfterInstall, st: Option<&InstallStatus>) -> Option<u3
     Some(st.code.max(st.metrics.sony_rc))
 }
 
+/// Sony's "not now", seen while the installer recovers from an earlier install. The install queue waits
+/// and asks again for it too (client pkgLibrary.ts, `isTransientRefusal`).
+const SONY_NOT_NOW: u32 = 0x8002_0002;
+const NOT_NOW_TRIES: u32 = 3;
+const NOT_NOW_WAIT: Duration = Duration::from_secs(5);
+
+/// The console refused before it read anything, with the code that can pass by itself: asked again,
+/// nothing is different on it (#1378: a restore gave up at the first one, game after game).
+fn refused_for_now(st: Option<&InstallStatus>) -> bool {
+    st.is_some_and(|s| {
+        s.phase == Phase::Failed
+            && s.code.max(s.metrics.sony_rc) == SONY_NOT_NOW
+            && s.metrics.served_bytes == 0
+    })
+}
+
 /// Install the copy aside in the reserved slot, then finish by the install's verdict. True when
 /// the installer stopped answering (a batch stops there).
 async fn run_one(
@@ -923,7 +939,26 @@ async fn run_one(
         mode: None,
         lease_client: None,
     };
-    install::run_reserved(state.clone(), job.clone(), req).await;
+    let mut job = job;
+    install::run_reserved(state.clone(), job.clone(), req.clone()).await;
+    for again in 1..=NOT_NOW_TRIES {
+        if !refused_for_now(state.jobs.get(&job).as_ref()) {
+            break;
+        }
+        tokio::time::sleep(NOT_NOW_WAIT).await;
+        // Someone else's install took the console meanwhile: this one ends as it stood.
+        let Ok(next) = state.jobs.begin(addr) else {
+            break;
+        };
+        crate::log_at!(
+            Info,
+            "install",
+            "restore {id} on {addr}: the console refused with 0x{SONY_NOT_NOW:08X} before it read anything; asking again ({again} of {NOT_NOW_TRIES})"
+        );
+        job = next;
+        update_run(addr, id, |r| r.job = Some(job.clone()));
+        install::run_reserved(state.clone(), job.clone(), req.clone()).await;
+    }
     let st = state.jobs.get(&job);
     let mut decision = after_install(st.as_ref());
     let stuck = installer_stuck(st.as_ref());
@@ -1344,6 +1379,26 @@ mod tests {
             after_install(Some(&status(Phase::Deliver, None, None))),
             AfterInstall::Leave
         );
+    }
+
+    /// #1378: only a refusal that can pass by itself, and only while nothing was read.
+    #[test]
+    fn a_refusal_for_now_is_asked_again() {
+        let refused = |code: u32, served: u64| {
+            let mut st = status(
+                Phase::Failed,
+                Some(Verdict::Failed),
+                Some(FailReason::SonyRefused),
+            );
+            st.code = code;
+            st.metrics.served_bytes = served;
+            st
+        };
+        assert!(refused_for_now(Some(&refused(0x8002_0002, 0))));
+        assert!(!refused_for_now(Some(&refused(0x8002_0002, 1))));
+        assert!(!refused_for_now(Some(&refused(0x8099_0036, 0))));
+        assert!(!refused_for_now(Some(&status(Phase::Deliver, None, None))));
+        assert!(!refused_for_now(None));
     }
 
     #[test]

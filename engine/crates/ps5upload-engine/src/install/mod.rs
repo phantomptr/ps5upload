@@ -1444,7 +1444,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 pub struct InstallOptions {
     #[serde(default)]
     pub delete_source_copy_after: bool,
@@ -1491,7 +1491,7 @@ pub struct RenameOption {
     pub all_languages: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct InstallRequest {
     #[serde(alias = "console", alias = "addr", alias = "host")]
     pub ps5_addr: String,

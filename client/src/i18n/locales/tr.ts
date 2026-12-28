@@ -3776,6 +3776,7 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "profile.accountId.invalid": "1–16 onaltılık rakam girin (sıfır olamaz).",
 "profile.accountId.confirm_title": "Hesap kimliği değiştirilsin mi?",
 "profile.accountId.confirm_replace": "{slot} yuvasının hesap kimliği zaten {old}.\n\nBunu {next} olarak değiştirmek, {old} altında yapılan kayıtların artık bu profile ait olarak tanınmayacağı anlamına gelir. Silinmezler — {old} kimliğini geri koymak erişimi geri getirir.\n\nDevam etmeden önce not alın. Hesap kimliği değiştirilsin mi?",
+"profile.accountId.bought": "{old} ile satın alınan oyunlar ve videolar da çalışmayabilir.",
 "profile.accountId.confirm_set": "{slot} yuvasının hesap kimliği {next} olarak ayarlansın mı?\n\nBu, çevrimdışı hesabı etkinleştirir. Bundan sonra yapılan kayıtlar bu kimliğe bağlıdır — sonra değiştirirseniz, geri ayarlayana kadar tanınmazlar.",
 "profile.accountId.region_language_warning": "Bu PS5 bölge kilitli bir pazardansa (Japonya gibi) ve sistem dili değiştirildiyse, bu kullanıcının hesap bilgilerini (hesap kimliği veya çevrimdışı oturum açma) değiştirmeden önce konsolu satıldığı dile geri alın. Aksi halde PS5 kullanıcıyı siler. Sonrasında dili yeniden değiştirebilirsiniz.",
 "profile.accountId.user_gone_body": "Bu uygulama {user} için {id} hesap kimliğini ayarladı ve PS5 artık bu kullanıcıyı listelemiyor. Onu siz silmediyseniz, PS5 değişiklikten sonra kaldırdı.",

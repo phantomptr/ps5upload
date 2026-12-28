@@ -3713,6 +3713,7 @@ library_mount_tooltip_smp: "Entregar esta imagen a ShadowMount+, que la monta y 
 "profile.accountId.invalid": "Introduce de 1 a 16 dígitos hexadecimales (no cero).",
 "profile.accountId.confirm_title": "¿Cambiar el ID de cuenta?",
 "profile.accountId.confirm_replace": "La ranura {slot} ya tiene el ID de cuenta {old}.\n\nCambiarlo a {next} significa que las partidas guardadas con {old} dejarán de reconocerse como de este perfil. No se eliminan: volver a poner {old} restaura el acceso.\n\nApúntalo antes de continuar. ¿Cambiar el ID de cuenta?",
+"profile.accountId.bought": "Los juegos y vídeos comprados con {old} también pueden dejar de funcionar.",
 "profile.accountId.confirm_set": "¿Establecer el ID de cuenta de la ranura {slot} en {next}?\n\nEsto activa la cuenta sin conexión. Las partidas guardadas desde ahora quedan ligadas a este ID; si lo cambias más adelante, dejarán de reconocerse hasta que lo restablezcas.",
 "profile.accountId.region_language_warning": "Si esta PS5 es de un mercado con bloqueo regional (como Japón) y se cambió el idioma del sistema, vuelve a ponerla en el idioma con el que se vendió antes de cambiar la información de la cuenta de este usuario (el ID de cuenta o el inicio de sesión sin conexión). Si no, la PS5 elimina al usuario. Después puedes volver a cambiar el idioma.",
 "profile.accountId.user_gone_body": "Esta aplicación estableció el ID de cuenta {id} para {user}, y la PS5 ya no muestra a ese usuario en su lista. Si no lo eliminaste tú, la PS5 lo quitó después del cambio.",

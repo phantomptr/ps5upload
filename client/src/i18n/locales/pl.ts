@@ -4006,6 +4006,7 @@ library_mount_tooltip_smp: "Przekaż ten obraz do ShadowMount+, który zamontuje
 "profile.accountId.invalid": "Wpisz od 1 do 16 cyfr szesnastkowych (nie zero).",
 "profile.accountId.confirm_title": "Zmienić ID konta?",
 "profile.accountId.confirm_replace": "Slot {slot} ma już ID konta {old}.\n\nZmiana na {next} oznacza, że zapisy utworzone pod {old} nie będą już rozpoznawane jako należące do tego profilu. Nie są usuwane — przywrócenie {old} przywraca dostęp.\n\nZapisz je, zanim przejdziesz dalej. Zmienić ID konta?",
+"profile.accountId.bought": "Gry i filmy kupione z {old} też mogą przestać działać.",
 "profile.accountId.confirm_set": "Ustawić ID konta slotu {slot} na {next}?\n\nTo aktywuje konto offline. Zapisy tworzone od teraz są powiązane z tym ID — jeśli zmienisz je później, przestaną być rozpoznawane, dopóki go nie przywrócisz.",
 "profile.accountId.region_language_warning": "Jeśli to PS5 pochodzi z rynku z blokadą regionalną (np. z Japonii), a jego język systemu zmieniono, przed zmianą informacji o koncie tego użytkownika (ID konta lub logowania offline) przywróć język, z którym je sprzedano. W przeciwnym razie PS5 usunie użytkownika. Potem możesz znów zmienić język.",
 "profile.accountId.user_gone_body": "Ta aplikacja ustawiła dla użytkownika {user} identyfikator konta {id}, a PS5 nie ma już tego użytkownika na liście. Jeśli nie został usunięty przez ciebie, PS5 usunęło go po zmianie.",

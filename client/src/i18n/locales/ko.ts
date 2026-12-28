@@ -3785,6 +3785,7 @@ library_mount_tooltip_smp: "이 이미지를 ShadowMount+에 넘깁니다. 마�
 "profile.accountId.invalid": "16진수 1~16자리를 입력하세요(0 제외).",
 "profile.accountId.confirm_title": "계정 ID를 변경할까요?",
 "profile.accountId.confirm_replace": "슬롯 {slot}에 이미 계정 ID {old}가 있습니다.\n\n{next}(으)로 바꾸면 {old}로 만든 세이브 데이터가 더 이상 이 프로필의 것으로 인식되지 않습니다. 삭제되지는 않으며, {old}(으)로 되돌리면 다시 접근할 수 있습니다.\n\n계속하기 전에 적어 두세요. 계정 ID를 변경할까요?",
+"profile.accountId.bought": "{old}(으)로 구매한 게임과 동영상도 더 이상 작동하지 않을 수 있습니다.",
 "profile.accountId.confirm_set": "슬롯 {slot}의 계정 ID를 {next}(으)로 설정할까요?\n\n오프라인 계정이 활성화됩니다. 지금부터 만드는 세이브 데이터는 이 ID에 묶이며, 나중에 바꾸면 되돌릴 때까지 인식되지 않습니다.",
 "profile.accountId.region_language_warning": "지역 잠금 시장(예: 일본)의 PS5에서 시스템 언어를 바꿨다면, 이 사용자의 계정 정보(계정 ID 또는 오프라인 로그인)를 바꾸기 전에 구입 당시의 언어로 되돌리세요. 그러지 않으면 PS5가 사용자를 삭제합니다. 바꾼 뒤에는 언어를 다시 바꿔도 됩니다.",
 "profile.accountId.user_gone_body": "이 앱이 {user}에게 계정 ID {id}를 설정했는데, PS5의 사용자 목록에 그 사용자가 더 이상 없습니다. 직접 삭제하지 않았다면 변경 후 PS5가 제거한 것입니다.",

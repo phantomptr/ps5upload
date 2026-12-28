@@ -3799,6 +3799,7 @@ library_mount_tooltip_smp: "Dieses Abbild an ShadowMount+ übergeben, das es ein
 "profile.accountId.invalid": "Gib 1–16 Hex-Ziffern ein (nicht null).",
 "profile.accountId.confirm_title": "Konto-ID ändern?",
 "profile.accountId.confirm_replace": "Platz {slot} hat bereits die Konto-ID {old}.\n\nWenn du sie auf {next} änderst, werden unter {old} erstellte Spielstände nicht mehr als zu diesem Profil gehörend erkannt. Sie werden nicht gelöscht – mit {old} kommst du wieder an sie heran.\n\nNotiere sie dir, bevor du fortfährst. Konto-ID ändern?",
+"profile.accountId.bought": "Auch mit {old} gekaufte Spiele und Videos können dann nicht mehr funktionieren.",
 "profile.accountId.confirm_set": "Konto-ID von Platz {slot} auf {next} setzen?\n\nDas aktiviert das Offline-Konto. Ab jetzt erstellte Spielstände sind an diese ID gebunden – änderst du sie später, werden sie nicht mehr erkannt, bis du sie zurücksetzt.",
 "profile.accountId.region_language_warning": "Wenn diese PS5 aus einem Markt mit Regionssperre stammt (etwa Japan) und ihre Systemsprache geändert wurde, stelle sie auf die Sprache zurück, mit der sie verkauft wurde, bevor du die Kontoinformationen dieses Benutzers änderst (die Konto-ID oder die Offline-Anmeldung). Sonst entfernt die PS5 den Benutzer. Danach kannst du die Sprache wieder umstellen.",
 "profile.accountId.user_gone_body": "Diese App hat für {user} die Konto-ID {id} gesetzt, und die PS5 führt diesen Benutzer nicht mehr. Wenn du ihn nicht selbst gelöscht hast, hat die PS5 ihn nach der Änderung entfernt.",
