@@ -62,6 +62,14 @@ static void test_code(const char *dir) {
     CHECK(cheats_code_load(dir) == 0);
     CHECK(cheats_code_load("/nonexistent/dir") == 0);
     CHECK(cheats_code_save("/nonexistent/dir", 1) == -1);
+    /* A drive that takes nothing more: on is not claimed, and off holds all the same. */
+    CHECK(cheats_code_save(dir, 1) == 0);
+    char block[600];
+    snprintf(block, sizeof block, "%s/code.json.tmp", dir);
+    CHECK(mkdir(block, 0755) == 0);
+    CHECK(cheats_code_save(dir, 1) == -1 && cheats_code_load(dir) == 1);
+    CHECK(cheats_code_save(dir, 0) == 0 && cheats_code_load(dir) == 0);
+    CHECK(rmdir(block) == 0);
 }
 
 static void test_hold(const char *dir) {

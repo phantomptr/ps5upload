@@ -420,6 +420,8 @@ static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write)
             pthread_mutex_unlock(&kernel_rw_lock);
             code_touch();
             pthread_mutex_lock(&kernel_rw_lock);
+            /* The game can have closed or moved the page meanwhile. */
+            rc = kernel_proc_getpte(pid, (unsigned long)(addr + (intptr_t)done), &pa, &plen, &pte);
         }
         if (code && code_refused()) {
             g_code_locked = 1;
@@ -455,7 +457,9 @@ static int game_mem_read(pid_t pid, intptr_t addr, uint8_t *out, size_t len) {
     if (phys_copy(pid, addr, out, len, 0) == 0) return 0;
     /* A read changes nothing, so the debugger call may try too; not while FW 14's code is off limits
      * (see phys_copy). */
-    return code_refused() ? -1 : mdbg_copy(pid, addr, out, len, 0);
+    if (code_refused()) return -1;
+    if (console_fw() >= 0x1400) code_touch(); /* it can be code: the page did not say */
+    return mdbg_copy(pid, addr, out, len, 0);
 }
 
 /* The first fields of the kernel's dynlib object (third_party/sdk-crt/kernel.h dynlib_obj_t). */
@@ -2496,15 +2500,30 @@ static char g_slots_game[CHEATS_SESSION_NAME_MAX];
 static cheats_session_t g_sess;
 static cheats_guard_t g_guard;
 
-static void code_touch(void) { cheats_session_before_touch(&g_sess); }
-
 typedef struct {
     pid_t    pid;
     intptr_t base;
     char     title[MAX_TITLE_ID];
     int      force;
     int      fast;  /* a start-up window pass: the switches are read again only when they change */
+    int      touched; /* program code was reached on FW >= 14.00 (code_touch) */
 } pass_ctx_t;
+
+/* The automatic apply running now; under g_apply_lock. NULL for a switch flipped by hand. */
+static cheats_session_t *g_touch_sess;
+static pass_ctx_t *g_touch_pass;
+/* Under g_pass_lock: the marker stays from one fast pass to the next while a cheat waits for code
+ * that can crash the PS5 (they are milliseconds apart); the next full pass takes it away. */
+static int g_marker_held;
+static int g_marker_synced;
+
+static void code_touch(void) {
+    if (!g_touch_sess || !g_touch_sess->arming) return;
+    cheats_session_before_touch(g_touch_sess);
+    g_touch_pass->touched = 1;
+    if (!g_marker_synced) cheats_marker_sync(CHEATS_ROOT);
+    g_marker_synced = 1;
+}
 
 static void sig_mix(uint64_t *h, const void *p, size_t n) {
     const uint8_t *b = (const uint8_t *)p;
@@ -2687,6 +2706,8 @@ static int sess_apply(void *vctx, cheats_session_t *s, const cheats_item_t *it, 
         }
     }
     g_code_locked = 0;
+    g_touch_pass = c;
+    g_touch_sess = s;
     if (mod->xml_path[0]) {
         rc = reapply ? xml_reapply_locked(c->pid, mod, &hk, why, why_cap)
                      : xml_apply_locked(c->pid, mod, 1, NULL, 0, &hk, why, why_cap);
@@ -2705,6 +2726,8 @@ static int sess_apply(void *vctx, cheats_session_t *s, const cheats_item_t *it, 
         }
     }
     if (rc != 0) code_locked_reason(&hk, why, why_cap);
+    g_touch_sess = NULL;
+    g_touch_pass = NULL;
     pthread_mutex_unlock(&g_apply_lock);
     if (rc == 0) {
         if (sl->flat < 0) atomic_fetch_add(&g_patches_total, 1);
@@ -2764,16 +2787,24 @@ static int sess_verify(void *vctx, const cheats_item_t *it) {
 
 static void sess_marker_set(void *ctx, const char *title) {
     (void)ctx;
+    if (g_marker_held) return; /* still there from the pass before */
     cheats_marker_set(CHEATS_ROOT, title);
+    g_marker_synced = 0;
 }
 
 static void sess_marker_clear(void *ctx) {
-    (void)ctx;
+    const pass_ctx_t *c = (const pass_ctx_t *)ctx;
+    if (c->fast && c->touched) {
+        g_marker_held = 1;
+        return;
+    }
+    g_marker_held = 0;
     cheats_marker_clear(CHEATS_ROOT);
 }
 
 static void sess_guard_applied(void *ctx, const char *title, int pid, uint64_t now_ms) {
     (void)ctx;
+    g_marker_held = 0; /* the guard's window has it now */
     cheats_guard_applied(&g_guard, title, pid, now_ms);
 }
 
@@ -2896,6 +2927,10 @@ static void run_pass_locked(pid_t pid, intptr_t base, const char *title, int for
     pthread_mutex_unlock(&g_sess_lock);
 
     if (nm) fast = 0;
+    if (!fast && g_marker_held) {
+        g_marker_held = 0;
+        cheats_marker_clear(CHEATS_ROOT);
+    }
     if (pid > 0) {
         cheats_session_begin(&g_sess, (int)pid, title);
         if (nm) g_slots_sig = 0; /* the saved switches changed: list them again */

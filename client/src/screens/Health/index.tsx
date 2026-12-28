@@ -1,5 +1,5 @@
 import { checkDetail, checkRemedy, checkTitle } from "./checkText";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Stethoscope,
   RefreshCw,
@@ -133,6 +133,16 @@ export default function HealthScreen() {
     const held = healthFor(useHealthStore.getState(), host)?.report ?? null;
     void scanHealthIfStale(host, up && held && !answered(held) ? 0 : 2 * 60_000);
   }, [host, up]);
+  // A scan begun while the PS5 was away ends without an answer, also when it came back meanwhile.
+  const begunAway = useRef(false);
+  useEffect(() => {
+    if (scanning) {
+      if (!up) begunAway.current = true;
+    } else if (begunAway.current && up) {
+      begunAway.current = false;
+      if (report && !answered(report)) void scanHealth(host);
+    }
+  }, [host, up, scanning, report]);
 
   const runFix = useCallback(
     async (action: HealthFixAction) => {

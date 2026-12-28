@@ -185,6 +185,24 @@ describe("installRarPackages", () => {
     expect(await run(["G/Up_0.pkg", "G/Up_sc.pkg"])).toEqual(["G/Up_0.pkg", "G/Up_sc.pkg"]);
   });
 
+  it("installs a whole PS5 set with its _sc.pkg once, and not as a second, failed package (#1391)", async () => {
+    vi.mocked(rarPackages).mockResolvedValue([
+      { path: "G/Up_0.pkg", size: 20 },
+      { path: "G/Up_sc.pkg", size: 5 },
+      { path: "G/Other_0.pkg", size: 9 },
+      { path: "G/Other_sc.pkg", size: 9 },
+    ]);
+    const ps5 = (content_id: string, title_id: string) => ({ category: "gd", title_id, content_id, platform: "ps5" });
+    probeAs({
+      "G/Up_0.pkg": ps5("UP1-A", "PPSA1"),
+      "G/Up_sc.pkg": ps5("UP1-A", "PPSA1"),
+      "G/Other_0.pkg": ps5("UP1-B", "PPSA2"),
+      "G/Other_sc.pkg": ps5("UP1-C", "PPSA3"),
+    });
+    const r = await installRarPackages({ host: HOST, archivePath: "/x/Up.zip" });
+    expect(r.outcomes.map((o) => o.entry).sort()).toEqual(["G/Other_0.pkg", "G/Other_sc.pkg", "G/Up_0.pkg"]);
+  });
+
   it("skips a patch whose base failed, and leaves every file in place", async () => {
     vi.mocked(rarPackages).mockResolvedValue([
       { path: "b.pkg", size: 1 },

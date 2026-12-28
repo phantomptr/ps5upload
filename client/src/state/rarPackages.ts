@@ -45,7 +45,7 @@ import {
 } from "../lib/pkgStorage";
 import { rarPasswordProblem, type RarPasswordProblem } from "../lib/rarPassword";
 import { isRarFirstVolume } from "../lib/rarVolumes";
-import { isContainerPart } from "../lib/pkgParts";
+import { containerPartOf, isContainerPart } from "../lib/pkgParts";
 import { splitPkgBytes, type ListedFile } from "../lib/splitPkgSize";
 import { chosenPatterns, packagesToUnpack } from "../lib/archiveChoice";
 import { pkgLibraryStore } from "./pkgLibrary";
@@ -297,6 +297,15 @@ export interface RarPackageInfo {
   appVer: string;
 }
 
+/** `path` is the `_sc.pkg` of a PS5 set whose first file is in `ids` (path to content ID) as well. */
+export function endsSet(path: string, ids: ReadonlyMap<string, string>): boolean {
+  const base = containerPartOf(baseOf(path));
+  const id = ids.get(path);
+  if (base === null || !id) return false;
+  const dir = path.slice(0, path.length - baseOf(path).length);
+  return [...ids].some(([p, other]) => other === id && p.toLowerCase() === `${dir}${base}_0.pkg`.toLowerCase());
+}
+
 /** Base -> patch -> DLC; within a tier by title, then ascending version, then path (stable). */
 export function orderForInstall<T extends Pick<RarPackageInfo, "category" | "titleId" | "appVer" | "entry">>(
   items: T[],
@@ -541,6 +550,8 @@ export async function installRarPackages(
   // Identify each package where it now is, to put a base before its patch.
   const outcomes: RarInstallOutcome[] = [];
   const known: RarPackageInfo[] = [];
+  /** The PS5 packages' content IDs, by path in the archive. */
+  const ps5Ids = new Map<string, string>();
   // A `Game_sc.pkg` that was not chosen came along as the last file of a set (#1391). One that was
   // is tried like any other: the engine refuses it when it is only that.
   const own = packages.filter(
@@ -551,6 +562,7 @@ export async function installRarPackages(
     const consolePath = `${dest}/${p.path}`;
     try {
       const info = await pkgConsoleProbe(consoleAddr(host), consolePath);
+      if (info.platform === "ps5" && info.content_id) ps5Ids.set(p.path, info.content_id);
       known.push({
         entry: p.path,
         consolePath,
@@ -574,7 +586,9 @@ export async function installRarPackages(
     }
   }
 
-  const ordered = orderForInstall(known);
+  // The end of a PS5 set goes in with the set's first file. A package of its own beside it (another
+  // platform or content ID, or one whose first file is not here) is installed like any other.
+  const ordered = orderForInstall(known.filter(({ entry }) => !endsSet(entry, ps5Ids)));
   const failedBases = new Set<string>();
   for (const [i, pkg] of ordered.entries()) {
     const tier = packageTier(pkg.category);

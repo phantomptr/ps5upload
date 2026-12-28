@@ -57,11 +57,14 @@ export function keptHealth(host: string): KeptHealth | null {
   return readKept()[hostOf(host)] ?? null;
 }
 
+/** The first things a PS5 that went away in the middle does not answer. */
+const CUT_OFF = new Set(["readiness_failed", "storage_failed"]);
+
 /** Keeps `report`, unless the PS5 did not answer, or stopped answering on the way: that one must not
  *  take the place of one that says something, or read as "everything looks right". */
 function keep(host: string, report: HealthReport, at: number) {
   const checks = Array.isArray(report?.checks) ? report.checks : [];
-  if (!answered(report) || checks.some((c) => c.detail_id?.endsWith("_failed"))) return;
+  if (!answered(report) || checks.some((c) => CUT_OFF.has(c.detail_id ?? ""))) return;
   const all = { ...readKept(), [hostOf(host)]: { report, at } };
   const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
   safeSetItem(KEPT_HEALTH_KEY, JSON.stringify(Object.fromEntries(newest.slice(0, KEPT_MAX))));

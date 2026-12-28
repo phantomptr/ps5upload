@@ -47,6 +47,9 @@ void cheats_unhold(const char *state_dir, const char *title);
 
 /* The apply-in-progress marker, `<root>/applying` (the title id). */
 int cheats_marker_set(const char *root, const char *title);
+/* Puts the marker on the drive itself, for what can crash the console right after: until then a
+ * crash can lose it. */
+void cheats_marker_sync(const char *root);
 void cheats_marker_clear(const char *root);
 /* 1 and the title in `out` when a marker was left (it is removed), else 0. */
 int cheats_marker_take(const char *root, char *out, size_t cap);

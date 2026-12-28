@@ -80,7 +80,13 @@ static int flag_save(const char *root, const char *name, const char *key, int on
 int cheats_engine_load(const char *root) { return flag_load(root, "engine", "\"enabled\""); }
 int cheats_engine_save(const char *root, int on) { return flag_save(root, "engine", "\"enabled\"", on); }
 int cheats_code_load(const char *root) { return flag_load(root, "code", "\"allowed\""); }
-int cheats_code_save(const char *root, int on) { return flag_save(root, "code", "\"allowed\"", on); }
+int cheats_code_save(const char *root, int on) {
+    char path[512];
+    if (flag_save(root, "code", "\"allowed\"", on) == 0) return 0;
+    /* No file is off as well: it must not be on again at the next start (a full drive). */
+    if (on || path_in(path, sizeof(path), root, "code", ".json") != 0) return -1;
+    return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
+}
 
 int cheats_held(const char *state_dir, const char *title) {
     char path[512];
@@ -104,6 +110,20 @@ int cheats_marker_set(const char *root, const char *title) {
     char path[512];
     if (!title_ok(title) || path_in(path, sizeof(path), root, "applying", "") != 0) return -1;
     return write_whole(path, title);
+}
+
+static void sync_path(const char *path, int flags) {
+    int fd = open(path, O_RDONLY | flags);
+    if (fd < 0) return;
+    (void)fsync(fd);
+    close(fd);
+}
+
+void cheats_marker_sync(const char *root) {
+    char path[512];
+    if (path_in(path, sizeof(path), root, "applying", "") != 0) return;
+    sync_path(path, 0);
+    sync_path(root, O_DIRECTORY);
 }
 
 void cheats_marker_clear(const char *root) {
