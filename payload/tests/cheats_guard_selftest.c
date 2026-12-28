@@ -42,6 +42,36 @@ static void test_engine(const char *dir) {
     CHECK(cheats_engine_save("/nonexistent/dir", 1) == -1);
 }
 
+/* "Allow cheats that change program code" (#1389): off unless the file plainly says true, and it and
+ * the engine switch never touch each other's file. */
+static void test_code(const char *dir) {
+    CHECK(cheats_code_load(dir) == 0);
+    CHECK(cheats_engine_save(dir, 1) == 0);
+    CHECK(cheats_code_load(dir) == 0);
+    CHECK(cheats_code_save(dir, 1) == 0);
+    CHECK(cheats_code_load(dir) == 1);
+    CHECK(cheats_engine_save(dir, 0) == 0);
+    CHECK(cheats_code_load(dir) == 1 && cheats_engine_load(dir) == 0);
+    CHECK(cheats_code_save(dir, 0) == 0);
+    CHECK(cheats_code_load(dir) == 0);
+    write_file(dir, "code.json", "");
+    CHECK(cheats_code_load(dir) == 0);
+    write_file(dir, "code.json", "{\"enabled\":true}");
+    CHECK(cheats_code_load(dir) == 0);
+    write_file(dir, "code.json", "{\"allowed\":1}");
+    CHECK(cheats_code_load(dir) == 0);
+    CHECK(cheats_code_load("/nonexistent/dir") == 0);
+    CHECK(cheats_code_save("/nonexistent/dir", 1) == -1);
+    /* A drive that takes nothing more: on is not claimed, and off holds all the same. */
+    CHECK(cheats_code_save(dir, 1) == 0);
+    char block[600];
+    snprintf(block, sizeof block, "%s/code.json.tmp", dir);
+    CHECK(mkdir(block, 0755) == 0);
+    CHECK(cheats_code_save(dir, 1) == -1 && cheats_code_load(dir) == 1);
+    CHECK(cheats_code_save(dir, 0) == 0 && cheats_code_load(dir) == 0);
+    CHECK(rmdir(block) == 0);
+}
+
 static void test_hold(const char *dir) {
     CHECK(cheats_held(dir, "CUSA04402") == 0);
     CHECK(cheats_hold(dir, "CUSA04402") == 0);
@@ -148,6 +178,7 @@ int main(void) {
         return 1;
     }
     test_engine(dir);
+    test_code(dir);
     test_hold(dir);
     test_marker(dir);
     test_guard();

@@ -151,6 +151,7 @@ describe("install progress and outcome", () => {
     expect(installCauseText("convert_busy")).toBe(t("cw_convert_err_busy"));
     expect(installCauseText("pkg_install_image_mounted")).toBe(t("cw_pkg_err_image"));
     expect(installCauseText("loader_unreachable")).toBe(t("cw_pkg_err_loader"));
+    expect(installCauseText("pkg_later_part")).toBe(t("cw_files_install_sel_part"));
     expect(installCauseText("pkg_not_pkg")).toBe(t("cw_pkg_err_not_pkg"));
     const started = installMessage({ end: "error", error: new ApiError(409, "pkg_install_already_installed") }, "x", noFallback);
     expect(started?.text).toContain(t("cw_pkg_err_installed"));

@@ -146,7 +146,7 @@ pub(crate) fn write_local(root: &Path, r: &Rebuilt) -> Result<Outcome, String> {
             .open(&at)
             .map_err(|e| format!("{}: {e}", at.display()))?;
         f.write_all(old)
-            .and_then(|()| f.sync_all())
+            .and_then(|()| ps5upload_pkg::durable::sync_all(&f))
             .map_err(|e| format!("{}: {e}", at.display()))?;
         Some(at.display().to_string())
     } else {
@@ -157,7 +157,10 @@ pub(crate) fn write_local(root: &Path, r: &Rebuilt) -> Result<Outcome, String> {
     let target = root.join(name);
     let partial = root.join(PARTIAL);
     let written = std::fs::File::create(&partial)
-        .and_then(|mut f| f.write_all(&r.index).and_then(|()| f.sync_all()))
+        .and_then(|mut f| {
+            f.write_all(&r.index)
+                .and_then(|()| ps5upload_pkg::durable::sync_all(&f))
+        })
         .and_then(|()| std::fs::rename(&partial, &target));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&partial);

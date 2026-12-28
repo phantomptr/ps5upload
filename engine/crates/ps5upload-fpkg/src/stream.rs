@@ -516,7 +516,7 @@ pub fn write_package(
     let si = si_write::zip(&members, request.time);
     out.seek(SeekFrom::Start(cnt_offset + cnt.bytes.len() as u64))?;
     out.write_all(&si)?;
-    out.sync_all()?;
+    ps5upload_pkg::durable::sync_all(out)?;
 
     let size = cnt_offset + cnt.bytes.len() as u64 + si.len() as u64;
     (progress.bytes)(outer_size, outer_size);

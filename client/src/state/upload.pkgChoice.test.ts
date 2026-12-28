@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // The package header read: one part, or a split package's part.
 let parts = 1;
 let contentId = "UP0000-PPSA01234_00-GAME000000000000";
+let head: { kind?: { kind: string }; platform?: string } = {};
 const invoke = vi.fn(async (cmd: string) => {
   if (cmd !== "pkg_metadata_split") throw new Error(`unexpected ${cmd}`);
   return {
-    head: { content_id: contentId, title: "Game", category: "gd", platform: "PS5" },
+    head: { content_id: contentId, title: "Game", category: "gd", platform: "PS5", ...head },
     parts: Array.from({ length: parts }, () => ({})),
     total_size: 10,
   };
@@ -61,6 +62,22 @@ describe("a .pkg picked on Upload", () => {
     const s = useUploadStore.getState();
     expect(s.source).toMatchObject({ kind: "file", path: "/d/Game_0.pkg" });
     expect(s.detectError).toBeNull();
+  });
+
+  it("a set's _sc.pkg on its own says the same, although it has a header (#1391)", async () => {
+    head = { kind: { kind: "cnt_container" }, platform: "ps5" };
+    try {
+      await useUploadStore.getState().pickFile("/d/Game_sc.pkg");
+      expect(useUploadStore.getState().detectError).toMatch(/^This file is a later part.*install the first one\.$/);
+      await expect(inspectSource("C:\\d\\Game_sc.pkg", false, null)).rejects.toThrow(/later part/);
+      expect((await inspectSource("/d/Game_sc.pkg", false, null, "copy")).kind).toBe("file");
+      // A PS4 package that is only named so is one.
+      head = { kind: { kind: "cnt_container" }, platform: "ps4" };
+      await useUploadStore.getState().pickFile("/d/Game_sc.pkg");
+      expect(useUploadStore.getState().detectError).toBeNull();
+    } finally {
+      head = {};
+    }
   });
 
   it("a later part on its own says what to do instead", async () => {
@@ -131,6 +148,25 @@ describe("a .pkg in the review list", () => {
     useUploadBatch.getState().add(["/d/Game_0.pkg", "/d/Game_1.pkg"].map((path) => ({ path, isDir: false })));
     await flush();
     expect(paths()).toHaveLength(2);
+  });
+
+  it("a _sc.pkg goes with its set once its header says so; a package named so stays (#1391)", async () => {
+    const paths = () => useUploadBatch.getState().rows.map((r) => r.path);
+    const pick = ["/d/Game_0.pkg", "/d/Game_sc.pkg"];
+    parts = 3;
+    try {
+      head = { kind: { kind: "cnt_container" }, platform: "ps5" };
+      useUploadBatch.getState().add(pick.map((path) => ({ path, isDir: false })));
+      await flush();
+      expect(paths()).toEqual(["/d/Game_0.pkg"]);
+      useUploadBatch.getState().clear();
+      head = { kind: { kind: "cnt_container" }, platform: "ps4" };
+      useUploadBatch.getState().add(pick.map((path) => ({ path, isDir: false })));
+      await flush();
+      expect(paths()).toEqual(pick);
+    } finally {
+      head = {};
+    }
   });
 
   it("new rows take the remembered choice; other rows have none", async () => {

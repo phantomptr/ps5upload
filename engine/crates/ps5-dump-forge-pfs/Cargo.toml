@@ -11,6 +11,7 @@ version.workspace = true
 [dependencies]
 ps5-dump-forge-patch = { path = "../ps5-dump-forge-patch" }
 ps5upload-fpkg = { path = "../ps5upload-fpkg" }
+ps5upload-pkg = { path = "../ps5upload-pkg" }
 flate2 = "1"
 
 [dev-dependencies]

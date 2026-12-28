@@ -313,7 +313,7 @@ import { rememberRoute } from "../../lib/consoleRoutes";
 import { labelEngineJob } from "../../lib/bgWork";
 import { canEjectUsb, useUsbEject } from "../../lib/useUsbEject";
 import { useMeshDriveShortcuts } from "./useMeshDriveShortcuts";
-import { formatNumber, formatDuration } from "../../lib/formatDate";
+import { formatDate, formatNumber, formatDuration } from "../../lib/formatDate";
 import { Modal } from "../../components/Modal";
 import { childToReveal, REVEAL_MS } from "../../lib/revealChild";
 import { useBackDismiss, useScreenBack } from "../../lib/systemBack";
@@ -5512,7 +5512,8 @@ export default function FileSystemScreen() {
 
             <ul
               ref={rowsListRef}
-              className="grid gap-1.5"
+              data-files-rows=""
+              className={phone ? "grid" : "grid gap-1.5"}
               style={{ paddingTop: rowsBefore, paddingBottom: rowsAfter }}
               // ↑ / ↓ from a focused row move to the row above or below it.
               onKeyDown={(ev) => {
@@ -5533,6 +5534,12 @@ export default function FileSystemScreen() {
                 const Icon = isDir ? Folder : FileIcon;
                 const isRenaming = renaming === e.name;
                 const isSelected = selected.has(e.name);
+                const folderSize = isDir
+                  ? folderSizeState(joinPath(path, e.name), knownFolderSize(sizeChildren, e.name), measureQueue)
+                  : null;
+                // Nothing to say under a folder's name on a phone but its date: that goes beside
+                // the name, or under it when the name is long (#936).
+                const dateBeside = phone && folderSize?.kind === "unknown";
                 const isRevealed =
                   revealed !== null && revealed.dir === path && revealed.name === e.name;
                 // The row's box. A wide window has it before the icon, always. A phone shows it
@@ -5601,22 +5608,29 @@ export default function FileSystemScreen() {
                       toggleSelected(e.name);
                     }}
                     className={
-                      "flex items-center gap-2 rounded-[var(--radius-card)] border px-2.5 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:gap-3 sm:px-3.5 sm:py-2.5 phone:select-none phone:[-webkit-touch-callout:none] " +
+                      // A phone has one flat list from edge to edge, a line between the rows, as
+                      // low as a finger allows (#936); wider windows a card for each row.
+                      (phone
+                        ? "relative flex min-h-[max(3rem,48px)] items-center gap-2.5 border-b py-1 ps-[var(--files-pad-x,0.5rem)] text-sm transition-colors select-none [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-accent)] "
+                        : "flex items-center gap-2 rounded-[var(--radius-card)] border px-2.5 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--color-accent)] sm:gap-3 sm:px-3.5 sm:py-2.5 ") +
                       (isRevealed ? "fs-reveal " : "") +
                       (isDir && dropTarget === joinPath(path, e.name)
                         ? "ring-2 ring-[var(--color-accent)] "
                         : "") +
                       (isSelected
                         ? "border-[color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[var(--color-accent-soft)]"
-                        : "border-[var(--glass-edge)] bg-[var(--color-surface-raised)] hover:bg-[var(--color-float)]")
+                        : phone
+                          ? "border-[var(--glass-edge)] active:bg-[var(--color-surface-raised)]"
+                          : "border-[var(--glass-edge)] bg-[var(--color-surface-raised)] hover:bg-[var(--color-float)]")
                     }
                   >
                     {!phone && rowBox}
                     <Icon
-                      size={16}
+                      size={phone ? 28 : 16}
+                      strokeWidth={phone ? 1.5 : 2}
                       className={
                         isDir
-                          ? "shrink-0 text-[var(--color-accent)]"
+                          ? "shrink-0 text-[var(--color-accent)] phone:fill-[var(--color-accent-soft)]"
                           : "shrink-0 text-[var(--color-muted)]"
                       }
                     />
@@ -5638,7 +5652,14 @@ export default function FileSystemScreen() {
                         className="input input-sm min-w-0 flex-1 phone:text-base"
                       />
                     ) : (
-                      <div className="flex min-w-0 flex-1 flex-col roomy:flex-row roomy:items-center roomy:gap-3">
+                      <div
+                        className={
+                          "flex min-w-0 flex-1 " +
+                          (dateBeside
+                            ? "flex-wrap items-center gap-x-2"
+                            : "flex-col roomy:flex-row roomy:items-center roomy:gap-3")
+                        }
+                      >
                         <button
                           type="button"
                           data-fs-open=""
@@ -5651,16 +5672,19 @@ export default function FileSystemScreen() {
                             // early, with the tag and size on the line below (#923); a phone held
                             // sideways too (#931). A file's name (a disabled button) lets a phone's
                             // taps and long presses through to the row (#936): a disabled button
-                            // swallows them.
-                            "min-w-0 truncate text-start text-sm phone:line-clamp-3 phone:whitespace-normal phone:[overflow-wrap:anywhere] phone:disabled:pointer-events-none roomy:flex-1 " +
-                            (isDir ? "font-medium hover:text-[var(--color-accent)]" : "")
+                            // swallows them. The button is only as tall as the name, so the size
+                            // sits right under it; a folder's covers its whole row for the finger.
+                            "min-w-0 truncate text-start text-sm phone:line-clamp-3 phone:min-h-0! phone:leading-tight phone:whitespace-normal phone:[overflow-wrap:anywhere] phone:disabled:pointer-events-none roomy:flex-1 " +
+                            (isDir
+                              ? "font-medium hover:text-[var(--color-accent)] phone:after:absolute phone:after:inset-0 phone:after:content-['']"
+                              : "")
                           }
                           disabled={!isDir}
                         >
                           {/* A name keeps its own order in a right-to-left language ("(1).pkg"). */}
                           <bdi>{e.name}</bdi>
                         </button>
-                        <div className="flex items-center gap-2 roomy:contents" data-testid="fs-row-meta">
+                        <div className={"flex items-center gap-x-2 phone:flex-wrap roomy:contents" + (dateBeside ? " ms-auto" : "")} data-testid="fs-row-meta">
                           {!isDir && hashing[joinPath(path, e.name)] !== undefined && (
                             <span className="shrink-0" data-testid="fs-row-hashing">
                               <Spinner size={12} tone="accent" />
@@ -5682,21 +5706,24 @@ export default function FileSystemScreen() {
                               </span>
                             );
                           })()}
-                          {isDir ? (
-                            (() => {
-                              const st = folderSizeState(joinPath(path, e.name), knownFolderSize(sizeChildren, e.name), measureQueue);
-                              return (
-                                <FolderSizeCell
-                                  state={st}
-                                  tr={tr}
-                                  // A folder's dash would be a line of its own on a phone.
-                                  className={st.kind === "unknown" ? "phone:hidden" : ""}
-                                />
-                              );
-                            })()
+                          {folderSize ? (
+                            <FolderSizeCell
+                              state={folderSize}
+                              tr={tr}
+                              // A folder's dash would be a line of its own on a phone.
+                              className={folderSize.kind === "unknown" ? "phone:hidden" : ""}
+                              sizeOnly={phone}
+                            />
                           ) : (
                             <span className="shrink-0 text-xs text-[var(--color-muted)] tabular-nums">
                               {formatBytes(e.size)}
+                            </span>
+                          )}
+                          {/* When it was changed, at the end of a phone's row (#936). */}
+                          {phone && !!e.mtime && (
+                            <span className="ms-auto shrink-0 text-xs text-[var(--color-muted)] tabular-nums" data-testid="fs-row-date">
+                              <span className="sr-only">{tr("fs_sort_modified", undefined, "Modified")} </span>
+                              {formatDate(e.mtime * 1000, "date")}
                             </span>
                           )}
                         </div>
@@ -5710,7 +5737,7 @@ export default function FileSystemScreen() {
                         phone
                           ? isRenaming
                             ? "hidden"
-                            : "grid shrink-0 place-items-center *:col-start-1 *:row-start-1"
+                            : "relative -ms-2 grid min-w-11 shrink-0 place-items-center *:col-start-1 *:row-start-1"
                           : "contents"
                       }
                       data-testid="fs-row-end"

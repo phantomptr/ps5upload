@@ -1069,7 +1069,7 @@ struct CheckpointWriter<'a> {
 impl CheckpointWriter<'_> {
     fn checkpoint(&mut self) -> std::io::Result<()> {
         self.out.flush()?;
-        self.out.get_ref().sync_data()?;
+        ps5upload_pkg::durable::sync_data(self.out.get_ref())?;
         self.since = 0;
         save_checkpoint(&self.path, &self.key, self.pos, 0);
         Ok(())
@@ -1625,7 +1625,7 @@ fn build_once(
         if crate::safe_write::ON_CONSOLE {
             crate::safe_write::sync(&mut file).map_err(|e| e.to_string())?;
         } else {
-            file.sync_all().map_err(|e| e.to_string())?;
+            ps5upload_pkg::durable::sync_all(&file).map_err(|e| e.to_string())?;
         }
         drop(file);
         let read_time = hashing.read_time;

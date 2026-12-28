@@ -115,6 +115,19 @@ int cheat_addr_ok(intptr_t addr, int len);
  * (#1337). Code is a page without the no-execute bit, or with the execute-only one. */
 int cheat_page_locked(int fw, uint64_t pte);
 
+/* Whether such a page is refused: on 14.00 and later, unless the user allowed it (`allowed`, the
+ * "code_cheats" setting, #1389: on some of these PS5s it worked). Below 14.00 nothing is. */
+int cheat_code_refused(int fw, int allowed);
+
+/* What a cheat refused for that reason says: in a toggle's error, and as a switched-on cheat's
+ * reason, so it has to fit CHEATS_SESSION_REASON_MAX whole. The apps know it by CHEAT_CODE_MARK. */
+#define CHEAT_CODE_MARK "changes the game's program code"
+#define CHEAT_CODE_REFUSED_TEXT \
+    "this cheat " CHEAT_CODE_MARK "; on firmware 14 a switch in Cheats allows that; nothing was written"
+/* Switched off after the setting was: what it wrote can't be put back any more. */
+#define CHEAT_CODE_STAYS_MARK "may stay in the game until it is closed"
+#define CHEAT_CODE_STAYS_TEXT "switched off, but it " CHEAT_CODE_STAYS_MARK
+
 /* Whether a loaded module of the game's process may take a physical write: one of the game's
  * own. A module loaded from its /app0, or dynlib handle 0 when that is its executable (a path
  * ending in eboot.bin, or a path that could not be read, as handle 0 always was), or a module

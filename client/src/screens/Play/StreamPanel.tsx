@@ -47,7 +47,7 @@ import { SameUserEndAction, SameUserHeadsUp, StreamsAs } from "./StreamUserNotes
 import { showSameUserHeadsUp, streamsAsName, streamUserTarget } from "./streamUser";
 import { deviceName, meshFor, othersRemotePlaying, remotePlayPads, useMeshStore } from "../../state/mesh";
 import { isTauriEnv } from "../../lib/tauriEnv";
-import { isIOS, isLinuxDesktop, isMobile } from "../../lib/platform";
+import { isIOS, isLinuxDesktop, isMobile, isPlayStationPortal } from "../../lib/platform";
 import {
   streamRefusal,
   stopEngineSession,
@@ -2534,7 +2534,8 @@ export function StreamPanel({
             onClose={() => setGameOpen(false)}
             variant="inline"
           />
-          {showTouch && (
+          {/* Not on a PlayStation Portal: its own controls play on the page too (#1358). */}
+          {showTouch && !isPlayStationPortal() && (
             <p className="flex items-center gap-2 px-1 text-xs text-[var(--color-muted)]" data-testid="rp-touch-in-full">
               <Gamepad2 size={14} className="shrink-0" />
               {tr(

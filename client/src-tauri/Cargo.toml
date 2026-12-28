@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "14.0.12"
+version = "14.0.13"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -67,6 +67,7 @@ sha2 = "0.11"
 # (no HTTP hop). Same workspace, different manifest root.
 # "mdns": console discovery, core's discover.rs.
 ps5upload-core = { path = "../../engine/crates/ps5upload-core", features = ["mdns"] }
+ps5upload-pkg = { path = "../../engine/crates/ps5upload-pkg" }
 
 # BLAKE3 for hash-stamping the extracted engine binary + payload.
 # Replaces the previous full-byte compare on every launch — hashing

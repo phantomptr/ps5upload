@@ -130,8 +130,8 @@ const INSTALL_ROOTS = ["/user", "/mnt/ext0/user", "/mnt/ext1/user"];
 const DLC_MAX = 32;
 
 /**
- * About how much a dump of this installed game takes (#1380), from the size of its packages. Its
- * files can only be counted while the game runs, and the helper does that as the dump starts.
+ * The least a dump of this installed game takes (#1380), from the size of its packages: they are
+ * compressed, and a dump is not (412 GB became 520). Its files can only be counted while the game runs, and the helper does that as the dump starts.
  * null: nothing is known (a game that was added as a folder has no package).
  */
 export async function dumpSize(transferAddr: string, titleId: string, dlc: boolean): Promise<number | null> {

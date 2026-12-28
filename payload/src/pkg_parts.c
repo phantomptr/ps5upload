@@ -1,6 +1,7 @@
 /* See include/pkg_parts.h. */
 #include "pkg_parts.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -31,6 +32,8 @@ struct pkg_parts {
     uint8_t width0;   /* digits of the first part's number, 0 when it is not named so */
     uint8_t first;    /* LAY_COUNTED: the first part's number, 0 or 1 */
     layout_t layout;
+    unsigned sc;      /* LAY_NAMED: 1 when the last part is the "<base>_sc.pkg" */
+    char sc_end[8];   /* "sc.pkg", in the case the file has it */
     unsigned n, cap;
     part_t *part;
     uint64_t total;
@@ -81,7 +84,36 @@ static int name_part(const pkg_parts_t *p, layout_t lay, unsigned k, unsigned wi
     return w > 0 && (size_t)w < cap ? 0 : -1;
 }
 
+/* LAY_NAMED: "<base>_sc.pkg", the package's container in a file of its own. */
+static int sc_path(const pkg_parts_t *p, char *out, size_t cap) {
+    int w = snprintf(out, cap, "%.*s%s", (int)p->base_len, p->lead, p->sc_end[0] ? p->sc_end : "sc.pkg");
+    return w > 0 && (size_t)w < cap ? 0 : -1;
+}
+
 static int regular(const char *path, struct stat *st) { return lstat(path, st) == 0 && S_ISREG(st->st_mode); }
+
+/* 1 when the "<base>_sc.pkg" is there, in any case ("_SC.PKG"): a drive can tell them apart. Its path
+ * in `path`, or the usual one when it is not. */
+static int find_sc(pkg_parts_t *p, char *path, size_t cap, struct stat *st) {
+    size_t dir_len = (size_t)(base_name(p->lead) - p->lead), stem = p->base_len - dir_len;
+    struct dirent *e;
+    DIR *d;
+    int found = 0;
+    p->sc_end[0] = '\0';
+    if (sc_path(p, path, cap) != 0) return 0;
+    if (regular(path, st)) return 1;
+    if (snprintf(path, cap, "%.*s", (int)(dir_len ? dir_len : 1), dir_len ? p->lead : ".") >= (int)cap) return 0;
+    d = opendir(path);
+    while (d && !found && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, p->lead + dir_len, stem) != 0 || strcasecmp(e->d_name + stem, "sc.pkg") != 0) continue;
+        snprintf(p->sc_end, sizeof p->sc_end, "%s", e->d_name + stem);
+        found = sc_path(p, path, cap) == 0 && regular(path, st);
+        if (!found) p->sc_end[0] = '\0';
+    }
+    if (d) closedir(d);
+    if (!found) (void)sc_path(p, path, cap);
+    return found;
+}
 
 /* The file that is number `k`; its spelling in *width. 1 when it is there. */
 static int find_number(const pkg_parts_t *p, layout_t lay, unsigned k, char *path, size_t cap, struct stat *st,
@@ -120,16 +152,30 @@ static int open_part(const char *path) {
     return fd;
 }
 
-/* The file starts with a package header: a package of its own, not a part. */
-static int has_package_head(const char *path) {
+/* The file's first four bytes, 0 when they can't be read. */
+static uint32_t magic_of(const char *path) {
     uint8_t h[4];
-    uint32_t m;
     int fd = open_part(path), ok;
     if (fd < 0) return 0;
     ok = pread(fd, h, sizeof h, 0) == (ssize_t)sizeof h;
     close(fd);
-    m = ok ? be32(h) : 0;
+    return ok ? be32(h) : 0;
+}
+
+/* The file starts with a package header: a package of its own, not a part. */
+static int has_package_head(const char *path) {
+    uint32_t m = magic_of(path);
     return m == MAGIC_CNT || m == MAGIC_FIH || m == MAGIC_PS3;
+}
+
+/* The package's header puts its container right where the parts found so far end. */
+static int container_is_next(pkg_parts_t *p) {
+    uint8_t h[0x60];
+    uint32_t m = 0;
+    if (p->total >= sizeof h && pkg_parts_read(p, 0, h, sizeof h) == 0) m = be32(h);
+    if (p->fd >= 0) close(p->fd); /* the next read looks at the part again */
+    p->fd = -1;
+    return (m == MAGIC_FIH && le64(h + 0x58) == p->total) || (m == MAGIC_LIH && le64(h + 0x30) == p->total);
 }
 
 static int add(pkg_parts_t *p, const struct stat *st, unsigned width) {
@@ -188,6 +234,11 @@ pkg_parts_t *pkg_parts_find(const char *lead, const char **cause) {
             if (add(p, &st, width) != 0) goto fail;
         }
         if (p->n > 1) p->layout = LAY_NAMED;
+        if (p->n <= PKG_PARTS_MAX && container_is_next(p) && find_sc(p, path, PKG_PARTS_PATH_MAX, &st)) {
+            if (add(p, &st, 0) != 0) goto fail;
+            p->sc = 1;
+            p->layout = LAY_NAMED;
+        }
     }
     if (p->n == 1) {
         for (k = 0; k <= PKG_PARTS_MAX && find_number(p, LAY_SUFFIX, k, path, PKG_PARTS_PATH_MAX, &st, &width); k++)
@@ -217,6 +268,7 @@ uint64_t pkg_parts_total(const pkg_parts_t *p) { return p->total; }
 int pkg_parts_path(const pkg_parts_t *p, unsigned i, char *out, size_t cap) {
     if (i >= p->n) return -1;
     if (i == 0) return snprintf(out, cap, "%s", p->lead) < (int)cap ? 0 : -1;
+    if (p->sc && i == p->n - 1) return sc_path(p, out, cap);
     return name_part(p, p->layout, number_of(p, p->layout, i), p->part[i].width, out, cap);
 }
 
@@ -332,7 +384,7 @@ int pkg_parts_check(pkg_parts_t *p, char *why, size_t cap) {
         return -1;
     }
     /* a later part beyond the number that is not there */
-    for (i = 1; i <= GAP_LOOK && !gap; i++)
+    for (i = 1; i <= GAP_LOOK && !gap && !p->sc; i++)
         gap = find_number(p, p->layout, next + i, path, PKG_PARTS_PATH_MAX, &st, &width) &&
               (p->layout != LAY_NAMED || !has_package_head(path));
     is_set = p->n > 1 || gap || p->layout != LAY_SUFFIX;
@@ -346,10 +398,15 @@ int pkg_parts_check(pkg_parts_t *p, char *why, size_t cap) {
         }
     }
     declared = pkg_declared_size(pkg_parts_read, p, p->total);
+    if (p->layout == LAY_NAMED && !p->sc && container_is_next(p) && !find_sc(p, path, PKG_PARTS_PATH_MAX, &st)) {
+        rc = say(why, cap, "pkg_part_missing", path);
+        goto out;
+    }
     /* A splitter cuts every part but the last to one size. Parts that together are exactly the length
      * the package gives are whole however they were cut; in any other set an uneven part was cut off
-     * (a PS5 package's header gives only a lower bound, so its total alone would not show it). */
-    if (p->n > 1 && p->total != declared) {
+     * (a PS5 package's header gives only a lower bound, so its total alone would not show it). With the
+     * _sc.pkg the header has said already that the numbered ones are whole. */
+    if (p->n > 1 && !p->sc && p->total != declared) {
         for (i = 0; i < p->n; i++)
             if (p->part[i].size > ref) ref = p->part[i].size;
         for (i = 0; i + 1 < p->n; i++) {
@@ -358,7 +415,11 @@ int pkg_parts_check(pkg_parts_t *p, char *why, size_t cap) {
             goto out;
         }
     }
-    if (gap || (declared && p->total < declared)) {
+    if (p->sc) {
+        /* cut off, or nothing written at its start yet: it is still being copied */
+        if (sc_path(p, path, PKG_PARTS_PATH_MAX) == 0 && (p->total < declared || magic_of(path) != MAGIC_CNT))
+            rc = say(why, cap, "pkg_part_size", path);
+    } else if (gap || (declared && p->total < declared)) {
         if (p->layout == LAY_NAMED && find_number(p, LAY_NAMED, next, path, PKG_PARTS_PATH_MAX, &st, &width)) {
             rc = say(why, cap, "pkg_part_foreign", path);
         } else if (!gap && p->n > 1 && p->part[p->n - 1].size < ref) {

@@ -869,6 +869,7 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     if (rc == 0) rc = fs.ops->open_read(&fs, path, &h.fh);
     if (rc == 0) {
         bad = pkg_info_read(serve_hdr_read, &h, st.size, info);
+        if (!bad && pkg_info_is_sc_part(path, info)) bad = "pkg_later_part";
         if (!bad && renaming) {
             plan = rename_plan(&h, st.size, want, rename_all, rename_err, sizeof rename_err);
             if (!plan && rename_err[0]) smbd_log("serve: %s keeps its name: %s", path, rename_err);
@@ -888,7 +889,8 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
         if (rc != 0) {
             reply_err(b, rc, NULL);
         } else {
-            sj_raw(b, "{\"error\":\"not_a_pkg\"");
+            sj_raw(b, "{");
+            sj_kv_str(b, 0, "error", !strcmp(bad, "pkg_later_part") ? bad : "not_a_pkg");
             sj_kv_str(b, 1, "detail", bad);
             sj_raw(b, "}");
         }

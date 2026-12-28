@@ -189,6 +189,7 @@ export function JoinAFriend({
   }, []);
   const tr = useTr();
   const session = useJoinStore((s) => s.session);
+  const onScreenAlways = useRemotePlayStore((s) => s.prefs.touchControls === "on");
   const lastLink = useJoinStore((s) => s.link);
   const { confirm, dialog } = useConfirm();
   const notice = useRoomNotice();
@@ -389,6 +390,7 @@ export function JoinAFriend({
         <JoinView
           session={session}
           inApp
+          onScreenAlways={onScreenAlways}
           onLeave={() => useJoinStore.getState().clear()}
           // Back to the form, whose first box takes a code or another link.
           codeBox={

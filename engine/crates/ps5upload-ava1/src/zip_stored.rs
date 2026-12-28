@@ -548,7 +548,7 @@ impl Sink for StoredZipSink {
             let st = self.st.lock().unwrap();
             Self::file(&st)?
         };
-        f.sync_data()
+        ps5upload_pkg::durable::sync_data(&f)
     }
 
     fn read_at(&self, id: u32, off: u64, buf: &mut [u8]) -> io::Result<usize> {
@@ -764,7 +764,7 @@ impl Sink for StoredZipSink {
         let pos = st.pos;
         write_all_at(&file, &tail, pos)?;
         file.set_len(pos + tail.len() as u64)?;
-        file.sync_all()?;
+        ps5upload_pkg::durable::sync_all(&file)?;
         std::fs::rename(&self.part, &self.dest)?; // same directory by construction
         st.finished = true;
         Ok(())

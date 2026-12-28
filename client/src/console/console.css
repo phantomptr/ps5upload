@@ -1269,6 +1269,13 @@ button {
   min-width: 3.2rem;
   text-align: center;
 }
+/* The program-code switch (#1389), alone under the list. */
+.cw-cheats-code {
+  display: flex;
+  width: 100%;
+  max-width: 44rem;
+  margin-top: 0.6rem;
+}
 .cw-cheats-note {
   margin: 0.6rem 0 0;
 }

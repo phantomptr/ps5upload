@@ -1691,6 +1691,7 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/ps5/cheats/engine-set", {
         addr: args["req"]?.addr,
         enabled: args["req"]?.enabled,
+        code_cheats: args["req"]?.code_cheats,
       });
 
     case "cheats_repos_list":

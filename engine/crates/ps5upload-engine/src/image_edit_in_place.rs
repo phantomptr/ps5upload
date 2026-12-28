@@ -40,9 +40,20 @@ use ps5_dump_forge_patch::{self as patch, Applied, Data, Op, Recovery, Syncs, Wr
 use ps5upload_fpkg::browse::{self, Edit, Edited, Filesystem};
 use ps5upload_fpkg::source::{SourceFile, SourceTree};
 
-/// How the journal and the image are made durable on a desktop: std's `sync_all`, and the
-/// folder synced on Unix.
-const SYNCS: Syncs = Syncs::STD;
+/// How the journal and the image are made durable on a desktop, also where they are on a network
+/// share: the file synced, and the folder on Unix.
+const SYNCS: Syncs = Syncs {
+    file: ps5upload_pkg::durable::sync_all,
+    dir: sync_folder,
+};
+
+fn sync_folder(dir: &Path) -> io::Result<()> {
+    if cfg!(unix) {
+        ps5upload_pkg::durable::sync_all(&File::open(dir)?)
+    } else {
+        (Syncs::STD.dir)(dir)
+    }
+}
 
 /// Room beyond the journal's own size its folder must have: what the filesystem spends on the
 /// new file (Forge's `JOURNAL_MARGIN`).

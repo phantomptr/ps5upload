@@ -42,6 +42,7 @@ typedef struct {
     int applies, writes, marker_sets, marker_clears, guard_calls, notes, warn_notes;
     int guard_strikes, guard_holds, reapply_writes;
     int write_cost;   /* ms a write takes */
+    int touches;      /* reading it can crash the console (program code on firmware 14) */
     char last_note[256];
     char last_log[320];
 } fake_t;
@@ -91,6 +92,7 @@ static int f_apply(void *ctx, cheats_session_t *s, const cheats_item_t *it, int 
         snprintf(why, cap, "the game's code moved; it will be applied again");
         return CHEATS_OUT_WAITING;
     }
+    if (f->touches) cheats_session_before_touch(s);
     if (c->bytes == B_ON) return CHEATS_OUT_APPLIED;
     if (c->bytes == B_OTHER) {
         snprintf(why, cap, "cheat does not match this game build");
@@ -200,6 +202,23 @@ static void test_wrong_version(void) {
     CHECK(strstr(F.last_note, "Cheat 0: couldn't apply") == F.last_note);
     for (int i = 0; i < 30; i++) pass();
     CHECK(F.applies == 1 && F.notes == 1 && F.guard_calls == 0 && F.marker_sets == 0);
+}
+
+/* A setting that made cheats fail was changed (#1389): only those are tried again, in the same run. */
+static void test_retry_after_setting(void) {
+    setup(2);
+    F.c[0].bytes = B_OTHER; /* another version: stays failed */
+    F.c[1].write_fails = 1;
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && status(1) == CHEATS_ST_FAILED);
+    F.c[1].write_fails = 0;
+    pass();
+    CHECK(status(1) == CHEATS_ST_FAILED); /* not by itself */
+    int tried = F.applies;
+    cheats_session_retry(&S, "write failed");
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && status(1) == CHEATS_ST_APPLIED);
+    CHECK(F.applies == tried + 1 && F.guard_calls == 1);
 }
 
 /* "_silent" cheats (#1175): applied without a notice and left out of the count; a failure is
@@ -429,6 +448,22 @@ static void test_marker_cleared_on_failed_write(void) {
     pass();
     CHECK(status(0) == CHEATS_ST_FAILED);
     CHECK(F.marker_sets == 1 && F.marker_clears == 1 && F.guard_calls == 0);
+}
+
+/* What can crash by being read has its marker before that read, and loses it when nothing came of it:
+ * a console that went down there finds the marker and pauses the game. */
+static void test_marker_before_a_dangerous_read(void) {
+    setup(1);
+    F.touches = 1;
+    F.c[0].bytes = B_OTHER;
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && F.writes == 0);
+    CHECK(F.marker_sets == 1 && F.marker_clears == 1 && F.guard_calls == 0);
+    setup(1);
+    F.touches = 1;
+    pass();
+    CHECK(status(0) == CHEATS_ST_APPLIED && F.writes == 1);
+    CHECK(F.marker_sets == 1 && F.marker_clears == 0 && F.guard_calls == 1);
 }
 
 /* After a minute of waiting it is tried every 5th pass, for as long as the game runs. */
@@ -826,6 +861,7 @@ int main(void) {
     test_sched_idle();
     test_waits_then_applies();
     test_wrong_version();
+    test_retry_after_setting();
     test_silent();
     test_version_locked();
     test_reverted_is_reapplied();
@@ -842,6 +878,7 @@ int main(void) {
     test_effective_on();
     test_loc_still_ours();
     test_marker_cleared_on_failed_write();
+    test_marker_before_a_dangerous_read();
     test_waiting_backs_off();
     test_manual();
     test_force();

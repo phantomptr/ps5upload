@@ -91,8 +91,11 @@ async function expectPhoneRow(page: Page, name: ReturnType<Page["getByRole"]>) {
   const meta = name.locator("xpath=following-sibling::div[1]");
   const metaBox = await meta.boundingBox();
   if (!nameBox || !metaBox) throw new Error("no box");
-  expect(nameBox.height).toBeGreaterThan(24);
+  // The size sits right under the name (#936), and the row as a whole is a finger's height: the
+  // name's button was 44px on its own, which left a gap between the two.
   expect(metaBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
+  expect(metaBox.y - (nameBox.y + nameBox.height)).toBeLessThanOrEqual(4);
+  expect((await name.locator("xpath=ancestor::li[1]").boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(meta).toContainText("1000 B");
   // No inline action buttons in this row: only the ⋮, which holds them all.
   const row = name.locator("xpath=ancestor::li[1]");
@@ -121,7 +124,7 @@ for (const viewport of [
       const name = await openFiles(page, [...FILES, HUGE]);
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
       await expectPhoneRow(page, name);
-      // A name too long for one line really wraps (the 44 px touch height alone is not proof).
+      // A name too long for one line really wraps (more than one line of text, not just a tall row).
       const huge = page.getByRole("main").getByRole("button", { name: HUGE, exact: true });
       const lines = await huge.evaluate((el) => {
         const style = getComputedStyle(el);

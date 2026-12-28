@@ -16,7 +16,7 @@ import { hostOf } from "../lib/addr";
 import { loadUploadDest, saveUploadDest } from "../lib/uploadDrive";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
-import { namedAsLaterPart } from "../lib/pkgParts";
+import { isLonePart } from "../lib/pkgParts";
 import { isTarArchiveName, tarSuffix } from "../lib/tarNames";
 import { remoteApi } from "../api/remote";
 import { materializeRemote } from "../lib/materialize";
@@ -418,13 +418,12 @@ export const useUploadStore = create<UploadState>((set, get) => ({
             category?: string;
             platform?: string;
             app_ver?: string;
+            kind?: unknown;
           };
           parts?: unknown[];
           total_size?: number;
         };
-        if (!meta.head?.content_id && namedAsLaterPart(path.split(/[/\\]/).pop() ?? path)) {
-          throw new Error(laterPartText());
-        }
+        if (isLonePart(path, meta.head)) throw new Error(laterPartText());
         const source: PickedSource = {
           kind: "pkg",
           path,

@@ -809,7 +809,7 @@
    "summary": "Delete a title's cheats"
   },
   "POST /api/ps5/cheats/engine-set": {
-   "summary": "Turn the cheat engine on or off"
+   "summary": "Turn the cheat engine on or off, or allow cheats that change program code"
   },
   "POST /api/ps5/cheats/import": {
    "summary": "Import a cheat file from this computer"

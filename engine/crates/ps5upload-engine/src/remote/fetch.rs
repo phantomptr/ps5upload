@@ -768,7 +768,7 @@ async fn copy_all(job: CopyJob<'_>) -> Result<(u64, u64), String> {
         // A copy that did not reach the disk is not a copy: a failed sync fails the job.
         let in_new_folder = job.is_dir;
         blocking(move || {
-            out.sync_all()
+            ps5upload_pkg::durable::sync_all(&out)
                 .map_err(|e| format!("{}: {e}", partial.display()))?;
             drop(out);
             name_copied(&partial, &local, in_new_folder)

@@ -770,7 +770,9 @@ mod extract_top_tests {
 pub struct AppDumpRequest {
     pub title_id: String,
     pub dest: String,
-    /// Decrypt the SELFs (.elf/.self/.prx/.sprx/.bin) of the dump on the console.
+    /// Decrypt the SELFs (.elf/.self/.prx/.sprx/.bin) of the dump on the console: with the CPU
+    /// self-pager up to 13.60, or the GPU companion on 14.00/14.10/14.20/14.22/14.23/14.40 (which
+    /// closes the title). Other firmware keeps a plain copy.
     #[serde(default)]
     pub decrypt: bool,
     /// With `decrypt`: rewrite each decrypted ELF as a fake-signed SELF (the plain ELF is kept

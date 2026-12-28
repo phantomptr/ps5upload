@@ -17,3 +17,10 @@ it("keeps each package's size for its queue row, and leaves an unknown size out"
   }));
   expect(result.map((i) => i.size)).toEqual([1234, undefined]);
 });
+it("leaves out a set's _sc.pkg picked with its first part, never a package that is only named so (#1391)", async () => {
+  const head = (platform: string) => ({ head: { content_id: "X", platform, kind: { kind: "cnt_container" } } });
+  const picked = ["/a/G_0.pkg", "/a/G_sc.pkg", "/b/G_0.pkg", "/b/G_sc.pkg", "/c/G_sc.pkg"];
+  const result = await planStreamSelection(picked, async (path) => head(path.startsWith("/b/") ? "ps4" : "ps5"));
+  // One without its first part goes on to the engine, which says why it can't be installed.
+  expect(result.map((x) => x.path)).toEqual(["/a/G_0.pkg", "/b/G_0.pkg", "/b/G_sc.pkg", "/c/G_sc.pkg"]);
+});

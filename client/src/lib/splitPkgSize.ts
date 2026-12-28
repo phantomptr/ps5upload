@@ -1,8 +1,8 @@
 // The bytes a package takes with its split parts, from a listing of the folder it is in. The
 // layouts: `Game.pkg` + `Game.pkg.0`, `Game.pkg.1`… (the engine's split-set parser), `Game_0.pkg`,
-// `Game_1.pkg`… (sets named by part) and `Game.pkg.001`, `Game.pkg.002`… A lone package is its own
+// `Game_1.pkg`… (sets named by part, with a `Game_sc.pkg` at the end of some) and `Game.pkg.001`, `Game.pkg.002`… A lone package is its own
 // size.
-import { countedPart, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
+import { containerPartOf, countedPart, isFirstOfParts, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 
 export interface ListedFile {
   name: string;
@@ -36,7 +36,8 @@ export function splitPkgBytes(name: string, size: number, siblings: readonly Lis
     const stem = named[1].toLowerCase();
     for (const s of siblings) {
       const m = NAMED_PART.exec(s.name);
-      if (m && m[1].toLowerCase() === stem && Number(m[2]) > 0) total += Math.max(0, s.size);
+      const later = m ? m[1].toLowerCase() === stem && Number(m[2]) > 0 : containerPartOf(s.name) === stem;
+      if (later) total += Math.max(0, s.size);
     }
   }
   return total;

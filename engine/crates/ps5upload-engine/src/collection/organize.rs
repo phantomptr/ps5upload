@@ -337,11 +337,17 @@ fn group_title(members: &[&Facts]) -> String {
 /// package on its own. See [`split`]: only files with no package header of their own join a set,
 /// so `Bloodborne_1.pkg` and `Bloodborne_2.pkg` keep their own names and identities.
 pub fn split_siblings(tree: &dyn Tree, path: &Path) -> Vec<PathBuf> {
+    siblings_and_gap(tree, path).0
+}
+
+/// [`split_siblings`], and whether one of the set's files is missing or not whole.
+fn siblings_and_gap(tree: &dyn Tree, path: &Path) -> (Vec<PathBuf>, bool) {
+    let alone = (vec![path.to_path_buf()], false);
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return vec![path.to_path_buf()];
+        return alone;
     };
     if !name.to_ascii_lowercase().ends_with(".pkg") && split::suffix_part(name).is_none() {
-        return vec![path.to_path_buf()];
+        return alone;
     }
     let dir = path.parent().unwrap_or(Path::new("."));
     let entries = tree.list(dir).unwrap_or_default();
@@ -350,20 +356,26 @@ pub fn split_siblings(tree: &dyn Tree, path: &Path) -> Vec<PathBuf> {
         .filter(|e| e.is_file && !e.name.starts_with('.') && !junk::is_junk_name(&e.name))
         .map(|e| e.name.as_str())
         .collect();
-    let sets = split::split_sets(&names, &mut |n| {
-        tree.head(&dir.join(n))
-            .is_some_and(|h| split::is_package_head(&h))
-    });
+    let sets = split::split_sets(
+        &names,
+        &mut |n| {
+            tree.head(&dir.join(n))
+                .is_some_and(|h| split::is_package_head(&h))
+        },
+        &|n| entries.iter().find(|e| e.name == n).map_or(0, |e| e.size),
+        &mut |n| tree.start(&dir.join(n)),
+    );
     let set = sets
         .iter()
-        .find(|s| s.lead == name || s.parts.iter().any(|(part, _)| part == name));
-    match set {
-        Some(s) => std::iter::once(s.lead.as_str())
-            .chain(s.parts.iter().map(|(part, _)| part.as_str()))
-            .map(|n| dir.join(n))
-            .collect(),
-        None => vec![path.to_path_buf()],
-    }
+        .find(|s| s.lead == name || s.later().any(|part| part == name));
+    let Some(s) = set else {
+        return alone;
+    };
+    let files = std::iter::once(s.lead.as_str())
+        .chain(s.later())
+        .map(|n| dir.join(n))
+        .collect();
+    (files, s.has_gap())
 }
 
 /// Where one file of a package goes under a name: `{stem}.pkg`, or its part's slot in a set.
@@ -374,6 +386,8 @@ enum Slot {
     Named(u32),
     /// `{stem}.pkg.{n}`.
     Suffix(u32),
+    /// `{stem}_sc.pkg`, with that ending in the case it has.
+    Container([u8; 7]),
 }
 
 /// The slots of a package's files, keeping its parts' numbering and its layout.
@@ -395,10 +409,14 @@ fn slots_for(parts: &[PathBuf]) -> Vec<Slot> {
             .map(|p| split::suffix_part(&name(p)).map_or(Slot::Whole, |(_, n)| Slot::Suffix(n)))
             .collect();
     }
-    parts
-        .iter()
-        .map(|p| split::named_part(&name(p)).map_or(Slot::Whole, |(_, n)| Slot::Named(n)))
-        .collect()
+    let slot = |name: String| match (split::named_part(&name), split::container_stem(&name)) {
+        (Some((_, n)), _) => Slot::Named(n),
+        (None, Some(stem)) => name.as_bytes()[stem.len()..]
+            .try_into()
+            .map_or(Slot::Whole, Slot::Container),
+        (None, None) => Slot::Whole,
+    };
+    parts.iter().map(|p| slot(name(p))).collect()
 }
 
 /// File name for `slot` under `stem`.
@@ -407,6 +425,7 @@ fn slot_name(slot: Slot, stem: &str, extension: &str) -> String {
         Slot::Whole => format!("{stem}{extension}"),
         Slot::Named(n) => format!("{stem}_{n}.pkg"),
         Slot::Suffix(n) => format!("{stem}{extension}.{n}"),
+        Slot::Container(end) => format!("{stem}{}", String::from_utf8_lossy(&end)),
     }
 }
 
@@ -433,15 +452,6 @@ pub fn stem_of(parts: &[PathBuf], extension: &str) -> String {
     name.get(..name.len().saturating_sub(extension.len()))
         .unwrap_or(&name)
         .to_string()
-}
-
-/// A part is missing from the run of a set's slots.
-fn set_has_gap(slots: &[Slot]) -> bool {
-    let numbers = slots.iter().filter_map(|s| match s {
-        Slot::Named(n) | Slot::Suffix(n) => Some(*n),
-        Slot::Whole => None,
-    });
-    numbers.enumerate().any(|(i, n)| u64::from(n) != i as u64)
 }
 
 /// Discovery types understood by the existing Collection metadata readers.
@@ -598,18 +608,16 @@ pub fn read_facts_with(
     cached: &dyn Fn(&Path, u64, i64) -> Option<PkgInfo>,
 ) -> Facts {
     let kind = source_kind(tree, path);
-    let parts = if kind == "pkg" {
-        split_siblings(tree, path)
+    let (parts, gap) = if kind == "pkg" {
+        siblings_and_gap(tree, path)
     } else {
-        vec![path.to_path_buf()]
+        (vec![path.to_path_buf()], false)
     };
+    let size_of = |p: &PathBuf| tree.meta(p).map(|m| m.size).unwrap_or(0);
     let size = if kind == "folder" {
         0
     } else {
-        parts
-            .iter()
-            .map(|p| tree.meta(p).map(|m| m.size).unwrap_or(0))
-            .sum()
+        parts.iter().map(size_of).sum()
     };
     // The newest of a set's files, as the Collection's index keeps it.
     let mtime = parts
@@ -619,7 +627,7 @@ pub fn read_facts_with(
         .max()
         .unwrap_or(0);
     // Tree paths use literal server names; metadata readers consume encoded remote URLs.
-    let identity_path = match super::organize_fs::split_raw(&path_string(&parts[0])) {
+    let readable = |p: &PathBuf| match super::organize_fs::split_raw(&path_string(p)) {
         Some((id, path)) => PathBuf::from(format!(
             "remote://{}/{}",
             id,
@@ -629,15 +637,24 @@ pub fn read_facts_with(
                 .collect::<Vec<_>>()
                 .join("/")
         )),
-        None => parts[0].clone(),
+        None => p.clone(),
     };
+    let identity_path = readable(&parts[0]);
     let info = (kind != "folder")
         .then(|| cached(&parts[0], size, mtime))
         .flatten()
         .or_else(|| {
             if parts.len() > 1 {
-                let gap = set_has_gap(&slots_for(&parts));
-                Some(super::identify::identify_set(&identity_path, size, gap))
+                let later: Vec<(PathBuf, u64)> = parts[1..]
+                    .iter()
+                    .map(|p| (readable(p), size_of(p)))
+                    .collect();
+                Some(super::identify::identify_set(
+                    &identity_path,
+                    &later,
+                    size,
+                    gap,
+                ))
             } else {
                 super::identify::identify(&identity_path, &kind)
             }
@@ -1266,7 +1283,7 @@ fn write_log(path: &Path, log: &UndoLog) -> std::io::Result<()> {
     {
         let mut f = std::fs::File::create(&tmp)?;
         std::io::Write::write_all(&mut f, &bytes)?;
-        f.sync_all()?;
+        ps5upload_pkg::durable::sync_all(&f)?;
     }
     std::fs::rename(&tmp, path)?;
     // The rename itself. A folder cannot be opened for this on Windows, which journals it anyway.
@@ -2370,6 +2387,73 @@ mod tests {
             ]
         );
         assert!(p.moves.iter().all(|m| m.set == "Big.pkg"));
+    }
+
+    #[test]
+    fn a_container_in_a_file_of_its_own_moves_with_its_set() {
+        use crate::inspect::test_fixtures::write_ps5_set;
+        let l = lib("split-sc");
+        let c = l.0.join("fpkg");
+        write_ps5_set(&c, "Up");
+        // The first part is not there, is still being copied, or is not read: what it belongs to is
+        // not known, and it is no package by itself.
+        std::fs::copy(c.join("Up_sc.pkg"), c.join("Lone_sc.pkg")).unwrap();
+        std::fs::copy(c.join("Up_sc.pkg"), c.join("Late_sc.pkg")).unwrap();
+        put(&c, "Late_1.pkg", 0x100);
+        std::fs::write(c.join("Late_0.pkg"), [0u8; 0x200]).unwrap();
+        // A PS4 package that is only named so is one.
+        crate::inspect::test_fixtures::write_cnt_pkg(c.join("Own_sc.pkg"), "gd");
+        let roots = [(c.clone(), "c".to_string())];
+        let p = plan_cached(&LocalTree, &c, None, &roots);
+        let set: Vec<_> = p.moves.iter().filter(|m| m.set == "Up_0.pkg").collect();
+        let from: Vec<&str> = set.iter().map(|m| m.from.as_str()).collect();
+        assert_eq!(
+            from,
+            ["Up_0.pkg", "Up_1.pkg", "Up_sc.pkg"],
+            "{:?}",
+            p.skipped
+        );
+        let stem = set[0].to.strip_suffix("_0.pkg").unwrap();
+        assert_eq!(set[1].to, format!("{stem}_1.pkg"));
+        assert_eq!(set[2].to, format!("{stem}_sc.pkg"));
+        for left in ["Lone_sc.pkg", "Late_sc.pkg"] {
+            let s = p.skipped.iter().find(|s| s.path == left).expect(left);
+            assert_eq!(s.reason, SKIP_INCOMPLETE, "{s:?}");
+            assert!(s.detail.contains("first part"), "{s:?}");
+        }
+        let own = p.moves.iter().find(|m| m.from == "Own_sc.pkg").unwrap();
+        assert!(own.set.is_empty(), "{own:?}");
+        assert_eq!(p.moves.len(), 4);
+
+        let log = apply(
+            &LocalTree,
+            &c,
+            p.moves.clone(),
+            &l.0.join("log.json"),
+            "",
+            None,
+        )
+        .unwrap();
+        assert_eq!((log.completed.len(), log.failed.len()), (4, 0));
+        assert!(!c.join("Up_sc.pkg").exists());
+        let there = c.join(format!("{stem}_0.pkg"));
+        assert_eq!(split_siblings(&LocalTree, &there).len(), 3);
+        // Organized again, nothing moves.
+        let again = plan_cached(&LocalTree, &c, None, &roots);
+        assert!(again.moves.is_empty(), "{:?}", again.moves);
+    }
+
+    #[test]
+    fn a_container_spelled_in_another_case_keeps_its_ending() {
+        let l = lib("split-sc-case");
+        let c = l.0.join("fpkg");
+        let [_, _, sc] = crate::inspect::test_fixtures::write_ps5_set(&c, "Up");
+        std::fs::rename(&sc, c.join("Up_SC.PKG")).unwrap();
+        let parts = split_siblings(&LocalTree, &c.join("Up_0.pkg"));
+        assert_eq!(
+            names_under(&parts, "New", ".pkg"),
+            ["New_0.pkg", "New_1.pkg", "New_SC.PKG"]
+        );
     }
 
     fn big_set(c: &Path) -> Plan {

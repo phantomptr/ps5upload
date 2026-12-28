@@ -686,6 +686,13 @@ fn greeted() -> Vec<String> {
         .collect()
 }
 
+/// The console knows this device, and not by the name it has now.
+fn unheard(addr: &str) -> bool {
+    lock_consoles()
+        .get(addr)
+        .is_some_and(|c| c.hello_at.is_none() && c.helper.is_some())
+}
+
 /// The presence used to move only when a window called: with none left, the console went on
 /// showing the last list ("Docker: Remote Play" long after it ended), and nothing ever said an
 /// upload was still running with its tab closed. Sends nothing unless the list changed.
@@ -701,9 +708,20 @@ pub(crate) fn spawn_presence(jobs: JobMap) {
                     continue;
                 }
                 let target = addr.clone();
-                let pushed = tokio::task::spawn_blocking(move || push_presence(&target))
-                    .await
-                    .is_ok_and(|r| r.is_ok());
+                // Renamed since its last hello, with nothing new to show: it would go on with the old
+                // name until something calls it. Only over a connection that is there anyway.
+                let mut heard = true;
+                if unheard(&addr) && ps5upload_ava1::pool::pool().has_session(&addr).await {
+                    let target = addr.clone();
+                    heard = tokio::task::spawn_blocking(move || hello(&target))
+                        .await
+                        .is_ok_and(|r| r.is_ok());
+                }
+                // A console that refuses the hello is left alone for a while too.
+                let pushed = heard
+                    && tokio::task::spawn_blocking(move || push_presence(&target))
+                        .await
+                        .is_ok_and(|r| r.is_ok());
                 if pushed {
                     wait_until.remove(&addr);
                 } else {

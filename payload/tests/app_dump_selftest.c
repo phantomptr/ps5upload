@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "app_dump.h"
+#include "app_dump_gpu.h"
 #include "app_dump_int.h"
 #include "app_dump_sha256.h"
 
@@ -465,6 +466,44 @@ static void test_cancel(void) {
     CHECK(get("cancel/" PS5_ID "-app/dump-incomplete.txt", buf, sizeof buf) > 0 && strstr(buf, "stopped"));
     CHECK(!exists("cancel/" PS5_ID "-app/dump-info.json"));
     CHECK(!exists("cancel/" DLC_NAME)); /* stopped before the DLC */
+}
+
+/* A game with more than 32 add-ons: the rest was left out without a word. */
+static void test_many_add_ons(void) {
+    app_dump_args_t a = args(PS5_ID, "many", 0, 0, 1);
+    static app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    char rel[256], *json = malloc(APP_DUMP_JSON_MAX);
+    int i, n;
+    for (i = 0; i < 200; i++) {
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        put_str(rel, "add-on");
+    }
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && r.dlc_count == 201);
+    CHECK(p.files == p.total_files && p.bytes == p.total_bytes);
+    for (i = 0; i < 200; i++) {
+        snprintf(rel, sizeof rel, "many/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        CHECK(exists(rel));
+    }
+    n = json ? app_dump_result_json(&r, PS5_ID, 0, 1, json, APP_DUMP_JSON_MAX) : -1;
+    CHECK(n > 0 && strstr(json, "MANY000000000000-ac") && strstr(json, "MANY000000000199-ac"));
+    free(json);
+    /* More than the list holds: an error, never a dump that says done. */
+    for (i = 200; i < APP_DUMP_MAX_DLC; i++) {
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac/x.dat", i);
+        put_str(rel, "add-on");
+    }
+    a = args(PS5_ID, "toomany", 0, 0, 1);
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "more than 512 add-ons"));
+    CHECK(!exists("toomany"));
+    for (i = 0; i < APP_DUMP_MAX_DLC; i++) {
+        char full[1024];
+        snprintf(rel, sizeof rel, "root/mnt/sandbox/pfsmnt/EP0001-PPSA01234_00-MANY%012d-ac", i);
+        path_of(full, sizeof full, rel);
+        rm_rf(full);
+    }
 }
 
 static void test_decrypt(void) {
@@ -1120,6 +1159,7 @@ static void info_of(const char *dest, const char *folder, char *out, size_t cap)
 }
 
 /* `dest` is what the dump in one go made in `ref`, with nothing of the way there left. */
+static int g_any_info; /* an add-on that was finished before is not named again in dump-info.json */
 static int same_dump(const char *ref, const char *dest, const char *folder) {
     char a[700], b[700], ia[8192], ib[8192];
     int ok = 1;
@@ -1128,7 +1168,7 @@ static int same_dump(const char *ref, const char *dest, const char *folder) {
     info_of(ref, folder, ia, sizeof ia);
     info_of(dest, folder, ib, sizeof ib);
     if (!same_tree(a, b, 0)) ok = 0;
-    if (!ia[0] || strcmp(ia, ib) != 0) {
+    if (!ia[0] || !ib[0] || (!g_any_info && strcmp(ia, ib) != 0)) {
         printf("  dump-info.json: %s\n  in one go:      %s\n", ib, ia);
         ok = 0;
     }
@@ -1610,6 +1650,106 @@ static void test_drive_that_refuses(void) {
     ad_jn_small = keep_small;
 }
 
+static void test_gpu_decrypt_firmware_and_headers(void) {
+    unsigned char h[64] = {0};
+    for (unsigned fw = 0x1000; fw <= 0x1500; fw++) {
+        int want = fw == 0x1400 || fw == 0x1410 || fw == 0x1420 || fw == 0x1422 ||
+                   fw == 0x1423 || fw == 0x1440;
+        CHECK(gpudec_firmware(fw) == want);
+    }
+    CHECK(gpudec_proven(0x1400) && gpudec_proven(0x1410) && !gpudec_proven(0x1420));
+    h[0] = 0x4f;
+    h[1] = 0x15;
+    h[2] = 0x3d;
+    h[3] = 0x1d;
+    h[24] = 2;
+    CHECK(gpudec_self_magic(h, sizeof h));
+    CHECK(gpudec_still_encrypted(h, sizeof h)); /* two segment headers do not fit */
+    h[24] = 1;
+    h[32] = 2;
+    CHECK(gpudec_still_encrypted(h, sizeof h));
+    h[32] = 0;
+    CHECK(!gpudec_still_encrypted(h, sizeof h));
+    h[0] = 'E';
+    CHECK(!gpudec_self_magic(h, sizeof h));
+    CHECK(!gpudec_still_encrypted(h, sizeof h));
+}
+
+/* The companion as the dump sees it: it closes the game, so by then the add-ons have to be whole, and the
+ * title still has to say that it is not. */
+static int gpu_fails, gpu_runs;
+static int fake_gpu(const app_dump_hooks_t *h, const char *app_dir, const char *dump, const char *patch_dir,
+                    gpudec_result_t *res) {
+    static const char *const selfs[] = {"eboot.bin", "sce_module/core.prx", "sce_module/libc.prx"};
+    static const char *const dlcs[] = {GO_DLC1, GO_DLC2};
+    char src[700], dst[700], rel[256], mark[800];
+    struct stat st;
+    unsigned i;
+    gpu_runs++;
+    CHECK(h && !strcmp(app_dir, GO_ID "-app0") && !patch_dir[0]);
+    snprintf(mark, sizeof mark, "%s/dump-incomplete.txt", dump);
+    CHECK(lstat(mark, &st) == 0);
+    for (i = 0; i < 2; i++) {
+        snprintf(mark, sizeof mark, "%s/../%s", dump, dlcs[i]);
+        CHECK(lstat(mark, &st) == 0);
+        snprintf(mark, sizeof mark, "%s/../%s/dump-incomplete.txt", dump, dlcs[i]);
+        CHECK(lstat(mark, &st) != 0);
+    }
+    for (i = 0; i < 3; i++) {
+        FILE *f;
+        snprintf(rel, sizeof rel, GO_APP "%s", selfs[i]);
+        path_of(src, sizeof src, rel);
+        snprintf(dst, sizeof dst, "%s/%s", dump, selfs[i]);
+        CHECK(lstat(src, &st) == 0 && access(dst, F_OK) == 0);
+        step();
+        res->files++;
+        if (gpu_fails && i == 2) break;
+        if ((f = fopen(dst, "w")) != NULL) {
+            fprintf(f, "ELF of %s", selfs[i]);
+            fclose(f);
+        }
+        res->good++;
+    }
+    res->encrypted = res->files - gpudec_placed(res);
+    return 0;
+}
+
+static void test_gpu_decrypts_last(void) {
+    app_dump_platform_t keep = app_dump_platform;
+    app_dump_result_t r;
+    prog_t p;
+    app_dump_hooks_t h = hooks(&p);
+    app_dump_args_t a = args(GO_ID, "gofail", 1, 0, 1);
+    char b[64];
+    app_dump_platform.decrypt_supported = NULL;
+    gpudec_host_run = fake_gpu;
+    /* One is left encrypted: the title is not finished, its add-ons are, and the next try goes on. */
+    gpu_fails = 1;
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_IO && strstr(r.cause, "dump_decrypt_incomplete"));
+    CHECK(exists("gofail/" GO_ID "-app/dump-incomplete.txt") && exists("gofail/" GO_ID "-app/" AD_JOURNAL));
+    CHECK(exists("gofail/" GO_DLC2) && !exists("gofail/" GO_DLC2 "/dump-incomplete.txt"));
+    gpu_fails = 0;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && p.first_bytes > 0 && r.decrypted == 3 && !r.decrypt_failed);
+    CHECK(get("gofail/" GO_ID "-app/eboot.bin", b, sizeof b) == 16 && !strcmp(b, "ELF of eboot.bin"));
+    CHECK(!exists("gofail/" GO_ID "-app/dump-incomplete.txt"));
+    /* A finished one is left alone. */
+    gpu_runs = 0;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_E_EXISTS && gpu_runs == 0);
+    /* The engine copies the game itself then: it has to stay open. */
+    a = args(GO_ID, "golite", 1, 0, 0);
+    a.lite = 1;
+    h = hooks(&p);
+    CHECK(app_dump_run(&a, &h, &r) == APP_DUMP_OK && gpu_runs == 0 && r.decrypt_skipped[0]);
+    /* The PS5 goes off at any step. */
+    g_any_info = 1;
+    check_cuts(GO_ID, 1, 0, 1000, 1);
+    g_any_info = 0;
+    gpudec_host_run = NULL;
+    app_dump_platform = keep;
+}
+
 int main(void) {
     char root[600];
     snprintf(g_tmp, sizeof g_tmp, "/tmp/ps5upload-app-dump-selftest-%d", (int)getpid());
@@ -1628,6 +1768,7 @@ int main(void) {
     test_ps5_dump();
     test_marked_while_it_runs();
     test_cancel();
+    test_many_add_ons();
     test_decrypt();
     test_lite();
     test_missing();
@@ -1645,6 +1786,8 @@ int main(void) {
     test_drive_that_refuses();
     test_mark_that_stays();
     test_unfinished_source();
+    test_gpu_decrypt_firmware_and_headers();
+    test_gpu_decrypts_last();
 
     if (!fails) rm_rf(g_tmp);
     else printf("left %s for a look\n", g_tmp);

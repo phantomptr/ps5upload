@@ -14,7 +14,8 @@
 /* Once at start, before the AVA1 server takes calls. */
 void lease_runtime_start(void);
 
-/* STATUS_ACK's "caps" object: {"leases":1,"events":1,"library":1,"installer":1}. */
+/* STATUS_ACK's "caps" object, including whether this helper carries the 14.xx GPU decryption
+ * companion (omitted by older helpers). */
 const char *lease_runtime_caps_json(void);
 
 /* The AVA1 data layer's may_write: 0 when a change (a delete, a move, an install's exclusive

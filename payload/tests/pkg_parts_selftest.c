@@ -110,6 +110,27 @@ static void make_ps4(uint64_t declared) {
     be64(g_pkg + 0x430, declared);
 }
 
+#define SC_AT 90000u
+/* A PS5 image, or a PS5 patch package, whose container is its last 10000 bytes (#1391). */
+static void make_ps5_sc(int patch) {
+    make_ps4(SIZE);
+    memset(g_pkg, 0, 0x500);
+    memcpy(g_pkg, patch ? "\x7f" "LIH" : "\x7f" "FIH", 4);
+    if (patch) {
+        le64(g_pkg + 0x18, SIZE);
+        le64(g_pkg + 0x20, 0x10000); /* the patched package's own header */
+        memcpy(g_pkg + 0x10000, "\x7f" "FIH", 4);
+        le64(g_pkg + 0x30, SC_AT);
+    } else {
+        g_pkg[5] = 0x80;
+        le64(g_pkg + 0x58, SC_AT);
+    }
+    memset(g_pkg + SC_AT, 0, 0xA0);
+    memcpy(g_pkg + SC_AT, "\x7f" "CNT", 4);
+    be64(g_pkg + SC_AT + 0x20, 0x1000);
+    be64(g_pkg + SC_AT + 0x28, SIZE - SC_AT - 0x1000);
+}
+
 static void split(const char *const *names, unsigned n) {
     unsigned i;
     for (i = 0; i < n; i++) {
@@ -241,6 +262,42 @@ static void test_changed(void) {
     CHECK(!strcmp(verdict("Game.pkg", NULL), "pkg_part_missing: Game.pkg.1"));
 }
 
+/* The _sc.pkg at the end (#1391) is read, named and watched like any other part. */
+static void test_sc(void) {
+    static uint8_t got[SIZE];
+    struct utimbuf old = { 1000000000, 1000000000 };
+    pkg_parts_t *s;
+    char p[600], want[600], got_path[600];
+    clean();
+    make_ps5_sc(0);
+    put("Game_0.pkg", g_pkg, 50000);
+    put("Game_1.pkg", g_pkg + 50000, SC_AT - 50000);
+    put("Game_sc.pkg", g_pkg + SC_AT, SIZE - SC_AT);
+    s = find("Game_0.pkg");
+    CHECK(s && pkg_parts_count(s) == 3 && pkg_parts_total(s) == SIZE);
+    snprintf(want, sizeof want, "%s/Game_sc.pkg", g_dir);
+    CHECK(pkg_parts_path(s, 2, p, sizeof p) == 0 && !strcmp(p, want));
+    CHECK(pkg_parts_path(s, 3, p, sizeof p) == -1);
+    CHECK(pkg_parts_read(s, 0, got, SIZE) == 0 && !memcmp(got, g_pkg, SIZE));
+    CHECK(pkg_parts_read(s, SC_AT - 10, got, 20) == 0 && !memcmp(got, g_pkg + SC_AT - 10, 20));
+    CHECK(pkg_parts_pread(s, got, 8, 0) == 8);
+    CHECK(utime(want, &old) == 0);
+    CHECK(pkg_parts_pread(s, got, 8, SC_AT) == PKG_PARTS_CHANGED);
+    pkg_parts_free(s);
+    /* spelled another way on a drive that tells them apart: found, read and named as it is */
+    snprintf(p, sizeof p, "%s/Game_SC.Pkg", g_dir);
+    CHECK(rename(want, p) == 0);
+    s = find("Game_0.pkg");
+    CHECK(s && pkg_parts_count(s) == 3 && pkg_parts_read(s, 0, got, SIZE) == 0 && !memcmp(got, g_pkg, SIZE));
+    CHECK(pkg_parts_path(s, 2, got_path, sizeof got_path) == 0 && !strcmp(got_path, p));
+    pkg_parts_free(s);
+    CHECK(rename(p, want) == 0);
+    /* a link is never taken as a part */
+    snprintf(p, sizeof p, "%s/moved", g_dir);
+    CHECK(rename(want, p) == 0 && symlink(p, want) == 0);
+    CHECK(!strcmp(verdict("Game_0.pkg", NULL), "pkg_part_missing: Game_sc.pkg"));
+}
+
 /* A long name keeps its end (the number) and whole characters, and fits the queue's 63 bytes. */
 static void test_long_name(void) {
     char first[200], next[220];
@@ -258,7 +315,7 @@ static void test_long_name(void) {
     CHECK(!strcmp(v + strlen(v) - 6, "_1.pkg") && strstr(next, v + 21));
 }
 
-/* One line of the shared cases: "<first>|<expected>|<n>|<file>=<from>+<len>[!] ...", see the file. */
+/* One line of the shared cases: "<first>|<expected>|<n>|<file>=<from>+<len>[!~] ...", see the file. */
 static void test_case(char *line) {
     char *first = strtok(line, "|"), *want = strtok(NULL, "|"), *count = strtok(NULL, "|"), *files = strtok(NULL, "|");
     char *f, *save = NULL;
@@ -274,6 +331,9 @@ static void test_case(char *line) {
         le64(g_pkg + 0x58, 0x200);
         memcpy(g_pkg + 0x200, "\x7f" "CNT", 4);
         count++;
+    } else if (*count == 's' || *count == 'l') {
+        make_ps5_sc(*count == 'l');
+        count++;
     }
     for (f = strtok_r(files, " \n", &save); f; f = strtok_r(NULL, " \n", &save)) {
         char name[128];
@@ -285,6 +345,10 @@ static void test_case(char *line) {
             memcpy(own, "\x7f" "CNT", 4);
             put(name, own, len);
             free(own);
+        } else if (f[strlen(f) - 1] == '~') { /* nothing written in it yet */
+            uint8_t *none = calloc(len ? len : 1, 1);
+            put(name, none, len);
+            free(none);
         } else {
             put(name, g_pkg + from, len);
         }
@@ -314,6 +378,7 @@ int main(int argc, char **argv) {
     fclose(f);
     CHECK(cases >= 10);
     test_changed();
+    test_sc();
     test_long_name();
     test_served();
     clean();

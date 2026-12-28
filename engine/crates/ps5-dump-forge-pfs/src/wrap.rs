@@ -917,7 +917,7 @@ fn checkpoint(
     file.seek(SeekFrom::Start(base + PFSC_TABLE_AT + 8 * *in_table as u64))?;
     file.write_all(&entries)?;
     file.seek(SeekFrom::Start(end))?;
-    file.sync_data()?;
+    ps5upload_pkg::durable::sync_data(file)?;
     *in_table = offsets.len();
     (resume.saved)(blocks, end)
 }

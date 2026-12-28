@@ -1,3 +1,5 @@
+// @ts-expect-error -- the app tsconfig has no node types; Vitest runs this under Node.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import type { CheatMod } from "../../api/ps5";
@@ -5,6 +7,7 @@ import {
   afterToggle,
   anyWaiting,
   cheatAppliedLine,
+  codeCheatText,
   lateSeconds,
 } from "./cheatApplied";
 
@@ -21,6 +24,41 @@ const mod = (over: Partial<CheatMod> = {}): CheatMod => ({
   type: "checkbox",
   on: true,
   ...over,
+});
+
+/** payload/include/cheats_plan.h: the words the helper sends. */
+const header: string = readFileSync(new URL("../../../../payload/include/cheats_plan.h", import.meta.url), "utf8");
+const define = (name: string) =>
+  new RegExp(`#define ${name}\\s+(?:\\\\\\n\\s*)?(.+)`).exec(header)![1];
+const helperText = (name: string) =>
+  define(name)
+    .replace(/CHEAT_CODE_(STAYS_)?MARK/g, (m) => define(m))
+    .replace(/"\s*"/g, "")
+    .replace(/^"|"$/g, "");
+
+describe("program code on firmware 14 (#1389)", () => {
+  it("a refusal points at the switch, in a toggle's error and under a cheat left on", () => {
+    const refused = helperText("CHEAT_CODE_REFUSED_TEXT");
+    expect(refused).toMatch(/^this cheat changes .*nothing was written$/);
+    expect(codeCheatText(refused, tr)).toContain('turn on "Allow cheats that change program code" in Cheats');
+    const line = cheatAppliedLine(mod({ applied: "failed", applied_reason: refused }), tr);
+    expect(line?.text).toContain('turn on "Allow cheats that change program code"');
+  });
+
+  it("a cheat switched off after the setting may still be in the game", () => {
+    expect(codeCheatText(helperText("CHEAT_CODE_STAYS_TEXT"), tr)).toContain("until you close the game");
+  });
+
+  it("says nothing about a switch for other errors, or for a helper that has none", () => {
+    for (const raw of [
+      "this cheat changes the game's program code, and on firmware 14 that crashes the PS5; nothing was written",
+      "no game is currently running",
+      "",
+      null,
+      undefined,
+    ])
+      expect(codeCheatText(raw, tr)).toBeNull();
+  });
 });
 
 describe("cheatAppliedLine (#627)", () => {

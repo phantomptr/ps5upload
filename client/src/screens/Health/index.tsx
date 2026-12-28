@@ -1,5 +1,5 @@
 import { checkDetail, checkRemedy, checkTitle } from "./checkText";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Stethoscope,
   RefreshCw,
@@ -31,7 +31,8 @@ import {
   type HealthJunkFile,
 } from "../../api/ps5";
 import { useConnectionStore } from "../../state/connection";
-import { healthFor, scanHealth, scanHealthIfStale, useHealthStore } from "../../state/health";
+import { answered, healthFor, healthProblems, keptHealth, scanHealth, scanHealthIfStale, useHealthStore, type KeptHealth } from "../../state/health";
+import { useFormatDate } from "../../lib/formatDate";
 import { NetworkDoctorCard } from "./NetworkDoctorCard";
 import { SpeedTestCard } from "./SpeedTestCard";
 
@@ -122,10 +123,26 @@ export default function HealthScreen() {
     await scanHealth(host);
   }, [host]);
 
+  // From before the app was started, or before the PS5 went away: shown until there is a new one.
+  const up = useConnectionStore((s) => s.payloadStatus === "up");
+  const kept = useMemo(() => (up && report ? null : keptHealth(host)), [up, report, host]);
+
   // On opening: a report a few minutes old is shown as it is; "Scan again" forces one.
+  // One from while the PS5 was away says nothing once it is back.
   useEffect(() => {
-    void scanHealthIfStale(host, 2 * 60_000);
-  }, [host]);
+    const held = healthFor(useHealthStore.getState(), host)?.report ?? null;
+    void scanHealthIfStale(host, up && held && !answered(held) ? 0 : 2 * 60_000);
+  }, [host, up]);
+  // A scan begun while the PS5 was away ends without an answer, also when it came back meanwhile.
+  const begunAway = useRef(false);
+  useEffect(() => {
+    if (scanning) {
+      if (!up) begunAway.current = true;
+    } else if (begunAway.current && up) {
+      begunAway.current = false;
+      if (report && !answered(report)) void scanHealth(host);
+    }
+  }, [host, up, scanning, report]);
 
   const runFix = useCallback(
     async (action: HealthFixAction) => {
@@ -226,6 +243,8 @@ export default function HealthScreen() {
           </Button>
         }
       />
+
+      {kept && <LastCheck kept={kept} tr={tr} />}
 
       <ConnectionGate>
         {error && <ErrorCard title={error} onRetry={() => void scan()} />}
@@ -380,6 +399,29 @@ export default function HealthScreen() {
         </Modal>
       </ConnectionGate>
     </div>
+  );
+}
+
+/** The last check, while there is no newer one: what needed attention, without buttons that would act
+ *  on a PS5 that may have changed since. */
+function LastCheck({ kept, tr }: { kept: KeptHealth; tr: ReturnType<typeof useTr> }) {
+  const formatDate = useFormatDate();
+  const problems = healthProblems(kept.report);
+  return (
+    <section className="mb-5" data-testid="health-last">
+      <h2 className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
+        {tr("health_last_check", { when: formatDate(kept.at) }, "Last check: {when}")}
+      </h2>
+      <div className="flex flex-col gap-2">
+        {problems.length === 0 ? (
+          <Card className="p-3 text-sm">{tr("health_all_good", undefined, "Everything looks right")}</Card>
+        ) : (
+          problems.map((c) => (
+            <CheckRow key={c.id} check={{ ...c, fix: undefined }} busy={false} onFix={() => {}} tr={tr} />
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 

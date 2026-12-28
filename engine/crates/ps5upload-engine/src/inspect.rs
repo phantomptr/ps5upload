@@ -651,13 +651,26 @@ pub(crate) fn ps4_launch_risk(path: &Path) -> Option<String> {
     ps5upload_fpkg::dlc_unlocker::check(tree.as_mut())
 }
 
+/// The package at `path`, with its later parts when it is the first of a set on this computer: a
+/// PS5 package's details can sit in the last one.
+fn open_package(path: &Path) -> Result<(Box<dyn ps5upload_fpkg::ReadSeek>, u64)> {
+    let later = if remote_source::is_remote(path) {
+        Vec::new()
+    } else {
+        let (parts, sizes) = ps5upload_pkg::split_pkg_files(path)?;
+        parts.into_iter().zip(sizes).skip(1).collect()
+    };
+    crate::collection::identify::open_set(path, &later)
+        .ok_or_else(|| anyhow::anyhow!("{} can't be opened", path.display()))
+}
+
 /// One of [`IMAGE_NAMES`] from an inspected source.
 pub fn read_image(path: &Path, format: &str, name: &str) -> Result<Vec<u8>> {
     if !IMAGE_NAMES.contains(&name) {
         bail!("unknown image {name}");
     }
     if format == "pkg" || format == "split-pkg" {
-        let (mut r, size) = open_bytes(path)?;
+        let (mut r, size) = open_package(path)?;
         let entries = pkg_entries_from(&mut r, size)?;
         let Some(e) = entries.iter().find(|e| e.name.as_deref() == Some(name)) else {
             bail!("no {name} in this package");
@@ -692,7 +705,7 @@ const MAX_FILE_ROWS: usize = 200_000;
 /// What a source holds: a package's entries, or the tree's files. Sorted by path.
 pub fn list_files(path: &Path, format: &str) -> Result<Vec<FileRow>> {
     let mut rows: Vec<FileRow> = if format == "pkg" || format == "split-pkg" {
-        let (mut r, size) = open_bytes(path)?;
+        let (mut r, size) = open_package(path)?;
         pkg_entries_from(&mut r, size)?
             .into_iter()
             .map(|e| FileRow {
@@ -1006,6 +1019,30 @@ pub(crate) mod test_fixtures {
         pkg.resize(pkg.len().max(0x100), 0);
         std::fs::write(path.as_ref(), &pkg).unwrap();
         path.as_ref().to_path_buf()
+    }
+
+    /// A PS5 package in parts whose container is a file of its own (#1391): `{base}_0.pkg` and
+    /// `{base}_1.pkg`, 0x300 bytes together, and `{base}_sc.pkg`, which names it as
+    /// [`write_cnt_pkg`] does, as `PPSA00001`. In order.
+    pub fn write_ps5_set(dir: &Path, base: &str) -> [PathBuf; 3] {
+        std::fs::create_dir_all(dir).unwrap();
+        let at = |part: &str| dir.join(format!("{base}_{part}.pkg"));
+        let mut lead = vec![0u8; 0x200];
+        lead[..4].copy_from_slice(&ps5upload_pkg::PKG_MAGIC_FIH.to_be_bytes());
+        lead[5] = 0x80;
+        lead[6] = 3;
+        lead[0x58..0x60].copy_from_slice(&0x300u64.to_le_bytes());
+        std::fs::write(at("0"), lead).unwrap();
+        std::fs::write(at("1"), vec![7u8; 0x100]).unwrap();
+        let sc = write_cnt_pkg(at("sc"), "gd");
+        let mut bytes = std::fs::read(&sc).unwrap();
+        for i in 0..bytes.len() - 4 {
+            if &bytes[i..i + 4] == b"CUSA" {
+                bytes[i..i + 4].copy_from_slice(b"PPSA");
+            }
+        }
+        std::fs::write(&sc, bytes).unwrap();
+        [at("0"), at("1"), sc]
     }
 
     /// A PS5 patch package (`\x7FLIH`, the layout `ps5upload_fpkg::lih` reads) that carries
@@ -1506,6 +1543,10 @@ mod tests {
         );
         let p = test_fixtures::write_cnt_pkg(dir.join("a.pkg"), "gd");
         let entries = list_files(&p, "pkg").unwrap();
+        assert!(entries.iter().any(|e| e.path == "param.sfo"));
+        // A PS5 set's entries are in the container, which is in its last file (#1391).
+        let [lead, _, _] = test_fixtures::write_ps5_set(&dir, "Up");
+        let entries = list_files(&lead, "split-pkg").unwrap();
         assert!(entries.iter().any(|e| e.path == "param.sfo"));
     }
 }

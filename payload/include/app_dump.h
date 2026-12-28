@@ -15,9 +15,11 @@
  *   UDS files. PS4: the package's and the patch package's sce_sys entries, the nested PFS images (or
  *   the mounted tree), nptitle/npbind and the trophy. With "dlc", each mounted DLC (<...>-ac) goes
  *   beside it as <dest>/<folder> with its ac.pkg entries and appmeta. With "decrypt", every
- *   .elf/.self/.prx/.sprx/.bin is decrypted in place (one segment window at a time; a file that
- *   fails is counted, not fatal; a firmware with no pager entry skips decryption with
- *   "dump_decrypt_unsupported_fw"); with "fself" too, each decrypted ELF is kept under
+ *   .elf/.self/.prx/.sprx/.bin is decrypted in place. Up to 13.60 the CPU self pager does it one
+ *   segment window at a time. On 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40 the embedded GPU
+ *   companion copies the loaded pages after closing the title; a file that fails is counted, not
+ *   fatal, but the dump is reported incomplete. Other firmware skips decryption with
+ *   "dump_decrypt_unsupported_fw". With "fself" too, each decrypted ELF is kept under
  *   <out>/decrypted/ and the dump gets a fake-signed SELF in its place.
  *   Stop: the partial folder stays, with dump-incomplete.txt in it ("dump_cancelled").
  *   Going on: the same request again goes on with a folder that has dump-incomplete.txt in it (the PS5
@@ -52,7 +54,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define APP_DUMP_MAX_DLC 32
+/* As many add-ons as the console page installs in one go. */
+#define APP_DUMP_MAX_DLC 512
+/* A result as JSON, every add-on named; within what a job can answer (AVA1_OP_RESULT_MAX). */
+#define APP_DUMP_JSON_MAX (96u * 1024u)
 #define APP_DUMP_PATH_MAX 1024
 
 typedef struct {

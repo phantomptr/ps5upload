@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hasInstallable, planBulkInstall } from "./bulkPkgInstall";
-import { isFirstOfParts, isPartOf, namedAsLaterPart, partsErrorText } from "./pkgParts";
+import { hasInstallable, planBulkInstall, withoutReadParts } from "./bulkPkgInstall";
+import { isContainerPart, isFirstOfParts, isPartOf, namedAsLaterPart, partsErrorText, readAsContainer } from "./pkgParts";
 import { splitPkgBytes } from "./splitPkgSize";
 
 const f = (...names: string[]) => names.map((name) => ({ name }));
@@ -44,6 +44,38 @@ describe("a package in parts on the PS5 (#1317)", () => {
     expect(hasInstallable(["Game.pkg.002"], entries)).toBe(false);
   });
 
+  it("takes a _sc.pkg as the last part of the set it is beside (#1391)", () => {
+    const entries = [
+      { name: "Up_0.pkg", kind: "file", size: 40 },
+      { name: "Up_1.pkg", kind: "file", size: 10 },
+      { name: "Up_sc.pkg", kind: "file", size: 5 },
+      { name: "Lone_sc.pkg", kind: "file", size: 7 },
+    ];
+    const plan = planBulkInstall(entries.map((e) => e.name), entries);
+    expect(plan.pkgs).toEqual([
+      { name: "Up_0.pkg", size: 55, parts: true },
+      { name: "Up_sc.pkg", size: 5 },
+      { name: "Lone_sc.pkg", size: 7 },
+    ]);
+    // Its name does not say whether it is a package of its own: once read, it is left out by name.
+    expect(hasInstallable(["Up_sc.pkg"], entries)).toBe(true);
+    const read = withoutReadParts(plan.pkgs, plan.skipped, new Set(["Up_sc.pkg"]));
+    expect(read.pkgs.map((x) => x.name)).toEqual(["Up_0.pkg", "Lone_sc.pkg"]);
+    expect(read.skipped.map((x) => x.name)).toEqual(["Up_1.pkg", "Up_sc.pkg"]);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps5", authenticity: "unknown" })).toBe(true);
+    expect(readAsContainer("Up_SC.pkg", { platform: "ps5" })).toBe(true);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps5", authenticity: "retail" })).toBe(false);
+    expect(readAsContainer("Up_sc.pkg", { platform: "ps4", authenticity: "unknown" })).toBe(false);
+    expect(readAsContainer("Up.pkg", { platform: "ps5" })).toBe(false);
+    expect(readAsContainer("Up_sc.pkg", null)).toBe(false);
+    expect(isContainerPart("UP_SC.pkg", entries)).toBe(true);
+    expect(isContainerPart("Lone_sc.pkg", entries)).toBe(false);
+    expect(isContainerPart("Up_0.pkg", entries)).toBe(false);
+    expect(isFirstOfParts("Up_0.pkg", f("Up_0.pkg", "Up_sc.pkg"))).toBe(true);
+    expect(isFirstOfParts("Up_sc.pkg", f("Up_0.pkg", "Up_sc.pkg"))).toBe(false);
+    expect(isFirstOfParts("Up.pkg", f("Up.pkg", "Up_sc.pkg"))).toBe(false);
+  });
+
   it("names the part that is wrong, from a bare token or inside an engine error", () => {
     expect(partsErrorText("pkg_part_missing: Game_2.pkg")).toEqual({
       key: "cw_pkg_err_part_missing",
@@ -81,6 +113,9 @@ describe("later parts by name", () => {
     ["C:\\d\\g_01.PKG", "C:\\d\\G_00.pkg", 3, true],
     ["/d/G.pkg.0", "/d/G.pkg", 2, true],
     ["/d/G.pkg.002", "/d/G.pkg.001", 2, true],
+    ["/d/G_sc.pkg", "/d/G_0.pkg", 3, true],
+    ["/d/H_sc.pkg", "/d/G_0.pkg", 3, false],
+    ["/d/G_sc.pkg", "/d/G.pkg", 3, false],
     ["/d/G_2.pkg", "/d/G_0.pkg", 2, false],
     ["/e/G_1.pkg", "/d/G_0.pkg", 2, false],
     ["/d/H_1.pkg", "/d/G_0.pkg", 2, false],

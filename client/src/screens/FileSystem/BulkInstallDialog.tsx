@@ -9,12 +9,14 @@ import {
   kindOfCategory,
   moveItem,
   totalBytes,
+  withoutReadParts,
   type BulkPkg,
   type BulkPlan,
   type PkgKind,
   type SkipReason,
 } from "../../lib/bulkPkgInstall";
 import { formatBytes } from "../../lib/format";
+import { readAsContainer } from "../../lib/pkgParts";
 import { useTr } from "../../state/lang";
 
 /** Package infos read at once. */
@@ -59,6 +61,7 @@ export function BulkInstallDialog({
   // the reading.
   const [plan] = useState(planIn);
   const [order, setOrder] = useState<BulkPkg[]>(plan.pkgs);
+  const [skipped, setSkipped] = useState(plan.skipped);
   const [reads, setReads] = useState<Map<string, Read>>(new Map());
   const [reading, setReading] = useState(plan.pkgs.length > 0);
   // Once the user moved one, the order is theirs: reads finishing later never re-sort it.
@@ -67,6 +70,7 @@ export function BulkInstallDialog({
   useEffect(() => {
     let live = true;
     const found = new Map<string, Read>();
+    const parts = new Set<string>();
     const queue = [...plan.pkgs];
     const worker = async () => {
       // Closed before all were read: stop reading.
@@ -74,18 +78,23 @@ export function BulkInstallDialog({
         const path = dir === "/" ? `/${p.name}` : `${dir}/${p.name}`;
         const m = await pkgMetadataConsole(consoleAddr(host), path).catch(() => null);
         found.set(p.name, { kind: kindOfCategory(m?.category), title: m?.title ?? "" });
+        if (readAsContainer(p.name, m)) parts.add(p.name);
         if (live) setReads(new Map(found));
       }
     };
     void Promise.all(Array.from({ length: Math.min(READ_AT_ONCE, queue.length) }, worker)).then(() => {
       if (!live) return;
       setReading(false);
+      if (parts.size) {
+        setSkipped(withoutReadParts(plan.pkgs, plan.skipped, parts).skipped);
+        setOrder((cur) => withoutReadParts(cur, [], parts).pkgs);
+      }
       setOrder((cur) => (movedRef.current ? cur : defaultInstallOrder(cur, (x) => found.get(x.name)?.kind ?? "unknown")));
     });
     return () => {
       live = false;
     };
-  }, [host, dir, plan.pkgs]);
+  }, [host, dir, plan]);
 
   const move = (i: number, delta: number) => {
     movedRef.current = true;
@@ -193,13 +202,13 @@ export function BulkInstallDialog({
             );
           })}
         </ol>
-        {plan.skipped.length > 0 && (
+        {skipped.length > 0 && (
           <div data-testid="bulk-install-skipped">
             <div className="mb-1 text-[11px] font-semibold uppercase text-[var(--color-muted)]">
-              {tr("fs_install_sel_skipped", { n: plan.skipped.length }, `Not installable, skipped (${plan.skipped.length})`)}
+              {tr("fs_install_sel_skipped", { n: skipped.length }, `Not installable, skipped (${skipped.length})`)}
             </div>
             <ul className="grid max-h-32 gap-0.5 overflow-y-auto text-xs">
-              {plan.skipped.map((s) => (
+              {skipped.map((s) => (
                 <li key={s.name} className="flex items-center gap-2" data-bulk-skip={s.name}>
                   <span className="min-w-0 flex-1 truncate font-mono text-[var(--color-muted)]" title={s.name}>
                     {s.name}

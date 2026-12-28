@@ -113,7 +113,7 @@ fn write_replacing(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     let describe = |e: std::io::Error| format!("write {}: {e}", dest.display());
     let (replacing, mut file) = ReplacingFile::create(dest).map_err(describe)?;
     file.write_all(bytes).map_err(describe)?;
-    file.sync_all().map_err(describe)?;
+    ps5upload_pkg::durable::sync_all(&file).map_err(describe)?;
     drop(file);
     replacing.commit().map_err(describe)
 }

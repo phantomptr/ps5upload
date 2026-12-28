@@ -8,6 +8,7 @@
 
 #include "ava1_app_gen.h"
 #include "ava1_wire.h"
+#include "cheats_plan.h"
 #include "webui_codec.h"
 
 static int failures = 0;
@@ -986,6 +987,13 @@ static void cheats_status(void) {
     j = "{\"enabled\":true,\"game_running\":true,\"game_title_id\":\"CUSA04402\",\"held\":false}";
     CHECK(webui_cheats_status_to_json(j, strlen(j), out, sizeof out) == 0);
     CHECK(strcmp(out, "{\"engine\":true,\"game\":{\"title_id\":\"CUSA04402\"}}") == 0);
+    /* the program-code setting (#1389) is only there from firmware 14.00 on */
+    j = "{\"enabled\":true,\"game_running\":true,\"game_title_id\":\"CUSA04402\",\"held\":true,\"code_cheats\":false}";
+    CHECK(webui_cheats_status_to_json(j, strlen(j), out, sizeof out) == 0);
+    CHECK(strcmp(out, "{\"engine\":true,\"game\":{\"title_id\":\"CUSA04402\",\"held\":true},\"code_cheats\":false}") == 0);
+    j = "{\"enabled\":false,\"game_running\":false,\"game_title_id\":\"\",\"code_cheats\":true}";
+    CHECK(webui_cheats_status_to_json(j, strlen(j), out, sizeof out) == 0);
+    CHECK(strcmp(out, "{\"engine\":false,\"game\":null,\"code_cheats\":true}") == 0);
     CHECK(webui_cheats_status_to_json("nope", 4, out, sizeof out) == -1);
     CHECK(webui_cheats_status_to_json("{\"x\":1}", 7, out, sizeof out) == -1); /* no enabled */
     CHECK(webui_cheats_status_to_json(j, strlen(j), out, 8) == -1);           /* does not fit */
@@ -1087,6 +1095,10 @@ static void cheats_toggle_errors(void) {
     CHECK(strcmp(webui_cheats_toggle_error(c, strlen(c)), "module_missing") == 0);
     c = "{\"ok\":false,\"err\":\"pt_attach failed: another debugger or cheat tool is attached to the game (errno=16)\"}";
     CHECK(strcmp(webui_cheats_toggle_error(c, strlen(c)), "game_busy") == 0);
+    c = "{\"ok\":false,\"err\":\"" CHEAT_CODE_REFUSED_TEXT "\"}";
+    CHECK(strcmp(webui_cheats_toggle_error(c, strlen(c)), "code_refused") == 0);
+    c = "{\"ok\":false,\"err\":\"" CHEAT_CODE_STAYS_TEXT "\"}";
+    CHECK(strcmp(webui_cheats_toggle_error(c, strlen(c)), "code_stays") == 0);
     c = "{\"ok\":false,\"err\":\"pt_attach failed (errno=1)\"}";
     CHECK(strcmp(webui_cheats_toggle_error(c, strlen(c)), "toggle_failed") == 0);
     CHECK(strcmp(webui_cheats_toggle_error(NULL, 0), "toggle_failed") == 0);

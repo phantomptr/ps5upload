@@ -2,7 +2,7 @@
 //! (cached by size and mtime), then grouping and covers.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -222,6 +222,18 @@ impl Fsys {
             }
         }
         Some(head)
+    }
+
+    /// A file's first [`split::START_LEN`] bytes, or `None` when they could not be read.
+    fn start(&self, path: &str) -> Option<Vec<u8>> {
+        match self {
+            Fsys::Local => split::start_of(&mut std::fs::File::open(path).ok()?),
+            Fsys::Remote { fs, .. } => {
+                use ps5upload_core::source_fs::SourceFs;
+                let server = crate::remote::path::parse(path).ok()?.path;
+                split::start_of(&mut fs.open(Path::new(&server)).ok()?)
+            }
+        }
     }
 }
 
@@ -444,7 +456,7 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
             let by_name: BTreeMap<&str, &Ent> =
                 files.iter().map(|e| (e.name.as_str(), *e)).collect();
             let mut unread: HashSet<String> = HashSet::new();
-            let sets = split::split_sets(&names, &mut |n| {
+            let mut is_package = |n: &str| {
                 let Some(e) = by_name.get(n) else {
                     return false;
                 };
@@ -453,11 +465,14 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
                     unread.insert(n.to_string());
                     false
                 })
-            });
-            let in_a_set: HashSet<&str> = sets
-                .iter()
-                .flat_map(|s| s.parts.iter().map(|(n, _)| n.as_str()))
-                .collect();
+            };
+            let sets = split::split_sets(
+                &names,
+                &mut is_package,
+                &|n| by_name.get(n).map_or(0, |e| e.size),
+                &mut |n| self.fs.start(&by_name.get(n)?.path),
+            );
+            let in_a_set: HashSet<&str> = sets.iter().flat_map(|s| s.later()).collect();
             let rars = rar_sets(entries);
             let numbered = numbered_sets(entries);
             for e in entries {
@@ -505,11 +520,7 @@ pub fn discover(fs: &Fsys, root: &str, prev: &Library, cancel: &AtomicBool) -> D
                     // Counted with its set's first file.
                 } else if let Some(set) = sets.iter().find(|s| s.lead == e.name) {
                     let mut files = vec![e];
-                    files.extend(
-                        set.parts
-                            .iter()
-                            .filter_map(|(n, _)| by_name.get(n.as_str())),
-                    );
+                    files.extend(set.later().filter_map(|n| by_name.get(n)));
                     let found = self.set("pkg", &files, &unread, set.has_gap());
                     self.out.items.push(found);
                 } else if let Some(set) = rars.iter().find(|s| s[0].name == e.name) {
@@ -867,7 +878,17 @@ pub fn scan(
                     Some(c.pkg.clone())
                 }
                 _ if it.kind == "pkg" && !it.parts.is_empty() => {
-                    Some(identify::identify_set(Path::new(&it.abs), size, it.gap))
+                    let later: Vec<(PathBuf, u64)> = it
+                        .parts
+                        .iter()
+                        .map(|p| (PathBuf::from(&p.abs), p.size))
+                        .collect();
+                    Some(identify::identify_set(
+                        Path::new(&it.abs),
+                        &later,
+                        size,
+                        it.gap,
+                    ))
                 }
                 _ => identify::identify(Path::new(&it.abs), &it.kind),
             };
@@ -1065,7 +1086,6 @@ fn cover_for(g: &super::Game, dir: &Path, force: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn s(p: &Path) -> String {
         p.to_string_lossy().into_owned()
@@ -1175,7 +1195,7 @@ mod tests {
         .unwrap()
     }
 
-    use crate::inspect::test_fixtures::write_cnt_pkg;
+    use crate::inspect::test_fixtures::{write_cnt_pkg, write_ps5_set};
 
     /// The package header's id in the fixture.
     const FIXTURE_ID: &str = "CUSA00001";
@@ -1253,6 +1273,86 @@ mod tests {
         let l = &lib.games[FIXTURE_ID].locations[0];
         assert_eq!(l.parts.len(), 1);
         assert!(!l.pkg.as_ref().unwrap().complete);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_container_in_a_file_of_its_own_counts_with_its_set() {
+        let root = tmp("split-sc");
+        // The folder names the game while the container, which does, is not whole.
+        let dir = root.join("PPSA00001 - Game");
+        let [lead, one, sc] = write_ps5_set(&dir, "Up");
+        let size = |p: &Path| std::fs::metadata(p).unwrap().len();
+        let only = |prev: Option<&Library>| {
+            let lib = scan_of(&root, prev);
+            let all: Vec<_> = lib
+                .games
+                .values()
+                .flat_map(|g| g.locations.clone())
+                .collect();
+            assert_eq!(all.len(), 1, "{all:?}");
+            (lib, all[0].clone())
+        };
+        let (lib, l) = only(None);
+        assert_eq!(l.absolute_path, s(&lead));
+        // What is moved, sent and deleted with it.
+        assert_eq!(l.parts, vec![s(&one), s(&sc)]);
+        assert_eq!(l.size_bytes, 0x300 + size(&sc));
+        let pkg = l.pkg.as_ref().unwrap();
+        assert!(pkg.complete && pkg.error.is_none(), "{pkg:?}");
+        assert_eq!(pkg.title_id, "PPSA00001", "read from the container");
+        assert_eq!(only(Some(&lib)).0.games, lib.games);
+
+        // A part before it cut short, and the container still being copied: one item, not whole.
+        std::fs::write(&one, [7u8; 0x80]).unwrap();
+        let l = only(Some(&lib)).1;
+        assert_eq!(l.parts, vec![s(&one), s(&sc)]);
+        assert!(!l.pkg.unwrap().complete);
+        std::fs::write(&one, [7u8; 0x100]).unwrap();
+        std::fs::write(&sc, [0u8; 0x400]).unwrap();
+        let l = only(None).1;
+        assert_eq!(l.parts, vec![s(&one), s(&sc)]);
+        let pkg = l.pkg.unwrap();
+        assert!(!pkg.complete && pkg.error.is_none(), "{pkg:?}");
+
+        // On its own, with no numbered part: a file of its own, and no whole package.
+        write_ps5_set(&dir, "Up");
+        std::fs::remove_file(&lead).unwrap();
+        std::fs::remove_file(&one).unwrap();
+        let l = only(None).1;
+        assert_eq!((l.absolute_path, l.parts), (s(&sc), vec![]));
+        assert!(!l.pkg.unwrap().complete);
+        write_cnt_pkg(&sc, "gd");
+        let ps4 = only(None).1;
+        assert!(ps4.pkg.unwrap().complete, "a PS4 package that is named so");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A numbered set whose last part has the container failed to read before version 11, and what
+    /// failed was kept while its files stayed as they are.
+    #[test]
+    fn a_failure_an_older_version_kept_is_read_again() {
+        let root = tmp("split-old-index");
+        let dir = root.join("PPSA00001 - Game");
+        let [lead, one, sc] = write_ps5_set(&dir, "Up");
+        let mut last = std::fs::read(&one).unwrap();
+        last.extend(std::fs::read(&sc).unwrap());
+        std::fs::write(&one, last).unwrap();
+        std::fs::remove_file(&sc).unwrap();
+        let mut lib = scan_of(&root, None);
+        let key = format!("{}|PPSA00001 - Game/Up_0.pkg", s(&root));
+        let kept = lib.pkg_cache.get_mut(&key).expect("the first part");
+        kept.v = 10;
+        kept.pkg = PkgInfo {
+            error: Some("header parse: PS5 FIH embedded CNT offset out of range".into()),
+            complete: true,
+            ..PkgInfo::default()
+        };
+        let again = scan_of(&root, Some(&lib));
+        let l = &again.games["PPSA00001"].locations[0];
+        assert_eq!(l.absolute_path, s(&lead));
+        let pkg = l.pkg.as_ref().unwrap();
+        assert!(pkg.error.is_none() && pkg.complete, "{pkg:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

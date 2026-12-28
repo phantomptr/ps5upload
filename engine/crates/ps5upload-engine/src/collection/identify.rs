@@ -2,7 +2,7 @@
 //! image and a game folder each carry their own identity.
 
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ps5upload_pkg::kind::{
     classify, classify_category, newer_version, normalize_version, region_of_content_id, Kind,
@@ -26,13 +26,12 @@ pub fn cut_short_reason(have: u64, need: u64) -> String {
     )
 }
 
-/// How long the package at `path` has to be by its own header, when the file (every part of a
-/// split set: `whole` bytes) is shorter than that. `None` for a whole file, and for one whose
+/// How long the package in `f` (`size` bytes) has to be by its own header, when the file (every part
+/// of a split set: `whole` bytes) is shorter than that. `None` for a whole file, and for one whose
 /// header declares nothing or can't be read.
-pub fn cut_short(path: &Path, whole: Option<u64>) -> Option<(u64, u64)> {
-    let (mut f, size) = open_any(path)?;
+pub fn cut_short(f: &mut (impl Read + Seek), size: u64, whole: Option<u64>) -> Option<(u64, u64)> {
     let have = whole.unwrap_or(size);
-    let need = ps5upload_pkg::declared_size_from(&mut f, size)?;
+    let need = ps5upload_pkg::declared_size_from(f, size)?;
     (have < need).then_some((have, need))
 }
 
@@ -108,6 +107,80 @@ fn open_any(path: &Path) -> Option<(Box<dyn ps5upload_fpkg::ReadSeek>, u64)> {
     let f = std::fs::File::open(path).ok()?;
     let size = f.metadata().ok()?.len();
     Some((Box::new(f), size))
+}
+
+/// Path, where it starts in the package, length, and the file once open.
+type SetFile = (PathBuf, u64, u64, Option<Box<dyn ps5upload_fpkg::ReadSeek>>);
+
+/// The files of a split set read as one, each opened when its bytes are asked for.
+struct SetReader {
+    files: Vec<SetFile>,
+    size: u64,
+    pos: u64,
+}
+
+impl Read for SetReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let pos = self.pos;
+        let Some((path, at, len, f)) = self
+            .files
+            .iter_mut()
+            .find(|(_, at, len, _)| pos >= *at && pos - *at < *len)
+        else {
+            return Ok(0);
+        };
+        if f.is_none() {
+            *f = open_any(path).map(|(f, _)| f);
+        }
+        let f = f
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other(READ_FAILED))?;
+        let within = pos - *at;
+        let want = (buf.len() as u64).min(*len - within) as usize;
+        f.seek(SeekFrom::Start(within))?;
+        let n = f.read(&mut buf[..want])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for SetReader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.size.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        };
+        self.pos = at.ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(self.pos)
+    }
+}
+
+/// The package that starts at `lead` and goes on in `later` (each with its size), for reading what
+/// names it: the first file alone, or all of them as one when its header puts its container, where
+/// a PS5 package keeps that, in a later file.
+pub fn open_set(
+    lead: &Path,
+    later: &[(PathBuf, u64)],
+) -> Option<(Box<dyn ps5upload_fpkg::ReadSeek>, u64)> {
+    let (mut f, size) = open_any(lead)?;
+    let further = ps5upload_pkg::container_at(&mut f, size).is_some_and(|at| at >= size);
+    f.seek(SeekFrom::Start(0)).ok()?;
+    if later.is_empty() || !further {
+        return Some((f, size));
+    }
+    let mut files = vec![(lead.to_path_buf(), 0, size, Some(f))];
+    let mut end = size;
+    for (path, len) in later {
+        files.push((path.clone(), end, *len, None));
+        end = end.saturating_add(*len);
+    }
+    let all = SetReader {
+        files,
+        size: end,
+        pos: 0,
+    };
+    Some((Box::new(all), end))
 }
 
 /// A reader that notes when a read failed or stopped before the end of the file. A package's
@@ -411,21 +484,55 @@ pub fn identify(path: &Path, kind: &str) -> Option<PkgInfo> {
 
 /// What a split package says about itself: its first part names it; whether it is whole is the
 /// set's (`total` bytes, and `gap` when a part is missing from the run).
-pub fn identify_set(lead: &Path, total: u64, gap: bool) -> PkgInfo {
-    let mut info = package(lead, Some(total));
+/// `later`: its other files in order, with their sizes.
+pub fn identify_set(lead: &Path, later: &[(PathBuf, u64)], total: u64, gap: bool) -> PkgInfo {
+    let mut info = match open_set(lead, later) {
+        Some((f, size)) => package_from(lead, f, size, Some(total)),
+        None => failed(READ_FAILED),
+    };
     if !info.content_id.is_empty() {
         info.region = region_of_content_id(&info.content_id);
     }
     if gap {
         info.complete = false;
         info.kind_reason = "a part of this split package is missing".into();
+        // What it says of itself is in the part that is not whole: that is no damage.
+        if later
+            .last()
+            .is_some_and(|(p, _)| super::split::container_stem(&p.to_string_lossy()).is_some())
+            && info.error.as_deref() != Some(READ_FAILED)
+        {
+            info.error = None;
+            info.kind_reason = "a part of this split package is missing or not whole".into();
+        }
     }
     info
 }
 
+/// A `Game_sc.pkg` that is only a PS5 package's container (#1391): no package by itself, although it
+/// reads like one.
+fn is_container_only(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .is_some_and(|n| super::split::container_stem(&n.to_string_lossy()).is_some());
+    named
+        && open_any(path)
+            .and_then(|(mut f, _)| super::split::start_of(&mut f))
+            .is_some_and(|start| super::split::is_ps5_container(&start))
+}
+
 fn identify_raw(path: &Path, kind: &str) -> Option<PkgInfo> {
     match kind {
-        "pkg" => Some(package(path, None)),
+        "pkg" => {
+            let mut info = package(path, None);
+            if info.error.is_none() && is_container_only(path) {
+                info.complete = false;
+                info.kind_reason = "the last file of a package in parts (_sc.pkg), without a \
+                                    first part here that it belongs to"
+                    .into();
+            }
+            Some(info)
+        }
         "mount.ffpfs" => Some(pfs_image(path)),
         "folder" | "mount.exfat" | "mount.ffpkg" | "mount.ffpfsc" => {
             Some(match crate::inspect::inspect_identity(path) {
@@ -460,13 +567,11 @@ pub fn cover(path: &Path, kind: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
-
     use super::*;
     use crate::collection::group::{finish, place, summarize};
     use crate::collection::Location;
     use crate::inspect::test_fixtures::{scratch, sfo};
+    use std::collections::BTreeMap;
 
     const GAME: &str = "EP0700-CUSA12345_00-GAME000000000000";
 
@@ -731,7 +836,11 @@ mod tests {
             ("CUSA12345", "base")
         );
         assert!(info.kind_reason.contains("still being copied"), "{info:?}");
-        assert_eq!(cut_short(&p, None), Some((0x1000, 0x9000)));
+        let short = || {
+            let (mut f, size) = open_any(&p).unwrap();
+            cut_short(&mut f, size, None)
+        };
+        assert_eq!(short(), Some((0x1000, 0x9000)));
 
         // Organize leaves it where it is, and says why.
         let roots = [(root.clone(), "root".to_string())];
@@ -753,15 +862,15 @@ mod tests {
         bytes.resize(0x9000, 0);
         std::fs::write(&p, bytes).unwrap();
         assert!(kind_of(&p).complete);
-        assert_eq!(cut_short(&p, None), None);
+        assert_eq!(short(), None);
         let plan = plan_cached(&LocalTree, &root, None, &roots);
         assert_eq!(plan.moves.len(), 1, "{:?}", plan.skipped);
         assert_eq!(plan.moves[0].from, "copying.pkg");
 
         // A split set is whole by all its parts together, not by its first file.
         let lead = ps4_pkg_of(&root, "set_0.pkg", 0x9000, 0x1000);
-        assert!(identify_set(&lead, 0x9000, false).complete);
-        let short = identify_set(&lead, 0x8000, false);
+        assert!(identify_set(&lead, &[], 0x9000, false).complete);
+        let short = identify_set(&lead, &[], 0x8000, false);
         assert!(!short.complete);
         assert!(
             short.kind_reason.contains("32768 of at least 36864"),

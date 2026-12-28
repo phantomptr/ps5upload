@@ -2299,17 +2299,32 @@
               "host"
             ]
           },
+          "code_cheats": {
+            "description": "Allow cheats that change a game's program code, on firmware 14.00 and later (some of these\nPS5s crash from them). Absent: left as it is.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "enabled": {
-            "type": "boolean"
+            "description": "The cheat engine on or off. Absent: left as it is.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
-        "required": [
-          "enabled"
-        ],
         "type": "object"
       },
       "CheatsEngineSetResponse": {
         "properties": {
+          "code_cheats": {
+            "description": "The program-code setting, when it was set (see `CheatsStatusResponse`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -2406,6 +2421,13 @@
       },
       "CheatsStatusResponse": {
         "properties": {
+          "code_cheats": {
+            "description": "Whether cheats that change the game's program code are allowed on this console (#1389). Only\non firmware 14.00 and later, where they are refused unless this is on: absent on older\nfirmware and from helpers without the setting.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -44587,7 +44609,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Turn the cheat engine on or off",
+        "summary": "Turn the cheat engine on or off, or allow cheats that change program code",
         "tags": [
           "cheats"
         ],

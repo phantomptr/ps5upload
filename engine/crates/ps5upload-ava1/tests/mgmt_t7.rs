@@ -420,7 +420,7 @@ async fn account_backup_cheat_mod_notice_activity_and_remote_play_calls_round_tr
         (gen::METHOD_CHEATS_RELOAD, Reply::Text(r#"{"ok":true}"#)),
         (
             gen::METHOD_CHEATS_STATUS,
-            Reply::Text(r#"{"enabled":true,"titles":0,"mods":0}"#),
+            Reply::Text(r#"{"enabled":true,"titles":0,"mods":0,"code_cheats":false}"#),
         ),
         (
             gen::METHOD_CHEATS_ENGINE_SET,
@@ -520,6 +520,22 @@ async fn account_backup_cheat_mod_notice_activity_and_remote_play_calls_round_tr
     run(&t, &c, |a| cheats::cheats_engine_set(a, false))
         .await
         .unwrap();
+    let code = run(&t, &c, |a| cheats::cheats_code_set(a, true))
+        .await
+        .unwrap();
+    assert!(code.ok);
+    // Alone it must not name the engine: that would switch it.
+    assert_eq!(
+        json(&last(&seen, gen::METHOD_CHEATS_ENGINE_SET)),
+        serde_json::json!({ "code_cheats": true })
+    );
+    run(&t, &c, |a| cheats::cheats_settings_set(a, Some(true), None))
+        .await
+        .unwrap();
+    assert_eq!(
+        json(&last(&seen, gen::METHOD_CHEATS_ENGINE_SET)),
+        serde_json::json!({ "enabled": true })
+    );
     run(&t, &c, |a| smp_meta::smp_meta_stats(a)).await.unwrap();
     // sdk.scan runs as a job.run op (Task 5); the scripted console here answers methods only, so it is
     // covered by ps5upload-ctest job_run.rs `cleanup_and_a_100_kib_sdk_scan_result_come_back_whole`.

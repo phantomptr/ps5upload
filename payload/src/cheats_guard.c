@@ -58,22 +58,28 @@ static int title_ok(const char *t) {
     return 1;
 }
 
-int cheats_engine_load(const char *root) {
+/* `<root>/<name>.json`: 1 when it says `key` (quoted) is true, 0 for anything else. */
+static int flag_load(const char *root, const char *name, const char *key) {
     char path[512], buf[64];
-    if (path_in(path, sizeof(path), root, "engine", ".json") != 0) return 0;
+    if (path_in(path, sizeof(path), root, name, ".json") != 0) return 0;
     if (read_small(path, buf, sizeof(buf)) <= 0) return 0;
-    const char *p = strstr(buf, "\"enabled\"");
+    const char *p = strstr(buf, key);
     if (!p) return 0;
-    p += 9;
+    p += strlen(key);
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r' || *p == ':') p++;
     return strncmp(p, "true", 4) == 0;
 }
 
-int cheats_engine_save(const char *root, int on) {
-    char path[512];
-    if (path_in(path, sizeof(path), root, "engine", ".json") != 0) return -1;
-    return write_whole(path, on ? "{\"enabled\":true}\n" : "{\"enabled\":false}\n");
+static int flag_save(const char *root, const char *name, const char *key, int on) {
+    char path[512], text[64];
+    if (path_in(path, sizeof(path), root, name, ".json") != 0) return -1;
+    snprintf(text, sizeof(text), "{%s:%s}\n", key, on ? "true" : "false");
+    return write_whole(path, text);
 }
+
+int cheats_engine_load(const char *root) { return flag_load(root, "engine", "\"enabled\""); }
+int cheats_engine_save(const char *root, int on) { return flag_save(root, "engine", "\"enabled\"", on); }
+int cheats_code_load(const char *root) { return flag_load(root, "code", "\"allowed\""); }
 
 int cheats_held(const char *state_dir, const char *title) {
     char path[512];
@@ -97,6 +103,33 @@ int cheats_marker_set(const char *root, const char *title) {
     char path[512];
     if (!title_ok(title) || path_in(path, sizeof(path), root, "applying", "") != 0) return -1;
     return write_whole(path, title);
+}
+
+static void sync_path(const char *path, int flags) {
+    int fd = open(path, O_RDONLY | flags);
+    if (fd < 0) return;
+    (void)fsync(fd);
+    close(fd);
+}
+
+/* On the drive itself before it counts: switched off and the power gone a moment later, it was on
+ * again at the next start. */
+int cheats_code_save(const char *root, int on) {
+    char path[512];
+    if (path_in(path, sizeof(path), root, "code", ".json") != 0) return -1;
+    if (flag_save(root, "code", "\"allowed\"", on) == 0) sync_path(path, 0);
+    else if (on) return -1;
+    /* No file is off as well: it must not be on again at the next start (a full drive). */
+    else if (unlink(path) != 0 && errno != ENOENT) return -1;
+    sync_path(root, O_DIRECTORY);
+    return 0;
+}
+
+void cheats_marker_sync(const char *root) {
+    char path[512];
+    if (path_in(path, sizeof(path), root, "applying", "") != 0) return;
+    sync_path(path, 0);
+    sync_path(root, O_DIRECTORY);
 }
 
 void cheats_marker_clear(const char *root) {

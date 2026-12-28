@@ -25,7 +25,7 @@ import {
 } from "../lib/archiveParts";
 import { invoke } from "../lib/invokeLogged";
 import { isInstallPackagePath } from "../lib/pkgDropDedupe";
-import { isPartOf, namedAsLaterPart } from "../lib/pkgParts";
+import { containerPartOf, isLonePart, isPartOf } from "../lib/pkgParts";
 import { loadPkgChoice, savePkgChoice, type PkgChoice } from "../lib/pkgUploadChoice";
 import { isRemotePath } from "../lib/remotePath";
 import { archiveFormat, isImagePath, isSplitPkg, laterPartText, useUploadStore, type PickedSource } from "./upload";
@@ -94,12 +94,12 @@ export async function inspectSource(
   }
   if (isInstallPackagePath(path) && pkgChoice !== "copy") {
     const meta = (await invoke("pkg_metadata_split", { path })) as {
-      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string };
+      head?: { content_id?: string; title?: string; category?: string; platform?: string; app_ver?: string; kind?: unknown };
       parts?: unknown[];
       total_size?: number;
     };
     const cid = meta.head?.content_id ?? "";
-    if (!cid && namedAsLaterPart(path.split(/[/\\]/).pop() ?? path)) throw new Error(laterPartText());
+    if (isLonePart(path, meta.head)) throw new Error(laterPartText());
     return {
       ...base,
       kind: "pkg",
@@ -136,8 +136,14 @@ export async function inspectSource(
 function withoutPkgParts(rows: BatchRow[]): BatchRow[] {
   const sets = rows.filter((r) => isSplitPkg(r.source));
   if (!sets.length) return rows;
+  // A `Game_sc.pkg` can be a package of its own (#1391): it stays until its header says it is not.
+  const asked = (r: BatchRow) =>
+    containerPartOf(r.path.split(/[/\\]/).pop() ?? r.path) === null || r.error === laterPartText();
   return rows.filter(
-    (r) => r.pkgChoice === "copy" || !sets.some((s) => isPartOf(r.path, s.path, s.source?.pkgInfo?.parts ?? 1)),
+    (r) =>
+      r.pkgChoice === "copy" ||
+      !asked(r) ||
+      !sets.some((s) => isPartOf(r.path, s.path, s.source?.pkgInfo?.parts ?? 1)),
   );
 }
 
@@ -241,6 +247,7 @@ export const useUploadBatch = create<BatchState>((set, get) => {
             });
           } else {
             patch(id, { status: "error", error: msg, include: false });
+            if (msg === laterPartText()) set({ rows: withoutPkgParts(get().rows) });
           }
         })
         .finally(() => {

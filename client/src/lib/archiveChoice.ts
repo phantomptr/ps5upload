@@ -3,6 +3,7 @@
 // out of the archive and sent, a ticked folder with everything in it. Everything ticked sends no
 // such entry at all, so the whole archive goes exactly as it did before.
 
+import { containerPartOf, NAMED_PART } from "./pkgParts";
 import { isRemotePath } from "./remotePath";
 import { tarSuffix } from "./tarNames";
 
@@ -82,7 +83,6 @@ export function initialTicks(rows: readonly ChoiceRow[], chosen: readonly string
   return new Set(kept.length > 0 ? kept : rows.map((r) => r.path));
 }
 
-const NAMED_PART = /^(.*)_(\d+)\.pkg$/i;
 
 function dirOf(path: string): string {
   return path.slice(0, path.lastIndexOf("/") + 1);
@@ -90,7 +90,8 @@ function dirOf(path: string): string {
 
 /**
  * The packages an install unpacks for the ticked ones: each ticked package, and the other parts
- * of a set named by part (`Game_0.pkg` brings `Game_1.pkg`, `Game_2.pkg`… from its folder).
+ * of a set named by part (`Game_0.pkg` brings `Game_1.pkg`, `Game_2.pkg`… and
+ * `Game_sc.pkg` from its folder).
  * Null when every package is ticked (the whole allow-list, as before).
  */
 export function packagesToUnpack(
@@ -108,8 +109,9 @@ export function packagesToUnpack(
     const stem = m[1].toLowerCase();
     for (const q of all) {
       if (dirOf(q.path) !== dirOf(p.path)) continue;
-      const n = NAMED_PART.exec(q.path.slice(dirOf(q.path).length));
-      if (n && n[1].toLowerCase() === stem && Number(n[2]) > 0) out.add(q.path);
+      const name = q.path.slice(dirOf(q.path).length);
+      const n = NAMED_PART.exec(name);
+      if (n ? n[1].toLowerCase() === stem && Number(n[2]) > 0 : containerPartOf(name) === stem) out.add(q.path);
     }
   }
   return all.map((p) => p.path).filter((p) => out.has(p));

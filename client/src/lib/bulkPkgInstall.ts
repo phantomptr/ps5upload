@@ -77,6 +77,20 @@ export function planBulkInstall(
   return { pkgs, skipped };
 }
 
+/** The plan once the packages were read: the ones that turned out to be the last file of a set
+ *  (`Game_sc.pkg`, #1391) are skipped as its other parts are. Its name alone does not say so. */
+export function withoutReadParts<T extends { name: string }>(
+  pkgs: readonly T[],
+  skipped: BulkPlan["skipped"],
+  parts: ReadonlySet<string>,
+): { pkgs: T[]; skipped: BulkPlan["skipped"] } {
+  const found = pkgs.filter((p) => parts.has(p.name));
+  return {
+    pkgs: pkgs.filter((p) => !parts.has(p.name)),
+    skipped: [...skipped, ...found.map((p) => ({ name: p.name, reason: "split_part" as const }))],
+  };
+}
+
 /** Whether a selection holds at least one package to install. */
 export function hasInstallable(
   selected: readonly string[],

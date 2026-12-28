@@ -5,8 +5,26 @@
 /** `Game.pkg.0`, `Game.pkg.1`…: later parts of `Game.pkg`. Not `.001`, which is counted. */
 export const SUFFIX_PART = /^(.*\.pkg)\.(0|[1-9]\d*)$/i;
 export const NAMED_PART = /^(.*)_(\d+)\.pkg$/i;
+/** `Game_sc.pkg`: the last file of some sets named by part, after `Game_0.pkg`, `Game_1.pkg`… (#1391). */
+const CONTAINER_PART = /^(.*)_sc\.pkg$/i;
 /** `Game.pkg.001`, `Game.pkg.002`…: a set counted with at least two digits, from 1 or from 0. */
 const COUNTED_PART = /^(.*\.pkg)\.(\d{2,9})$/i;
+
+/** The set `name` (`Game_sc.pkg`) is the last file of, in lower case; null for any other name. */
+export function containerPartOf(name: string): string | null {
+  return CONTAINER_PART.exec(name)?.[1].toLowerCase() ?? null;
+}
+
+/** `name` is what a set's `Game_sc.pkg` is called, with the first part (`Game_0.pkg`) beside it. A
+ *  name only: it can be a package of its own, which its header then says (isLonePart). */
+export function isContainerPart(name: string, siblings: readonly { name: string }[]): boolean {
+  const stem = containerPartOf(name);
+  if (stem === null) return false;
+  return siblings.some((s) => {
+    const m = NAMED_PART.exec(s.name);
+    return !!m && m[1].toLowerCase() === stem && Number(m[2]) === 0;
+  });
+}
 
 /** The counted part `name` is: its package's name in lower case, its number and the digits. */
 export function countedPart(name: string): { lead: string; n: number; width: number } | null {
@@ -25,7 +43,7 @@ export function hasCountedFirst(part: { lead: string; n: number; width: number }
 }
 
 /** `name` is a first part with later parts beside it (`Game.pkg` with a `Game.pkg.0`…, `Game_0.pkg`
- *  with a `Game_1.pkg`…), also when some are missing: the helper then says which. A `Game.pkg.001`
+ *  with a `Game_1.pkg`… or a `Game_sc.pkg`), also when some are missing: the helper then says which. A `Game.pkg.001`
  *  is one by its name. */
 export function isFirstOfParts(name: string, siblings: readonly { name: string }[]): boolean {
   const lower = name.toLowerCase();
@@ -37,6 +55,7 @@ export function isFirstOfParts(name: string, siblings: readonly { name: string }
   const stem = named && Number(named[2]) === 0 ? named[1].toLowerCase() : null;
   return siblings.some((s) => {
     if (SUFFIX_PART.exec(s.name)?.[1].toLowerCase() === lower) return true;
+    if (stem !== null && containerPartOf(s.name) === stem) return true;
     const m = stem === null ? null : NAMED_PART.exec(s.name);
     return !!m && m[1].toLowerCase() === stem && Number(m[2]) > 0;
   });
@@ -53,6 +72,8 @@ function partOf(name: string): { set: string; at: number } | null {
   if (suffix) return { set: suffix[1], at: Number(suffix[2]) + 1 };
   const counted = countedPart(name);
   if (counted) return { set: `${counted.lead}.`, at: counted.n };
+  const container = containerPartOf(name);
+  if (container !== null) return { set: `${container}_`, at: Infinity };
   const named = NAMED_PART.exec(name);
   return named ? { set: `${named[1]}_`, at: Number(named[2]) } : null;
 }
@@ -61,6 +82,28 @@ function partOf(name: string): { set: string; at: number } | null {
 export function namedAsLaterPart(name: string): boolean {
   const part = partOf(name.toLowerCase());
   return !!part && part.at > (countedPart(name) ? 1 : 0);
+}
+
+/** The file at `path`, picked on its own, is a later part and no package: it has no package header, or
+ *  it is a PS5 package's `_sc.pkg`, whose header (`head`) is only the container's (#1391). */
+export function isLonePart(
+  path: string,
+  head: { content_id?: string; platform?: string; kind?: unknown } | undefined,
+): boolean {
+  const name = path.split(/[/\\]/).pop() ?? path;
+  if (!head?.content_id) return namedAsLaterPart(name);
+  const container = (head.kind as { kind?: string } | undefined)?.kind === "cnt_container";
+  return containerPartOf(name) !== null && container && head.platform?.toLowerCase() === "ps5";
+}
+
+/** What was read of the file `name` on a PS5 says that it is only a PS5 package's container: a whole
+ *  PS5 package has a header around it that says how it is signed. */
+export function readAsContainer(
+  name: string,
+  meta: { platform?: string; authenticity?: string } | null,
+): boolean {
+  const signed = meta?.authenticity === "fake_debug" || meta?.authenticity === "retail";
+  return containerPartOf(name) !== null && meta?.platform === "ps5" && !signed;
 }
 
 /** `path` is one of the later parts of the package that starts at `first` and has `parts` files. */
@@ -72,6 +115,7 @@ export function isPartOf(path: string, first: string, parts: number): boolean {
   if (!later) return false;
   const lead = partOf(b.name);
   if (!lead) return later.set === b.name && later.at < parts;
+  if (later.at === Infinity) return later.set === lead.set;
   return later.set === lead.set && later.at > lead.at && later.at - lead.at < parts;
 }
 

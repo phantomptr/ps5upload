@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define PKG_MAGIC_CNT 0x7F434E54u
 #define PKG_MAGIC_FIH 0x7F464948u
@@ -465,6 +466,11 @@ void pkg_info_from_meta(const uint8_t *b, size_t n, int is_json, pkg_info_t *o) 
     title_from_content(o);
     derive_platform(o);
     pkg_info_fw_text(sys_ver, o->fw, sizeof o->fw);
+}
+
+int pkg_info_is_sc_part(const char *path, const pkg_info_t *p) {
+    size_t n = strlen(path);
+    return n > 7 && strcasecmp(path + n - 7, "_sc.pkg") == 0 && !p->fih && strcmp(p->platform, "ps5") == 0;
 }
 
 const char *pkg_info_kind(const pkg_info_t *p) {

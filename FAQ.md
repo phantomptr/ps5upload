@@ -2624,8 +2624,11 @@ Open a game for everything you can do with it:
 - **On <console>**: the installed game's upkeep: **Suspend** and **Resume** while it runs,
   **Uninstall**, **Hide from home screen** / **Show on home screen**, **Fix permissions**,
   **Backport**, **Copy to Collection** and **Dump this game** (copy it to a USB drive or the
-  console, a plain copy or, on firmware up to 13.60, with its executables decrypted; its progress shows on the page and in
-  the progress bar). It warns when the game needs ShadowMount+ running.
+  console, a plain copy or with its executables decrypted. Firmware up to 13.60 uses the CPU
+  pager; 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40 use the GPU companion, which closes the
+  game after preparing the executables. Other firmware and dumps sent straight to the computer
+  remain plain copies; progress shows on the page and in the progress bar). It warns when the
+  game needs ShadowMount+ running.
 - **On the PS5's drives**: each folder and image the game is in, with **Play**, **Mount**,
   **Unmount**, **Edit files**, **Details**, and in **⋯**: **Add to home screen** (and **patch
   DRM**), **Remove from home screen**, **Backup to folder…**, **Permission 777**, **Convert…**,
@@ -3220,7 +3223,7 @@ reported this; we haven't tried it on a PS5 ourselves.
   from the game there. The new package no longer has the damaged IDs.
 - **Already installed, and the PS5 crashes about 3 minutes after every start:** delete that game or
   update on the PS5, before those 3 minutes are over. The app's **Health Check** names the installed
-  games that have the problem.
+  games that have the problem, and keeps its last result for when the PS5 is off.
 
 **Q: My PS5 switched off while a game was being dumped. What now?**
 
@@ -3562,10 +3565,23 @@ a cheat that crashes a game can't do it again on every start. Switch any of that
 resume.
 
 **Q: Why does the app refuse a cheat on firmware 14?**
-Most cheats change a game's program code. On firmware 14.00 and later the PS5 crashes as soon as
-that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why the cheat
-wasn't switched on. Cheats that only change values in the game's memory, such as money or health,
-can still work. Older firmware isn't affected.
+Most cheats change a game's program code. On some PS5s with firmware 14.00 and later, the PS5 crashes
+as soon as that code is read or changed, so from 14.0.11 the helper leaves it alone and tells you why
+the cheat wasn't switched on. Cheats that only change values in the game's memory, such as money or
+health, can still work. Older firmware isn't affected.
+
+For others these cheats worked on firmware 14. From 14.0.14 you can allow them: turn on **Allow cheats
+that change program code** in **Cheats**, in the app or in Minion on the PS5. It is off until you turn
+it on, and each PS5 keeps its own setting. It's shown only on firmware 14.00 and later, with an
+up-to-date helper.
+
+- **Your PS5 can crash** the moment such a cheat is switched on, or when its game starts with the cheat
+  left on. Save your game first.
+- **If it crashes at the start of a game,** the helper pauses that game's cheats by itself, so it
+  shouldn't happen again and again. Turn the setting off if you don't want to try any more: the helper
+  then leaves program code alone, as before.
+- If you turn the setting off while such a cheat is on, the cheat can stay in the game until you close
+  the game.
 
 **Q: My cheat is On but doesn't seem to work.**
 Look at the small line under its switch (Cheats, the game's page, Play's Game panel, Minion ›

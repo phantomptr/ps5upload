@@ -151,6 +151,10 @@ static int applied(cheats_session_t *s, cheats_entry_t *e, int reapply, uint64_t
 
 void cheats_session_before_write(cheats_session_t *s) {
     if (s) s->wrote = 1;
+    cheats_session_before_touch(s);
+}
+
+void cheats_session_before_touch(cheats_session_t *s) {
     if (!s || !s->arming || s->marker_on) return;
     /* A window already running has its marker: the apply refreshes the window. */
     if (s->ops && s->ops->guard_watching && s->ops->guard_watching(s->ops->ctx, s->title, s->pid))
@@ -454,6 +458,16 @@ void cheats_session_manual(cheats_session_t *s, uint64_t key, int on) {
         e->status = CHEATS_ST_APPLIED;
         e->ever_applied = e->quiet = 1;
         e->skip = CHEATS_SESSION_VERIFY_EVERY - 1;
+    }
+}
+
+void cheats_session_retry(cheats_session_t *s, const char *reason) {
+    for (int i = 0; i < s->n; i++) {
+        cheats_entry_t *e = &s->e[i];
+        if (e->status != CHEATS_ST_FAILED || strcmp(e->reason, reason) != 0) continue;
+        e->status = CHEATS_ST_WAITING;
+        e->reason[0] = '\0';
+        e->tries = e->skip = 0;
     }
 }
 

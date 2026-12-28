@@ -29,6 +29,8 @@ export interface CheatsViewProps {
   onRefresh: () => void;
   /** Turn the helper's cheat engine on or off (absent: no engine button). */
   onEngine?: (on: boolean) => void;
+  /** Allow cheats that change program code (absent: no such switch). */
+  onCode?: (allow: boolean) => void;
   /** Find cheats online for the running game (absent: no Find button). */
   onFind?: () => void;
   /** A finished download, one line (shown until the section changes). */
@@ -138,6 +140,29 @@ function EngineButton({ on, busy, onEngine }: { on: boolean; busy: boolean; onEn
     >
       <Power aria-hidden />
       <span>{t(on ? "cw_cheats_engine_turn_off" : "cw_cheats_engine_turn_on")}</span>
+    </button>
+  );
+}
+
+/** "Allow cheats that change program code" (#1389): there only from firmware 14.00 on. */
+function CodeSwitch({ on, busy, onCode }: { on: boolean; busy: boolean; onCode: (allow: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-busy={busy || undefined}
+      className={`cw-focusable cw-button cw-cheat cw-cheats-code${on ? " is-on" : ""}`}
+      data-action="cheats-code"
+      onClick={() => {
+        if (!busy) onCode(!on);
+      }}
+    >
+      <span className="cw-cheat-text">
+        <span className="cw-cheat-name">{t("cw_cheats_code_allow")}</span>
+        <span className="cw-dim cw-cheat-desc">{t("cw_cheats_code_allow_hint")}</span>
+      </span>
+      <span className={`cw-tag${on ? " is-on" : ""}`}>{t(on ? "cw_cheats_on" : "cw_cheats_off")}</span>
     </button>
   );
 }
@@ -280,6 +305,9 @@ export function CheatsView(p: CheatsViewProps) {
         </div>
       ) : null}
       {body}
+      {s.status?.codeCheats !== undefined && p.onCode ? (
+        <CodeSwitch on={s.status.codeCheats} busy={s.engineBusy} onCode={p.onCode} />
+      ) : null}
     </div>
   );
 }
@@ -399,6 +427,7 @@ export function Cheats() {
         onToggle={(m) => void ctl.current?.toggle(m)}
         onRefresh={() => void ctl.current?.refresh()}
         onEngine={(on) => void ctl.current?.setEngine(on)}
+        onCode={(allow) => void ctl.current?.setCode(allow)}
         onFind={
           titleId
             ? () => {

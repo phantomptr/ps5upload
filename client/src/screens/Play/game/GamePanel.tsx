@@ -21,6 +21,7 @@ import { useStreamGame } from "./useStreamGame";
 import { ConsoleTab } from "./ConsoleTab";
 import { ControlsTab } from "./ControlsTab";
 import { CheatAppliedLine } from "../../Cheats/CheatAppliedLine";
+import { codeCheatText } from "../../Cheats/cheatApplied";
 import { lockedOff, versionLocks } from "../../Cheats/versionLock";
 import { useOnChange } from "../../../lib/useOnChange";
 
@@ -455,7 +456,7 @@ function CheatsTabBody({
       )}
       {game.message && (
         <p className="text-xs text-amber-300" role="alert">
-          {game.message}
+          {codeCheatText(game.message, tr) ?? game.message}
         </p>
       )}
       {/* A cheat file locked to its game version, and this game is another (#1175). */}

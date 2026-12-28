@@ -9,6 +9,9 @@
  *   Game.pkg.001 + Game.pkg.002, ...          (counted from 1, or from 0: at least two digits, all
  *                                              as wide as the first one's)
  *
+ * After the last _N.pkg can come Game_sc.pkg (#1391), which holds the package's container: it is the
+ * last part when the package's header puts the container right where the numbered parts end.
+ *
  * A later _N.pkg with a package header of its own is another package: it ends the set. The
  * layouts never mix, and parts are taken in order up to the first number that is not there.
  *
@@ -45,7 +48,7 @@ uint64_t pkg_parts_total(const pkg_parts_t *p);
 int pkg_parts_path(const pkg_parts_t *p, unsigned i, char *out, size_t cap);
 
 /* Whether the set can be installed. 0, or -1 with `why` saying what is wrong and where:
- *   "pkg_part_missing: <name>"  the part that should come next is not there
+ *   "pkg_part_missing: <name>"  the part that should come next (a number, or the _sc.pkg) is not there
  *   "pkg_part_size: <name>"     a part is shorter than the others (cut off, or still being copied)
  *   "pkg_part_foreign: <name>"  the part that should come next is a package of its own
  *   "read_failed"               the set could not be read

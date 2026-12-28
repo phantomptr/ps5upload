@@ -12,6 +12,7 @@
 //! a CNT magic alone does not prove that a package is Sony-retail signed.
 
 pub mod addon_ids;
+pub mod durable;
 pub mod kind;
 pub mod ps3;
 
@@ -321,7 +322,7 @@ fn extract_file<R: Read + Seek>(
             f.write_all(&chunk).map_err(Ufs2Error::Io)?;
             off += chunk.len() as u64;
         }
-        f.sync_all().map_err(Ufs2Error::Io)?;
+        durable::sync_all(&f).map_err(Ufs2Error::Io)?;
         Ok(off)
     })();
     match copied {
@@ -575,6 +576,12 @@ pub enum PkgError {
     Truncated(u64),
     #[error("header parse: {0}")]
     Header(&'static str),
+    /// The next file of a set is not there (`pkg_part_missing` on the PS5).
+    #[error("this package is in several parts, and {0} is not in the same folder")]
+    PartMissing(String),
+    /// A file of a set is there and not whole (`pkg_part_size` on the PS5).
+    #[error("this package is in several parts, and {0} is still being copied, or was cut short")]
+    PartUnfinished(String),
     #[error("invalid utf8 in {field}: {err}")]
     Utf8 { field: &'static str, err: String },
 }
@@ -1136,12 +1143,45 @@ impl Seek for SplitReader {
 /// * `<base>.pkg` followed by `<base>.pkg.0`, `<base>.pkg.1`, … ;
 /// * `<base>_0.pkg` followed by `<base>_1.pkg`, `<base>_2.pkg`, … (how a package downloaded in
 ///   pieces is named), with or without leading zeros (`_00`, `_01`). A later `_N.pkg` that has a package header of its own is a separate package
-///   that only looks like a part, and ends the set (the Collection's `split_sets` rule);
+///   that only looks like a part, and ends the set (the Collection's `split_sets` rule). After
+///   the last one can come `<base>_sc.pkg` (#1391), the package's container: it is the last part
+///   when the package's header puts the container right where the numbered parts end;
 /// * `<base>.pkg.001`, `<base>.pkg.002`, … (or from `.000`): counted with at least two digits.
 ///
 /// Parts are taken in numeric order until the first missing number. Returns the lead file as a
 /// single-part metadata if no split siblings are found.
 pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
+    let (parts, part_sizes) = split_pkg_files(head_path)?;
+    // saturating_add, not sum(): summing filesystem-controlled u64 sizes with
+    // `iter().sum()` panics on overflow in debug builds. Not practically
+    // reachable (would need exabytes on disk), but a parser entry point
+    // shouldn't panic on its inputs.
+    let total_size: u64 = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
+    if let Some(sc) = missing_container_part(&parts, total_size) {
+        return Err(PkgError::PartMissing(sc));
+    }
+    if let Some(sc) = container_part(&parts).filter(|sc| !starts_as_container(sc)) {
+        return Err(PkgError::PartUnfinished(file_name_of(sc)));
+    }
+    // The header is read from the whole set: it may point past the first part.
+    let head = if parts.len() > 1 {
+        let (mut reader, size) = SplitReader::open(&parts)?;
+        parse_pkg_from(&mut reader, size, head_path)?
+    } else {
+        parse_pkg(head_path)?
+    };
+
+    Ok(SplitPkgMetadata {
+        parts,
+        part_sizes,
+        total_size,
+        head,
+    })
+}
+
+/// The files of the set rooted at `head_path` and their sizes, by [`parse_split_pkg`]'s rules:
+/// also of a set whose header can't be read yet because it is not whole.
+pub fn split_pkg_files(head_path: &Path) -> Result<(Vec<PathBuf>, Vec<u64>), PkgError> {
     let stem = head_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let dir = head_path.parent().unwrap_or(Path::new("."));
 
@@ -1166,6 +1206,13 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
             idx += 1;
             if idx > 1024 {
                 break;
+            }
+        }
+        let end = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
+        if parts.len() <= 1024 && set_container_at(&parts) == Some(end) {
+            if let Some(sc) = find_container_part(dir, base) {
+                part_sizes.push(std::fs::metadata(&sc)?.len());
+                parts.push(sc);
             }
         }
     }
@@ -1206,25 +1253,122 @@ pub fn parse_split_pkg(head_path: &Path) -> Result<SplitPkgMetadata, PkgError> {
             break;
         }
     }
-    // saturating_add, not sum(): summing filesystem-controlled u64 sizes with
-    // `iter().sum()` panics on overflow in debug builds. Not practically
-    // reachable (would need exabytes on disk), but a parser entry point
-    // shouldn't panic on its inputs.
-    let total_size: u64 = part_sizes.iter().copied().fold(0u64, u64::saturating_add);
-    // The header is read from the whole set: it may point past the first part.
-    let head = if parts.len() > 1 {
-        let (mut reader, size) = SplitReader::open(&parts)?;
-        parse_pkg_from(&mut reader, size, head_path)?
-    } else {
-        parse_pkg(head_path)?
-    };
+    Ok((parts, part_sizes))
+}
 
-    Ok(SplitPkgMetadata {
-        parts,
-        part_sizes,
-        total_size,
-        head,
-    })
+/// Where the header of the package in `f` puts its container, for the ones that have it after
+/// their image: a PS5 package (`0x58`) and a PS5 patch package (`0x30`).
+pub fn container_at<R: Read + Seek>(f: &mut R, size: u64) -> Option<u64> {
+    let head = bytes_at(f, size, 0, 0x60)?;
+    let at = if head[..4] == PKG_MAGIC_FIH.to_be_bytes() {
+        0x58
+    } else if head[..4] == PKG_MAGIC_LIH.to_be_bytes() {
+        0x30
+    } else {
+        return None;
+    };
+    Some(u64::from_le_bytes(head[at..at + 8].try_into().unwrap()))
+}
+
+fn set_container_at(parts: &[PathBuf]) -> Option<u64> {
+    let (mut f, size) = SplitReader::open(parts).ok()?;
+    container_at(&mut f, size)
+}
+
+/// The name of the `<base>_sc.pkg` a set named by part (`parts`, `total` bytes) still needs: its
+/// header puts the container right where the parts end, and that file is not there.
+pub fn missing_container_part(parts: &[PathBuf], total: u64) -> Option<String> {
+    let lead = parts.first()?;
+    let (base, _) = named_part_zero(lead.file_name()?.to_str()?)?;
+    let suffixed = parts
+        .last()?
+        .extension()
+        .is_none_or(|e| !e.eq_ignore_ascii_case("pkg"));
+    let dir = lead.parent().unwrap_or(Path::new("."));
+    (!suffixed
+        && set_container_at(parts) == Some(total)
+        && find_container_part(dir, base).is_none())
+    .then(|| format!("{base}_sc.pkg"))
+}
+
+/// `<base>_sc.pkg`, with that ending in any case: its `<base>`.
+pub fn container_part_base(name: &str) -> Option<&str> {
+    let cut = name.len().checked_sub("_sc.pkg".len())?;
+    let end = name.get(cut..)?;
+    end.eq_ignore_ascii_case("_sc.pkg").then(|| &name[..cut])
+}
+
+/// The `<base>_sc.pkg` in `dir`, as it is spelled there: a drive can tell `_SC.pkg` apart.
+fn find_container_part(dir: &Path, base: &str) -> Option<PathBuf> {
+    let usual = dir.join(format!("{base}_sc.pkg"));
+    if is_regular_file(&usual) {
+        return Some(usual);
+    }
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_str().and_then(container_part_base) == Some(base))
+        .map(|e| e.path())
+        .find(|p| is_regular_file(p))
+}
+
+/// The `<base>_sc.pkg` among a set's files.
+fn container_part(parts: &[PathBuf]) -> Option<&Path> {
+    let (base, _) = named_part_zero(parts.first()?.file_name()?.to_str()?)?;
+    let last = parts[1..].last()?;
+    (container_part_base(last.file_name()?.to_str()?)? == base).then_some(last)
+}
+
+fn file_name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// The name of the file that is not whole in a set ([`split_pkg_files`]: `parts` and their
+/// `sizes`), or `None` when nothing says one is. The header is held against all of them read as one
+/// file: a PS5 package's container, which says how long it is, sits at the end.
+pub fn unfinished_part(parts: &[PathBuf], sizes: &[u64]) -> Option<String> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let (mut f, size) = SplitReader::open(parts).ok()?;
+    if missing_container_part(parts, size).is_some() {
+        return None; // these are whole: it is the next one that is not there
+    }
+    let short = declared_size_from(&mut f, size).is_some_and(|need| need > size);
+    // Not where the header says it is: a part before it is short, or nothing is written there yet.
+    let lost = container_at(&mut f, size)
+        .and_then(|at| bytes_at(&mut f, size, at, 4))
+        .is_some_and(|magic| magic != PKG_MAGIC.to_be_bytes());
+    if !short && !lost {
+        return None;
+    }
+    match container_part(parts) {
+        Some(sc) => Some(file_name_of(sc)),
+        None => short_part(sizes).map(|i| file_name_of(&parts[i])),
+    }
+}
+
+/// Which part of a set that is not whole was cut off: a splitter cuts every part but the last to
+/// one size. `None` when the sizes do not say.
+fn short_part(sizes: &[u64]) -> Option<usize> {
+    let (last, earlier) = sizes.split_last()?;
+    let full = earlier.iter().max()?;
+    if last > full {
+        return None;
+    }
+    let uneven = earlier.iter().position(|s| s != full);
+    uneven.or((last < full).then_some(earlier.len()))
+}
+
+/// A file, and not a link to one.
+fn is_regular_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
 /// `<base>_0.pkg` (any case of `.pkg`): its `<base>` and how many digits the number has.
@@ -1250,15 +1394,21 @@ fn counted_part_first(name: &str) -> Option<(&str, usize, u32)> {
         .then_some((lead, num.len(), first))
 }
 
+fn first_four(path: &Path) -> Option<[u8; 4]> {
+    let mut head = [0u8; 4];
+    File::open(path).ok()?.read_exact(&mut head).ok()?;
+    Some(head)
+}
+
+fn starts_as_container(path: &Path) -> bool {
+    first_four(path) == Some(PKG_MAGIC.to_be_bytes())
+}
+
 /// Whether `path` starts with a package header (PS4/PS5 or PS3): a file of its own, not a part.
 fn file_has_package_head(path: &Path) -> bool {
-    let mut head = [0u8; 4];
-    let Ok(mut f) = std::fs::File::open(path) else {
+    let Some(head) = first_four(path) else {
         return false;
     };
-    if f.read_exact(&mut head).is_err() {
-        return false;
-    }
     let magic = u32::from_be_bytes(head);
     magic == PKG_MAGIC || magic == PKG_MAGIC_FIH || head == ps3::PS3_MAGIC
 }
