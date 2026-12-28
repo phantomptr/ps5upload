@@ -879,6 +879,7 @@ dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
+ "ps5upload-pkg",
 ]
 
 [[package]]
@@ -996,6 +997,7 @@ version = "14.0.13"
 dependencies = [
  "aes",
  "blake3",
+ "libc",
  "serde",
  "serde_json",
  "sha1",
