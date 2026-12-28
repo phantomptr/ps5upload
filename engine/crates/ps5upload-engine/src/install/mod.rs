@@ -44,6 +44,8 @@ pub struct JobStore {
     cancelled: Mutex<std::collections::HashSet<String>>,
     /// Wakes what a job is waiting for when someone asks a job to stop (see `stop_requested`).
     stop_signal: tokio::sync::Notify,
+    /// Jobs that ask again after a refusal "for now" ([`run_reserved_asking_again`]).
+    asks_again: Mutex<std::collections::HashSet<String>>,
 }
 
 /// Finished statuses kept for `/api/pkg/install/status` (the client reads a job's result
@@ -68,6 +70,7 @@ impl JobStore {
             seq: Mutex::new(0),
             cancelled: Mutex::new(std::collections::HashSet::new()),
             stop_signal: tokio::sync::Notify::new(),
+            asks_again: Mutex::new(std::collections::HashSet::new()),
         }
     }
 
@@ -91,6 +94,20 @@ impl JobStore {
         publish_status(&st);
         lock(&self.jobs).insert(job.clone(), st);
         Ok(job)
+    }
+
+    /// Whether a refusal "for now" of `job` is asked again instead of ending it.
+    fn asks_again(&self, job: &str) -> bool {
+        lock(&self.asks_again).contains(job)
+    }
+
+    fn set_asks_again(&self, job: &str, on: bool) {
+        let mut jobs = lock(&self.asks_again);
+        if on {
+            jobs.insert(job.to_string());
+        } else {
+            jobs.remove(job);
+        }
     }
 
     /// Release the console's slot (if this job still holds it), forget the job's
@@ -1709,12 +1726,52 @@ pub async fn install_handler(
     Json(serde_json::json!({"ok":true,"job":job})).into_response()
 }
 
+/// Sony's "not now", seen while the installer recovers from an earlier install. The install queue waits
+/// and asks again for it too (client pkgLibrary.ts, `isTransientRefusal`).
+const SONY_NOT_NOW: u32 = 0x8002_0002;
+const NOT_NOW_TRIES: u32 = 3;
+const NOT_NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The console refused before it read anything, with the code that can pass by itself: asked again,
+/// nothing is different on it (#1378: a restore gave up at the first one, game after game).
+fn refused_for_now(st: &InstallStatus) -> bool {
+    st.phase == Phase::Failed
+        && st.code.max(st.metrics.sony_rc) == SONY_NOT_NOW
+        && st.metrics.served_bytes == 0
+}
+
 /// Run an install in the slot `job` reserved with [`JobStore::begin`]; resolves when the job has
 /// ended, with the slot released. A home-screen restore (#961) reserves the slot before it moves
 /// the package aside, so no other install can start on that console in between.
-pub(crate) async fn run_reserved(state: PkgInstallStateHandle, job: String, req: InstallRequest) {
+///
+/// A refusal "for now" is waited out and asked again: one job, and one slot held to the end, so no other
+/// install gets in between and a refusal that is asked again is not told as a failed install.
+pub(crate) async fn run_reserved_asking_again(
+    state: PkgInstallStateHandle,
+    job: String,
+    req: InstallRequest,
+) {
     let _slot = SlotRelease::new(state.clone(), job.clone());
-    run_install(state, job, req).await;
+    for left in (0..=NOT_NOW_TRIES).rev() {
+        state.jobs.set_asks_again(&job, left > 0);
+        run_install(state.clone(), job.clone(), req.clone()).await;
+        if left == 0 || !state.jobs.get(&job).as_ref().is_some_and(refused_for_now) {
+            break;
+        }
+        crate::log_at!(
+            Info,
+            "install",
+            "{}: the console refused with 0x{SONY_NOT_NOW:08X} before it read anything; asking again in {} s ({left} left)",
+            correlation_tag(&job),
+            NOT_NOW_WAIT.as_secs()
+        );
+        state.jobs.update(&job, |st| {
+            *st = InstallStatus::new(&job, &req.ps5_addr, &req.content_id)
+        });
+        // A stop ends the wait; the next round then ends the job as stopped.
+        let _ = unless_stopped(&state, &job, tokio::time::sleep(NOT_NOW_WAIT)).await;
+    }
+    state.jobs.set_asks_again(&job, false);
 }
 
 #[derive(Debug, Deserialize)]
@@ -4928,6 +4985,9 @@ async fn finalize(
     _started: std::time::Instant,
 ) {
     if let Some(st) = state.jobs.get(job) {
+        if state.jobs.asks_again(job) && refused_for_now(&st) {
+            return; // not the end: `run_reserved_asking_again` goes on, and holds the slot
+        }
         crate::log_at!(
             Info,
             "install",
@@ -5051,6 +5111,38 @@ mod tests {
     }
 
     // ── console-path installs learn their identity from the package header ──
+
+    /// #1378: only a refusal that can pass by itself, and only while nothing was read. While it is asked
+    /// again the job is not over: the console stays taken (another install in between met a restore
+    /// that was putting its package back).
+    #[tokio::test]
+    async fn a_refusal_for_now_does_not_end_the_job() {
+        let state = PkgInstallStateHandle::default();
+        let addr = "192.0.2.61";
+        let job = state.jobs.begin(addr).unwrap();
+        let refuse = |code: u32, served: u64| {
+            state.jobs.update(&job, |st| {
+                st.phase = Phase::Failed;
+                st.verdict = Some(Verdict::Failed);
+                st.reason = Some(FailReason::SonyRefused);
+                st.code = code;
+                st.metrics.served_bytes = served;
+            });
+            refused_for_now(&state.jobs.get(&job).unwrap())
+        };
+        assert!(!refuse(0x8002_0002, 1));
+        assert!(!refuse(0x8099_0036, 0));
+        assert!(refuse(0x8002_0002, 0));
+        state.jobs.set_asks_again(&job, true);
+        let mut req = bare_req(Source::ConsolePath("/data/a.pkg".into()));
+        req.ps5_addr = addr.into();
+        finalize(&state, &job, &req, std::time::Instant::now()).await;
+        assert!(state.jobs.active_for(addr), "the console stays taken");
+        assert!(state.jobs.begin(addr).is_err());
+        state.jobs.set_asks_again(&job, false);
+        state.jobs.finish(&job);
+        assert!(!state.jobs.active_for(addr));
+    }
 
     fn bare_req(source: Source) -> InstallRequest {
         InstallRequest {

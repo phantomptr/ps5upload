@@ -110,10 +110,8 @@ impl TickState {
         }
         if let Some(live) = &self.c.live {
             let now = self.c.arrivals.saving().and_then(shown);
-            if now.is_some() {
-                // Durable or not, all of it is here: what is left is not a matter of bytes.
-                self.c.bytes.fetch_max(total_bytes, Ordering::Relaxed);
-            }
+            // The shown bytes stay the permanent ones: a connection lost now brings what was not made
+            // permanent again, and a total shown before that would stand still all the while.
             live.set_saving(now);
         }
     }
@@ -3121,8 +3119,16 @@ mod tests {
             let watch = s.spawn(|| {
                 let mut said: Vec<(u64, u64)> = Vec::new();
                 while !over.load(Ordering::Relaxed) {
+                    // Read first: it only grows, and what is left only falls.
+                    let shown = c.bytes.load(Ordering::Relaxed);
                     if let Some(now) = live.saving_now() {
-                        assert_eq!(c.bytes.load(Ordering::Relaxed), u64::from(count) * 4);
+                        // Shown as whole before it was permanent, the bar stood still while what
+                        // a lost connection took back came again.
+                        assert!(
+                            logged || shown <= (u64::from(count) - now.0) * 4,
+                            "{shown} bytes shown with {} files left",
+                            now.0
+                        );
                         if said.last() != Some(&now) {
                             said.push(now);
                         }
