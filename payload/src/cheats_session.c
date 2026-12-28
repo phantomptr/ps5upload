@@ -151,6 +151,10 @@ static int applied(cheats_session_t *s, cheats_entry_t *e, int reapply, uint64_t
 
 void cheats_session_before_write(cheats_session_t *s) {
     if (s) s->wrote = 1;
+    cheats_session_before_touch(s);
+}
+
+void cheats_session_before_touch(cheats_session_t *s) {
     if (!s || !s->arming || s->marker_on) return;
     /* A window already running has its marker: the apply refreshes the window. */
     if (s->ops && s->ops->guard_watching && s->ops->guard_watching(s->ops->ctx, s->title, s->pid))

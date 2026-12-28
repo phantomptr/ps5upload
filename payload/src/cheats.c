@@ -403,6 +403,11 @@ _Static_assert(sizeof(CHEAT_CODE_REFUSED_TEXT) <= CHEATS_SESSION_REASON_MAX, "th
 
 static int code_refused(void) { return cheat_code_refused(console_fw(), atomic_load(&g_code_allowed)); }
 
+/* Program code is about to be read or written on FW >= 14.00. For a cheat the helper applies by itself
+ * the crash-guard marker is there from now on: the read alone can crash the PS5, and without it that
+ * would come back at every start of the game. */
+static void code_touch(void);
+
 static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write) {
     if (!KERNEL_ADDRESS_DMAP_BASE) return -1;
     size_t done = 0;
@@ -411,6 +416,11 @@ static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write)
         pthread_mutex_lock(&kernel_rw_lock);
         int rc = kernel_proc_getpte(pid, (unsigned long)(addr + (intptr_t)done), &pa, &plen, &pte);
         int code = rc == 0 && cheat_page_locked(console_fw(), pte);
+        if (code && !code_refused()) {
+            pthread_mutex_unlock(&kernel_rw_lock);
+            code_touch();
+            pthread_mutex_lock(&kernel_rw_lock);
+        }
         if (code && code_refused()) {
             g_code_locked = 1;
             rc = -1;
@@ -2485,6 +2495,8 @@ static uint64_t g_slots_sig;
 static char g_slots_game[CHEATS_SESSION_NAME_MAX];
 static cheats_session_t g_sess;
 static cheats_guard_t g_guard;
+
+static void code_touch(void) { cheats_session_before_touch(&g_sess); }
 
 typedef struct {
     pid_t    pid;

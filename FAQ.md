@@ -3577,8 +3577,9 @@ up-to-date helper.
 
 - **Your PS5 can crash** the moment such a cheat is switched on, or when its game starts with the cheat
   left on. Save your game first.
-- **If it crashes, turn the setting off again** before you start the game. The helper then leaves
-  program code alone, as before.
+- **If it crashes at the start of a game,** the helper pauses that game's cheats by itself, so it
+  shouldn't happen again and again. Turn the setting off if you don't want to try any more: the helper
+  then leaves program code alone, as before.
 - If you turn the setting off while such a cheat is on, the cheat can stay in the game until you close
   the game.
 

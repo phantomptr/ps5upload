@@ -233,6 +233,8 @@ int cheats_session_timing(const cheats_session_t *s, int flat, int64_t *after_ms
 /* Called by ops->apply right before it writes. Writes the crash-guard marker when this is a
  * cheat's first automatic apply and no guard window is running, once per pass. */
 void cheats_session_before_write(cheats_session_t *s);
+/* The same marker for something that writes nothing yet and can crash the console all the same. */
+void cheats_session_before_touch(cheats_session_t *s);
 
 /* A switch flipped by hand (it applied): on is kept as applied (quietly: the toggle says so
  * itself), off is forgotten. Either way its counters start over. */
