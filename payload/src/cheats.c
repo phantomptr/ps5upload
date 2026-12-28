@@ -143,6 +143,7 @@ static const char *const XML_DIRS[] = {
 /* ── Engine state ────────────────────────────────────────────────── */
 
 static atomic_int g_engine_enabled = 0;
+static atomic_int g_code_allowed = 0; /* cheats_code_set (#1389); changed under g_apply_lock */
 static atomic_int g_patches_last = 0;
 static atomic_int g_patches_total = 0;
 static atomic_int g_watcher_running = 0;
@@ -392,12 +393,15 @@ static int console_fw(void) {
 
 static int use_mdbg(void) { return console_fw() <= 0x820; }
 
-/* FW >= 14.00: a page of program code is neither read nor written (cheat_page_locked). Set when one
- * was refused since the last apply began; under g_apply_lock, like every apply and check. */
+/* FW >= 14.00: a page of program code is neither read nor written (cheat_page_locked), unless the
+ * user allowed it (cheats_code_set, #1389): then the accesses are those of every other firmware
+ * above 8.20. g_code_locked is set when one was refused since the last apply began, g_code_pid is
+ * the last process whose code was written; both under g_apply_lock, like every apply and check. */
 static int g_code_locked;
-#define CODE_LOCKED_TEXT                                                                        \
-    "this cheat changes the game's program code, and on firmware 14 that crashes the PS5; "     \
-    "nothing was written"
+static pid_t g_code_pid;
+_Static_assert(sizeof(CHEAT_CODE_REFUSED_TEXT) <= CHEATS_SESSION_REASON_MAX, "the reason is shown whole");
+
+static int code_refused(void) { return cheat_code_refused(console_fw(), atomic_load(&g_code_allowed)); }
 
 static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write) {
     if (!KERNEL_ADDRESS_DMAP_BASE) return -1;
@@ -406,7 +410,8 @@ static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write)
         unsigned long pa = 0, plen = 0, pte = 0;
         pthread_mutex_lock(&kernel_rw_lock);
         int rc = kernel_proc_getpte(pid, (unsigned long)(addr + (intptr_t)done), &pa, &plen, &pte);
-        if (rc == 0 && cheat_page_locked(console_fw(), pte)) {
+        int code = rc == 0 && cheat_page_locked(console_fw(), pte);
+        if (code && code_refused()) {
             g_code_locked = 1;
             rc = -1;
         } else if (rc == 0 && plen > 0) {
@@ -415,6 +420,7 @@ static int phys_copy(pid_t pid, intptr_t addr, void *buf, size_t len, int write)
             rc = write ? kernel_copyin((uint8_t *)buf + done, KERNEL_ADDRESS_DMAP_BASE + pa, chunk)
                        : kernel_copyout(KERNEL_ADDRESS_DMAP_BASE + pa, (uint8_t *)buf + done, chunk);
             if (rc == 0) done += chunk;
+            if (code && write) g_code_pid = pid;
         } else {
             rc = -1;
         }
@@ -437,8 +443,9 @@ static int game_mem_read(pid_t pid, intptr_t addr, uint8_t *out, size_t len) {
     if (!cheat_addr_ok(addr, (int)len)) return -1;
     if (use_mdbg()) return mdbg_copy(pid, addr, out, len, 0);
     if (phys_copy(pid, addr, out, len, 0) == 0) return 0;
-    /* A read changes nothing, so the debugger call may try too; not on FW 14 (see phys_copy). */
-    return console_fw() >= 0x1400 ? -1 : mdbg_copy(pid, addr, out, len, 0);
+    /* A read changes nothing, so the debugger call may try too; not while FW 14's code is off limits
+     * (see phys_copy). */
+    return code_refused() ? -1 : mdbg_copy(pid, addr, out, len, 0);
 }
 
 /* The first fields of the kernel's dynlib object (third_party/sdk-crt/kernel.h dynlib_obj_t). */
@@ -1932,7 +1939,7 @@ static void xml_prep_load(const cheat_mod_t *mod, xml_prep_t *p) {
 static void code_locked_reason(apply_hook_t *hk, char *err, size_t err_cap) {
     if (!g_code_locked) return;
     if (hk) hk->wait = hk->scan = 0;
-    if (err) snprintf(err, err_cap, "%s", CODE_LOCKED_TEXT);
+    if (err) snprintf(err, err_cap, "%s", CHEAT_CODE_REFUSED_TEXT);
 }
 
 static void hook_wait(apply_hook_t *hk) {
@@ -3111,6 +3118,7 @@ static void on_launch_locked(const launch_ev_t *ev, cheats_sched_t *k) {
      * before it (that switch also turned the engine on), or off finds nothing to put back. */
     pthread_mutex_lock(&g_apply_lock);
     xml_applied_forget(ev->pid);
+    if (g_code_pid == ev->pid) g_code_pid = 0;
     pthread_mutex_unlock(&g_apply_lock);
     if (!atomic_load(&g_engine_enabled)) {
         fprintf(stderr, "[cheats] %s started (pid %d); the cheat engine is off\n", ev->title,
@@ -3278,6 +3286,7 @@ void cheats_init(void) {
      * helper died while a game's cheats were fresh: pause that game rather than apply them
      * again (cheats_guard.h). */
     atomic_store(&g_engine_enabled, cheats_engine_load(CHEATS_ROOT));
+    atomic_store(&g_code_allowed, cheats_code_load(CHEATS_ROOT));
     char left[CHEATS_GUARD_TITLE_MAX];
     if (cheats_marker_take(CHEATS_ROOT, left, sizeof(left))) {
         if (cheats_hold(CHEATS_STATE_DIR, left) != 0)
@@ -3315,6 +3324,32 @@ void cheats_engine_set_enabled(int on) {
     atomic_store(&g_engine_enabled, on ? 1 : 0);
     if (cheats_engine_save(CHEATS_ROOT, on) != 0)
         fprintf(stderr, "[cheats] could not remember the engine as %s\n", on ? "on" : "off");
+}
+
+int cheats_engine_enabled(void) { return atomic_load(&g_engine_enabled); }
+
+/* Off holds even when it can't be saved; on only once it is. Under g_apply_lock: a cheat half
+ * written when it goes off could not be put back. */
+int cheats_code_set(int on, char *err, size_t err_cap) {
+    if (console_fw() < 0x1400) {
+        if (err) snprintf(err, err_cap, "only firmware 14.00 and later has this setting");
+        return -1;
+    }
+    pthread_mutex_lock(&g_pass_lock);
+    pthread_mutex_lock(&g_apply_lock);
+    int saved = cheats_code_save(CHEATS_ROOT, on) == 0;
+    atomic_store(&g_code_allowed, on && saved);
+    pthread_mutex_unlock(&g_apply_lock);
+    /* The running game's switched-on cheats that were refused for it: the next pass tries them. */
+    if (on && saved) {
+        cheats_session_retry(&g_sess, CHEAT_CODE_REFUSED_TEXT);
+        publish_snapshot(); /* they read as waiting from now on */
+    }
+    pthread_mutex_unlock(&g_pass_lock);
+    fprintf(stderr, "[cheats] cheats that change program code: %s%s\n", on && saved ? "allowed" : "refused",
+            saved ? "" : " (could not be saved)");
+    if (!saved && err) snprintf(err, err_cap, "the setting could not be saved on the PS5");
+    return saved ? 0 : -1;
 }
 
 /* ── Public API implementations ──────────────────────────────────── */
@@ -3726,13 +3761,16 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
             rc = -1;
         }
     }
+    int stays = 0; /* off, but what it wrote to the game's code can't be taken out now */
     if (rc == 0 && !locked_out && !absent) {
         g_code_locked = 0;
         rc = apply_mod_locked(pid, mod_base, mod, turn_on, keep, n_keep, NULL, err, err_cap);
         if (rc != 0 && g_code_locked && !turn_on && !is_button) {
             /* Left on from before firmware 14: it can't have been written, so off only saves the
-             * switch. Refused, it would be tried again at every start of the game. */
+             * switch. Refused, it would be tried again at every start of the game. It can have been
+             * when code was written in this process before the setting went off (#1389): said below. */
             rc = 0;
+            stays = g_code_pid == pid;
             if (err && err_cap) err[0] = '\0';
         } else if (rc != 0) {
             code_locked_reason(NULL, err, err_cap);
@@ -3785,7 +3823,7 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
         } else {
             snprintf(msg, sizeof(msg), "%s %s", label, turn_on ? "on" : "off");
         }
-        if (!mod->silent && !locked_out) notif_send_serialised(msg, NOTIF_LEVEL_INFO);
+        if (!mod->silent && !locked_out && !stays) notif_send_serialised(msg, NOTIF_LEVEL_INFO);
     }
     /* Turned off in the game, but not saved: say so (the app shows it). It stays off while the
      * game runs; the next launch would apply it again. */
@@ -3801,6 +3839,10 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
         if (err) snprintf(err, err_cap,
                           "turned on, but the change could not be saved; switch it again if it "
                           "shows as off");
+        rc = -1;
+    }
+    if (rc == 0 && stays) {
+        if (err) snprintf(err, err_cap, "%s", CHEAT_CODE_STAYS_TEXT);
         rc = -1;
     }
 
@@ -3866,16 +3908,19 @@ int cheats_status_json(char *buf, size_t cap, size_t *written) {
     pid_t rg_pid = get_running_game_cached(rg_title, sizeof(rg_title), &rg_base);
 
     int held = rg_pid > 0 && cheats_held(CHEATS_STATE_DIR, rg_title);
+    const char *code = console_fw() < 0x1400           ? ""
+                       : atomic_load(&g_code_allowed) ? ",\"code_cheats\":true"
+                                                      : ",\"code_cheats\":false";
     int n = snprintf(buf, cap,
         "{\"enabled\":%s,\"patches_last\":%d,\"patches_total\":%d,"
-        "\"game_running\":%s,\"game_title_id\":\"%s\",\"game_pid\":%d,\"held\":%s}",
+        "\"game_running\":%s,\"game_title_id\":\"%s\",\"game_pid\":%d,\"held\":%s%s}",
         atomic_load(&g_engine_enabled) ? "true" : "false",
         atomic_load(&g_patches_last),
         atomic_load(&g_patches_total),
         rg_pid > 0 ? "true" : "false",
         rg_title,
         (int)rg_pid,
-        held ? "true" : "false");
+        held ? "true" : "false", code);
 
     if (written) *written = (size_t)(n > 0 ? n : 0);
     return n > 0 ? 0 : -1;

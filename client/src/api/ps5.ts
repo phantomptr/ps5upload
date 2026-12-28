@@ -6694,6 +6694,9 @@ export interface CheatsStatusResponse {
   game_pid: number;
   /** The helper paused the running game's cheats: it closed right after they were applied (#550). */
   held?: boolean;
+  /** Cheats that change a game's program code are allowed on this PS5 (#1389). Only there from
+   *  firmware 14.00 on, with a helper that has the setting; without it no switch is shown. */
+  code_cheats?: boolean;
 }
 
 export async function cheatsList(addr?: string): Promise<CheatsListResponse> {
@@ -6765,6 +6768,15 @@ export async function cheatsEngineSet(
     { req: { addr: addr ?? null, enabled } },
   );
   return assertOk(resp, "Turn cheats on or off");
+}
+
+/** Allow cheats that change a game's program code, or refuse them again; the PS5 keeps it. Only
+ *  where `cheatsStatus` has `code_cheats`. */
+export async function cheatsCodeSet(allow: boolean, addr?: string): Promise<{ ok: boolean }> {
+  const resp = await invoke<{ ok: boolean; error?: string | null }>("cheats_engine_set", {
+    req: { addr: addr ?? null, code_cheats: allow },
+  });
+  return assertOk(resp, "Allow cheats that change program code");
 }
 
 /** A few fields of one title's appinfo.db row: its version, size, content

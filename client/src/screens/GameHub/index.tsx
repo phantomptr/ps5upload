@@ -99,7 +99,7 @@ import { shownSeconds, useKeptPlay } from "../../state/keptPlay";
 import { PlayTimeEdit } from "./PlayTimeEdit";
 import { PlayedLine } from "./PlayedLine";
 import { CheatAppliedLine } from "../Cheats/CheatAppliedLine";
-import { anyWaiting } from "../Cheats/cheatApplied";
+import { anyWaiting, codeCheatText } from "../Cheats/cheatApplied";
 import { useWaitingPoll } from "../Cheats/waitingPoll";
 import { runningOn, useRunningAppsStore } from "../../state/runningApps";
 // Direct import to avoid the barrel's circular-dep warning at build.
@@ -1023,7 +1023,7 @@ function CheatsTab({
       // Roll the switch back — the console didn't accept it — then read what the console
       // has: an off that went through but could not be saved is still off in the game.
       setOverrides((o) => ({ ...o, [mod.index]: !next }));
-      setToggleError(humanizeCaught(e));
+      setToggleError(codeCheatText(e instanceof Error ? e.message : null, tr) ?? humanizeCaught(e));
       void cheatsGet(titleId, transferAddr(host.trim()))
         .then(setData)
         .catch(() => {});

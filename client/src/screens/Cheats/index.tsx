@@ -19,6 +19,7 @@ import { humanizePs5Error } from "../../lib/humanizeError";
 import {
   appInfoDetails,
   appsInstalled,
+  cheatsCodeSet,
   cheatsEngineSet,
   cheatsList,
   cheatsReload,
@@ -32,6 +33,7 @@ import {
 import { RepoBrowser } from "./RepoBrowser";
 import { CheatGameList } from "./CheatGameList";
 import { CheatGameDetail } from "./CheatGameDetail";
+import { CodeCheatsSwitch } from "./CodeCheatsSwitch";
 import { namesFromRepoEntries } from "../../lib/cheatBrowse";
 import {
   applyCheatFilters,
@@ -59,6 +61,7 @@ export default function CheatsScreen() {
   const [indexError, setIndexError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
   // A game handed over by its page ("Find cheats for this game") opens selected.
   const handedState = useLocation().state as { titleId?: string } | null;
   const handedTitleId = handedState?.titleId?.toUpperCase() ?? null;
@@ -213,6 +216,18 @@ export default function CheatsScreen() {
     }
   }
 
+  async function setCode(allow: boolean) {
+    setCodeBusy(true);
+    try {
+      await cheatsCodeSet(allow, addr);
+      if (addrNow.current === addr) setStatus((prev) => (prev ? { ...prev, code_cheats: allow } : prev));
+    } catch (e) {
+      if (addrNow.current === addr) setError(humanizePs5Error(String(e)));
+    } finally {
+      setCodeBusy(false);
+    }
+  }
+
   // Re-reads the cheat files on the console and applies them again to the
   // running game (the console says so on the TV), so it is its own button, not
   // what Refresh does. The toast follows what the console reports afterwards.
@@ -284,6 +299,8 @@ export default function CheatsScreen() {
           />
         )}
 
+        {status && <CodeCheatsSwitch status={status} busy={codeBusy} onChange={(on) => void setCode(on)} />}
+
         {nothingDownloaded && (
           <ol className="grid gap-2 text-xs sm:grid-cols-3">
             {[
@@ -345,6 +362,7 @@ export default function CheatsScreen() {
                   addr={addr}
                   game={selected}
                   details={details.get(selected.titleId)}
+                  codeAllowed={status?.code_cheats}
                   onChanged={refresh}
                   onBack={() => setSelectedId(null)}
                 />

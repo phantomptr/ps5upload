@@ -1386,7 +1386,10 @@ pub struct CheatsDeleteReq {
 pub struct CheatsEngineSetReq {
     #[serde(default)]
     pub addr: Option<String>,
-    pub enabled: bool,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub code_cheats: Option<bool>,
 }
 
 #[tauri::command]
@@ -1456,6 +1459,7 @@ pub async fn cheats_engine_set(req: CheatsEngineSetReq) -> Result<JsonValue, Str
         &serde_json::json!({
             "addr": req.addr,
             "enabled": req.enabled,
+            "code_cheats": req.code_cheats,
         }),
     )
     .await

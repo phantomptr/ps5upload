@@ -133,6 +133,7 @@ export function useStreamGame(host: string | null, on: boolean) {
         const r = await cheatsToggle(title, m.index, !m.on, addr);
         if (!r.ok) {
           patch({ message: r.err || null });
+          void loadMods(title); // an off that only half went through is off now
           return;
         }
         patch({
@@ -146,7 +147,7 @@ export function useStreamGame(host: string | null, on: boolean) {
         patch({ busy: null });
       }
     },
-    [addr, patch],
+    [addr, loadMods, patch],
   );
 
   const setEngine = useCallback(

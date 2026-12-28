@@ -1,10 +1,34 @@
 import type { CheatMod } from "../../api/ps5";
+import { codeCheatError } from "../../lib/cheatCode";
 
 type Tr = (
   key: string,
   vars?: Record<string, string | number>,
   fallback?: string,
 ) => string;
+
+/** The helper's two errors about program code on firmware 14 (#1389), in the user's words: refused,
+ *  or switched off after the setting was. null for every other text. */
+export function codeCheatText(raw: string | null | undefined, tr: Tr): string | null {
+  switch (codeCheatError(raw)) {
+    case "refused": {
+      const name = tr("cw_cheats_code_allow", undefined, "Allow cheats that change program code");
+      return tr(
+        "cw_cheats_err_code",
+        { name },
+        `This cheat changes the game's program code, and on firmware 14 that crashes some PS5s. To use it anyway, turn on "${name}" in Cheats.`,
+      );
+    }
+    case "stays":
+      return tr(
+        "cw_cheats_err_code_stays",
+        undefined,
+        "The cheat is switched off, but it may stay in the game until you close the game.",
+      );
+    default:
+      return null;
+  }
+}
 
 export type CheatAppliedTone = "ok" | "wait" | "warn";
 
@@ -61,7 +85,7 @@ export function cheatAppliedLine(
         ),
       };
     case "failed": {
-      const reason = m.applied_reason || "?";
+      const reason = codeCheatText(m.applied_reason, tr) ?? (m.applied_reason || "?");
       return {
         tone: "warn",
         text: tr(

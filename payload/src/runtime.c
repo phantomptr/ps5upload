@@ -6405,15 +6405,22 @@ static int handle_cheats_status(runtime_state_t *state) {
 
 static int handle_cheats_engine_set(runtime_state_t *state, const char *body) {
     if (!state) return -1;
-    int enabled = 0;
-    if (body) {
-        int bval = 0;
-        if (extract_json_bool_field(body, "enabled", &bval) == 0) {
-            enabled = bval;
-        }
-    }
-    cheats_engine_set_enabled(enabled);
+    int enabled = 0, code = 0;
+    int has_enabled = body && extract_json_bool_field(body, "enabled", &enabled) == 0;
+    int has_code = body && extract_json_bool_field(body, "code_cheats", &code) == 0;
     cheat_inc_cmd_count(state);
+    if (has_code) { /* cheats_code_set (#1389); alone it leaves the engine as it is */
+        char err[128] = "", out[256];
+        if (has_enabled) cheats_engine_set_enabled(enabled);
+        if (cheats_code_set(code, err, sizeof(err)) != 0)
+            snprintf(out, sizeof(out), "{\"ok\":false,\"err\":\"%s\"}", err); /* fixed texts, nothing to escape */
+        else
+            snprintf(out, sizeof(out), "{\"ok\":true,\"enabled\":%s,\"code_cheats\":%s}",
+                     cheats_engine_enabled() ? "true" : "false", code ? "true" : "false");
+        return mgmt_reply(MGMT_FRAME_CHEATS_ENGINE_SET_ACK, out, strlen(out));
+    }
+    if (!has_enabled) enabled = 0;
+    cheats_engine_set_enabled(enabled);
     const char *resp = enabled
         ? "{\"ok\":true,\"enabled\":true}"
         : "{\"ok\":true,\"enabled\":false}";

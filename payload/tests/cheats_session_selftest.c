@@ -202,6 +202,23 @@ static void test_wrong_version(void) {
     CHECK(F.applies == 1 && F.notes == 1 && F.guard_calls == 0 && F.marker_sets == 0);
 }
 
+/* A setting that made cheats fail was changed (#1389): only those are tried again, in the same run. */
+static void test_retry_after_setting(void) {
+    setup(2);
+    F.c[0].bytes = B_OTHER; /* another version: stays failed */
+    F.c[1].write_fails = 1;
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && status(1) == CHEATS_ST_FAILED);
+    F.c[1].write_fails = 0;
+    pass();
+    CHECK(status(1) == CHEATS_ST_FAILED); /* not by itself */
+    int tried = F.applies;
+    cheats_session_retry(&S, "write failed");
+    pass();
+    CHECK(status(0) == CHEATS_ST_FAILED && status(1) == CHEATS_ST_APPLIED);
+    CHECK(F.applies == tried + 1 && F.guard_calls == 1);
+}
+
 /* "_silent" cheats (#1175): applied without a notice and left out of the count; a failure is
  * still told. A file without the key announces as before (test_waits_then_applies). */
 static void test_silent(void) {
@@ -826,6 +843,7 @@ int main(void) {
     test_sched_idle();
     test_waits_then_applies();
     test_wrong_version();
+    test_retry_after_setting();
     test_silent();
     test_version_locked();
     test_reverted_is_reapplied();

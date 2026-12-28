@@ -29,6 +29,12 @@ void cheats_init(void);
 /* ── Engine master flag ──────────────────────────────────────────── */
 
 void cheats_engine_set_enabled(int on);
+int cheats_engine_enabled(void);
+
+/* Allow cheats that change the game's program code (firmware 14.00 and later, #1389): kept on the
+ * console, off until the user turns it on. 0, or -1 with err: an older firmware has no such
+ * setting, or it could not be saved (then it is off). */
+int cheats_code_set(int on, char *err, size_t err_cap);
 
 /* ── JSON builders (fill buf, return 0 on success) ───────────────── */
 
@@ -51,7 +57,8 @@ int cheats_delete(const char *title_id, char *err, size_t err_cap);
 int cheats_reload(char *err, size_t err_cap);
 
 /* Engine status JSON: {"enabled":bool,"patches_last":N,"patches_total":N,
- *   "game_running":bool,"game_title":"...","game_pid":N} */
+ *   "game_running":bool,"game_title_id":"...","game_pid":N,"held":bool}, and on firmware 14.00 and
+ *   later also "code_cheats":bool (cheats_code_set). */
 int cheats_status_json(char *buf, size_t cap, size_t *written);
 
 #endif /* PS5UPLOAD_CHEATS_H */
