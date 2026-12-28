@@ -8,7 +8,7 @@
 
 import { consoleFileGetUrl } from "../api/consoleFiles";
 import { isJxr } from "./jxrPicture";
-import { isMobile } from "./platform";
+import { isAndroid, isMobile } from "./platform";
 import { canShareToPhotos } from "./rpCapture";
 import { isJxrScreenshot } from "./screenshotConvert";
 import { isTauriEnv } from "./tauriEnv";
@@ -19,9 +19,10 @@ export function viewsThroughEngine(): boolean {
   return isMobile() || !isTauriEnv();
 }
 
-/** The phone apps can hand a picture or clip to the system's share sheet. */
+/** The Android app can hand a picture or clip to the system's share sheet. The iPhone app's part is
+ *  written (commands/share_sheet.rs) but was never run on one: no button there until it was. */
 export function canShareCaptures(): boolean {
-  return isMobile() && isTauriEnv();
+  return isAndroid() && isTauriEnv();
 }
 
 /** The address a screenshot or clip is shown from: its media type is right, unlike a download's. */
