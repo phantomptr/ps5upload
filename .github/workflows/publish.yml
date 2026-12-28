@@ -509,7 +509,8 @@ jobs:
           # x64 libclang.dll can't load into an arm64 host process, so on
           # arm64 we rely on the image's preinstalled (arm64) LLVM above.
           if [ -z "$dir" ] && [ "$ARCH" = "x64" ]; then
-            choco install llvm -y --no-progress
+            # The version the image has (it always had one, so this has not run in a release yet).
+            choco install llvm --version=20.1.8 -y --no-progress
             dir="$(find_libclang || true)"
           fi
           if [ -n "$dir" ]; then
@@ -1184,8 +1185,24 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
-          command -v xcodegen || brew install xcodegen
-          command -v pod || brew install cocoapods
+          # The image has CocoaPods but not XcodeGen, which came from Homebrew at whatever version it
+          # had that day. Its own release instead, by version and SHA-256; Homebrew (which checks what
+          # it installs too) only if that fails, so the iPhone app is still built.
+          xcodegen_pinned() {
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+              https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip &&
+            echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" |
+              shasum -a 256 --check &&
+            unzip -q -o "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" &&
+            test -d "$RUNNER_TEMP/xcodegen/share/xcodegen/SettingPresets" &&
+            "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version &&
+            echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          }
+          if ! command -v xcodegen && ! xcodegen_pinned; then
+            echo "::warning::the pinned XcodeGen could not be used; installing it with Homebrew"
+            brew install xcodegen
+          fi
+          pod --version || echo "::warning::the image has no CocoaPods; tauri ios init installs it"
 
       - name: Install client deps
         working-directory: client
