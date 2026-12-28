@@ -9,6 +9,7 @@ What's new in ps5upload, written for humans.
 - **Cheats no longer stop with "module 6 is not loaded" (#1401).** Newer cheat files describe a place in the game in a new way, and the helper took a part of it for something else. That hit 72 of the files the app offers, such as LEGO Batman. Needs the new helper; not tried on a real PS5.
 - **iPhone and iPad: the app keeps asking for the controller while you play (#1400).** It asked only once when Play opened, which can be too early after the app was started again. The log now also says which controllers the app sees. Not tried on a real iPad.
 - **Health Check gives the right advice when the PS5's loader only takes payloads from the PS5 itself (#1397).** It told you to run the loader, which was already running. Now it names **Update for the next restart**.
+- **Switch between your key layouts right on the touchpad (#1199).** Once you have made two or more layouts in **Touchpad & keyboard**, a button beside the others opens the list, and one tap switches. It's there over the picture in **Play** too, where the tips no longer cover your keys. Not tried on a real phone or PS5.
 
 ## 14.0.14
 

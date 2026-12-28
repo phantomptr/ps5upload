@@ -26,6 +26,16 @@ describe("settings bundles", () => {
     expect(b.meta).toMatchObject({ schema: 1, reason: "daily", device: "Mac" });
   });
 
+  it("carry every key layout of the person and which one is on (#1199)", () => {
+    const text = JSON.stringify({ mine: [{ id: "a" }, { id: "b" }], chosen: "b" });
+    window.localStorage.setItem("ps5upload.keyLayouts", text);
+    for (const b of [buildBundle("daily"), forConsole(buildBackupBundle("daily"), "10.0.0.2")]) {
+      window.localStorage.clear();
+      applyBundle(b);
+      expect(window.localStorage.getItem("ps5upload.keyLayouts")).toBe(text);
+    }
+  });
+
   describe("pairing keys", () => {
     const paired = {
       id: "p1",

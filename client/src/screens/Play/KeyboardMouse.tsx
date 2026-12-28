@@ -21,6 +21,7 @@ import type { KeyLayout } from "../../lib/keyLayouts";
 import { canDocFullscreen, holdPageStill, inAndroidApp, lockLandscape, setWindowFullscreen, unlockOrientation } from "./immersive";
 import { KeyLayer, KeyLayoutEditor } from "./KeyLayer";
 import { KeyLayoutPanel } from "./KeyLayoutPanel";
+import { KeyLayoutSwitch } from "./KeyLayoutSwitch";
 import { PhoneKeyboardButton, TouchpadSurface, useHardwareKeys } from "./TouchpadOverlay";
 import { kbmBlockText } from "./useNativeKbm";
 import { keyboardMouseStage, type KeyboardMouseStage } from "./keyboardMouseStage";
@@ -227,6 +228,7 @@ export default function KeyboardMouse() {
       >
         <Settings2 size={18} aria-hidden />
       </button>
+      <KeyLayoutSwitch on={ready && keyboard && !settings} side="left" past="7rem" />
       {settings && (
         <div
           className="absolute z-10 max-h-[calc(100%-6rem)] w-72 max-w-[calc(100%-1.5rem)] space-y-3 overflow-y-auto rounded-2xl border border-white/20 bg-neutral-900 p-4 text-sm"
