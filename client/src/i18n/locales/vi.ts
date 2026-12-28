@@ -7890,7 +7890,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "shared_folders_description": "Các thư mục bạn truy cập qua mạng: NAS và máy chủ của bạn, cùng Ổ đồng bộ luôn giống nhau trên mọi thiết bị.",
 "workshop_title": "Xưởng",
 "open_workshop": "Mở Xưởng",
-"workshop_look_inside": "Xem bên trong",
+"workshop_edit_image": "Xem hoặc sửa ảnh đĩa",
 "workshop_open_as_drive": "Mở như ổ đĩa",
 "localimage_title_v2": "Đang mở như ổ đĩa",
 "localimage_open_v2": "Mở một ảnh đĩa như ổ đĩa…",

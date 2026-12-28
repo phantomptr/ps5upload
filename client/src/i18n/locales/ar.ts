@@ -7888,7 +7888,7 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "shared_folders_description": "مجلدات تصل إليها عبر الشبكة: جهاز NAS والخوادم، ومحركات Mesh التي تبقى متطابقة على كل جهاز.",
 "workshop_title": "الورشة",
 "open_workshop": "افتح الورشة",
-"workshop_look_inside": "انظر داخله",
+"workshop_edit_image": "عرض صورة أو تعديلها",
 "workshop_open_as_drive": "افتحه كمحرك أقراص",
 "localimage_title_v2": "المفتوحة كمحركات أقراص",
 "localimage_open_v2": "افتح صورة كمحرك أقراص…",

@@ -8180,7 +8180,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "shared_folders_description": "Hálózaton elért mappák: a NAS-od és szervereid, valamint a minden eszközön azonos Mesh meghajtók.",
 "workshop_title": "Műhely",
 "open_workshop": "Műhely megnyitása",
-"workshop_look_inside": "Belenézés",
+"workshop_edit_image": "Lemezkép megnézése vagy szerkesztése",
 "workshop_open_as_drive": "Megnyitás meghajtóként",
 "localimage_title_v2": "Meghajtóként megnyitva",
 "localimage_open_v2": "Lemezkép megnyitása meghajtóként…",

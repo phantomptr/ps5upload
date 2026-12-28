@@ -8166,7 +8166,7 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "shared_folders_description": "پوشه‌هایی که از راه شبکه به آن‌ها می‌رسید: NAS و سرورهای شما، و درایوهای Mesh که روی همه دستگاه‌ها یکسان می‌مانند.",
 "workshop_title": "کارگاه",
 "open_workshop": "باز کردن کارگاه",
-"workshop_look_inside": "نگاه به داخل",
+"workshop_edit_image": "دیدن یا ویرایش ایمیج",
 "workshop_open_as_drive": "باز کردن به‌عنوان درایو",
 "localimage_title_v2": "باز شده به‌عنوان درایو",
 "localimage_open_v2": "باز کردن یک ایمیج به‌عنوان درایو…",

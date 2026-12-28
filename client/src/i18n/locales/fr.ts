@@ -7903,7 +7903,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "shared_folders_description": "Les dossiers que vous atteignez par le réseau : votre NAS et vos serveurs, et les disques Mesh identiques sur chaque appareil.",
 "workshop_title": "Atelier",
 "open_workshop": "Ouvrir l'Atelier",
-"workshop_look_inside": "Voir l'intérieur",
+"workshop_edit_image": "Voir ou modifier une image",
 "workshop_open_as_drive": "Ouvrir comme un disque",
 "localimage_title_v2": "Ouvertes comme disques",
 "localimage_open_v2": "Ouvrir une image comme un disque…",

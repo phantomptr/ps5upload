@@ -2427,7 +2427,7 @@ direct Edit files action is not offered for compressed containers. A successful 
 does not establish that a firmware permits writable mounting.
 
 **Q: Can I look inside a game image without mounting it on the PS5?**
-Yes: **Workshop → Look Inside** opens any image ps5upload reads (`.exfat`, `.ffpkg`,
+Yes: **Workshop → View or edit an image** opens any image ps5upload reads (`.exfat`, `.ffpkg`,
 `.ffpfs`, `.ffpfsc` and debug `.pkg`) that is on the machine the engine runs on, without a
 mount, wherever the engine runs. Browse its folders with their sizes and save any file or
 folder to the computer (checked against the image). For images (not packages) you can also add,

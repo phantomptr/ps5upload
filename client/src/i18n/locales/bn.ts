@@ -7888,7 +7888,7 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "shared_folders_description": "নেটওয়ার্কে যেসব ফোল্ডারে যান: আপনার NAS ও সার্ভার, আর মেশ ড্রাইভ যা প্রতিটি ডিভাইসে একই থাকে।",
 "workshop_title": "ওয়ার্কশপ",
 "open_workshop": "ওয়ার্কশপ খুলুন",
-"workshop_look_inside": "ভেতরে দেখুন",
+"workshop_edit_image": "ইমেজ দেখুন বা সম্পাদনা করুন",
 "workshop_open_as_drive": "ড্রাইভ হিসেবে খুলুন",
 "localimage_title_v2": "ড্রাইভ হিসেবে খোলা",
 "localimage_open_v2": "একটি ইমেজ ড্রাইভ হিসেবে খুলুন…",

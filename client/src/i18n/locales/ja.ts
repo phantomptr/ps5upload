@@ -7906,7 +7906,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "shared_folders_description": "ネットワーク経由で使うフォルダー：NAS やサーバー、そしてどのデバイスでも同じ内容に保たれるメッシュドライブ。",
 "workshop_title": "ワークショップ",
 "open_workshop": "ワークショップを開く",
-"workshop_look_inside": "中身を見る",
+"workshop_edit_image": "イメージを表示・編集",
 "workshop_open_as_drive": "ドライブとして開く",
 "localimage_title_v2": "ドライブとして開いたイメージ",
 "localimage_open_v2": "イメージをドライブとして開く…",

@@ -7904,7 +7904,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "shared_folders_description": "네트워크로 접근하는 폴더: NAS와 서버, 그리고 모든 기기에서 똑같이 유지되는 메시 드라이브.",
 "workshop_title": "작업실",
 "open_workshop": "작업실 열기",
-"workshop_look_inside": "안 들여다보기",
+"workshop_edit_image": "이미지 보기 또는 편집",
 "workshop_open_as_drive": "드라이브로 열기",
 "localimage_title_v2": "드라이브로 연 이미지",
 "localimage_open_v2": "이미지를 드라이브로 열기…",

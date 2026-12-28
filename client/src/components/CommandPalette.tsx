@@ -77,6 +77,22 @@ const NAV_KEYWORDS: Record<string, string[]> = {
   "/faq": ["help"],
 };
 
+/** The Workshop's image editor. "Workshop" as the answer to "edit image" did not say that it is there. */
+export const IMAGE_EDITOR = "/workshop?view=inside";
+export const IMAGE_EDITOR_KEYWORDS = [
+  "edit image",
+  "edit exfat",
+  "exfat",
+  "ffpkg",
+  "ffpfs",
+  "ffpfsc",
+  "look inside",
+  "open image",
+  "replace file",
+  "extract",
+  "backport",
+];
+
 interface Command {
   id: string;
   label: string;
@@ -233,6 +249,7 @@ function useCommands(
       ...screens.map((i) => nav(i.to, i.key, i.fallback, NAV_KEYWORDS[i.to])),
       // Tabs worth jumping to directly.
       nav("/payloads?tab=send", "payloads_tab_send", "Send payload", ["send payload"]),
+      nav(IMAGE_EDITOR, "workshop_edit_image", "View or edit an image", IMAGE_EDITOR_KEYWORDS),
       // Logs and Audit log are tabs of Activity & logs; About and What's new tabs of Help.
       nav("/tasks?tab=logs", "logs", "Logs", ["errors", "app log"]),
       nav("/tasks?tab=logs&log=kernel", "logs_tab_kernel", "Kernel log", ["dmesg", "klog"]),

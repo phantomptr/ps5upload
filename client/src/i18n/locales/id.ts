@@ -7897,7 +7897,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "shared_folders_description": "Folder yang Anda jangkau lewat jaringan: NAS dan server Anda, serta Drive Mesh yang tetap sama di setiap perangkat.",
 "workshop_title": "Bengkel",
 "open_workshop": "Buka Bengkel",
-"workshop_look_inside": "Lihat Isinya",
+"workshop_edit_image": "Lihat atau edit image",
 "workshop_open_as_drive": "Buka sebagai Drive",
 "localimage_title_v2": "Dibuka sebagai drive",
 "localimage_open_v2": "Buka image sebagai drive…",

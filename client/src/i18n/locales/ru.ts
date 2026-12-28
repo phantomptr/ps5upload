@@ -7842,7 +7842,7 @@ library_compressed_hint: "Для запуска сжатых образов ну
 "shared_folders_description": "Папки, доступные по сети: ваш NAS и серверы, а также Mesh-диски, одинаковые на всех устройствах.",
 "workshop_title": "Мастерская",
 "open_workshop": "Открыть Мастерскую",
-"workshop_look_inside": "Заглянуть внутрь",
+"workshop_edit_image": "Просмотр или правка образа",
 "workshop_open_as_drive": "Открыть как диск",
 "localimage_title_v2": "Открыты как диски",
 "localimage_open_v2": "Открыть образ как диск…",

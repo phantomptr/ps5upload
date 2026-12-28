@@ -7842,7 +7842,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "shared_folders_description": "Le cartelle che raggiungi in rete: il tuo NAS e i server, e le unità Mesh che restano uguali su ogni dispositivo.",
 "workshop_title": "Officina",
 "open_workshop": "Apri Officina",
-"workshop_look_inside": "Guarda dentro",
+"workshop_edit_image": "Vedi o modifica un'immagine",
 "workshop_open_as_drive": "Apri come unità",
 "localimage_title_v2": "Aperte come unità",
 "localimage_open_v2": "Apri un'immagine come unità…",

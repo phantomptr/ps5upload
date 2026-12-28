@@ -7901,7 +7901,7 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "shared_folders_description": "नेटवर्क पर पहुँचे जाने वाले फ़ोल्डर: आपका NAS और सर्वर, और मेश ड्राइव जो हर डिवाइस पर एक जैसे रहते हैं।",
 "workshop_title": "वर्कशॉप",
 "open_workshop": "वर्कशॉप खोलें",
-"workshop_look_inside": "अंदर देखें",
+"workshop_edit_image": "इमेज देखें या संपादित करें",
 "workshop_open_as_drive": "ड्राइव की तरह खोलें",
 "localimage_title_v2": "ड्राइव की तरह खुली",
 "localimage_open_v2": "इमेज को ड्राइव की तरह खोलें…",

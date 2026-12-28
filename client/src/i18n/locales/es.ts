@@ -7842,7 +7842,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "shared_folders_description": "Carpetas a las que llegas por la red: tu NAS y servidores, y las unidades Mesh que se mantienen iguales en cada dispositivo.",
 "workshop_title": "Taller",
 "open_workshop": "Abrir el Taller",
-"workshop_look_inside": "Ver el interior",
+"workshop_edit_image": "Ver o editar una imagen",
 "workshop_open_as_drive": "Abrir como unidad",
 "localimage_title_v2": "Abiertas como unidades",
 "localimage_open_v2": "Abrir una imagen como unidad…",

@@ -7842,7 +7842,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "shared_folders_description": "透過網路存取的資料夾：你的 NAS 和伺服器，以及在每台裝置上保持一致的同步磁碟。",
 "workshop_title": "工坊",
 "open_workshop": "開啟工坊",
-"workshop_look_inside": "查看內容",
+"workshop_edit_image": "檢視或編輯映像",
 "workshop_open_as_drive": "以磁碟開啟",
 "localimage_title_v2": "已以磁碟開啟",
 "localimage_open_v2": "將映像以磁碟開啟…",

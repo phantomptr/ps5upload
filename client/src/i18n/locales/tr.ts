@@ -7895,7 +7895,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "shared_folders_description": "Ağ üzerinden eriştiğiniz klasörler: NAS'ınız ve sunucularınız, ve her cihazda aynı kalan Mesh Sürücüler.",
 "workshop_title": "Atölye",
 "open_workshop": "Atölye'yi aç",
-"workshop_look_inside": "İçine Bak",
+"workshop_edit_image": "İmajı görüntüle veya düzenle",
 "workshop_open_as_drive": "Sürücü Olarak Aç",
 "localimage_title_v2": "Sürücü olarak açılanlar",
 "localimage_open_v2": "Bir imajı sürücü olarak aç…",

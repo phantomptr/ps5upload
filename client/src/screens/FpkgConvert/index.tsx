@@ -1124,7 +1124,7 @@ export default function WorkshopScreen() {
       <div className="flex flex-wrap gap-2 border-t border-[var(--color-border)] pt-2.5">
         {lookable && !inside && (
           <Button size="sm" variant="secondary" leftIcon={<FolderSearch size={14} />} onClick={() => setInside(true)}>
-            {tr("workshop_look_inside", undefined, "Look Inside")}
+            {tr("workshop_edit_image", undefined, "View or edit an image")}
           </Button>
         )}
         {folderable && (
@@ -1406,9 +1406,21 @@ export default function WorkshopScreen() {
           "Make a package, a game image or a folder from a game, or look inside an image. The work runs on this computer. To send a game as it is, use {send}.",
         )}
         right={
-          <Button variant="secondary" size="sm" leftIcon={<Send size={14} />} onClick={() => navigate("/send")}>
-            {tr("send_title_v2", undefined, "Upload & Install")}
-          </Button>
+          <>
+            {/* Also without a game picked: it was only offered once one was (#246). */}
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<FolderSearch size={14} />}
+              onClick={() => setInside(true)}
+              data-testid="workshop-edit-image"
+            >
+              {tr("workshop_edit_image", undefined, "View or edit an image")}
+            </Button>
+            <Button variant="secondary" size="sm" leftIcon={<Send size={14} />} onClick={() => navigate("/send")}>
+              {tr("send_title_v2", undefined, "Upload & Install")}
+            </Button>
+          </>
         }
       />
 

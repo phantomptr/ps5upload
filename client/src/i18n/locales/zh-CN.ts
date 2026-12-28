@@ -7848,7 +7848,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "shared_folders_description": "通过网络访问的文件夹：你的 NAS 和服务器，以及在每台设备上保持一致的同步盘。",
 "workshop_title": "工坊",
 "open_workshop": "打开工坊",
-"workshop_look_inside": "查看内容",
+"workshop_edit_image": "查看或编辑镜像",
 "workshop_open_as_drive": "作为磁盘打开",
 "localimage_title_v2": "已作为磁盘打开",
 "localimage_open_v2": "将镜像作为磁盘打开…",

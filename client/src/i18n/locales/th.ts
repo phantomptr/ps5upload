@@ -7894,7 +7894,7 @@ library_compressed_hint: "อิมเมจที่บีบอัดต้อ
 "shared_folders_description": "โฟลเดอร์ที่เข้าถึงผ่านเครือข่าย: NAS และเซิร์ฟเวอร์ของคุณ และ เมชไดรฟ์ ที่เหมือนกันทุกอุปกรณ์",
 "workshop_title": "เวิร์กช็อป",
 "open_workshop": "เปิดเวิร์กช็อป",
-"workshop_look_inside": "ดูข้างใน",
+"workshop_edit_image": "ดูหรือแก้ไขอิมเมจ",
 "workshop_open_as_drive": "เปิดเป็นไดรฟ์",
 "localimage_title_v2": "เปิดเป็นไดรฟ์อยู่",
 "localimage_open_v2": "เปิดอิมเมจเป็นไดรฟ์…",

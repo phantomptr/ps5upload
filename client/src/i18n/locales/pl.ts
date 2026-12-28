@@ -8125,7 +8125,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "shared_folders_description": "Foldery dostępne przez sieć: Twój NAS i serwery oraz dyski Mesh, które są takie same na każdym urządzeniu.",
 "workshop_title": "Warsztat",
 "open_workshop": "Otwórz Warsztat",
-"workshop_look_inside": "Zajrzyj do środka",
+"workshop_edit_image": "Zobacz lub edytuj obraz",
 "workshop_open_as_drive": "Otwórz jako dysk",
 "localimage_title_v2": "Otwarte jako dyski",
 "localimage_open_v2": "Otwórz obraz jako dysk…",

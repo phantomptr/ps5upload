@@ -7902,7 +7902,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "shared_folders_description": "Pastas que você acessa pela rede: seu NAS e servidores, e os drives Mesh que ficam iguais em todos os dispositivos.",
 "workshop_title": "Oficina",
 "open_workshop": "Abrir a Oficina",
-"workshop_look_inside": "Ver por dentro",
+"workshop_edit_image": "Ver ou editar uma imagem",
 "workshop_open_as_drive": "Abrir como unidade",
 "localimage_title_v2": "Abertas como unidades",
 "localimage_open_v2": "Abrir uma imagem como unidade…",

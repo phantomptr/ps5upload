@@ -7928,7 +7928,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "shared_folders_description": "Ordner, die du übers Netzwerk erreichst: dein NAS und deine Server sowie Mesh-Laufwerke, die auf jedem Gerät gleich bleiben.",
 "workshop_title": "Werkstatt",
 "open_workshop": "Werkstatt öffnen",
-"workshop_look_inside": "Hineinsehen",
+"workshop_edit_image": "Image ansehen oder bearbeiten",
 "workshop_open_as_drive": "Als Laufwerk öffnen",
 "localimage_title_v2": "Als Laufwerk geöffnet",
 "localimage_open_v2": "Image als Laufwerk öffnen…",
