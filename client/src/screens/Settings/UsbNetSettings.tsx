@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { Badge, Button, Input, Select, Toggle } from "../../components";
 import { formatBytes } from "../../lib/format";
+import { formatNumber } from "../../lib/formatDate";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { consoleKnownDown, useConsoleKnownDown } from "../../lib/consoleKnownDown";
 import { useTr, type Translator } from "../../state/lang";
@@ -10,6 +11,7 @@ import { useUsbStreamInstallStore } from "../../state/usbStreamInstall";
 import {
   isIpv4,
   linkLong,
+  missedMany,
   usbNetOp,
   usbNetStatus,
   UsbNetUnsupportedError,
@@ -196,6 +198,15 @@ export function UsbNetCard({
                 "usbnet_large_counts",
                 { big: st.rx_too_large ?? 0, chip: st.rx_csum_chip ?? 0, soft: st.rx_csum_soft ?? 0 },
                 `Too large and dropped: ${st.rx_too_large ?? 0} · Checked by the adapter: ${st.rx_csum_chip ?? 0} · Checked by the PS5: ${st.rx_csum_soft ?? 0}`,
+              )}
+            </div>
+          )}
+          {st.enabled && st.large_packets === false && missedMany(st.last_run) && (
+            <div className="text-xs text-[var(--color-warn)]" data-testid="usbnet-missed">
+              {tr(
+                "usbnet_missed",
+                { missed: formatNumber(st.last_run.missed), all: formatNumber(st.last_run.rx) },
+                `When it was last in use, the adapter missed ${formatNumber(st.last_run.missed)} of ${formatNumber(st.last_run.rx)} packets, which slows transfers down: turn on “Large packets” below first.`,
               )}
             </div>
           )}

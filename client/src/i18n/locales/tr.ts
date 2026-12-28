@@ -11852,6 +11852,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "usbnet_packets_large": "Paket boyutu (MTU): {mtu} · büyük paketler açık",
 "usbnet_large_counts": "Çok büyük olduğu için atılan: {big} · Adaptörün denetlediği: {chip} · PS5'in denetlediği: {soft}",
 "usbnet_large_fallback": "Büyük paketler açılamadı, bu yüzden adaptör normal paketleri kullanıyor. Ayrıntılar: {err}",
+"usbnet_missed": "Son kullanımında bağdaştırıcı {all} paketin {missed} tanesini kaçırdı; bu, aktarımları yavaşlatır: önce aşağıdaki “Büyük paketler” seçeneğini açın.",
 "usbnet_mtu_label": "Büyük paket boyutu",
 "usbnet_mtu_16k": "16K (yalnızca doğrudan kablo)",
 "usbnet_rx_kib_label": "USB aktarım boyutu",

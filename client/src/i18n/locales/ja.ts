@@ -11863,6 +11863,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "usbnet_packets_large": "パケットサイズ (MTU): {mtu} · 大きなパケット オン",
 "usbnet_large_counts": "大きすぎて破棄: {big} · アダプターが検査: {chip} · PS5 が検査: {soft}",
 "usbnet_large_fallback": "大きなパケットをオンにできなかったため、アダプターは通常のパケットを使っています。 詳細: {err}",
+"usbnet_missed": "前回の使用時、アダプターは {all} 個中 {missed} 個のパケットを取りこぼしており、転送が遅くなります。まず下の「大きなパケット」をオンにしてください。",
 "usbnet_mtu_label": "大きいパケットのサイズ",
 "usbnet_mtu_16k": "16K(直結ケーブルのみ)",
 "usbnet_rx_kib_label": "USB 転送サイズ",

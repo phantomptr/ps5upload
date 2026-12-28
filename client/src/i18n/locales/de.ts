@@ -11853,6 +11853,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "usbnet_packets_large": "Paketgröße (MTU): {mtu} · große Pakete an",
 "usbnet_large_counts": "Zu groß und verworfen: {big} · Vom Adapter geprüft: {chip} · Von der PS5 geprüft: {soft}",
 "usbnet_large_fallback": "Große Pakete ließen sich nicht einschalten, der Adapter nutzt daher normale Pakete. Einzelheiten: {err}",
+"usbnet_missed": "Als er zuletzt in Betrieb war, hat der Adapter {missed} von {all} Paketen verpasst, was Übertragungen langsamer macht: Schalte zuerst unten „Große Pakete“ ein.",
 "usbnet_mtu_label": "Größe großer Pakete",
 "usbnet_mtu_16k": "16K (nur Direktkabel)",
 "usbnet_rx_kib_label": "USB-Übertragungsgröße",

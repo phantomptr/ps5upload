@@ -11845,6 +11845,7 @@ backup_restore_partial: "الملفات المستعادة: {count}؛ تعذّر
 "usbnet_packets_large": "حجم الحزمة (MTU): {mtu} · الحزم الكبيرة مفعّلة",
 "usbnet_large_counts": "كبيرة جدًا وأُسقطت: {big} · تحقّق منها المحوّل: {chip} · تحقّق منها PS5: {soft}",
 "usbnet_large_fallback": "تعذّر تفعيل الحزم الكبيرة، لذا يستخدم المحوّل الحزم العادية. التفاصيل: {err}",
+"usbnet_missed": "في آخر استخدام له، فوّت المحوّل {missed} من أصل {all} حزمة، وهذا يبطئ عمليات النقل: فعّل أولاً «حزم كبيرة» أدناه.",
 "usbnet_mtu_label": "حجم الحزم الكبيرة",
 "usbnet_mtu_16k": "16K (كابل مباشر فقط)",
 "usbnet_rx_kib_label": "حجم نقل USB",

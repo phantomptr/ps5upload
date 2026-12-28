@@ -11799,6 +11799,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "usbnet_packets_large": "Dimensione dei pacchetti (MTU): {mtu} · pacchetti grandi attivi",
 "usbnet_large_counts": "Troppo grandi e scartati: {big} · Controllati dall'adattatore: {chip} · Controllati dalla PS5: {soft}",
 "usbnet_large_fallback": "Non è stato possibile attivare i pacchetti grandi, quindi l'adattatore usa pacchetti normali. Dettagli: {err}",
+"usbnet_missed": "Durante l'ultimo utilizzo l'adattatore ha perso {missed} pacchetti su {all}, e questo rallenta i trasferimenti: attiva prima “Pacchetti grandi” qui sotto.",
 "usbnet_mtu_label": "Dimensione dei pacchetti grandi",
 "usbnet_mtu_16k": "16K (solo cavo diretto)",
 "usbnet_rx_kib_label": "Dimensione dei trasferimenti USB",

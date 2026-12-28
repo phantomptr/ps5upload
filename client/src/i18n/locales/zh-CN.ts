@@ -11805,6 +11805,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "usbnet_packets_large": "数据包大小 (MTU)：{mtu} · 大数据包已开启",
 "usbnet_large_counts": "过大被丢弃：{big} · 由适配器校验：{chip} · 由 PS5 校验：{soft}",
 "usbnet_large_fallback": "无法开启大数据包，适配器正在使用普通数据包。 详情：{err}",
+"usbnet_missed": "上次使用时，适配器漏掉了 {all} 个数据包中的 {missed} 个，这会拖慢传输：请先打开下方的“大数据包”。",
 "usbnet_mtu_label": "大包大小",
 "usbnet_mtu_16k": "16K(仅限直连网线)",
 "usbnet_rx_kib_label": "USB 传输大小",

@@ -12082,6 +12082,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "usbnet_packets_large": "Rozmiar pakietu (MTU): {mtu} · duże pakiety włączone",
 "usbnet_large_counts": "Za duże i odrzucone: {big} · Sprawdzone przez kartę: {chip} · Sprawdzone przez PS5: {soft}",
 "usbnet_large_fallback": "Nie udało się włączyć dużych pakietów, więc karta używa normalnych pakietów. Szczegóły: {err}",
+"usbnet_missed": "Podczas ostatniego użycia adapter pominął {missed} z {all} pakietów, co spowalnia transfery: najpierw włącz poniżej „Duże pakiety”.",
 "usbnet_mtu_label": "Rozmiar dużych pakietów",
 "usbnet_mtu_16k": "16K (tylko kabel bezpośredni)",
 "usbnet_rx_kib_label": "Rozmiar transferu USB",

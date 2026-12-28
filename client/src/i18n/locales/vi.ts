@@ -11847,6 +11847,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "usbnet_packets_large": "Kích thước gói tin (MTU): {mtu} · gói tin lớn đang bật",
 "usbnet_large_counts": "Quá lớn và bị loại bỏ: {big} · Bộ chuyển đổi đã kiểm tra: {chip} · PS5 đã kiểm tra: {soft}",
 "usbnet_large_fallback": "Không bật được gói tin lớn nên bộ chuyển đổi đang dùng gói tin bình thường. Chi tiết: {err}",
+"usbnet_missed": "Trong lần dùng gần nhất, bộ chuyển đổi đã bỏ lỡ {missed} trên {all} gói tin, khiến việc truyền chậm lại: trước tiên hãy bật “Gói tin lớn” bên dưới.",
 "usbnet_mtu_label": "Kích thước gói lớn",
 "usbnet_mtu_16k": "16K (chỉ cáp nối thẳng)",
 "usbnet_rx_kib_label": "Kích thước truyền USB",

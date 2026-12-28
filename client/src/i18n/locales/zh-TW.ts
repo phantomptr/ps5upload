@@ -11799,6 +11799,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "usbnet_packets_large": "封包大小 (MTU)：{mtu} · 大型封包已開啟",
 "usbnet_large_counts": "過大而丟棄：{big} · 由轉接器檢查：{chip} · 由 PS5 檢查：{soft}",
 "usbnet_large_fallback": "無法開啟大型封包，轉接器正在使用一般封包。 詳細資訊：{err}",
+"usbnet_missed": "上次使用時，轉接器漏掉了 {all} 個封包中的 {missed} 個，這會拖慢傳輸：請先開啟下方的「大型封包」。",
 "usbnet_mtu_label": "大封包大小",
 "usbnet_mtu_16k": "16K(僅限直連網路線)",
 "usbnet_rx_kib_label": "USB 傳輸大小",

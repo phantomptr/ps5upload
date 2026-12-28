@@ -11861,6 +11861,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "usbnet_packets_large": "패킷 크기 (MTU): {mtu} · 큰 패킷 켜짐",
 "usbnet_large_counts": "너무 커서 버림: {big} · 어댑터가 검사: {chip} · PS5가 검사: {soft}",
 "usbnet_large_fallback": "큰 패킷을 켤 수 없어 어댑터가 일반 패킷을 사용하고 있습니다. 자세히: {err}",
+"usbnet_missed": "마지막으로 사용했을 때 어댑터가 패킷 {all}개 중 {missed}개를 놓쳤으며, 이로 인해 전송이 느려집니다. 먼저 아래의 “큰 패킷”을 켜세요.",
 "usbnet_mtu_label": "큰 패킷 크기",
 "usbnet_mtu_16k": "16K(직결 케이블 전용)",
 "usbnet_rx_kib_label": "USB 전송 크기",

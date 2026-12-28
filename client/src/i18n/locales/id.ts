@@ -11854,6 +11854,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "usbnet_packets_large": "Ukuran paket (MTU): {mtu} · paket besar aktif",
 "usbnet_large_counts": "Terlalu besar dan dibuang: {big} · Diperiksa oleh adaptor: {chip} · Diperiksa oleh PS5: {soft}",
 "usbnet_large_fallback": "Paket besar tidak dapat diaktifkan, jadi adaptor memakai paket normal. Detail: {err}",
+"usbnet_missed": "Saat terakhir digunakan, adaptor melewatkan {missed} dari {all} paket, yang memperlambat transfer: aktifkan dulu “Paket besar” di bawah.",
 "usbnet_mtu_label": "Ukuran paket besar",
 "usbnet_mtu_16k": "16K (hanya kabel langsung)",
 "usbnet_rx_kib_label": "Ukuran transfer USB",

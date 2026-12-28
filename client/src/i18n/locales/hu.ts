@@ -12137,6 +12137,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "usbnet_packets_large": "Csomagméret (MTU): {mtu} · nagy csomagok bekapcsolva",
 "usbnet_large_counts": "Túl nagy, eldobva: {big} · Az adapter ellenőrizte: {chip} · A PS5 ellenőrizte: {soft}",
 "usbnet_large_fallback": "A nagy csomagokat nem sikerült bekapcsolni, ezért az adapter normál csomagokat használ. Részletek: {err}",
+"usbnet_missed": "Legutóbbi használatakor az adapter {all} csomagból {missed} darabot elszalasztott, ami lassítja az átvitelt: először kapcsold be lent a „Nagy csomagok” beállítást.",
 "usbnet_mtu_label": "Nagy csomagok mérete",
 "usbnet_mtu_16k": "16K (csak közvetlen kábel)",
 "usbnet_rx_kib_label": "USB-átvitel mérete",

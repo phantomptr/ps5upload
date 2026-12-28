@@ -33,6 +33,9 @@
 //!   `{mtu16k, classic, rx_kib}` is the setting; `rx_mode` (`pipelined`, `classic`, or empty while
 //!   it does not run), `rx_kib`, `rx_buffers`, `big_buffers`, `rx_whole`, `rx_chained` are the
 //!   running adapter's, and `rx_why` / `mtu_why` say why a size asked for is not in use.
+//!   `last_run` (null when not known) is what the adapter's chip counted in its last run that has
+//!   ended: `{rx, missed}`, received packets and those it had no room for. From the adapter's own
+//!   log on the console, read once a minute at most and not while a job runs there.
 //! * `POST /api/ps5/usbnet` `{addr, op, ip?, mask?, gateway?}`: `op` is `status`, `enable`,
 //!   `disable` (the setting, kept on the console), `address` (`ip` a static IPv4 address with
 //!   optional `mask` and `gateway`; `ip` "" goes back to DHCP), `large_on` / `large_off`
@@ -48,6 +51,10 @@
 //!
 //! The console's built-in network is never touched. Errors are `{error, reason}`; `unsupported`
 //! (501) when the helper is older than the feature.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -86,6 +93,9 @@ fn reply(addr: &str, r: anyhow::Result<Option<Value>>) -> Response {
             crate::usbnet_engine::note_answer(addr, &v);
             if let Some(o) = v.as_object_mut() {
                 o.insert("route".into(), crate::usbnet_engine::route_json(addr));
+                if o.get("enabled").and_then(Value::as_bool) == Some(true) {
+                    o.insert("last_run".into(), last_run(addr));
+                }
             }
             Json(v).into_response()
         }
@@ -107,6 +117,46 @@ fn reply(addr: &str, r: anyhow::Result<Option<Value>>) -> Response {
             (code, Json(json!({ "error": format!("{e:#}"), "reason": reason }))).into_response()
         }
     }
+}
+
+/// The adapter's log on the console (`payload/include/usbnet_proto.h`): it starts a new one at 256 KiB.
+const LOG: &str = "/data/ps5upload/usbnet/usbnet.log";
+const LOG_TAIL: u64 = 64 * 1024;
+const LAST_RUN_EVERY: Duration = Duration::from_secs(60);
+
+/// The last `chip counters:` line of the log, written when the adapter stops
+/// (`payload/usbnet/vendor_regs.c`).
+fn last_run_in(log: &str) -> Option<Value> {
+    let line = log
+        .lines()
+        .rev()
+        .find_map(|l| l.split_once("chip counters: rx "))?
+        .1;
+    let (rx, rest) = line.split_once(" frames, ")?;
+    let missed = rest.split_once(" errors, ")?.1.split_once(" missed")?.0;
+    Some(json!({ "rx": rx.parse::<u64>().ok()?, "missed": missed.parse::<u64>().ok()? }))
+}
+
+fn last_run(addr: &str) -> Value {
+    type Read = (Instant, Value);
+    static SEEN: Mutex<BTreeMap<String, Read>> = Mutex::new(BTreeMap::new());
+    let seen = || SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = seen().get(addr).cloned();
+    let fresh = known
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() < LAST_RUN_EVERY);
+    if fresh || crate::helper_stop::jobs_running(addr) {
+        return known.map_or(Value::Null, |(_, v)| v);
+    }
+    let read = || {
+        let size = ps5upload_core::fs_ops::fs_stat(addr, LOG).ok()?.size;
+        let from = size.saturating_sub(LOG_TAIL);
+        let b = ps5upload_core::fs_ops::fs_read(addr, LOG, from, LOG_TAIL).ok()?;
+        last_run_in(&String::from_utf8_lossy(&b))
+    };
+    let v = read().unwrap_or(Value::Null);
+    seen().insert(addr.to_string(), (Instant::now(), v.clone()));
+    v
 }
 
 /// One call to the helper and its answer, off the async threads (the call, and the router's
@@ -152,4 +202,27 @@ pub(crate) async fn op(Json(req): Json<UsbnetBody>) -> Response {
         crate::log_at!(Info, "usbnet", "usbnet {addr}: {}", req.op.trim());
     }
     call(addr, op).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_run_is_the_last_counters_line_of_the_log() {
+        let log = "0.000 start, 2026-12-28 10:00:00 UTC, pid 90\n\
+            60.100 chip counters: rx 500 frames, 0 errors, 1 missed; tx 40 frames, 0 errors, 0 aborted, 0 underrun\n\
+            0.000 start, 2026-12-28 11:00:00 UTC, pid 91\n\
+            99.500 chip counters: rx 2014533 frames, 0 errors, 13146 missed; tx 9 frames, 0 errors, 0 aborted, 0 underrun\n\
+            99.600 stopped\n";
+        assert_eq!(
+            last_run_in(log),
+            Some(json!({ "rx": 2014533, "missed": 13146 }))
+        );
+        assert_eq!(
+            last_run_in("1.0 chip counters: unreadable, errno 5\n"),
+            None
+        );
+        assert_eq!(last_run_in(""), None);
+    }
 }
