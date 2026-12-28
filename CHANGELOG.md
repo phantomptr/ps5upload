@@ -17,6 +17,7 @@ What's new in ps5upload, written for humans.
 - **A computer you rename also shows its new name on a PS5 that is just idle.**
 - **Files on a phone shows more at once (#936).** The rows are one flat list with larger icons and the date on the right. The bottom bar is lower on every page.
 - **PlayStation Portal: the on-screen controller stays away (#1358),** because the Portal has its own controls. You can still switch it on in **Play**. **Bug Report** should no longer open the keyboard by itself. Not tried on a real Portal.
+- **The log says where the signal to wake a PS5 went (#1386),** also without detailed logs.
 - **The PS5Upload logo no longer turns into a question mark on a Mac (#1394).** It's part of the app now instead of a file that has to load.
 
 ## 14.0.13

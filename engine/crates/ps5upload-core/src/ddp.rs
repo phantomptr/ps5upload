@@ -640,8 +640,10 @@ fn send_wake(pkt: Vec<u8>, addr: SocketAddr, gap: Duration) -> Result<Vec<SendTr
             "could not send WAKEUP to {addr}: no network on this computer reaches it ({why})"
         ));
     }
+    // In every log, not only the detailed one: where it went is the first question when a PS5
+    // stays asleep (#1386).
     crate::clog!(
-        Debug,
+        Info,
         "wake",
         "ddp: {addr}: WAKEUP 1 of {WAKE_SENDS} handed to the system: {}",
         said(&tries)
