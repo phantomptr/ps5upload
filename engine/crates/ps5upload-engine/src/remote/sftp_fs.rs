@@ -140,6 +140,9 @@ impl SftpFs {
         config.inactivity_timeout = Some(Duration::from_secs(300));
         // A session waits while a big file comes off the console: without these it ended after
         // the five minutes above, and the file was then written to nothing.
+        // Requests are small and files are read side by side over the one connection: without this
+        // each waited until the server had acknowledged the one before.
+        config.nodelay = true;
         config.keepalive_interval = Some(Duration::from_secs(60));
         let config = Arc::new(config);
         let connected = tokio::time::timeout(STEP, client::connect(config, addr.as_str(), handler))
@@ -283,6 +286,29 @@ struct SftpFile {
     host: String,
     path: String,
     size: u64,
+    /// `size` is the folder listing's: the first read asks the server too, at the same time.
+    listed: bool,
+}
+
+impl SftpFile {
+    /// Whether the file is what its folder listed.
+    async fn as_listed(&self) -> Result<(), RemoteError> {
+        let host = self.host.as_str();
+        let m = timed(host, "a file lookup", async {
+            self.sftp
+                .metadata(self.path.clone())
+                .await
+                .map_err(|e| sftp_err(host, e))
+        })
+        .await?;
+        if m.is_dir() {
+            return Err(RemoteError::NotFound(format!("{} is a folder", self.path)));
+        }
+        match m.size.unwrap_or(0) {
+            n if n == self.size => Ok(()),
+            n => Err(super::not_as_listed(&self.path, n, self.size)),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -295,6 +321,16 @@ impl RemoteFile for SftpFile {
         if offset >= self.size || len == 0 {
             return Ok(Vec::new());
         }
+        if self.listed && offset == 0 {
+            let (same, read) = tokio::join!(self.as_listed(), self.read(offset, len));
+            return same.and(read);
+        }
+        self.read(offset, len).await
+    }
+}
+
+impl SftpFile {
+    async fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
         let len = len.min(self.size - offset) as usize;
         let host = self.host.as_str();
         let mut f = timed(host, "a read", async {
@@ -375,6 +411,17 @@ impl RemoteFs for SftpFs {
             host: self.host.clone(),
             path: under(&self.home, path),
             size: e.size,
+            listed: false,
+        }))
+    }
+
+    async fn open_listed(&self, path: &str, size: u64) -> Result<Arc<dyn RemoteFile>, RemoteError> {
+        Ok(Arc::new(SftpFile {
+            sftp: Arc::clone(&self.sftp),
+            host: self.host.clone(),
+            path: under(&self.home, path),
+            size,
+            listed: true,
         }))
     }
 

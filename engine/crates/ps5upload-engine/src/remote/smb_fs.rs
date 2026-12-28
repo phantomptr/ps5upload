@@ -12,7 +12,8 @@ use tokio::sync::Mutex;
 use super::store::{Connection, Secret};
 use super::{Entry, Page, RemoteError, RemoteFile, RemoteFs};
 
-type PendingCloses = Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<Result<(), smb2::Error>>>>>;
+type PendingClose = tokio::task::JoinHandle<Result<(), smb2::Error>>;
+type PendingCloses = Arc<std::sync::Mutex<Vec<PendingClose>>>;
 
 pub struct SmbFs {
     session: Mutex<(smb2::SmbClient, smb2::Tree)>,
@@ -191,13 +192,50 @@ impl SmbFs {
         })
     }
 
+    /// Opens `path`, with the session held only to take what the open needs: the crate sends for
+    /// many tasks at once, and with the session held to the server's answer the files of an upload
+    /// were opened one round trip after another, however many readers it had.
+    async fn reader(&self, path: &str) -> Result<smb2::FileReader, RemoteError> {
+        let opened = {
+            let s = self.session.lock().await;
+            let (client, tree) = &*s;
+            client.connection_for(tree).map(|c| (c, tree.clone()))
+        };
+        if let Ok((conn, tree)) = opened {
+            match Arc::new(tree).open_file_reader(conn, path).await {
+                // Behind a link to another share: the client below follows it.
+                Err(e) if e.kind() == smb2::ErrorKind::DfsReferral => {}
+                r => return r.map_err(|e| map_err(&self.host, e)),
+            }
+        }
+        let mut s = self.session.lock().await;
+        let (client, tree) = &mut *s;
+        client
+            .open_file_reader(tree, path)
+            .await
+            .map_err(|e| map_err(&self.host, e))
+    }
+
+    /// Waits for every file that is still being closed.
     async fn finish_closes(&self) -> Result<(), RemoteError> {
-        let pending = std::mem::take(
-            &mut *self
+        self.closes(|_| true).await
+    }
+
+    /// What became of the files closed by now, without waiting for the others.
+    async fn finished_closes(&self) -> Result<(), RemoteError> {
+        self.closes(|close| close.is_finished()).await
+    }
+
+    async fn closes(&self, which: impl Fn(&PendingClose) -> bool) -> Result<(), RemoteError> {
+        let pending: Vec<_> = {
+            let mut all = self
                 .pending_closes
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()),
-        );
+                .unwrap_or_else(|e| e.into_inner());
+            let (now, later) = std::mem::take(&mut *all).into_iter().partition(which);
+            *all = later;
+            now
+        };
         let mut error = None;
         for close in pending {
             match close.await {
@@ -342,18 +380,13 @@ impl RemoteFs for SmbFs {
 
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError> {
         // A file already read that wouldn't close says nothing about this one.
-        if let Err(e) = self.finish_closes().await {
+        if let Err(e) = self.finished_closes().await {
             crate::log_warn!(
                 "remote smb: closing an earlier file on {} failed: {e}",
                 self.host
             );
         }
-        let mut s = self.session.lock().await;
-        let (client, tree) = &mut *s;
-        let reader = client
-            .open_file_reader(tree, &share_path(path))
-            .await
-            .map_err(|e| map_err(&self.host, e))?;
+        let reader = self.reader(&share_path(path)).await?;
         let size = reader.size();
         Ok(Arc::new(SmbFile {
             reader: Some(reader),

@@ -24,6 +24,18 @@ pub(crate) async fn check(fs: &dyn RemoteFs, root: &str) {
         let n = e.size.min(16);
         let head = f.read_at(0, n).await.expect("read the head");
         assert_eq!(head.len() as u64, n, "{p}");
+        // Opened by the listing's word: the same bytes, and a wrong word does not pass.
+        let f = fs.open_listed(&p, e.size).await.expect("open by its size");
+        assert_eq!(f.read_at(0, n).await.expect("read the head"), head, "{p}");
+        if e.size > 0 {
+            for wrong in [e.size - 1, e.size + 1] {
+                let noticed = match fs.open_listed(&p, wrong).await {
+                    Ok(f) if f.size() == wrong && wrong > 0 => f.read_at(0, wrong).await.is_err(),
+                    _ => true,
+                };
+                assert!(noticed, "{p} is {} bytes, not {wrong}", e.size);
+            }
+        }
         if e.size > 4 {
             let tail = f.read_at(e.size - 2, 16).await.expect("read past the end");
             assert_eq!(tail.len(), 2, "a read past the end comes back short, {p}");

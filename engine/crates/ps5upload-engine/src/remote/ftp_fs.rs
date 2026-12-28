@@ -1530,7 +1530,13 @@ impl RemoteFile for FtpFile {
                     ftp.resume_transfer(at)
                         .await
                         .map_err(|e| map_err(host, e))?;
-                    ftp.retr_as_stream(path).await.map_err(|e| map_err(host, e))
+                    let stream = ftp
+                        .retr_as_stream(path)
+                        .await
+                        .map_err(|e| map_err(host, e))?;
+                    // Or the server's "done" waits for this one's acknowledgement.
+                    acknowledge(ftp).await;
+                    Ok(stream)
                 })
                 .await?
             }
