@@ -499,7 +499,7 @@ pub fn identify_set(lead: &Path, later: &[(PathBuf, u64)], total: u64, gap: bool
         // What it says of itself is in the part that is not whole: that is no damage.
         if later
             .last()
-            .is_some_and(|(p, _)| p.to_string_lossy().ends_with("_sc.pkg"))
+            .is_some_and(|(p, _)| super::split::container_stem(&p.to_string_lossy()).is_some())
             && info.error.as_deref() != Some(READ_FAILED)
         {
             info.error = None;
@@ -509,9 +509,30 @@ pub fn identify_set(lead: &Path, later: &[(PathBuf, u64)], total: u64, gap: bool
     info
 }
 
+/// A `Game_sc.pkg` that is only a PS5 package's container (#1391): no package by itself, although it
+/// reads like one.
+fn is_container_only(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .is_some_and(|n| super::split::container_stem(&n.to_string_lossy()).is_some());
+    named
+        && open_any(path)
+            .and_then(|(mut f, _)| super::split::start_of(&mut f))
+            .is_some_and(|start| super::split::is_ps5_container(&start))
+}
+
 fn identify_raw(path: &Path, kind: &str) -> Option<PkgInfo> {
     match kind {
-        "pkg" => Some(package(path, None)),
+        "pkg" => {
+            let mut info = package(path, None);
+            if info.error.is_none() && is_container_only(path) {
+                info.complete = false;
+                info.kind_reason = "the last file of a package in parts (_sc.pkg), without a \
+                                    first part here that it belongs to"
+                    .into();
+            }
+            Some(info)
+        }
         "mount.ffpfs" => Some(pfs_image(path)),
         "folder" | "mount.exfat" | "mount.ffpkg" | "mount.ffpfsc" => {
             Some(match crate::inspect::inspect_identity(path) {

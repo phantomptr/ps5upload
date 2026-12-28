@@ -170,15 +170,19 @@ describe("installRarPackages", () => {
     expect(splitPkgBytes("Big_0.pkg", 100, sibs)).toBe(150);
   });
 
-  it("does not install a set's _sc.pkg on its own (#1391)", async () => {
+  it("tries a _sc.pkg that was chosen, and never one that only came along with its set (#1391)", async () => {
     vi.mocked(rarPackages).mockResolvedValue([
       { path: "G/Up_0.pkg", size: 20 },
       { path: "G/Up_sc.pkg", size: 5 },
+      { path: "Other.pkg", size: 1 },
     ]);
-    probeAs({ "G/Up_0.pkg": { category: "gp", title_id: "PPSA1" }, "G/Up_sc.pkg": { category: "gp", title_id: "PPSA1" } });
-    const r = await installRarPackages({ host: HOST, archivePath: "/x/Up.zip" });
-    expect(r.outcomes.map((o) => o.entry)).toEqual(["G/Up_0.pkg"]);
-    expect(installFromConsolePath.mock.calls.map((c) => c[2])).toEqual([{ sizeBytes: 25 }]);
+    const info = { category: "gd", title_id: "CUSA1" };
+    probeAs({ "G/Up_0.pkg": info, "G/Up_sc.pkg": info, "Other.pkg": info });
+    const run = async (only?: string[]) =>
+      (await installRarPackages({ host: HOST, archivePath: "/x/Up.zip", only })).outcomes.map((o) => o.entry);
+    expect(await run()).toEqual(["G/Up_0.pkg", "G/Up_sc.pkg", "Other.pkg"]);
+    expect(await run(["G/Up_0.pkg"])).toEqual(["G/Up_0.pkg"]);
+    expect(await run(["G/Up_0.pkg", "G/Up_sc.pkg"])).toEqual(["G/Up_0.pkg", "G/Up_sc.pkg"]);
   });
 
   it("skips a patch whose base failed, and leaves every file in place", async () => {

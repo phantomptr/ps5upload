@@ -15,8 +15,8 @@ export function containerPartOf(name: string): string | null {
   return CONTAINER_PART.exec(name)?.[1].toLowerCase() ?? null;
 }
 
-/** `name` is a set's `Game_sc.pkg`, with the first part (`Game_0.pkg`) beside it: it installs with
- *  that one, although it looks like a package of its own. */
+/** `name` is what a set's `Game_sc.pkg` is called, with the first part (`Game_0.pkg`) beside it. A
+ *  name only: it can be a package of its own, which its header then says (isLonePart). */
 export function isContainerPart(name: string, siblings: readonly { name: string }[]): boolean {
   const stem = containerPartOf(name);
   if (stem === null) return false;
@@ -94,6 +94,16 @@ export function isLonePart(
   if (!head?.content_id) return namedAsLaterPart(name);
   const container = (head.kind as { kind?: string } | undefined)?.kind === "cnt_container";
   return containerPartOf(name) !== null && container && head.platform?.toLowerCase() === "ps5";
+}
+
+/** What was read of the file `name` on a PS5 says that it is only a PS5 package's container: a whole
+ *  PS5 package has a header around it that says how it is signed. */
+export function readAsContainer(
+  name: string,
+  meta: { platform?: string; authenticity?: string } | null,
+): boolean {
+  const signed = meta?.authenticity === "fake_debug" || meta?.authenticity === "retail";
+  return containerPartOf(name) !== null && meta?.platform === "ps5" && !signed;
 }
 
 /** `path` is one of the later parts of the package that starts at `first` and has `parts` files. */

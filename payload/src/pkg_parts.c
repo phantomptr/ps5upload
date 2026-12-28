@@ -1,6 +1,7 @@
 /* See include/pkg_parts.h. */
 #include "pkg_parts.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -32,6 +33,7 @@ struct pkg_parts {
     uint8_t first;    /* LAY_COUNTED: the first part's number, 0 or 1 */
     layout_t layout;
     unsigned sc;      /* LAY_NAMED: 1 when the last part is the "<base>_sc.pkg" */
+    char sc_end[8];   /* "sc.pkg", in the case the file has it */
     unsigned n, cap;
     part_t *part;
     uint64_t total;
@@ -84,11 +86,34 @@ static int name_part(const pkg_parts_t *p, layout_t lay, unsigned k, unsigned wi
 
 /* LAY_NAMED: "<base>_sc.pkg", the package's container in a file of its own. */
 static int sc_path(const pkg_parts_t *p, char *out, size_t cap) {
-    int w = snprintf(out, cap, "%.*ssc.pkg", (int)p->base_len, p->lead);
+    int w = snprintf(out, cap, "%.*s%s", (int)p->base_len, p->lead, p->sc_end[0] ? p->sc_end : "sc.pkg");
     return w > 0 && (size_t)w < cap ? 0 : -1;
 }
 
 static int regular(const char *path, struct stat *st) { return lstat(path, st) == 0 && S_ISREG(st->st_mode); }
+
+/* 1 when the "<base>_sc.pkg" is there, in any case ("_SC.PKG"): a drive can tell them apart. Its path
+ * in `path`, or the usual one when it is not. */
+static int find_sc(pkg_parts_t *p, char *path, size_t cap, struct stat *st) {
+    size_t dir_len = (size_t)(base_name(p->lead) - p->lead), stem = p->base_len - dir_len;
+    struct dirent *e;
+    DIR *d;
+    int found = 0;
+    p->sc_end[0] = '\0';
+    if (sc_path(p, path, cap) != 0) return 0;
+    if (regular(path, st)) return 1;
+    if (snprintf(path, cap, "%.*s", (int)(dir_len ? dir_len : 1), dir_len ? p->lead : ".") >= (int)cap) return 0;
+    d = opendir(path);
+    while (d && !found && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, p->lead + dir_len, stem) != 0 || strcasecmp(e->d_name + stem, "sc.pkg") != 0) continue;
+        snprintf(p->sc_end, sizeof p->sc_end, "%s", e->d_name + stem);
+        found = sc_path(p, path, cap) == 0 && regular(path, st);
+        if (!found) p->sc_end[0] = '\0';
+    }
+    if (d) closedir(d);
+    if (!found) (void)sc_path(p, path, cap);
+    return found;
+}
 
 /* The file that is number `k`; its spelling in *width. 1 when it is there. */
 static int find_number(const pkg_parts_t *p, layout_t lay, unsigned k, char *path, size_t cap, struct stat *st,
@@ -209,8 +234,7 @@ pkg_parts_t *pkg_parts_find(const char *lead, const char **cause) {
             if (add(p, &st, width) != 0) goto fail;
         }
         if (p->n > 1) p->layout = LAY_NAMED;
-        if (p->n <= PKG_PARTS_MAX && sc_path(p, path, PKG_PARTS_PATH_MAX) == 0 && regular(path, &st) &&
-            container_is_next(p)) {
+        if (p->n <= PKG_PARTS_MAX && container_is_next(p) && find_sc(p, path, PKG_PARTS_PATH_MAX, &st)) {
             if (add(p, &st, 0) != 0) goto fail;
             p->sc = 1;
             p->layout = LAY_NAMED;
@@ -374,8 +398,7 @@ int pkg_parts_check(pkg_parts_t *p, char *why, size_t cap) {
         }
     }
     declared = pkg_declared_size(pkg_parts_read, p, p->total);
-    if (p->layout == LAY_NAMED && !p->sc && sc_path(p, path, PKG_PARTS_PATH_MAX) == 0 && !regular(path, &st) &&
-        container_is_next(p)) {
+    if (p->layout == LAY_NAMED && !p->sc && container_is_next(p) && !find_sc(p, path, PKG_PARTS_PATH_MAX, &st)) {
         rc = say(why, cap, "pkg_part_missing", path);
         goto out;
     }

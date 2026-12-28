@@ -3895,16 +3895,12 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
     }
     let mgmt = mgmt.to_string();
     tokio::task::spawn_blocking(move || {
-        use std::io::Read;
-        // The magic, and a container's content id after it.
-        const LEN: usize = 0x40 + 36;
+        use crate::collection::split::{is_ps5_container, start_of, START_LEN};
         let head = if on_console {
-            ps5upload_core::fs_ops::fs_read(&mgmt, &path, 0, LEN as u64).ok()
+            ps5upload_core::fs_ops::fs_read(&mgmt, &path, 0, START_LEN as u64).ok()
         } else {
-            std::fs::File::open(&path).ok().and_then(|f| {
-                let mut b = Vec::new();
-                f.take(LEN as u64).read_to_end(&mut b).ok().map(|_| b)
-            })
+            let f = std::fs::File::open(&path).ok();
+            f.and_then(|mut f| start_of(&mut f))
         };
         // Not readable is not our call: the install says what is wrong.
         let Some((head, magic)) = head.and_then(|b| {
@@ -3916,9 +3912,7 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
         if !ps5upload_pkg::is_package_magic(magic) {
             return true;
         }
-        let id = String::from_utf8_lossy(head.get(0x40..).unwrap_or_default()).into_owned();
-        sc && magic == ps5upload_pkg::PKG_MAGIC.to_be_bytes()
-            && ps5upload_pkg::derive_platform(ps5upload_pkg::PKG_MAGIC, &id, "") == "ps5"
+        sc && is_ps5_container(&head)
     })
     .await
     .unwrap_or(false)
@@ -4167,10 +4161,10 @@ fn set_size_in(
             if container == Some(end)
                 && set.is_none_or(|s| s.layout == crate::collection::split::Layout::Named) =>
         {
-            let sc = format!("{stem}_sc.pkg");
-            match files.get(&sc) {
+            let sc = crate::collection::split::container_named(&names, stem);
+            match sc.and_then(|sc| files.get(sc)) {
                 Some(bytes) => (end.saturating_add(*bytes), None),
-                None => (end, Some(sc)),
+                None => (end, Some(format!("{stem}_sc.pkg"))),
             }
         }
         _ => (end, None),
@@ -4323,6 +4317,8 @@ mod unfinished_tests {
             look(&[("G_0.pkg", 40), ("G_sc.pkg", 5)], "G_0.pkg", Some(40)),
             (45, None)
         );
+        let shout = [("G_0.pkg", 40), ("G_SC.PKG", 5)];
+        assert_eq!(look(&shout, "G_0.pkg", Some(40)), (45, None));
         // It starts somewhere else, or the package has none apart.
         assert_eq!(look(&set, "G_0.pkg", Some(60)), (50, None));
         assert_eq!(look(&set, "G_0.pkg", None), (50, None));

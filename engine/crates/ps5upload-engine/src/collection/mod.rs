@@ -217,7 +217,7 @@ pub struct PkgCacheEntry {
 }
 
 /// Raised whenever identification changes, so cached identities are read again.
-pub const IDENTIFY_VERSION: u32 = 10;
+pub const IDENTIFY_VERSION: u32 = 11;
 
 /// The whole index, written to `<data dir>/collection/index.json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

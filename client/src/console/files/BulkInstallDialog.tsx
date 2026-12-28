@@ -6,11 +6,13 @@ import {
   kindOfCategory,
   moveItem,
   totalBytes,
+  withoutReadParts,
   type BulkPkg,
   type BulkPlan,
   type PkgKind,
   type SkipReason,
 } from "../../lib/bulkPkgInstall";
+import { ApiError } from "../api";
 import { t } from "../strings";
 import { Modal } from "../ui/Modal";
 import { joinPath } from "./move";
@@ -64,6 +66,7 @@ export function BulkInstallDialog({
 }) {
   const [plan] = useState(planIn);
   const [order, setOrder] = useState<BulkPkg[]>(plan.pkgs);
+  const [skipped, setSkipped] = useState(plan.skipped);
   const [kinds, setKinds] = useState<Map<string, PkgKind>>(new Map());
   const [reading, setReading] = useState(readInfo && plan.pkgs.length > 0);
   const moved = useRef(false);
@@ -72,21 +75,30 @@ export function BulkInstallDialog({
     if (!readInfo) return;
     let live = true;
     const found = new Map<string, PkgKind>();
+    const parts = new Set<string>();
     void (async () => {
       // One at a time: the helper reads each from the drive.
       for (const p of plan.pkgs) {
-        const info = await pkgInfo(joinPath(dir, p.name)).catch(() => null);
+        const info = await pkgInfo(joinPath(dir, p.name)).catch((e: unknown) => {
+          // #1391: a `Game_sc.pkg` that is only the last file of its set.
+          if (e instanceof ApiError && e.code === "pkg_later_part") parts.add(p.name);
+          return null;
+        });
         if (!live) return;
         found.set(p.name, kindOfInfo(info));
         setKinds(new Map(found));
       }
       setReading(false);
+      if (parts.size) {
+        setSkipped(withoutReadParts(plan.pkgs, plan.skipped, parts).skipped);
+        setOrder((cur) => withoutReadParts(cur, [], parts).pkgs);
+      }
       if (!moved.current) setOrder((cur) => defaultInstallOrder(cur, (x) => found.get(x.name) ?? "unknown"));
     })();
     return () => {
       live = false;
     };
-  }, [dir, plan.pkgs, readInfo]);
+  }, [dir, plan, readInfo]);
 
   const move = (i: number, delta: number) => {
     moved.current = true;
@@ -135,11 +147,11 @@ export function BulkInstallDialog({
           );
         })}
       </ol>
-      {plan.skipped.length > 0 ? (
+      {skipped.length > 0 ? (
         <div className="cw-bi-skipped" data-bi-skipped>
-          <p className="cw-dim">{t("cw_files_install_sel_skipped", { n: plan.skipped.length })}</p>
+          <p className="cw-dim">{t("cw_files_install_sel_skipped", { n: skipped.length })}</p>
           <ul className="cw-bi-rows">
-            {plan.skipped.map((s) => (
+            {skipped.map((s) => (
               <li key={s.name} className="cw-bi-row" data-bi-skip={s.name}>
                 <span className="cw-bi-name cw-dim cw-mono">{s.name}</span>
                 <span className="cw-dim">{t(REASON_KEY[s.reason])}</span>

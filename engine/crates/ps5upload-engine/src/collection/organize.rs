@@ -386,8 +386,8 @@ enum Slot {
     Named(u32),
     /// `{stem}.pkg.{n}`.
     Suffix(u32),
-    /// `{stem}_sc.pkg`.
-    Container,
+    /// `{stem}_sc.pkg`, with that ending in the case it has.
+    Container([u8; 7]),
 }
 
 /// The slots of a package's files, keeping its parts' numbering and its layout.
@@ -409,10 +409,12 @@ fn slots_for(parts: &[PathBuf]) -> Vec<Slot> {
             .map(|p| split::suffix_part(&name(p)).map_or(Slot::Whole, |(_, n)| Slot::Suffix(n)))
             .collect();
     }
-    let slot = |name: String| match split::named_part(&name) {
-        Some((_, n)) => Slot::Named(n),
-        None if split::container_stem(&name).is_some() => Slot::Container,
-        None => Slot::Whole,
+    let slot = |name: String| match (split::named_part(&name), split::container_stem(&name)) {
+        (Some((_, n)), _) => Slot::Named(n),
+        (None, Some(stem)) => name.as_bytes()[stem.len()..]
+            .try_into()
+            .map_or(Slot::Whole, Slot::Container),
+        (None, None) => Slot::Whole,
     };
     parts.iter().map(|p| slot(name(p))).collect()
 }
@@ -423,7 +425,7 @@ fn slot_name(slot: Slot, stem: &str, extension: &str) -> String {
         Slot::Whole => format!("{stem}{extension}"),
         Slot::Named(n) => format!("{stem}_{n}.pkg"),
         Slot::Suffix(n) => format!("{stem}{extension}.{n}"),
-        Slot::Container => format!("{stem}_sc.pkg"),
+        Slot::Container(end) => format!("{stem}{}", String::from_utf8_lossy(&end)),
     }
 }
 
@@ -2393,8 +2395,14 @@ mod tests {
         let l = lib("split-sc");
         let c = l.0.join("fpkg");
         write_ps5_set(&c, "Up");
-        // Another one, with no set beside it.
+        // The first part is not there, is still being copied, or is not read: what it belongs to is
+        // not known, and it is no package by itself.
         std::fs::copy(c.join("Up_sc.pkg"), c.join("Lone_sc.pkg")).unwrap();
+        std::fs::copy(c.join("Up_sc.pkg"), c.join("Late_sc.pkg")).unwrap();
+        put(&c, "Late_1.pkg", 0x100);
+        std::fs::write(c.join("Late_0.pkg"), [0u8; 0x200]).unwrap();
+        // A PS4 package that is only named so is one.
+        crate::inspect::test_fixtures::write_cnt_pkg(c.join("Own_sc.pkg"), "gd");
         let roots = [(c.clone(), "c".to_string())];
         let p = plan_cached(&LocalTree, &c, None, &roots);
         let set: Vec<_> = p.moves.iter().filter(|m| m.set == "Up_0.pkg").collect();
@@ -2408,11 +2416,14 @@ mod tests {
         let stem = set[0].to.strip_suffix("_0.pkg").unwrap();
         assert_eq!(set[1].to, format!("{stem}_1.pkg"));
         assert_eq!(set[2].to, format!("{stem}_sc.pkg"));
-        let lone = p.moves.iter().find(|m| m.from == "Lone_sc.pkg").unwrap();
-        assert!(
-            !lone.to.ends_with("_sc.pkg") && lone.set.is_empty(),
-            "{lone:?}"
-        );
+        for left in ["Lone_sc.pkg", "Late_sc.pkg"] {
+            let s = p.skipped.iter().find(|s| s.path == left).expect(left);
+            assert_eq!(s.reason, SKIP_INCOMPLETE, "{s:?}");
+            assert!(s.detail.contains("first part"), "{s:?}");
+        }
+        let own = p.moves.iter().find(|m| m.from == "Own_sc.pkg").unwrap();
+        assert!(own.set.is_empty(), "{own:?}");
+        assert_eq!(p.moves.len(), 4);
 
         let log = apply(
             &LocalTree,
@@ -2430,6 +2441,19 @@ mod tests {
         // Organized again, nothing moves.
         let again = plan_cached(&LocalTree, &c, None, &roots);
         assert!(again.moves.is_empty(), "{:?}", again.moves);
+    }
+
+    #[test]
+    fn a_container_spelled_in_another_case_keeps_its_ending() {
+        let l = lib("split-sc-case");
+        let c = l.0.join("fpkg");
+        let [_, _, sc] = crate::inspect::test_fixtures::write_ps5_set(&c, "Up");
+        std::fs::rename(&sc, c.join("Up_SC.PKG")).unwrap();
+        let parts = split_siblings(&LocalTree, &c.join("Up_0.pkg"));
+        assert_eq!(
+            names_under(&parts, "New", ".pkg"),
+            ["New_0.pkg", "New_1.pkg", "New_SC.PKG"]
+        );
     }
 
     fn big_set(c: &Path) -> Plan {

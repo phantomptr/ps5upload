@@ -267,7 +267,7 @@ static void test_sc(void) {
     static uint8_t got[SIZE];
     struct utimbuf old = { 1000000000, 1000000000 };
     pkg_parts_t *s;
-    char p[600], want[600];
+    char p[600], want[600], got_path[600];
     clean();
     make_ps5_sc(0);
     put("Game_0.pkg", g_pkg, 50000);
@@ -284,6 +284,14 @@ static void test_sc(void) {
     CHECK(utime(want, &old) == 0);
     CHECK(pkg_parts_pread(s, got, 8, SC_AT) == PKG_PARTS_CHANGED);
     pkg_parts_free(s);
+    /* spelled another way on a drive that tells them apart: found, read and named as it is */
+    snprintf(p, sizeof p, "%s/Game_SC.Pkg", g_dir);
+    CHECK(rename(want, p) == 0);
+    s = find("Game_0.pkg");
+    CHECK(s && pkg_parts_count(s) == 3 && pkg_parts_read(s, 0, got, SIZE) == 0 && !memcmp(got, g_pkg, SIZE));
+    CHECK(pkg_parts_path(s, 2, got_path, sizeof got_path) == 0 && !strcmp(got_path, p));
+    pkg_parts_free(s);
+    CHECK(rename(p, want) == 0);
     /* a link is never taken as a part */
     snprintf(p, sizeof p, "%s/moved", g_dir);
     CHECK(rename(want, p) == 0 && symlink(p, want) == 0);

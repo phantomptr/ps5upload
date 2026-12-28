@@ -170,8 +170,6 @@ export interface RowActionsContext {
   crc32: (e: RowEntry) => void;
   verify: (e: RowEntry) => void;
   install: (e: RowEntry) => void;
-  /** The last file of a package in parts, which installs with the first one (absent: none is). */
-  withFirstPart?: (e: RowEntry) => boolean;
   /** Send a .elf/.bin on the console to its payload loader (absent: not offered). */
   loadPayload?: (e: RowEntry) => void;
   /** The entry a payload load is sending now. */
@@ -361,7 +359,7 @@ export function buildRowActions(e: RowEntry, ctx: RowActionsContext): RowAction[
         run: () => ctx.verify(e),
       },
     );
-  if (!isDir && isListedPackage(e.name) && !ctx.withFirstPart?.(e))
+  if (!isDir && isListedPackage(e.name))
     actions.push({
       id: "install",
       icon: PackagePlus,
