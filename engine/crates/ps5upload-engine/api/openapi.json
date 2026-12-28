@@ -26882,7 +26882,7 @@
     },
     "/api/console-backup/status": {
       "get": {
-        "description": "`GET /api/console-backup/status`.",
+        "description": "`GET /api/console-backup/status`. `failed` says how many of `outcomes` failed; the run's own\n`state` is `done` then too.",
         "responses": {
           "200": {
             "content": {
