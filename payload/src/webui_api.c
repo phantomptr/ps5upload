@@ -2840,7 +2840,9 @@ static void r_cleanup_cancel(const char *b, size_t n, uint8_t *out, int fd) {
 /* The live settings. g_set_mu is held across a save, so two /api/settings/set calls never write
  * the file at once and memory always matches what is on disk. */
 static pthread_mutex_t g_set_mu = PTHREAD_MUTEX_INITIALIZER;
-static webui_settings_t g_set = { 0, 1, 1, 0, 0, 0, 0, 0, WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT };
+static webui_settings_t g_set = {
+    0, 1, 1, 0, 0, 0, 0, 0, WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT, WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT
+};
 /* Whether webui.json was on the console when the helper started, or has been saved since: a PC that
  * turned Minion off re-applies that when the file is gone (the folder was wiped), and only then. */
 static int g_saved = 0;
@@ -2917,6 +2919,14 @@ void webui_api_settings_init(const webui_settings_t *s, int saved) {
     pthread_mutex_unlock(&g_set_mu);
 }
 
+int webui_api_install_wait_s(void) {
+    int wait_s;
+    pthread_mutex_lock(&g_set_mu);
+    wait_s = g_set.install_wait_s;
+    pthread_mutex_unlock(&g_set_mu);
+    return webui_settings_install_wait_ok(wait_s) ? wait_s : WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT;
+}
+
 /* tile_busy / tile_failed: the tile switch is applied on the tile thread after this reply (Sony calls
  * take seconds), so the page re-reads /api/settings until tile_busy is false and then says so when
  * the last ensure/remove failed (webui_tile_state). tile_result: what the helper last did to the
@@ -2969,12 +2979,14 @@ static void send_settings(int fd, const webui_settings_t *s) {
         snprintf(rp_status, sizeof rp_status, ",\"hide_rp_connection_status\":%s,\"rp_status_mode\":\"restart\"",
                  s->hide_rp_connection_status ? "true" : "false");
     k = snprintf(json, sizeof json,
-                 "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"smb_read_ahead\":%s,\"webdav_conns\":%d,\"tile_busy\":%s,\"tile_failed\":%s,"
+                 "{\"lan\":%s,\"tile\":%s,\"enabled\":%s,\"start_cheats\":%s,\"smb_read_ahead\":%s,\"webdav_conns\":%d,\"install_wait_s\":%d,\"tile_busy\":%s,\"tile_failed\":%s,"
                  "\"tile_result\":\"%s\",\"tile_error\":\"%s\",\"version\":\"%s\",\"addr\":\"%s\",\"tz_min\":%s,"
                  "\"tz_auto_src\":\"%s\"%s}",
                  s->lan ? "true" : "false", s->tile ? "true" : "false", s->enabled ? "true" : "false",
                  s->start_cheats ? "true" : "false", s->smb_read_ahead ? "true" : "false",
                  webui_settings_webdav_conns_ok(s->webdav_conns) ? s->webdav_conns : WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT,
+                 webui_settings_install_wait_ok(s->install_wait_s) ? s->install_wait_s
+                                                                    : WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT,
                  busy ? "true" : "false",
                  failed ? "true" : "false",
                  webui_tile_result_name(result), webui_tile_last_error(), PS5UPLOAD2_VERSION, addr, tz,
@@ -3108,7 +3120,7 @@ static int apply_locked(const webui_settings_t *old, const webui_settings_t *s, 
     return s->enabled != old->enabled;
 }
 
-/* {lan?, tile?, enabled?, start_cheats?, smb_read_ahead?, webdav_conns?, hide_rp_connection_status?, tz_min?}: saved first (the file is the truth at the next start), then answered
+/* {lan?, tile?, enabled?, start_cheats?, smb_read_ahead?, webdav_conns?, install_wait_s?, hide_rp_connection_status?, tz_min?}: saved first (the file is the truth at the next start), then answered
  * with the new settings, then applied: a `lan` change rebinds the listener on a thread of its own,
  * a `tile` change (or tile:true again) registers or removes the tile on the tile thread, and
  * enabled:false (Settings -> Turn off PS5Upload Minion) removes the tile and then stops this
@@ -3121,6 +3133,8 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     int read_ahead = 0, has_read_ahead;
     long long dav_conns = WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT;
     int has_dav_conns;
+    long long install_wait_s = WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT;
+    int has_install_wait;
     int hide_rp_status = 0, has_hide_rp_status;
     int has_tz = 0, tz_auto = 0;
     long long tz = 0;
@@ -3165,6 +3179,11 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
         send_bad(fd, "bad_webdav_conns");
         return;
     }
+    has_install_wait = webui_json_i64(b, n, "install_wait_s", &install_wait_s);
+    if (has_install_wait < 0 || (has_install_wait && !webui_settings_install_wait_ok(install_wait_s))) {
+        send_bad(fd, "bad_install_wait_s");
+        return;
+    }
     has_hide_rp_status = webui_json_bool(b, n, "hide_rp_connection_status", &hide_rp_status);
     if (has_hide_rp_status < 0) {
         send_bad(fd, "bad_hide_rp_connection_status");
@@ -3197,6 +3216,7 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     if (has_start) s.start_cheats = start_cheats;
     if (has_read_ahead) s.smb_read_ahead = read_ahead ? 1 : 0;
     if (has_dav_conns) s.webdav_conns = (int)dav_conns;
+    if (has_install_wait) s.install_wait_s = (int)install_wait_s;
     if (has_hide_rp_status) s.hide_rp_connection_status = hide_rp_status ? 1 : 0;
     if (has_tz) {
         s.tz_set = !tz_auto;
@@ -3204,6 +3224,7 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
     }
     changed = s.lan != old.lan || s.tile != old.tile || s.enabled != old.enabled || s.start_cheats != old.start_cheats ||
               s.smb_read_ahead != old.smb_read_ahead || s.webdav_conns != old.webdav_conns ||
+              s.install_wait_s != old.install_wait_s ||
               s.hide_rp_connection_status != old.hide_rp_connection_status ||
               s.tz_set != old.tz_set || s.tz_min != old.tz_min;
     if (changed && webui_settings_save(WEBUI_SETTINGS_PATH, &s) != 0) {
@@ -3219,6 +3240,8 @@ static void r_settings_set(const char *b, size_t n, uint8_t *out, int fd) {
         fprintf(stderr, "webui: faster copy from network shares (read-ahead) %s\n", s.smb_read_ahead ? "on" : "off");
     if (s.webdav_conns != old.webdav_conns)
         fprintf(stderr, "webui: WebDAV download connections %d\n", s.webdav_conns);
+    if (s.install_wait_s != old.install_wait_s)
+        fprintf(stderr, "webui: install request wait %d s\n", s.install_wait_s);
     if (s.tz_set != old.tz_set || s.tz_min != old.tz_min) {
         if (s.tz_set) fprintf(stderr, "webui: time zone set by hand to %+d min\n", s.tz_min);
         else fprintf(stderr, "webui: time zone set to Automatic\n");

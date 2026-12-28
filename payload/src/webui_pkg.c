@@ -37,6 +37,7 @@
 #include "console_tasks.h"
 #include "mesh.h"
 #include "webui_codec.h"
+#include "webui_api.h"
 #include "webui_installer.h"
 #include "webui_smb.h"
 #include "console_events.h"
@@ -873,7 +874,8 @@ static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, co
     at += webui_json_escape(req + at, 4096 - at, path, strlen(path));
     if (at + 128 < 4096) {
         snprintf(req + at, 4096 - at, "\",\"name_hint\":\"%s\"}", hint);
-        if (daemon_talk(req, reply, REPLY_MAX, 120) != 0) {
+        /* Only the install answer uses the configurable long wait; hello/stop and job polls stay short. */
+        if (daemon_talk(req, reply, REPLY_MAX, webui_api_install_wait_s()) != 0) {
             say(c, "pkg_install_daemon_lost");
         } else if (reply_ok(reply) && webui_json_str(reply, strlen(reply), "job", job, cap) == 1 && job[0]) {
             ok = 1;

@@ -36,6 +36,14 @@ export function isWebdavConns(n: unknown): n is (typeof WEBDAV_CONNS_OPTIONS)[nu
   return typeof n === "number" && (WEBDAV_CONNS_OPTIONS as readonly number[]).includes(n);
 }
 
+/** Install request wait choices in seconds offered by helpers that support it. */
+export const INSTALL_WAIT_OPTIONS = [120, 300, 420, 600] as const;
+
+/** Whether `n` is an install request wait this page and helper support. */
+export function isInstallWait(n: unknown): n is (typeof INSTALL_WAIT_OPTIONS)[number] {
+  return typeof n === "number" && (INSTALL_WAIT_OPTIONS as readonly number[]).includes(n);
+}
+
 /** /api/settings (payload/src/webui_api.c send_settings). */
 export interface WebSettings {
   lan: boolean;
@@ -59,6 +67,8 @@ export interface WebSettings {
   smb_read_ahead?: boolean;
   /** Maximum simultaneous requests for each large WebDAV download; older helpers send none. */
   webdav_conns?: number;
+  /** Seconds to wait for the installer daemon to accept an install request; older helpers send none. */
+  install_wait_s?: number;
   /** Startup-only FW 4.03 banner preference; absent on unsupported firmware/older helpers. */
   hide_rp_connection_status?: boolean;
   /** "native": the PS5's own setting (FW 9.20+), changed at once; "restart": the 4.03 startup path. */
@@ -186,6 +196,8 @@ export interface SettingsViewProps {
   onToggleReadAhead?: () => void;
   /** Save the per-file WebDAV download concurrency. Absent, or a helper without the setting: hidden. */
   onWebdavConns?: (n: number) => void;
+  /** Save how long an install request waits for the installer daemon. Absent on older helpers. */
+  onInstallWait?: (seconds: number) => void;
   /** Save the startup-only Remote Play banner preference; no immediate UI change. */
   onToggleRpConnectionStatus?: () => void;
   onLanguage: (code: string) => void;
@@ -538,6 +550,39 @@ export function SettingsView(p: SettingsViewProps) {
                 </p>
               </div>
             ) : null}
+            {isInstallWait(s.install_wait_s) && p.onInstallWait ? (
+              <div className="cw-setting" data-setting="install-wait">
+                <label
+                  htmlFor="cw-install-wait"
+                  style={{ display: "block", fontWeight: 600, marginBottom: ".35rem" }}
+                >
+                  {t("cw_settings_install_wait")}
+                </label>
+                <select
+                  id="cw-install-wait"
+                  className="cw-focusable cw-input"
+                  style={{ marginTop: 0 }}
+                  aria-describedby="cw-install-wait-note"
+                  value={s.install_wait_s}
+                  disabled={p.busy}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (isInstallWait(next)) p.onInstallWait?.(next);
+                  }}
+                >
+                  {INSTALL_WAIT_OPTIONS.map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {seconds === 120
+                        ? t("cw_settings_install_wait_default")
+                        : t("cw_settings_install_wait_seconds", { seconds: String(seconds) })}
+                    </option>
+                  ))}
+                </select>
+                <p id="cw-install-wait-note" className="cw-dim cw-setting-note">
+                  {t("cw_settings_install_wait_note")}
+                </p>
+              </div>
+            ) : null}
             {typeof s.hide_rp_connection_status === "boolean" && p.onToggleRpConnectionStatus ? (
               <div data-setting="hide-rp-connection-status">
                 <Switch
@@ -725,7 +770,7 @@ export function Settings({
       });
   }, []);
 
-  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "webdav_conns" | "hide_rp_connection_status" | "tz_min">>) => {
+  const save = useCallback((change: Partial<Pick<WebSettings, "lan" | "tile" | "start_cheats" | "smb_read_ahead" | "webdav_conns" | "install_wait_s" | "hide_rp_connection_status" | "tz_min">>) => {
     setBusy(true);
     setError(null);
     call<WebSettings>("/api/settings/set", change)
@@ -790,6 +835,10 @@ export function Settings({
       onWebdavConns={(n) => {
         if (settings && !busy && isWebdavConns(settings.webdav_conns) && isWebdavConns(n) && settings.webdav_conns !== n)
           save({ webdav_conns: n });
+      }}
+      onInstallWait={(seconds) => {
+        if (settings && !busy && isInstallWait(settings.install_wait_s) && isInstallWait(seconds) && settings.install_wait_s !== seconds)
+          save({ install_wait_s: seconds });
       }}
       onToggleRpConnectionStatus={() => {
         if (settings && !busy && typeof settings.hide_rp_connection_status === "boolean")

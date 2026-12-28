@@ -7,6 +7,8 @@ import {
   canTurnOff,
   firstOffset,
   hasTimeZone,
+  INSTALL_WAIT_OPTIONS,
+  isInstallWait,
   isWebdavConns,
   lanToggleStep,
   SettingsView,
@@ -336,6 +338,73 @@ describe("settings", () => {
     // The concurrency select is below read-ahead in the network section.
     const ordered = elements(SettingsView(base({ settings, onWebdavConns })));
     expect(ordered.findIndex((e) => e.props.action === "smb-read-ahead")).toBeLessThan(ordered.findIndex((e) => e.type === "select"));
+  });
+
+  it("install_wait_is_optional_and_shows_only_supported_choices_from_a_newer_helper", () => {
+    expect(INSTALL_WAIT_OPTIONS).toEqual([120, 300, 420, 600]);
+    for (const valid of INSTALL_WAIT_OPTIONS) expect(isInstallWait(valid)).toBe(true);
+    for (const invalid of [undefined, null, 0, 60, 121, 240, 480, 720, 900, "300", Number.NaN]) expect(isInstallWait(invalid)).toBe(false);
+
+    // Older helpers omit install_wait_s; even with a handler there is no control to save by accident.
+    const onInstallWait = vi.fn();
+    const old = elements(SettingsView(base({ onInstallWait })));
+    expect(old.some((e) => e.props["data-setting"] === "install-wait" || e.type === "select")).toBe(false);
+
+    // A malformed response from a newer helper is also treated as unsupported.
+    for (const bad of [0, 60, 121, 240, 480, 720, null, "300"]) {
+      const settings = { lan: false, tile: true, install_wait_s: bad, version: "14.0.10" } as unknown as WebSettings;
+      const els = elements(SettingsView(base({ settings, onInstallWait })));
+      expect(els.some((e) => e.props["data-setting"] === "install-wait" || e.type === "select")).toBe(false);
+    }
+
+    // A helper with the field but no callback wired by the page is likewise read-only.
+    const settings: WebSettings = { lan: false, tile: true, install_wait_s: 120, version: "14.0.10" };
+    expect(elements(SettingsView(base({ settings }))).some((e) => e.type === "select")).toBe(false);
+
+    const els = elements(SettingsView(base({ settings, onInstallWait })));
+    const select = els.find((e) => e.type === "select");
+    expect(select?.props.id).toBe("cw-install-wait");
+    expect(select?.props.value).toBe(120);
+    expect(select?.props.disabled).toBe(false);
+    expect(els.find((e) => e.type === "label")?.props.htmlFor).toBe("cw-install-wait");
+    expect(t("cw_settings_install_wait")).toBe("Install request wait");
+    expect(t("cw_settings_install_wait_default")).toBe("120 seconds (default)");
+    const options = els.filter((e) => e.type === "option");
+    expect(options.map((o) => o.props.value)).toEqual([120, 300, 420, 600]);
+    expect(options.map((o) => o.props.children)).toEqual(["120 seconds (default)", "300 seconds", "420 seconds", "600 seconds"]);
+    const note = t("cw_settings_install_wait_note");
+    expect(note).toContain("installer daemon");
+    expect(note).toContain("started after you change it");
+    expect(els.find((e) => e.type === "p" && e.props.id === "cw-install-wait-note")?.props.children).toBe(note);
+
+    // The select is controlled by the saved value; its callback receives only curated numbers.
+    const onChange = select?.props.onChange as (e: { target: { value: string } }) => void;
+    onChange({ target: { value: "420" } });
+    expect(onInstallWait).toHaveBeenCalledTimes(1);
+    expect(onInstallWait).toHaveBeenCalledWith(420);
+    onChange({ target: { value: "480" } });
+    onChange({ target: { value: "" } });
+    expect(onInstallWait).toHaveBeenCalledTimes(1);
+    expect(
+      elements(SettingsView(base({ settings: { ...settings, install_wait_s: 600 }, onInstallWait }))).find((e) => e.type === "select")
+        ?.props.value,
+    ).toBe(600);
+
+    const busy = elements(SettingsView(base({ settings, onInstallWait, busy: true }))).find((e) => e.type === "select");
+    expect(busy?.props.value).toBe(120);
+    expect(busy?.props.disabled).toBe(true);
+    // The install wait select follows WebDAV concurrency in the network section.
+    const ordered = elements(
+      SettingsView(
+        base({
+          settings: { ...settings, webdav_conns: 4 },
+          onWebdavConns: vi.fn(),
+          onInstallWait,
+        }),
+      ),
+    );
+    const ids = ordered.filter((e) => e.type === "select").map((e) => e.props.id);
+    expect(ids).toEqual(["cw-webdav-conns", "cw-install-wait"]);
   });
 
   it("remote_play_status_switch_requires_a_supported_helper_and_describes_startup_behavior", () => {

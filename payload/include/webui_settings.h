@@ -34,6 +34,7 @@
 
 #define WEBUI_SETTINGS_PATH "/data/ps5upload/webui.json"
 #define WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT 4
+#define WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT 120
 
 typedef struct {
     int lan;
@@ -45,11 +46,17 @@ typedef struct {
     int smb_read_ahead;
     int hide_rp_connection_status;
     int webdav_conns;
+    int install_wait_s;
 } webui_settings_t;
 
 /* Shared by the settings file, the settings API and its host tests. */
 static inline int webui_settings_webdav_conns_ok(long long n) {
     return n == 4 || n == 6 || n == 8 || n == 12 || n == 14 || n == 16;
+}
+
+/* How long the page waits for the installer daemon to accept an install request. */
+static inline int webui_settings_install_wait_ok(long long n) {
+    return n == 120 || n == 300 || n == 420 || n == 600;
 }
 
 /* Only real, verified 4.03 is supported; 0 is unknown, including a failed guarded read. */
@@ -58,7 +65,7 @@ static inline int webui_settings_rp_status_supported(unsigned int kernel_version
 }
 
 /* lan = 0, tile = 1, enabled = 1, start_cheats = 0, time zone Automatic, smb_read_ahead = 1,
- * hide_rp_connection_status = 0, webdav_conns = 4. */
+ * hide_rp_connection_status = 0, webdav_conns = 4, install_wait_s = 120. */
 void webui_settings_defaults(webui_settings_t *out);
 
 /* Whether the tile should be on the home screen: Minion on and its tile setting on. */
