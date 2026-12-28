@@ -316,6 +316,7 @@ export function SelfStartCard({ start, checking, host, old, onAgain, onTake, onP
 
 /** The game (or its start) of "Play on this device", in place of the tab's two cards. */
 export function SelfStage({ self }: { self: SelfPlay }) {
+  const onScreenAlways = useRemotePlayStore((s) => s.prefs.touchControls === "on");
   const tr = useTr();
   const snap = useSelfSnap(self)!;
   const stage = useSyncExternalStore(self.session.subscribe, () => self.session.snapshot.stage);
@@ -362,6 +363,7 @@ export function SelfStage({ self }: { self: SelfPlay }) {
     <JoinView
       session={self.session}
       inApp
+      onScreenAlways={onScreenAlways}
       onLeave={() => out(null)}
       onAgain={() => {
         const dev = loadSelfDevice();
