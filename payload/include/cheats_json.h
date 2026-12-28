@@ -142,8 +142,10 @@ static inline int cj_has_key(const char *json, const char *key) {
 /* The module a location's offset counts from, given its "section" number: 0 is the game itself.
  * Newer files name the memory section a location lies in ("sectionName", "sectionOffset") beside an
  * "offset" that already counts from the start of the game, like one with no section at all. Their
- * "section" is that section's number, not a module's: the 72 published files that have it (2026-12-28)
- * point at those places from the game's own code by exactly that offset (#1401). */
+ * "section" is that section's number, not a module's (#1401). Of the 72 published files that have it
+ * (2026-12-28), 40 show it: code at a place without a section points at the others by exactly that
+ * offset. In the other 32 every place has a section; their offsets are all above 0x7F000000, too large
+ * to count from inside one module, as in plain files of many other games. */
 static inline int cj_loc_module(const char *location, int section) {
     return cj_has_key(location, "sectionOffset") ? 0 : section;
 }
