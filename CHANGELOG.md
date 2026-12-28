@@ -12,7 +12,6 @@ What's new in ps5upload, written for humans.
 
 ## 14.0.14
 
-
 - **Game dumps can decrypt on firmware 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40.** The executables are read through the graphics chip there, not in the way that crashed the PS5 before. The game closes by itself for it, after everything else is copied. This is for a dump to a drive on the PS5; a dump straight to the computer stays a plain copy on 14.xx, and so does every dump on 14.42. Needs the new helper; not tried on a real PS5.
 - **On firmware 14 you can allow cheats that change a game's program code (#1389).** The switch is in **Cheats** and is off until you turn it on. On some PS5s such a cheat crashes the PS5, on others they worked. If it crashes at the start of a game, the helper pauses that game's cheats by itself. Needs the new helper; not tried on a real PS5.
 - **The space shown before a dump is now "at least" (#1380).** Games are stored compressed on the PS5, so a dump can be more than twice as big. The exact size is known once it has started.
