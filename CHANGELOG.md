@@ -35,6 +35,7 @@ What's new in ps5upload, written for humans.
 - **The install errors 0x80990036 and 0x80990038 are explained differently.** The app said that the package is for another account or region. By their names, they may mean that its certificate couldn't be checked, or that it has another content ID than expected.
 - **USB network adapter: the app says when the adapter missed many packets.** That slows transfers down. The card in **Settings › This PS5** then names what to try first: **Large packets**. It goes by the adapter's last run, so it shows once the adapter was stopped or restarted. Not tried on a real PS5.
 - **API: `/api/console-backup/status` has a `failed` count.** A backup that ends as `done` can have left some folders or saves behind.
+- **FAQ: what to do when your virus scanner warns about PS5Upload (#1404).** How to check that your file is the one we published, and how to report a false alarm. **We never ask you to paste a command into PowerShell or a terminal to fix the app.**
 
 ## 14.0.14
 
