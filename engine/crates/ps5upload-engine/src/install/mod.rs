@@ -4005,8 +4005,13 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
         Source::HostFile(path) if !path.contains("://") => {
             let mut f = std::fs::File::open(&path).ok()?;
             let size = f.metadata().ok()?.len();
-            let (whole, sizes) = host_split_set(&path)
-                .map_or((size, vec![size]), |set| (set.total_size, set.part_sizes));
+            // The files alone: the details of a set that is not whole can be past its end.
+            let (parts, sizes) = ps5upload_pkg::split_pkg_files(std::path::Path::new(&path))
+                .unwrap_or_else(|_| (vec![path.clone().into()], vec![size]));
+            let whole = sizes.iter().copied().fold(0u64, u64::saturating_add);
+            if let Some(sc) = ps5upload_pkg::missing_container_part(&parts, whole) {
+                return Some(NotWhole::PartMissing(sc));
+            }
             let Some(how) = ps5upload_pkg::unfinished_from(&mut f, size, whole) else {
                 return not_a_package(&mut f);
             };
@@ -4030,7 +4035,11 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
                 return not_a_package(&mut f);
             };
             // Short on its own: it may be the first of several parts.
-            let whole = console_set_size(&mgmt, &path, size)?;
+            let container = ps5upload_pkg::container_at(&mut f, size);
+            let (whole, missing_sc) = console_set_size(&mgmt, &path, size, container)?;
+            if let Some(sc) = missing_sc {
+                return Some(NotWhole::PartMissing(sc));
+            }
             if whole == size {
                 let name = path.rsplit('/').next().unwrap_or(&path);
                 return Some(
@@ -4065,8 +4074,15 @@ async fn no_package_behind(url: &str, insecure_tls: bool) -> Option<NotWhole> {
 }
 
 /// The bytes of the package at `path` on the PS5 with all its later parts beside it: `size` for
-/// one on its own. `None` when its folder can't be listed whole.
-fn console_set_size(mgmt: &str, path: &str, size: u64) -> Option<u64> {
+/// one on its own. `None` when its folder can't be listed whole. With `container`, where the
+/// package's header puts its container, a `Game_sc.pkg` that belongs there counts too (#1391);
+/// its name comes back when the set needs it and it is not there.
+fn console_set_size(
+    mgmt: &str,
+    path: &str,
+    size: u64,
+    container: Option<u64>,
+) -> Option<(u64, Option<String>)> {
     use ps5upload_core::fs_ops::{fs_read, list_dir, ListDirOptions};
     let (dir, name) = path.rsplit_once('/')?;
     let mut files = std::collections::HashMap::new();
@@ -4090,22 +4106,34 @@ fn console_set_size(mgmt: &str, path: &str, size: u64) -> Option<u64> {
             })
             .map(|(_, bytes)| bytes)
             .sum();
-        return Some(size.saturating_add(later));
+        return Some((size.saturating_add(later), None));
     }
     let names: Vec<&str> = files.keys().map(String::as_str).collect();
-    let mut is_package = |n: &str| {
+    let head = |n: &str| {
         fs_read(mgmt, &format!("{dir}/{n}"), 0, 4)
             .ok()
             .and_then(|b| <[u8; 4]>::try_from(b.as_slice()).ok())
-            .is_some_and(ps5upload_pkg::is_package_magic)
     };
+    let mut is_package = |n: &str| head(n).is_some_and(ps5upload_pkg::is_package_magic);
     let later: u64 = crate::collection::split::split_sets(&names, &mut is_package)
         .iter()
         .filter(|set| set.lead == name)
         .flat_map(|set| set.parts.iter())
         .filter_map(|(part, _)| files.get(part))
         .sum();
-    Some(size.saturating_add(later))
+    let end = size.saturating_add(later);
+    if container == Some(end) {
+        if let Some((stem, 0)) = crate::collection::split::named_part(name) {
+            let sc = format!("{stem}_sc.pkg");
+            let Some(bytes) = files.get(&sc) else {
+                return Some((end, Some(sc)));
+            };
+            if head(&sc) == Some(ps5upload_pkg::PKG_MAGIC.to_be_bytes()) {
+                return Some((end.saturating_add(*bytes), None));
+            }
+        }
+    }
+    Some((end, None))
 }
 
 /// A package file on this computer's header, for what the caller did not say about it.
@@ -4274,6 +4302,32 @@ mod unfinished_tests {
         );
         std::fs::write(dir.join("Set_1.pkg"), vec![1u8; 0x2000]).unwrap();
         assert_eq!(unfinished_file(&ask("Set_0.pkg"), "").await, None);
+
+        // A PS5 package whose container is a file of its own at the end (#1391).
+        let mut ps5 = vec![0u8; 0x1000];
+        ps5[..4].copy_from_slice(b"\x7fFIH");
+        ps5[5] = 0x80;
+        ps5[0x58..0x60].copy_from_slice(&0x1800u64.to_le_bytes());
+        std::fs::write(dir.join("Five_0.pkg"), &ps5).unwrap();
+        std::fs::write(dir.join("Five_1.pkg"), vec![1u8; 0x700]).unwrap();
+        assert_eq!(
+            unfinished_file(&ask("Five_0.pkg"), "").await,
+            Some(NotWhole::Unfinished(Unfinished::Short {
+                have: 0x1700,
+                need: 0x18A0
+            }))
+        );
+        std::fs::write(dir.join("Five_1.pkg"), vec![1u8; 0x800]).unwrap();
+        assert_eq!(
+            unfinished_file(&ask("Five_0.pkg"), "").await,
+            Some(NotWhole::PartMissing("Five_sc.pkg".into()))
+        );
+        let mut sc = vec![0u8; 0x200];
+        sc[..4].copy_from_slice(b"\x7fCNT");
+        std::fs::write(dir.join("Five_sc.pkg"), &sc).unwrap();
+        assert_eq!(unfinished_file(&ask("Five_0.pkg"), "").await, None);
+        let set = super::host_split_set(&dir.join("Five_0.pkg").to_string_lossy()).unwrap();
+        assert_eq!((set.parts.len(), set.total_size), (3, 0x1A00));
 
         let mut whole = start_of(need);
         whole.resize(need as usize, 1);

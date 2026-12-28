@@ -1,7 +1,7 @@
 import { isSystemPath } from "../../lib/consolePath";
 import { gameFormatLabel, gameFormatTag } from "../../lib/gameFormatTag";
 import { useOnChange } from "../../lib/useOnChange";
-import { isFirstOfParts } from "../../lib/pkgParts";
+import { isContainerPart, isFirstOfParts } from "../../lib/pkgParts";
 import { splitPkgBytes } from "../../lib/splitPkgSize";
 import { FileProperties } from "./FileProperties";
 import { consoleAddr, hostOf } from "../../lib/addr";
@@ -1135,7 +1135,9 @@ export default function FileSystemScreen() {
     const viewer = usePackageViewer.getState();
     viewer.open(
       source,
-      isViewablePackage(entry.name)
+      isContainerPart(entry.name, entries ?? [])
+        ? []
+        : isViewablePackage(entry.name)
         ? [
             {
               label: tr("fs_install_action", undefined, "Install"),
@@ -3640,6 +3642,7 @@ export default function FileSystemScreen() {
     crc32: (e) => void runCrc32(e),
     verify: (e) => void runVerify(e),
     install: (e) => void runInstallPkg(e),
+    withFirstPart: (e) => isContainerPart(e.name, entries ?? []),
     loadPayload: (e) => void runLoadPayload(e),
     loadingPayloadName,
     extract: (e) => {

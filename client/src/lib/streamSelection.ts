@@ -1,3 +1,5 @@
+import { isContainerPart } from "./pkgParts";
+
 /** Read the entire selection before queueing anything: a selected update must not
  * start ahead of its base just because the file picker returned it first. */
 export interface StreamSelectionItem {
@@ -15,7 +17,10 @@ export async function planStreamSelection(
     total_size?: number;
   }>,
 ): Promise<StreamSelectionItem[]> {
-  const unique = [...new Set(paths)];
+  const picked = [...new Set(paths)];
+  // `Game_sc.pkg` picked with its `Game_0.pkg` installs with that one (#1391).
+  const names = picked.map((name) => ({ name }));
+  const unique = picked.filter((path) => !isContainerPart(path, names));
   const items: StreamSelectionItem[] = [];
   // Bound header reads, including remote-engine/server paths.
   for (let start = 0; start < unique.length; start += 4) {

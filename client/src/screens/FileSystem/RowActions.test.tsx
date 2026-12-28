@@ -382,6 +382,13 @@ describe("Files row: Measure size (#974)", () => {
     expect(renderToStaticMarkup(<RowActionButtonList actions={actions} />)).not.toContain("Measure size");
   });
 
+  it("the last file of a package in parts is not offered as a package of its own (#1391)", () => {
+    const ids = (c: RowActionsContext) =>
+      buildRowActions({ name: "Up_sc.pkg", kind: "file", size: 3 }, c).map((a) => a.id);
+    expect(ids(ctx())).toContain("install");
+    expect(ids(ctx({ withFirstPart: () => true }))).not.toContain("install");
+  });
+
   it("a file, a place without a console, or a pane that cannot measure has none", () => {
     const ids = (e: { name: string; kind: string; size: number }, c: RowActionsContext) =>
       buildRowActions(e, c).map((a) => a.id);

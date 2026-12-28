@@ -5,8 +5,26 @@
 /** `Game.pkg.0`, `Game.pkg.1`…: later parts of `Game.pkg`. Not `.001`, which is counted. */
 export const SUFFIX_PART = /^(.*\.pkg)\.(0|[1-9]\d*)$/i;
 export const NAMED_PART = /^(.*)_(\d+)\.pkg$/i;
+/** `Game_sc.pkg`: the last file of some sets named by part, after `Game_0.pkg`, `Game_1.pkg`… (#1391). */
+const CONTAINER_PART = /^(.*)_sc\.pkg$/i;
 /** `Game.pkg.001`, `Game.pkg.002`…: a set counted with at least two digits, from 1 or from 0. */
 const COUNTED_PART = /^(.*\.pkg)\.(\d{2,9})$/i;
+
+/** The set `name` (`Game_sc.pkg`) is the last file of, in lower case; null for any other name. */
+export function containerPartOf(name: string): string | null {
+  return CONTAINER_PART.exec(name)?.[1].toLowerCase() ?? null;
+}
+
+/** `name` is a set's `Game_sc.pkg`, with the first part (`Game_0.pkg`) beside it: it installs with
+ *  that one, although it looks like a package of its own. */
+export function isContainerPart(name: string, siblings: readonly { name: string }[]): boolean {
+  const stem = containerPartOf(name);
+  if (stem === null) return false;
+  return siblings.some((s) => {
+    const m = NAMED_PART.exec(s.name);
+    return !!m && m[1].toLowerCase() === stem && Number(m[2]) === 0;
+  });
+}
 
 /** The counted part `name` is: its package's name in lower case, its number and the digits. */
 export function countedPart(name: string): { lead: string; n: number; width: number } | null {
@@ -25,7 +43,7 @@ export function hasCountedFirst(part: { lead: string; n: number; width: number }
 }
 
 /** `name` is a first part with later parts beside it (`Game.pkg` with a `Game.pkg.0`…, `Game_0.pkg`
- *  with a `Game_1.pkg`…), also when some are missing: the helper then says which. A `Game.pkg.001`
+ *  with a `Game_1.pkg`… or a `Game_sc.pkg`), also when some are missing: the helper then says which. A `Game.pkg.001`
  *  is one by its name. */
 export function isFirstOfParts(name: string, siblings: readonly { name: string }[]): boolean {
   const lower = name.toLowerCase();
@@ -37,6 +55,7 @@ export function isFirstOfParts(name: string, siblings: readonly { name: string }
   const stem = named && Number(named[2]) === 0 ? named[1].toLowerCase() : null;
   return siblings.some((s) => {
     if (SUFFIX_PART.exec(s.name)?.[1].toLowerCase() === lower) return true;
+    if (stem !== null && containerPartOf(s.name) === stem) return true;
     const m = stem === null ? null : NAMED_PART.exec(s.name);
     return !!m && m[1].toLowerCase() === stem && Number(m[2]) > 0;
   });
@@ -53,6 +72,8 @@ function partOf(name: string): { set: string; at: number } | null {
   if (suffix) return { set: suffix[1], at: Number(suffix[2]) + 1 };
   const counted = countedPart(name);
   if (counted) return { set: `${counted.lead}.`, at: counted.n };
+  const container = containerPartOf(name);
+  if (container !== null) return { set: `${container}_`, at: Infinity };
   const named = NAMED_PART.exec(name);
   return named ? { set: `${named[1]}_`, at: Number(named[2]) } : null;
 }
@@ -72,6 +93,7 @@ export function isPartOf(path: string, first: string, parts: number): boolean {
   if (!later) return false;
   const lead = partOf(b.name);
   if (!lead) return later.set === b.name && later.at < parts;
+  if (later.at === Infinity) return later.set === lead.set;
   return later.set === lead.set && later.at > lead.at && later.at - lead.at < parts;
 }
 

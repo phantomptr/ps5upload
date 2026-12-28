@@ -170,6 +170,17 @@ describe("installRarPackages", () => {
     expect(splitPkgBytes("Big_0.pkg", 100, sibs)).toBe(150);
   });
 
+  it("does not install a set's _sc.pkg on its own (#1391)", async () => {
+    vi.mocked(rarPackages).mockResolvedValue([
+      { path: "G/Up_0.pkg", size: 20 },
+      { path: "G/Up_sc.pkg", size: 5 },
+    ]);
+    probeAs({ "G/Up_0.pkg": { category: "gp", title_id: "PPSA1" }, "G/Up_sc.pkg": { category: "gp", title_id: "PPSA1" } });
+    const r = await installRarPackages({ host: HOST, archivePath: "/x/Up.zip" });
+    expect(r.outcomes.map((o) => o.entry)).toEqual(["G/Up_0.pkg"]);
+    expect(installFromConsolePath.mock.calls.map((c) => c[2])).toEqual([{ sizeBytes: 25 }]);
+  });
+
   it("skips a patch whose base failed, and leaves every file in place", async () => {
     vi.mocked(rarPackages).mockResolvedValue([
       { path: "b.pkg", size: 1 },
