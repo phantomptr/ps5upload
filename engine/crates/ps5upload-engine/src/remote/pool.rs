@@ -366,6 +366,15 @@ impl RemoteFile for Retrying {
     }
 
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
+        self.read_counted(offset, len, &AtomicU64::new(0)).await
+    }
+
+    async fn read_counted(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
         // `which` is the session last tried, also when the file did not open on it: that is the
         // one to give up next.
         let (mut file, mut which) = self.current();
@@ -378,7 +387,7 @@ impl RemoteFile for Retrying {
                 file = f;
             }
         }
-        let mut last = match file.read_at(offset, len).await {
+        let mut last = match file.read_counted(offset, len, arrived).await {
             Ok(b) => return Ok(b),
             Err(e) => e,
         };
@@ -411,7 +420,7 @@ impl RemoteFile for Retrying {
             match reopened {
                 Ok(f) => {
                     self.changed(&f)?;
-                    match f.read_at(offset, len).await {
+                    match f.read_counted(offset, len, arrived).await {
                         Ok(b) => return Ok(b),
                         Err(e) => last = e,
                     }

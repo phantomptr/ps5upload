@@ -8,6 +8,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use ps5upload_core::source_fs::{ReadSeek, SourceFs, SourceMeta};
@@ -42,6 +43,8 @@ pub struct RemoteSourceFs {
     /// What listings already said about each path, so the per-file stats that follow a walk
     /// cost no round trip.
     known: std::sync::Mutex<std::collections::HashMap<String, Known>>,
+    /// Every byte the server has sent for this source ([`SourceFs::arrived`]).
+    arrived: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for RemoteSourceFs {
@@ -70,6 +73,7 @@ impl RemoteSourceFs {
             id: connection_id.to_string(),
             smb,
             known: std::sync::Mutex::new(std::collections::HashMap::new()),
+            arrived: Arc::default(),
         })
     }
 
@@ -150,6 +154,7 @@ impl SourceFs for RemoteSourceFs {
             buf: Vec::new(),
             buf_start: 0,
             ahead: FIRST_READ,
+            arrived: Arc::clone(&self.arrived),
         }))
     }
 
@@ -205,6 +210,10 @@ impl SourceFs for RemoteSourceFs {
             }
         };
         t.filter(|t| *t > 0).map(|t| t as u64)
+    }
+
+    fn arrived(&self) -> Option<Arc<AtomicU64>> {
+        Some(Arc::clone(&self.arrived))
     }
 
     fn read_dir(&self, p: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
@@ -293,6 +302,7 @@ struct Reader {
     buf_start: u64,
     /// The next refill's size: doubles while reads continue where the buffer ended.
     ahead: u64,
+    arrived: Arc<AtomicU64>,
 }
 
 impl Read for Reader {
@@ -310,7 +320,7 @@ impl Read for Reader {
             let len = self.ahead.max(out.len() as u64).min(self.size - self.pos);
             self.buf = self
                 .handle
-                .block_on(self.file.read_at(self.pos, len))
+                .block_on(self.file.read_counted(self.pos, len, &self.arrived))
                 .map_err(io_err)?;
             self.buf_start = self.pos;
             if self.buf.is_empty() {

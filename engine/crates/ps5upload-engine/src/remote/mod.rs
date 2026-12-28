@@ -146,6 +146,18 @@ pub enum RemoteError {
 pub trait RemoteFile: Send + Sync {
     fn size(&self) -> u64;
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError>;
+    /// [`read_at`](Self::read_at), adding to `arrived` what comes in while it comes in: a read of
+    /// a few MiB takes a slow server minutes. Added at the end where a protocol can't say.
+    async fn read_counted(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
+        let b = self.read_at(offset, len).await?;
+        arrived.fetch_add(b.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(b)
+    }
 }
 
 #[allow(clippy::double_must_use)] // async_trait expands to a must_use future

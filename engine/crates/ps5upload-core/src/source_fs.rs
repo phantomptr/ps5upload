@@ -59,6 +59,11 @@ pub trait SourceFs: Send + Sync + std::fmt::Debug {
     fn mtime(&self, _p: &Path) -> Option<u64> {
         None
     }
+    /// The bytes that have come in from a server so far, counted while a read is still under way.
+    /// `None`: a local disk, which has no such wait.
+    fn arrived(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicU64>> {
+        None
+    }
 }
 
 /// This computer's disk.

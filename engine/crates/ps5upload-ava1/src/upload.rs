@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -677,6 +677,52 @@ fn note_changed_files(body: &mut serde_json::Value, progress: &Progress, label: 
 /// saved server means 8 sequential readers starve the lanes.
 const REMOTE_SOURCE_READERS: usize = 16;
 
+/// How often a job whose server sends slowly tells the console that data is still coming in here.
+static ALIVE_MS: AtomicU64 = AtomicU64::new(5_000);
+
+#[doc(hidden)]
+pub fn set_source_alive_for_tests(d: Duration) {
+    ALIVE_MS.store(d.as_millis() as u64, Ordering::Relaxed);
+}
+
+/// The console ends a job whose sender is connected but sends no file data for 36 s (SPEC.md
+/// §12.8): it can't tell a read that hangs from a server that needs a minute for the 4 MiB a
+/// large file goes in. While bytes come in from the server and none go out, it is told with the
+/// message for a sender that reads without sending. A read that brings nothing says nothing, so
+/// one that hangs is ended as before. Never returns.
+async fn tell_source_alive(
+    control: ava1::router::ConnTx,
+    job_id: [u8; 16],
+    arrived: Option<Arc<AtomicU64>>,
+    progress: Arc<Progress>,
+) {
+    let Some(arrived) = arrived else {
+        return std::future::pending().await;
+    };
+    let now = || {
+        (
+            arrived.load(Ordering::Relaxed),
+            progress.bytes_sent.load(Ordering::Relaxed),
+        )
+    };
+    let mut seen = now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(ALIVE_MS.load(Ordering::Relaxed))).await;
+        let (got, sent) = now();
+        if got != seen.0 && sent == seen.1 {
+            let alive = gen::SkipProgress {
+                job_id,
+                bytes_skipped: got,
+            };
+            // The connection is gone: the sender itself finds that out, and ends this.
+            if control.send(&alive).await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+        seen = (got, sent);
+    }
+}
+
 /// No durable progress for this long ends the job: the elapsed clock resets only when
 /// `bytes_durable` grows, so a link that keeps reconnecting but never lands a byte
 /// gives up.
@@ -1169,7 +1215,17 @@ pub fn upload_with_seq_in(
                 Instant::now(),
                 progress.bytes_durable.load(Ordering::Relaxed),
             );
-            match send_job(&mut link, manifest.clone(), source.clone(), o).await {
+            let alive = tell_source_alive(
+                link.control.clone(),
+                job_id,
+                cfg.source_fs.as_ref().and_then(|fs| fs.arrived()),
+                progress.clone(),
+            );
+            let sent = tokio::select! {
+                r = send_job(&mut link, manifest.clone(), source.clone(), o) => r,
+                () = alive => unreachable!("it never returns"),
+            };
+            match sent {
                 Ok(r) if r.status == gen::STATUS_OK => {
                     let _ = std::fs::remove_dir_all(&persist);
                     let skipped_files = progress.skipped_files.load(Ordering::Relaxed);
@@ -1726,7 +1782,6 @@ fn run_aggregated<T>(
     done: &mut Done,
     f: impl FnOnce(&TransferConfig) -> Result<T>,
 ) -> Result<T> {
-    use std::sync::atomic::AtomicU64;
     type C = Option<Arc<AtomicU64>>;
     let fresh = |c: &C| c.as_ref().map(|_| Arc::new(AtomicU64::new(0)));
     let mut inner = cfg.clone();

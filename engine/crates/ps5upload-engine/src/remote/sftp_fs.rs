@@ -318,19 +318,33 @@ impl RemoteFile for SftpFile {
     }
 
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
+        self.read_counted(offset, len, &Default::default()).await
+    }
+
+    async fn read_counted(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
         if offset >= self.size || len == 0 {
             return Ok(Vec::new());
         }
         if self.listed && offset == 0 {
-            let (same, read) = tokio::join!(self.as_listed(), self.read(offset, len));
+            let (same, read) = tokio::join!(self.as_listed(), self.read(offset, len, arrived));
             return same.and(read);
         }
-        self.read(offset, len).await
+        self.read(offset, len, arrived).await
     }
 }
 
 impl SftpFile {
-    async fn read(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
+    async fn read(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
         let len = len.min(self.size - offset) as usize;
         let host = self.host.as_str();
         let mut f = timed(host, "a read", async {
@@ -360,6 +374,7 @@ impl SftpFile {
                 break;
             }
             got += n;
+            arrived.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
         }
         out.truncate(got);
         Ok(out)
