@@ -4033,10 +4033,12 @@ async fn unfinished_file(source: &Source, mgmt: &str) -> Option<NotWhole> {
             if let Some(sc) = ps5upload_pkg::missing_container_part(&parts, whole) {
                 return Some(NotWhole::PartMissing(sc));
             }
-            if let Some(sc) = ps5upload_pkg::unfinished_container_part(&parts) {
-                return Some(NotWhole::PartUnfinished(sc));
+            if let Some(part) = ps5upload_pkg::unfinished_part(&parts, &sizes) {
+                return Some(NotWhole::PartUnfinished(part));
             }
-            let Some(how) = ps5upload_pkg::unfinished_from(&mut f, size, whole) else {
+            // Read as one file: a PS5 package's container is past the end of the first part.
+            let (mut set, _) = ps5upload_pkg::SplitReader::open(&parts).ok()?;
+            let Some(how) = ps5upload_pkg::unfinished_from(&mut set, whole, whole) else {
                 return not_a_package(&mut f);
             };
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
@@ -4389,10 +4391,7 @@ mod unfinished_tests {
         std::fs::write(dir.join("Five_1.pkg"), vec![1u8; 0x700]).unwrap();
         assert_eq!(
             unfinished_file(&ask("Five_0.pkg"), "").await,
-            Some(NotWhole::Unfinished(Unfinished::Short {
-                have: 0x1700,
-                need: 0x18A0
-            }))
+            Some(NotWhole::PartUnfinished("Five_1.pkg".into()))
         );
         std::fs::write(dir.join("Five_1.pkg"), vec![1u8; 0x800]).unwrap();
         assert_eq!(
@@ -4404,12 +4403,39 @@ mod unfinished_tests {
         std::fs::write(dir.join("Five_sc.pkg"), &sc).unwrap();
         let copying = unfinished_file(&ask("Five_0.pkg"), "").await.unwrap();
         assert_eq!(copying, NotWhole::PartUnfinished("Five_sc.pkg".into()));
-        let (reason, hint) = copying.refusal();
+        let (reason, hint) = copying.clone().refusal();
         assert_eq!(reason, FailReason::Unfinished);
         assert!(hint.contains("Five_sc.pkg"), "{hint}");
+        // Cut short: only its own header says so, and it is past the end of the first part.
         sc[..4].copy_from_slice(b"\x7fCNT");
+        sc[0x20..0x28].copy_from_slice(&0x100u64.to_be_bytes());
+        sc[0x28..0x30].copy_from_slice(&0x100u64.to_be_bytes());
+        std::fs::write(dir.join("Five_sc.pkg"), &sc[..0x100]).unwrap();
+        assert_eq!(unfinished_file(&ask("Five_0.pkg"), "").await, Some(copying));
         std::fs::write(dir.join("Five_sc.pkg"), &sc).unwrap();
         assert_eq!(unfinished_file(&ask("Five_0.pkg"), "").await, None);
+        // The same package in plain numbered parts, with the container in the last one.
+        ps5.resize(0x1800, 1);
+        ps5.extend(&sc);
+        std::fs::write(dir.join("Plain_0.pkg"), &ps5[..0x1000]).unwrap();
+        std::fs::write(dir.join("Plain_1.pkg"), &ps5[0x1000..0x1900]).unwrap();
+        assert_eq!(
+            unfinished_file(&ask("Plain_0.pkg"), "").await,
+            Some(NotWhole::PartUnfinished("Plain_1.pkg".into()))
+        );
+        std::fs::write(dir.join("Plain_1.pkg"), &ps5[0x1000..]).unwrap();
+        assert_eq!(unfinished_file(&ask("Plain_0.pkg"), "").await, None);
+        // And in one file.
+        std::fs::write(dir.join("One.pkg"), &ps5[..0x1900]).unwrap();
+        assert_eq!(
+            unfinished_file(&ask("One.pkg"), "").await,
+            Some(NotWhole::Unfinished(Unfinished::Short {
+                have: 0x1900,
+                need: 0x1A00
+            }))
+        );
+        std::fs::write(dir.join("One.pkg"), &ps5).unwrap();
+        assert_eq!(unfinished_file(&ask("One.pkg"), "").await, None);
         let set = super::host_split_set(&dir.join("Five_0.pkg").to_string_lossy()).unwrap();
         assert_eq!((set.parts.len(), set.total_size), (3, 0x1A00));
 

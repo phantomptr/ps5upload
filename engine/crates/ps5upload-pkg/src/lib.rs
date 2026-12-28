@@ -1304,15 +1304,41 @@ fn file_name_of(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// The name of the `<base>_sc.pkg` in a set ([`split_pkg_files`]) when it is not whole: nothing is
-/// written at its start yet, or it is shorter than the container says.
-pub fn unfinished_container_part(parts: &[PathBuf]) -> Option<String> {
-    let sc = container_part(parts)?;
-    let whole = starts_as_container(sc)
-        && SplitReader::open(parts).is_ok_and(|(mut f, size)| {
-            declared_size_from(&mut f, size).is_none_or(|need| need <= size)
-        });
-    (!whole).then(|| file_name_of(sc))
+/// The name of the file that is not whole in a set ([`split_pkg_files`]: `parts` and their
+/// `sizes`), or `None` when nothing says one is. The header is held against all of them read as one
+/// file: a PS5 package's container, which says how long it is, sits at the end.
+pub fn unfinished_part(parts: &[PathBuf], sizes: &[u64]) -> Option<String> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let (mut f, size) = SplitReader::open(parts).ok()?;
+    if missing_container_part(parts, size).is_some() {
+        return None; // these are whole: it is the next one that is not there
+    }
+    let short = declared_size_from(&mut f, size).is_some_and(|need| need > size);
+    // Not where the header says it is: a part before it is short, or nothing is written there yet.
+    let lost = container_at(&mut f, size)
+        .and_then(|at| bytes_at(&mut f, size, at, 4))
+        .is_some_and(|magic| magic != PKG_MAGIC.to_be_bytes());
+    if !short && !lost {
+        return None;
+    }
+    match container_part(parts) {
+        Some(sc) => Some(file_name_of(sc)),
+        None => short_part(sizes).map(|i| file_name_of(&parts[i])),
+    }
+}
+
+/// Which part of a set that is not whole was cut off: a splitter cuts every part but the last to
+/// one size. `None` when the sizes do not say.
+fn short_part(sizes: &[u64]) -> Option<usize> {
+    let (last, earlier) = sizes.split_last()?;
+    let full = earlier.iter().max()?;
+    if last > full {
+        return None;
+    }
+    let uneven = earlier.iter().position(|s| s != full);
+    uneven.or((last < full).then_some(earlier.len()))
 }
 
 /// A file, and not a link to one.

@@ -98,11 +98,12 @@ fn the_ps5_and_the_computer_see_the_same_sets() {
         let (parts, sizes) = ps5upload_pkg::split_pkg_files(&dir.0.join(f[0])).unwrap();
         assert_eq!(parts.len(), want, "{line}");
         let cut = f[1].strip_prefix("pkg_part_size: ");
-        assert_eq!(
-            ps5upload_pkg::unfinished_container_part(&parts).as_deref(),
-            cut.filter(|name| name.ends_with("_sc.pkg")),
-            "{line}"
-        );
+        // In an "f" image the container does not show that a part after it is short: only the PS5
+        // refuses that, by the sizes.
+        if !f[2].starts_with('f') {
+            let named = ps5upload_pkg::unfinished_part(&parts, &sizes);
+            assert_eq!(named.as_deref(), cut, "{line}");
+        }
         match ps5upload_pkg::parse_split_pkg(&dir.0.join(f[0])) {
             Ok(set) => {
                 assert_eq!((&set.parts, &set.part_sizes), (&parts, &sizes), "{line}");
