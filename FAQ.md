@@ -5340,7 +5340,8 @@ If your virus scanner calls PS5Upload a virus (for example "Wacatac" in Microsof
 "Trojan-Dropper" in Kaspersky), it is most likely a false alarm. The release files are not signed with
 a paid certificate, and each new version is a file the scanner has never seen. It then usually
 guesses from what a program looks like, rather than recognizing a known virus. Names that end in
-`!ml` or start with `HEUR:` are such guesses. For the same reason Windows SmartScreen and macOS warn
+`!ml` or start with `HEUR:` are such guesses. Kaspersky has also put some of our files on its list by
+name, 14.0.14 among them; only Kaspersky can take that back. Windows SmartScreen and macOS warn too
 when you open the app for the first time: "More info → Run anyway" on Windows, right-click → Open on
 a Mac.
 
@@ -5361,8 +5362,8 @@ checks above, please report the false alarm, so that it goes away for everyone:
 
 - Microsoft Defender: [submit the file](https://www.microsoft.com/en-us/wdsi/filesubmission) and say
   that you believe it is clean.
-- Kaspersky: upload it to [opentip.kaspersky.com](https://opentip.kaspersky.com/) and send it in for
-  another look there.
+- Kaspersky: upload it to [opentip.kaspersky.com](https://opentip.kaspersky.com/) and press **Submit to
+  reanalyze** on the result page.
 - Any other scanner: its maker has a page for false positives too. Tell us which one it was.
 
 **We never ask you to paste a command into PowerShell or a terminal to fix the app.** If a comment, a
