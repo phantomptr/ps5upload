@@ -363,6 +363,24 @@ fn challenges<B>(resp: &ureq::http::Response<B>) -> impl Iterator<Item = &str> {
         .filter_map(|v| v.to_str().ok())
 }
 
+/// The path (and query) of `to` when it is on the server `base` names, whatever way the port is
+/// written: Apache leaves the scheme's own one out (`http://nas/x/` for `http://nas:80/x`), which
+/// read as another server. The request goes to `base` in any case, so the sign-in goes nowhere else.
+fn on_same_server<'a>(base: &str, to: &'a str) -> Option<&'a str> {
+    let place = |u: &str| -> Option<(String, String, u16)> {
+        let u: ureq::http::Uri = u.parse().ok()?;
+        let scheme = u.scheme_str()?.to_ascii_lowercase();
+        let own = if scheme == "https" { 443 } else { 80 };
+        let host = u.host()?.to_ascii_lowercase();
+        Some((scheme, host, u.port_u16().unwrap_or(own)))
+    };
+    if place(base)? != place(to)? {
+        return None;
+    }
+    let after = to.find("://")? + 3;
+    Some(to[after..].find('/').map_or("/", |i| &to[after + i..]))
+}
+
 /// Sends `make(url)`, and once more to where a redirect points when that is on the same
 /// server. ureq's own redirects drop the Authorization header, and Apache (behind many NAS
 /// WebDAV shares) redirects a folder's URL without its trailing slash to the one with it.
@@ -388,8 +406,8 @@ fn run_dav<B: ureq::AsSendBody>(
         .unwrap_or("");
     let next = if to.starts_with('/') {
         format!("{base}{to}")
-    } else if to.starts_with(&format!("{base}/")) {
-        to.to_string()
+    } else if let Some(rest) = on_same_server(base, to) {
+        format!("{base}{rest}")
     } else {
         return Err(RemoteError::Io(format!(
             "{host} redirected to another server ({to})"
@@ -1169,6 +1187,30 @@ mod tests {
     use super::*;
 
     /// A 206 for another range than the one asked is refused, not copied as if it were it.
+    #[test]
+    fn a_redirect_that_leaves_the_usual_port_out_is_on_the_same_server() {
+        for (base, to, path) in [
+            ("http://nas:80", "http://nas/x/", Some("/x/")),
+            (
+                "https://nas:443",
+                "https://NAS/a%20b/?c=1",
+                Some("/a%20b/?c=1"),
+            ),
+            ("http://nas:8080", "http://nas:8080/x/", Some("/x/")),
+            ("http://[fe80::1]:80", "http://[fe80::1]/x/", Some("/x/")),
+            ("http://nas:80", "http://nas", Some("/")),
+            // Another port, scheme or host is another server, also one that only begins alike.
+            ("http://nas:8080", "http://nas/x/", None),
+            ("http://nas:80", "https://nas/x/", None),
+            ("http://nas:80", "http://nas.evil.example/x/", None),
+            ("http://nas:80", "http://nas@evil.example/x/", None),
+            ("http://nas:80", "ftp://nas/x/", None),
+            ("http://nas:80", "", None),
+        ] {
+            assert_eq!(on_same_server(base, to), path, "{base} {to}");
+        }
+    }
+
     #[test]
     fn a_partial_answer_from_another_offset_is_refused() {
         assert!(partial_answers(Some("bytes 100-199/1000"), 100, "nas").is_ok());

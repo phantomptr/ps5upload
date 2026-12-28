@@ -27,6 +27,7 @@ What's new in ps5upload, written for humans.
 - **API: clearer about a loader that wasn't checked (#1397).** `/api/ps5/elfldr/health` can answer `healthy` for a loader it left alone, for example right after the PS5 started. The description now says to read `probed` first.
 - **Folders with many small files copy faster from a server to the PS5.** In a test with a slow network, a Windows share and NFS gave about 8 times as many files a second, SFTP 3 times and WebDAV 1.5 times. FTP stays the same, except with servers that wait for a confirmation after every file. Not tried on a real PS5.
 - **Editing a game image is easy to find now (#246).** The **Workshop** has a button **View or edit an image** at the top, also before you pick a game, and the search finds it by words like "exfat" or "edit image".
+- **WebDAV servers on the usual port work when they redirect a folder.** Some, such as Apache, leave the port out of the new address, and the app answered "redirected to another server".
 
 ## 14.0.14
 
