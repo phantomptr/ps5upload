@@ -9,10 +9,13 @@ What's new in ps5upload, written for humans.
 - **Game dumps can decrypt on firmware 14.00, 14.10, 14.20, 14.22, 14.23 and 14.40.** The executables are read through the graphics chip there, not in the way that crashed the PS5 before. The game closes by itself for it, after everything else is copied. This is for a dump to a drive on the PS5; a dump straight to the computer stays a plain copy on 14.xx, and so does every dump on 14.42. Needs the new helper; not tried on a real PS5.
 - **The space shown before a dump is now "at least" (#1380).** Games are stored compressed on the PS5, so a dump can be more than twice as big. The exact size is known once it has started.
 - **Save backups work into a network share on a Mac (#1393).** Each one failed with "Operation not supported". The same is fixed for downloads, packages, disk images and exported settings saved into a share. Not tried on a real Mac share.
-- **Official PS5 packages in parts install again when the last file is called `_sc.pkg` (#1391).** The app ignored that file and said the last numbered part was too small. If it's missing, the app now names it. Installing from the PS5's own page needs the new helper; not tried on a real PS5.
+- **Official PS5 packages in parts install again when the last file is called `_sc.pkg` (#1391).** The app ignored that file and said the last numbered part was too small. Now it belongs to its package everywhere, also when you move, rename or delete it in the Collection. Installing from the PS5's own page needs the new helper; not tried on a real PS5.
+- **A package part that is cut short is named before the install starts.** For a package on the computer the PS5 used to start and then hang.
 - **Health Check keeps its last result (#1382).** After a crash, or with the PS5 off, you can still see what it found and when, such as the PS4 games with damaged add-on IDs.
 - **A dump takes all add-ons of a game,** up to 512. After 32 the rest was left out, and nothing told you. Needs the new helper; not tried on a real PS5.
 - **A computer you rename also shows its new name on a PS5 that is just idle.**
+- **Files on a phone shows more at once (#936).** The rows are one flat list with larger icons and the date on the right. The bottom bar is lower on every page.
+- **PlayStation Portal: the on-screen controller stays away (#1358),** because the Portal has its own controls. You can still switch it on in **Play**. **Bug Report** should no longer open the keyboard by itself. Not tried on a real Portal.
 - **The PS5Upload logo no longer turns into a question mark on a Mac (#1394).** It's part of the app now instead of a file that has to load.
 
 ## 14.0.13
