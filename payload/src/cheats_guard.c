@@ -80,13 +80,6 @@ static int flag_save(const char *root, const char *name, const char *key, int on
 int cheats_engine_load(const char *root) { return flag_load(root, "engine", "\"enabled\""); }
 int cheats_engine_save(const char *root, int on) { return flag_save(root, "engine", "\"enabled\"", on); }
 int cheats_code_load(const char *root) { return flag_load(root, "code", "\"allowed\""); }
-int cheats_code_save(const char *root, int on) {
-    char path[512];
-    if (flag_save(root, "code", "\"allowed\"", on) == 0) return 0;
-    /* No file is off as well: it must not be on again at the next start (a full drive). */
-    if (on || path_in(path, sizeof(path), root, "code", ".json") != 0) return -1;
-    return unlink(path) == 0 || errno == ENOENT ? 0 : -1;
-}
 
 int cheats_held(const char *state_dir, const char *title) {
     char path[512];
@@ -117,6 +110,19 @@ static void sync_path(const char *path, int flags) {
     if (fd < 0) return;
     (void)fsync(fd);
     close(fd);
+}
+
+/* On the drive itself before it counts: switched off and the power gone a moment later, it was on
+ * again at the next start. */
+int cheats_code_save(const char *root, int on) {
+    char path[512];
+    if (path_in(path, sizeof(path), root, "code", ".json") != 0) return -1;
+    if (flag_save(root, "code", "\"allowed\"", on) == 0) sync_path(path, 0);
+    else if (on) return -1;
+    /* No file is off as well: it must not be on again at the next start (a full drive). */
+    else if (unlink(path) != 0 && errno != ENOENT) return -1;
+    sync_path(root, O_DIRECTORY);
+    return 0;
 }
 
 void cheats_marker_sync(const char *root) {

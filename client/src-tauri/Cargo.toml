@@ -67,6 +67,7 @@ sha2 = "0.11"
 # (no HTTP hop). Same workspace, different manifest root.
 # "mdns": console discovery, core's discover.rs.
 ps5upload-core = { path = "../../engine/crates/ps5upload-core", features = ["mdns"] }
+ps5upload-pkg = { path = "../../engine/crates/ps5upload-pkg" }
 
 # BLAKE3 for hash-stamping the extracted engine binary + payload.
 # Replaces the previous full-byte compare on every launch — hashing
@@ -138,7 +139,6 @@ png = "0.18"
 # cargo-known cfg, so gate on the concrete target OSes.
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 ps5upload-engine = { path = "../../engine/crates/ps5upload-engine" }
-ps5upload-pkg = { path = "../../engine/crates/ps5upload-pkg" }
 
 # Android-only: call the platform APIs needed for all-files storage access
 # (Environment.isExternalStorageManager + the settings intent) from Rust.
