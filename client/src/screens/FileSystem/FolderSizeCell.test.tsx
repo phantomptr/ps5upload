@@ -100,6 +100,12 @@ describe("FolderSizeCell", () => {
     expect(h).not.toContain("≥");
   });
 
+  it("a phone's row has the size alone: the folder's own date is beside it (#936)", () => {
+    const h = renderToStaticMarkup(<FolderSizeCell state={{ kind: "known", size: size() }} tr={tr} sizeOnly />);
+    expect(h).toContain("48.2 GiB");
+    expect(h).not.toContain("2 days ago</span>");
+  });
+
   it("a partial size says it may be larger", () => {
     const h = html({ kind: "known", size: size({ partial: true }) });
     expect(h).toContain("≥ ");

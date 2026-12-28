@@ -86,7 +86,7 @@ function MobilePill() {
     <div
       ref={pill}
       data-testid="activity-pill"
-      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_5.1rem)] z-30 rounded-full ps-[var(--safe-left)] pe-[var(--safe-right)] md:hidden"
+      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_var(--nav-bar-gap)_+_var(--nav-bar-h)_+_0.5rem)] z-30 rounded-full ps-[var(--safe-left)] pe-[var(--safe-right)] md:hidden"
     >
       <ActivitySummaryLine summary={summary} open={false} onToggle={toggle} variant="pill" />
     </div>

@@ -46,6 +46,7 @@ import ScreenshotsSection, { type Attached } from "./ScreenshotsSection";
 import SetupSection from "./SetupSection";
 import LogsSection from "./LogsSection";
 import SendPanel from "./SendPanel";
+import { keepKeyboardShut } from "./keepKeyboardShut";
 
 const noImages: Attached = { shots: [], files: [] };
 
@@ -79,6 +80,9 @@ function BugReportPage({ host }: { host: string }) {
   // Set once Create report was pressed with something missing: the field then says what it needs.
   const [showMissing, setShowMissing] = useState(false);
   const top = useRef<HTMLDivElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  // Each time the page opens (a kept screen runs this again when it comes back).
+  useEffect(() => (page.current ? keepKeyboardShut(page.current) : undefined), []);
 
   useEffect(() => {
     void import("../../lib/appVersion").then(({ getAppVersion }) =>
@@ -199,7 +203,7 @@ function BugReportPage({ host }: { host: string }) {
 
   return (
     // The app's route container scrolls; the action bar sticks to its bottom edge.
-    <div className="flex min-h-full flex-col">
+    <div ref={page} className="flex min-h-full flex-col">
       <div className="app-page flex-1">
         <div ref={top} className="grid w-full scroll-mt-4 gap-5">
           <PageHeader

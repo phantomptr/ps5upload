@@ -219,7 +219,7 @@ export function PhoneStagedBar({
       role="toolbar"
       aria-label={label}
       data-testid="fs-staged-bar"
-      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_0.6rem)] z-40 flex min-h-16 items-stretch gap-1 rounded-[2rem] p-1.5 roomy:hidden"
+      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_var(--nav-bar-gap))] z-40 flex min-h-(--nav-bar-h) items-stretch gap-1 rounded-[2rem] p-1 roomy:hidden"
     >
       <button type="button" onClick={onCancel} className={button}>
         <X size={20} aria-hidden />
@@ -265,7 +265,7 @@ export function PhoneSelectionActions({
       aria-label={label}
       data-testid="fs-selection-actions-bar"
       // Where the bottom navigation floats (TabNav), the same shape.
-      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_0.6rem)] z-40 flex min-h-16 items-stretch justify-around gap-0.5 rounded-[2rem] p-1.5 roomy:hidden"
+      className="glass-float elev-2 fixed inset-x-3 bottom-[calc(var(--safe-bottom)_+_var(--nav-bar-gap))] z-40 flex min-h-(--nav-bar-h) items-stretch justify-around gap-0.5 rounded-[2rem] p-1 roomy:hidden"
     >
       {actions.map((a) => (
         <button

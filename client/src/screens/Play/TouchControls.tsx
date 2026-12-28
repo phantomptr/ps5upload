@@ -9,6 +9,7 @@ import {
   type RemotePlayStream,
 } from "../../lib/remotePlayStream";
 import { gamepadsOf } from "../../lib/nativePad";
+import { isPlayStationPortal } from "../../lib/platform";
 import { useTr } from "../../state/lang";
 import type { RpPrefs } from "../../state/remotePlay";
 import { rpInput } from "../../state/rpInput";
@@ -30,7 +31,8 @@ import {
 } from "./touchLook";
 
 /** True when the on-screen controller should show: set on, or (auto) a touch screen with no
- *  controller connected. A controller connecting hides it, as PS Remote Play does. */
+ *  controller connected. A controller connecting hides it, as PS Remote Play does. Never by itself
+ *  on a PlayStation Portal: its own controls play, but show up as a controller only later (#1358). */
 export function useTouchFirst(mode: RpPrefs["touchControls"]): boolean {
   const coarse = () =>
     typeof window !== "undefined" &&
@@ -53,7 +55,7 @@ export function useTouchFirst(mode: RpPrefs["touchControls"]): boolean {
   }, []);
   if (mode === "on") return true;
   if (mode === "off") return false;
-  return state.coarse && !state.pad;
+  return state.coarse && !state.pad && !isPlayStationPortal();
 }
 
 /** The middle of the part of the screen clear of the system's insets: with an iPhone Duo's column
