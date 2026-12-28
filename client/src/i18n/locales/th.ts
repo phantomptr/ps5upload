@@ -3149,6 +3149,7 @@ game_activity_reset_title: "รีเซ็ตเวลาเล่นหรื�
 game_activity_resetting: "กำลังรีเซ็ต…",
 health: "ตรวจสอบสุขภาพระบบ",
 health_title: "ตรวจสอบสุขภาพระบบ",
+"health_last_check": "การตรวจสอบล่าสุด: {when}",
 health_all_good: "ทุกอย่างดูเรียบร้อยดี",
 health_cat_connectivity: "การเชื่อมต่อ",
 health_cat_hygiene: "การจัดระเบียบ",

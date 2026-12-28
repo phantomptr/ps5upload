@@ -3223,7 +3223,7 @@ reported this; we haven't tried it on a PS5 ourselves.
   from the game there. The new package no longer has the damaged IDs.
 - **Already installed, and the PS5 crashes about 3 minutes after every start:** delete that game or
   update on the PS5, before those 3 minutes are over. The app's **Health Check** names the installed
-  games that have the problem.
+  games that have the problem, and keeps its last result for when the PS5 is off.
 
 **Q: My PS5 switched off while a game was being dumped. What now?**
 

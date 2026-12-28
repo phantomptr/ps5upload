@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { healthScan, type HealthCheck, type HealthReport } from "../api/ps5";
 import { hostOf, mgmtAddr } from "../lib/addr";
+import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 
 /**
  * The health scan's result per console, shared by Home (which shows what needs attention)
@@ -17,6 +18,44 @@ export interface HealthState {
 
 interface Store {
   byHost: Record<string, HealthState>;
+}
+
+/** The last report of each PS5 that answered, kept past a restart of the app (#1382): what it says is
+ *  wanted most when the PS5 has crashed since. */
+export interface KeptHealth {
+  report: HealthReport;
+  at: number;
+}
+export const KEPT_HEALTH_KEY = "ps5upload.health.last.v1";
+/** PS5s remembered; the oldest report goes first. */
+const KEPT_MAX = 8;
+
+function readKept(): Record<string, KeptHealth> {
+  try {
+    const all: unknown = JSON.parse(safeGetItem(KEPT_HEALTH_KEY) ?? "{}");
+    if (!all || typeof all !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(all as Record<string, Partial<KeptHealth> | null>).filter(
+        ([, k]) => typeof k?.at === "number" && Array.isArray(k.report?.checks),
+      ),
+    ) as Record<string, KeptHealth>;
+  } catch {
+    return {};
+  }
+}
+
+export function keptHealth(host: string): KeptHealth | null {
+  return readKept()[hostOf(host)] ?? null;
+}
+
+/** Keeps `report`, unless the PS5 did not answer: that one must not take the place of one that says
+ *  something. */
+function keep(host: string, report: HealthReport, at: number) {
+  const checks = Array.isArray(report?.checks) ? report.checks : [];
+  if (!checks.some((c) => c.id === "mgmt_reachable" && c.status === "pass")) return;
+  const all = { ...readKept(), [hostOf(host)]: { report, at } };
+  const newest = Object.entries(all).sort(([, a], [, b]) => b.at - a.at);
+  safeSetItem(KEPT_HEALTH_KEY, JSON.stringify(Object.fromEntries(newest.slice(0, KEPT_MAX))));
 }
 
 export const useHealthStore = create<Store>(() => ({ byHost: {} }));
@@ -53,6 +92,7 @@ export async function scanHealth(
   put(host, { scanning: true, error: null });
   try {
     const report = await healthScan(mgmtAddr(host.trim()));
+    keep(host, report, now);
     put(host, { report, scannedAtMs: now, scanning: false });
   } catch (e) {
     // The last report stays: an engine hiccup is not news about the console.

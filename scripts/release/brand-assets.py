@@ -139,6 +139,8 @@ def main() -> None:
     # In the app and the console page.
     out = render(icon, ROOT / "client/public/logo-square.png", w=256)
     optimise(out)
+    # The same picture inside the page (components/AppLogo.tsx).
+    (ROOT / "client/src/assets/logo.png").write_bytes(out.read_bytes())
     # Minion's PS5 tile: the icon with its browser badge, square and opaque (the console rounds
     # it itself).
     square = re.sub(r'rx="58"', 'rx="0"', (B / "icon-minion.svg").read_text())

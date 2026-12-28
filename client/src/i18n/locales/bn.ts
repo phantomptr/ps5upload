@@ -3143,6 +3143,7 @@ game_activity_reset_title: "খেলার সময় রিসেট কর�
 game_activity_resetting: "রিসেট হচ্ছে…",
 health: "স্বাস্থ্য পরীক্ষা",
 health_title: "স্বাস্থ্য পরীক্ষা",
+"health_last_check": "শেষ পরীক্ষা: {when}",
 health_all_good: "সবকিছু ঠিক আছে বলে মনে হচ্ছে",
 health_cat_connectivity: "সংযোগ",
 health_cat_hygiene: "পরিচ্ছন্নতা",

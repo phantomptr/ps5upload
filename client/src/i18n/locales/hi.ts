@@ -3156,6 +3156,7 @@ game_activity_reset_title: "खेलने का समय रीसेट क
 game_activity_resetting: "रीसेट हो रहा है…",
 health: "स्वास्थ्य जाँच",
 health_title: "स्वास्थ्य जाँच",
+"health_last_check": "पिछली जाँच: {when}",
 health_all_good: "सब कुछ ठीक लग रहा है",
 health_cat_connectivity: "कनेक्शन",
 health_cat_hygiene: "साफ़-सफ़ाई",

@@ -15,6 +15,7 @@ import { FEATURES } from "./features";
 import { useNavigate } from "react-router";
 
 import { useTr } from "../../state/lang";
+import logo from "../../assets/logo.png?inline";
 import { Button, Card, Badge } from "../../components";
 import { RoomNoticeText, useRoomNoticeTitle } from "../../components/RoomNoticeText";
 
@@ -56,7 +57,7 @@ export default function AboutScreen({ embedded = false }: { embedded?: boolean }
           desktop two-column treatment lives below. */}
       <header className="flex flex-col items-center pt-4 pb-10 text-center">
         <img
-          src={`${import.meta.env.BASE_URL.replace(/\/+$/, "")}/logo-square.png`}
+          src={logo}
           alt=""
           aria-hidden
           className="mb-5 h-24 w-24 rounded-2xl shadow-[var(--shadow-logo)]"
