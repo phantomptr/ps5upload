@@ -22,6 +22,7 @@ What's new in ps5upload, written for humans.
 - **"The PS5 stopped answering right after the helper was sent" no longer comes up when the PS5 is fine (#1403).** One missed answer was enough for it, and after a restart of the app it came again every 10 seconds. Now nothing on the PS5 may answer for 20 seconds, and it's said once. **You don't need to restart the PS5 if the helper is connected.**
 - **Restoring a game waits and asks again when the PS5 says "not now" (error 0x80020002, #1378).** It gave up at once, game after game.
 - **Replacing a user's account ID now also says that games and videos bought with the old ID can stop working.** PS5Upload never changes an account by itself.
+- **Sending a payload to an FTP port (21 or 2121) is refused with the reason.** It only said "Broken pipe".
 
 ## 14.0.14
 

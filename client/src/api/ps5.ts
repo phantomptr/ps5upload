@@ -734,6 +734,9 @@ export async function sendPayloadChecked(
   /** An unattended playlist's step: never through Payload Manager (#903). */
   unattended = false,
 ): Promise<{ viaPayloadManager: boolean }> {
+  // An FTP server takes the connection and drops what it is sent: all the app could say was
+  // "Broken pipe" (someone had typed 2121 as the loader's port).
+  if (port === 21 || port === 2121) throw new PayloadSendRefused("ftp_port");
   // The web UI's send is made by the engine, which does this check itself. The question below
   // only exists in the desktop app: asked from a browser it failed every catalogue send with
   // "needs the desktop app".
