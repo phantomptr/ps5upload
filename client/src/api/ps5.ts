@@ -6112,7 +6112,9 @@ export async function updateOpenLog(): Promise<boolean> {
 }
 
 /** Whether the console's loader on :9021 answers (`healthy`), took the connection and never
- *  answered (`stuck`), or isn't there (`absent`). See lib/elfldrGuard.ts. */
+ *  answered (`stuck`), or isn't there (`absent`). Only for deciding whether to send: the engine
+ *  also says `healthy` for a loader it left alone and did not ask (`probed: false`), so never show
+ *  this to a person. See lib/elfldrGuard.ts. */
 export async function elfldrHealth(host: string): Promise<"healthy" | "stuck" | "absent" | "not-a-ps5"> {
   const r = await invoke<{ health: "healthy" | "stuck" | "absent"; not_a_ps5?: boolean }>("ps5_elfldr_health", { host });
   // The address takes a connection on every port: a VPN's own server, say.

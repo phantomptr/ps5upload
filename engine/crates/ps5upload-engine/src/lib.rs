@@ -4834,8 +4834,14 @@ struct ElfldrHealthQuery {
 }
 
 /// GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took
-/// the connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false
-/// when the loader was not asked because a helper is being sent or was a moment ago (`reason`).
+/// the connection and never answered (`stuck`), or isn't there (`absent`).
+///
+/// Read `probed` first. When it is false the loader was NOT asked, and `health` is only assumed
+/// (`healthy` does not mean that it answered): treat it as "not checked yet" and ask again in a few
+/// minutes. `reason` says why: `helper_send_settling` (a helper is being sent, or was less than a
+/// minute ago) or `console_booting` (the PS5 started moments ago and may still be loading its own
+/// payloads).
+///
 /// `not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own
 /// server or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5
 /// itself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process
