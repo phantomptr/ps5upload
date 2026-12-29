@@ -283,7 +283,9 @@ struct comp_state {
 	ssize_t last_block_length;   /* Used for sanity checking. */
 
 	/* Distance cache used during lzss uncompression. */
-	int dist_cache[4];
+	/* PS5Upload: 64-bit distances here and in the functions below; a
+	 * 4 GiB dictionary has matches further back than an int holds. */
+	int64_t dist_cache[4];
 
 	/* Data buffer stack. */
 	struct data_ready dready[2];
@@ -843,8 +845,8 @@ static int apply_filters(struct archive_read* a) {
 	return ARCHIVE_OK;
 }
 
-static void dist_cache_push(struct rar5 *rar5, int value) {
-	int* q = rar5->cstate.dist_cache;
+static void dist_cache_push(struct rar5 *rar5, int64_t value) {
+	int64_t* q = rar5->cstate.dist_cache;
 
 	q[3] = q[2];
 	q[2] = q[1];
@@ -852,9 +854,10 @@ static void dist_cache_push(struct rar5 *rar5, int value) {
 	q[0] = value;
 }
 
-static int dist_cache_touch(struct rar5 *rar5, int idx) {
-	int* q = rar5->cstate.dist_cache;
-	int i, dist = q[idx];
+static int64_t dist_cache_touch(struct rar5 *rar5, int idx) {
+	int64_t* q = rar5->cstate.dist_cache;
+	int i;
+	int64_t dist = q[idx];
 
 	for(i = idx; i > 0; i--)
 		q[i] = q[i - 1];
@@ -3304,7 +3307,7 @@ static int decode_code_length(struct archive_read* a, struct rar5 *rar5,
 	return length;
 }
 
-static int copy_string(struct archive_read* a, int len, int dist) {
+static int copy_string(struct archive_read* a, int len, int64_t dist) {
 	struct rar5 *rar5 = a->format->data;
 	const ssize_t cmask = rar5->cstate.window_mask;
 	const uint64_t write_ptr = rar5->cstate.write_ptr +
@@ -3437,8 +3440,8 @@ static int do_uncompress_block(struct archive_read* a, const uint8_t* p) {
 		} else if(num >= 262) {
 			uint16_t dist_slot;
 			int len = decode_code_length(a, rar5, p, num - 262),
-				dbits,
-				dist = 1;
+				dbits;
+			int64_t dist = 1;
 
 			if(len == -1) {
 				archive_set_error(&a->archive,
@@ -3466,8 +3469,7 @@ static int do_uncompress_block(struct archive_read* a, const uint8_t* p) {
 
 				/* Cast to uint32_t will make sure the shift
 				 * left operation won't produce undefined
-				 * result. Then, the uint32_t type will
-				 * be implicitly casted to int. */
+				 * result. */
 				dist += (uint32_t) (2 |
 				    (dist_slot & 1)) << dbits;
 			}
@@ -3500,16 +3502,6 @@ static int do_uncompress_block(struct archive_read* a, const uint8_t* p) {
 						    "Failed to decode the "
 						    "distance slot");
 
-						return rar5->main.solid ? ARCHIVE_FATAL : ARCHIVE_FAILED;
-					}
-
-					if(dist >= INT_MAX - low_dist - 1) {
-						/* This only happens in
-						 * invalid archives. */
-						archive_set_error(&a->archive,
-						    ARCHIVE_ERRNO_FILE_FORMAT,
-						    "Distance pointer "
-						    "overflow");
 						return rar5->main.solid ? ARCHIVE_FATAL : ARCHIVE_FAILED;
 					}
 
@@ -3569,7 +3561,7 @@ static int do_uncompress_block(struct archive_read* a, const uint8_t* p) {
 		} else {
 			/* num < 262 */
 			const int idx = num - 258;
-			const int dist = dist_cache_touch(rar5, idx);
+			const int64_t dist = dist_cache_touch(rar5, idx);
 
 			uint16_t len_slot;
 			int len;
