@@ -380,6 +380,22 @@ The version-sync job in engine-ci runs the check on every PR. Fuzzing (`cargo +n
 PS5Upload Play build (`PLAY_RUST_TOOLCHAIN`) keep their own nightly. `third_party/ava1` builds
 with the pin here; its own repository tests its minimum Rust.
 
+## Gradle checksums (Android)
+
+`client/src-tauri/android-gradle/` has the SHA-256 of Gradle and of every package the Android build
+downloads. `scripts/release/android-postinit-patch.sh` puts them into the generated project, and a
+file that changed under the same version stops the build. They belong to one version of Tauri and
+its plugins (`made-for.json`): after an update of those, the APK is built without the checks and the
+job shows a warning that names what changed. Then, on Linux x64 with the Android SDK and a JDK 25:
+
+```sh
+make android-init android-build
+JAVA_HOME=... ANDROID_HOME=... NDK_HOME=... node scripts/release/android-gradle-checksums.mjs write
+```
+
+and commit the folder in the same PR. It downloads everything again (about 1.5 GB in the temporary
+folder, removed afterwards).
+
 ## Nightly flake report
 
 `flake-hunter.yml` runs nightly and repeats the timing-sensitive tests: the hub, `join_net` and

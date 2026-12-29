@@ -76,6 +76,7 @@
 # 18) Remote Play decoded by the device itself where the WebView has no H.264 (#1358):
 #     NativeVideo.kt and PS5UploadVideo. See step (18) below.
 # 19) A check that the FileProvider Captures › Share uses is there. See step (19) below.
+# 20) Gradle and its packages checked by SHA-256 (android-gradle-checksums.mjs). See step (20) below.
 #
 # A WebView renderer crash is handled in wry's generated RustWebViewClient, which this script
 # cannot patch (it is written during the Rust build): see client/.cargo/config.toml.
@@ -3164,6 +3165,12 @@ if ! grep -q 'android:authorities="${applicationId}.fileprovider"' "$manifest" |
   ! grep -q '<cache-path name="my_cache_images" path="." />' "$xmldir/file_paths.xml"; then
   echo "::error::the project's FileProvider is not the one commands/share_sheet.rs builds addresses for" >&2
   exit 1
+fi
+
+# --- (20) Gradle and its packages by SHA-256 ------------------------------
+# After every step above: it looks at the Gradle files as they are built.
+if [ -f "$root/scripts/release/android-gradle-checksums.mjs" ]; then
+  node "$root/scripts/release/android-gradle-checksums.mjs" apply
 fi
 
 echo "android post-init patches applied"
