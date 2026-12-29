@@ -77,6 +77,7 @@
 #     NativeVideo.kt and PS5UploadVideo. See step (18) below.
 # 19) A check that the FileProvider Captures › Share uses is there. See step (19) below.
 # 20) Gradle and its packages checked by SHA-256 (android-gradle-checksums.mjs). See step (20) below.
+# 21) The native code compressed in the APK. See step (21) below.
 #
 # A WebView renderer crash is handled in wry's generated RustWebViewClient, which this script
 # cannot patch (it is written during the Rust build): see client/.cargo/config.toml.
@@ -3165,6 +3166,21 @@ if ! grep -q 'android:authorities="${applicationId}.fileprovider"' "$manifest" |
   ! grep -q '<cache-path name="my_cache_images" path="." />' "$xmldir/file_paths.xml"; then
   echo "::error::the project's FileProvider is not the one commands/share_sheet.rs builds addresses for" >&2
   exit 1
+fi
+
+# --- (21) the native code compressed in the APK ---------------------------
+# The app is nearly all one native library, and Gradle stores it as it is: a 140 MB download that
+# is about 73 MB compressed. Android then unpacks it when it installs the app, so the installed app
+# takes more room on the phone. Before step (20), whose check knows exactly these lines (NATIVE_COMPRESSED in
+# android-gradle-checksums.mjs).
+app_gradle="$root/client/src-tauri/gen/android/app/build.gradle.kts"
+if [ -f "$app_gradle" ] && ! grep -q 'useLegacyPackaging' "$app_gradle"; then
+  cat >> "$app_gradle" <<'KTS'
+
+// ps5upload: the native code compressed in the APK (android-postinit-patch.sh)
+android { packaging { jniLibs { useLegacyPackaging = true } } }
+KTS
+  echo "patched build.gradle.kts to compress the native code"
 fi
 
 # --- (20) Gradle and its packages by SHA-256 ------------------------------

@@ -27,6 +27,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+/** What android-postinit-patch.sh (step 21) adds to app/build.gradle.kts. It asks for no package, so
+ *  the file is compared without it; anything else added there still counts as another file. */
+export const NATIVE_COMPRESSED = `
+// ps5upload: the native code compressed in the APK (android-postinit-patch.sh)
+android { packaging { jniLibs { useLegacyPackaging = true } } }
+`;
+
 /** What decides which packages Gradle asks for: {name: version or SHA-256}. */
 export function madeFor(root) {
   const read = (p) => fs.readFileSync(path.join(root, p), "utf8").replace(/\r\n/g, "\n");
@@ -40,7 +47,8 @@ export function madeFor(root) {
   }
   // The project's own list of packages, as generated and patched.
   for (const f of ["build.gradle.kts", "buildSrc/build.gradle.kts", "app/build.gradle.kts"]) {
-    out[f] = createHash("sha256").update(read(`client/src-tauri/gen/android/${f}`)).digest("hex");
+    const text = read(`client/src-tauri/gen/android/${f}`).replace(NATIVE_COMPRESSED, "");
+    out[f] = createHash("sha256").update(text).digest("hex");
   }
   const wrapper = read("client/src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties");
   out.gradle = /^distributionUrl=(.*)$/m.exec(wrapper)[1].replaceAll("\\", "");

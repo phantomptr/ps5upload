@@ -19,6 +19,7 @@ What's new in ps5upload, written for humans.
 - **A bug report that fails no longer deletes the file it was to replace.**
 - **Restore a save backup to another PS5, also while the first PS5 is off (#1101).** In **Save Data**, a backup from another PS5 now says which one it's from and has **Restore to this PS5…**. Every PS5 save in your backup folder or on your network share has **Restore to another PS5…**. You pick the user, and the save becomes theirs. The PS5 tries to open the backup first: if it can't, your saves are not touched. The save there now is backed up, and put back if a step fails. **If the two PS5s have different firmware, the game may still not accept the save; we don't know yet.** PS4 saves can't do this. Not tried on a real PS5.
 - **API and AI apps: `POST /api/save-backup/restore-to-console`, `GET /api/save-backup/consoles` and the tool `saves_restore_to_console` (#1101).** They restore a backup from another PS5, and tell which PS5 a backup's `made_on` is.
+- **The Android app is about half as big to download.** Its main part wasn't compressed: 140 MB, now about 73 MB. Android unpacks it when it installs the app, so the installed app takes more room on the phone than before.
 
 ## 14.0.15
 
