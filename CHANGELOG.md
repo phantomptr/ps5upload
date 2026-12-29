@@ -13,6 +13,7 @@ What's new in ps5upload, written for humans.
 - **Text in the "Backup progress" window no longer touches the edge (#1413).** The same is fixed in about twenty other windows, for example when you move, extract or rename a file, or clean up.
 - **FAQ: what to do when the Windows setup says "Failed to install WebView2".** The setup gets it from Microsoft, and that can fail without internet or on an old Windows. The FAQ says where to get it by hand.
 - **PS5 Minion on the TV: save backups show the right time.** On some PS5s they showed the time in UTC, so a backup of 17:02 in China read 09:02, and **Settings › Time zone** changed nothing. The backups themselves were fine, only the time shown was wrong. Not tried on a real PS5.
+- **PS5 Minion on the TV: Install is always in sight when you open a package.** With a long description the button was below the edge of the window, and it looked as if the page couldn't be scrolled. Not tried on a real PS5.
 
 ## 14.0.15
 

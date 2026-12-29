@@ -77,7 +77,9 @@ export function PkgDialogView({
   };
   const title = info?.title || name;
   return (
-    <Modal label={title} className="cw-pkg" onBack={onClose}>
+    <Modal label={title} className="cw-pkg cw-confirm" onBack={onClose}>
+      {/* What the package is scrolls; Install and Close stay in sight below it. */}
+      <div className="cw-confirm-body">
       <div className="cw-gb is-summary" data-pkg={info?.title_id ?? ""}>
         {icon ? <img className="cw-gb-icon cw-pkg-icon" src={icon} alt="" /> : <Package className="cw-gb-icon is-none" aria-hidden />}
         <div className="cw-gb-text">
@@ -118,6 +120,7 @@ export function PkgDialogView({
           {state.error ?? t("cw_files_err_read")}
         </p>
       ) : null}
+      </div>
       <div className="cw-dialog-buttons">
         <button type="button" className="cw-focusable cw-button" data-nav-default="" onClick={onClose}>
           <span>{t("cw_files_close")}</span>

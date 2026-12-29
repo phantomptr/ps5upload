@@ -388,6 +388,9 @@ button {
 .cw-confirm > .cw-dialog-buttons {
   flex: none;
 }
+.cw-pkg > .cw-dialog-buttons {
+  margin-top: 0.8rem;
+}
 .cw-dialog h2 {
   margin: 0 0 0.4rem;
   font-size: 1.2rem;
