@@ -713,6 +713,33 @@ fn search_failed(read: usize, failures: &[String]) -> Option<anyhow::Error> {
     })
 }
 
+/// Did the site give no answer (as opposed to one we can't use, such as a 404)?
+fn no_answer(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<crate::internet::CallError>(),
+        Some(crate::internet::CallError::NoAnswer(_))
+    )
+}
+
+/// Before the next file of something the user asked for: one file that got no answer does not make
+/// its site skip the others, as on a slow connection only that one may have been lost. After a
+/// second one the site is left alone as usual, so that offline nobody waits for every file.
+fn second_chance(unanswered: usize) {
+    if unanswered < 2 {
+        crate::internet::ask_again();
+    }
+}
+
+/// What to say when some lists were read and others gave no answer: the result is then shorter than
+/// it should be, which must not read as "no cheats for this game".
+fn partly_read(read: usize, unanswered: usize) -> Option<String> {
+    (read > 0 && unanswered > 0).then(|| {
+        format!(
+            "{unanswered} of the cheat lists could not be reached, so some cheats may be missing. Search again to retry."
+        )
+    })
+}
+
 /// Search all community repos for cheat entries matching `query`.
 /// `query` may match either the filename (e.g. a CUSA ID) or the game
 /// title. Matching is case-insensitive substring.
@@ -720,9 +747,6 @@ fn search_failed(read: usize, failures: &[String]) -> Option<anyhow::Error> {
 /// `retry`: the user asked for this search, so a site that gave no answer a moment ago is asked
 /// again ([`crate::internet`]).
 pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchResponse> {
-    if retry {
-        crate::internet::ask_again();
-    }
     let mut entries: Vec<CheatRepoEntry> = Vec::new();
     // De-duplicate by filename across every repo. `Vec::dedup_by` only
     // collapses *adjacent* duplicates, so it never caught the case it
@@ -732,6 +756,7 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
     // Sources read, and why the others could not be.
     let mut read = 0usize;
     let mut failures: Vec<String> = Vec::new();
+    let mut unanswered = 0usize;
     for repo in cheat_repos() {
         let q = query.to_lowercase();
         let repo_id = repo.id.clone();
@@ -753,6 +778,9 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
             });
         };
 
+        if retry {
+            second_chance(unanswered);
+        }
         if repo.id == PS_GAME_PATCH_REPO {
             match patch_archive() {
                 Ok(files) => {
@@ -763,6 +791,7 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
                 }
                 Err(e) => {
                     crate::core_log!("[cheats] patch archive failed: {e}");
+                    unanswered += usize::from(no_answer(&e));
                     failures.push(format!("{}: {e}", repo.id));
                 }
             }
@@ -779,11 +808,15 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
                 }
                 Err(e) => {
                     crate::core_log!("[cheats] tree listing failed for {}: {}", repo.id, e);
+                    unanswered += usize::from(no_answer(&e));
                     failures.push(format!("{}: {e}", repo.id));
                 }
             }
         } else {
             for idx in &repo.index_files {
+                if retry {
+                    second_chance(unanswered);
+                }
                 let url = format!("{}{}", repo.raw_base, idx);
                 match index_text(&url) {
                     Ok(text) => {
@@ -796,6 +829,7 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
                     }
                     Err(e) => {
                         crate::core_log!("[cheats] fetch failed for {}/{}: {}", repo.id, idx, e);
+                        unanswered += usize::from(no_answer(&e));
                         failures.push(format!("{}/{idx}: {e}", repo.id));
                     }
                 }
@@ -808,7 +842,7 @@ pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchRes
 
     Ok(CheatRepoSearchResponse {
         entries,
-        error: None,
+        error: partly_read(read, unanswered),
     })
 }
 
@@ -869,6 +903,7 @@ pub fn cheats_repo_download(
 
     // Try each format subdirectory until one succeeds.
     let mut bytes = None;
+    let mut unanswered = 0usize;
     // `content_base` is where the format directories actually live,
     // which is not always the repo root (see the henmix entry).
     let base = if repo.content_base.is_empty() {
@@ -877,17 +912,29 @@ pub fn cheats_repo_download(
         repo.content_base.clone()
     };
     for subdir in &["json", "shn", "mc4", "misc"] {
+        second_chance(unanswered);
         let try_url = format!("{}{}/{}", base, subdir, filename);
         match repo_fetch(&try_url) {
             Ok(b) => {
                 bytes = Some(b);
                 break;
             }
-            Err(_) => continue,
+            Err(e) => unanswered += usize::from(no_answer(&e)),
         }
     }
     let bytes = match bytes {
         Some(b) => b,
+        // Not "not found": the folder that has it may be the one that gave no answer.
+        None if unanswered > 0 => {
+            return Ok(CheatDownloadResponse {
+                ok: false,
+                error: Some(format!(
+                    "{} could not be reached. Check the internet connection and try again.",
+                    repo.name
+                )),
+                ..Default::default()
+            });
+        }
         None => {
             return Ok(CheatDownloadResponse {
                 ok: false,
@@ -1772,6 +1819,31 @@ mod tests {
     }
 
     /// Offline, a search says so; one source down among others does not fail it.
+    #[test]
+    fn a_list_that_gave_no_answer_is_told_and_a_404_is_not() {
+        let sites = crate::internet::Sites::default();
+        let lost = |url: &str| -> anyhow::Error {
+            sites
+                .call::<()>(url, || Err(ureq::Error::HostNotFound))
+                .unwrap_err()
+                .into()
+        };
+        assert!(no_answer(&lost("https://a.invalid/x")));
+        // Left alone after that: still no answer.
+        assert!(no_answer(&lost("https://a.invalid/y")));
+        let gone: anyhow::Error = sites
+            .call::<()>("https://b.invalid/x", || Err(ureq::Error::StatusCode(404)))
+            .unwrap_err()
+            .into();
+        assert!(!no_answer(&gone));
+        assert_eq!(partly_read(5, 0), None);
+        assert!(partly_read(5, 2)
+            .unwrap()
+            .starts_with("2 of the cheat lists"));
+        // Nothing read at all is `search_failed`'s.
+        assert_eq!(partly_read(0, 3), None);
+    }
+
     #[test]
     fn a_search_with_no_source_read_is_an_error() {
         let failures = vec!["a: dns error".to_string(), "b: dns error".to_string()];

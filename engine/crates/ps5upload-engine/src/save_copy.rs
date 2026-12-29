@@ -1357,7 +1357,14 @@ fn put_backup(
             }
             drop_console_copies(&src)?;
             let out = tmp.join("opened");
-            try_backup(c, &src, to_user, &in_backup, &out.join(&title_id))?;
+            try_backup(
+                c,
+                &src,
+                to_user,
+                &title_id,
+                &in_backup,
+                &out.join(&title_id),
+            )?;
             // That took a while: the game may have been started meanwhile.
             checks(c, &title_id)?;
             if let (Some(to), true) = (&to, missing.is_empty()) {
@@ -1443,9 +1450,10 @@ fn put_backup(
 
 /// Where a backup from another PS5 is opened to see whether it opens (`try_backup`): among
 /// `user`'s saves, where an image from another PS5 was seen to open (#809), and hidden, so that
-/// nothing lists it as a save.
-fn try_folder(user: u32) -> String {
-    format!("/user/home/{user:08x}/savedata_prospero/.ps5upload_try")
+/// nothing lists it as a save. One per game: two apps can restore two games of a user at once, and
+/// images of different games have the same names.
+fn try_folder(user: u32, title_id: &str) -> String {
+    format!("/user/home/{user:08x}/savedata_prospero/.ps5upload_try_{title_id}")
 }
 
 /// Opens every image of the unpacked backup `src` on `c`, from a folder of its own that is removed
@@ -1455,10 +1463,11 @@ fn try_backup(
     c: &dyn Console,
     src: &Path,
     to_user: u32,
+    title_id: &str,
     images: &[String],
     out: &Path,
 ) -> Result<(), String> {
-    let folder = try_folder(to_user);
+    let folder = try_folder(to_user, title_id);
     let tried = (|| {
         std::fs::create_dir_all(out).map_err(|e| format!("copy: {e}"))?;
         c.put_try(src, &folder)
@@ -3703,7 +3712,7 @@ mod tests {
             };
             let d = restore_to_console(&c, T, &file, &zip, to).unwrap();
             assert_eq!((d.from, d.to), (file, folder(to)));
-            let t = try_folder(to);
+            let t = try_folder(to, T);
             assert_eq!(
                 c.calls(),
                 vec![
@@ -3753,7 +3762,7 @@ mod tests {
                 assert!(!c.wrote(), "{:?}", c.calls());
                 assert_eq!(
                     c.calls().last(),
-                    Some(&format!("drop_try {}", try_folder(B)))
+                    Some(&format!("drop_try {}", try_folder(B, T)))
                 );
             }
         }
