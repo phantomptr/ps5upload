@@ -4,13 +4,16 @@
 //! fingerprint for the user to accept, and a different key later is refused as changed.
 //! Paths are under the login folder, as with FTP.
 
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use russh::client;
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, ReadBuf};
 
 use super::ftp_fs::under;
 use super::host_key;
@@ -19,6 +22,10 @@ use super::{Entry, Page, RemoteError, RemoteFile, RemoteFs};
 
 /// Longest wait for any one server step.
 const STEP: Duration = Duration::from_secs(30);
+/// The longest wait for one answer while others come in. russh-sftp's own is 10 s for each: files are
+/// read side by side with up to 4 MiB asked for ahead of each, so on a server under about 400 KB/s
+/// the last answers came later than that, and every such upload failed.
+const LONGEST_ANSWER: Duration = Duration::from_secs(15 * 60);
 /// The most links of one folder looked up for what they point at (one request each).
 const MAX_LINKS_FOLLOWED: usize = 256;
 
@@ -32,6 +39,90 @@ async fn timed<T>(
             "{host}: no answer to {what} after 30 s"
         )))
     })
+}
+
+/// What the server has sent on a session so far, bytes.
+#[derive(Debug, Default)]
+struct Heard(AtomicU64);
+
+impl Heard {
+    /// Adds what came in since `seen` to `arrived`. Also what is another read's, or was asked for
+    /// ahead and not needed: on a slow link that is minutes in which nothing of this one comes.
+    fn since(&self, seen: &mut u64, arrived: &AtomicU64) {
+        let now = self.0.load(Ordering::Relaxed);
+        arrived.fetch_add(now - *seen, Ordering::Relaxed);
+        *seen = now;
+    }
+}
+
+/// `fut`, until the server has sent nothing at all for [`STEP`]. Its answers come one after the
+/// other, so on a slow link one can wait minutes for those before it, with data coming in all the
+/// time.
+async fn answered<T>(
+    host: &str,
+    what: &str,
+    heard: &Heard,
+    fut: impl std::future::Future<Output = Result<T, RemoteError>>,
+) -> Result<T, RemoteError> {
+    let mut fut = std::pin::pin!(fut);
+    let mut seen = heard.0.load(Ordering::Relaxed);
+    let mut quiet = Duration::ZERO;
+    let look = STEP / 10;
+    loop {
+        if let Ok(r) = tokio::time::timeout(look, &mut fut).await {
+            return r;
+        }
+        let now = heard.0.load(Ordering::Relaxed);
+        quiet = if now == seen {
+            quiet + look
+        } else {
+            Duration::ZERO
+        };
+        seen = now;
+        if quiet >= STEP {
+            return Err(RemoteError::Io(format!(
+                "{host}: no answer to {what} after 30 s"
+            )));
+        }
+    }
+}
+
+/// The SFTP channel, counting what comes in.
+struct Counted<S> {
+    inner: S,
+    heard: Arc<Heard>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Counted<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let r = Pin::new(&mut self.inner).poll_read(cx, buf);
+        let n = buf.filled().len() - before;
+        self.heard.0.fetch_add(n as u64, Ordering::Relaxed);
+        r
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Counted<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
 }
 
 /// Accepts exactly the host key the user accepted, and records the one it was shown.
@@ -74,6 +165,7 @@ fn addr_of(conn: &Connection) -> String {
 /// A file being written over SFTP.
 struct SftpWriter {
     out: russh_sftp::client::fs::File,
+    heard: Arc<Heard>,
     host: String,
     path: String,
 }
@@ -81,16 +173,21 @@ struct SftpWriter {
 #[async_trait::async_trait]
 impl super::RemoteWriter for SftpWriter {
     async fn write(&mut self, data: &[u8]) -> Result<(), RemoteError> {
-        super::write_all_to(&mut self.out, data, &self.path)
-            .await
-            .map_err(|e| RemoteError::Io(format!("{}: {e}", self.host)))
+        let (host, out) = (self.host.as_str(), &mut self.out);
+        answered(host, "a write", &self.heard, async {
+            super::write_all_to(out, data, &self.path)
+                .await
+                .map_err(|e| RemoteError::Io(format!("{host}: {e}")))
+        })
+        .await
     }
 
     async fn finish(mut self: Box<Self>) -> Result<(), RemoteError> {
         use tokio::io::AsyncWriteExt;
         let host = self.host.clone();
         let path = self.path.clone();
-        timed(&host, "closing a file", async {
+        let heard = Arc::clone(&self.heard);
+        answered(&host, "closing a file", &heard, async {
             self.out
                 .shutdown()
                 .await
@@ -123,6 +220,7 @@ pub struct SftpFs {
     home: String,
     login: String,
     sftp: Arc<SftpSession>,
+    heard: Arc<Heard>,
     /// Keeps the SSH connection open for as long as the session is in use.
     _ssh: client::Handle<Tofu>,
     pages: super::Pages,
@@ -194,6 +292,7 @@ impl SftpFs {
                 "{addr} refused the user or password"
             )));
         }
+        let heard = Arc::<Heard>::default();
         let sftp = timed(&addr, "starting SFTP", async {
             let channel = ssh
                 .channel_open_session()
@@ -203,12 +302,24 @@ impl SftpFs {
                 .request_subsystem(true, "sftp")
                 .await
                 .map_err(|e| RemoteError::Io(e.to_string()))?;
-            SftpSession::new(channel.into_stream())
+            let stream = Counted {
+                inner: channel.into_stream(),
+                heard: Arc::clone(&heard),
+            };
+            let config = russh_sftp::client::Config {
+                request_timeout_secs: LONGEST_ANSWER.as_secs(),
+                ..Default::default()
+            };
+            SftpSession::new_with_config(stream, config)
                 .await
                 .map_err(|e| RemoteError::Io(format!("the server has no SFTP: {e}")))
         })
         .await?;
-        let login = sftp.canonicalize(".").await.unwrap_or_else(|_| "/".into());
+        let login = timed(&addr, "the login folder", async {
+            sftp.canonicalize(".").await.map_err(|e| sftp_err(&addr, e))
+        })
+        .await
+        .unwrap_or_else(|_| "/".into());
         let home = if conn.from_root {
             String::new()
         } else {
@@ -220,6 +331,7 @@ impl SftpFs {
             home,
             login,
             sftp: Arc::new(sftp),
+            heard,
             _ssh: ssh,
             pages: Default::default(),
         })
@@ -228,7 +340,7 @@ impl SftpFs {
     async fn entries(&self, path: &str) -> Result<Vec<Entry>, RemoteError> {
         let dir = under(&self.home, path);
         let host = self.host.as_str();
-        let listed = timed(host, "a folder listing", async {
+        let listed = answered(host, "a folder listing", &self.heard, async {
             self.sftp
                 .read_dir(dir.clone())
                 .await
@@ -262,7 +374,7 @@ impl SftpFs {
         // nothing, stays as listed.
         for i in links.into_iter().take(MAX_LINKS_FOLLOWED) {
             let full = format!("{}/{}", dir.trim_end_matches('/'), out[i].name);
-            let target = timed(host, "a file lookup", async {
+            let target = answered(host, "a file lookup", &self.heard, async {
                 self.sftp
                     .metadata(full)
                     .await
@@ -283,6 +395,7 @@ impl SftpFs {
 
 struct SftpFile {
     sftp: Arc<SftpSession>,
+    heard: Arc<Heard>,
     host: String,
     path: String,
     size: u64,
@@ -294,7 +407,7 @@ impl SftpFile {
     /// Whether the file is what its folder listed.
     async fn as_listed(&self) -> Result<(), RemoteError> {
         let host = self.host.as_str();
-        let m = timed(host, "a file lookup", async {
+        let m = answered(host, "a file lookup", &self.heard, async {
             self.sftp
                 .metadata(self.path.clone())
                 .await
@@ -347,7 +460,7 @@ impl SftpFile {
     ) -> Result<Vec<u8>, RemoteError> {
         let len = len.min(self.size - offset) as usize;
         let host = self.host.as_str();
-        let mut f = timed(host, "a read", async {
+        let mut f = answered(host, "a read", &self.heard, async {
             let mut f = self
                 .sftp
                 .open(self.path.clone())
@@ -361,15 +474,26 @@ impl SftpFile {
         .await?;
         let mut out = vec![0u8; len];
         let mut got = 0;
-        // The limit is on the server going quiet, per answer, not on the 4 to 8 MiB a caller asks
-        // for: on a link under about 280 KB/s the whole read took longer, and always failed.
+        // The limit is on the server going quiet, not on the 4 to 8 MiB a caller asks for: on a
+        // link under about 280 KB/s the whole read took longer, and always failed.
         while got < len {
-            let n = timed(host, "a read", async {
+            // Told while it waits too, not only with each answer.
+            let said = async {
+                let mut seen = self.heard.0.load(Ordering::Relaxed);
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    self.heard.since(&mut seen, arrived);
+                }
+            };
+            let answer = answered(host, "a read", &self.heard, async {
                 f.read(&mut out[got..])
                     .await
                     .map_err(|e| RemoteError::Io(format!("{host}: {e}")))
-            })
-            .await?;
+            });
+            let n = tokio::select! {
+                r = answer => r?,
+                () = said => unreachable!("it never ends"),
+            };
             if n == 0 {
                 break;
             }
@@ -394,7 +518,7 @@ impl RemoteFs for SftpFs {
     async fn stat(&self, path: &str) -> Result<Entry, RemoteError> {
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        let m = timed(host, "a file lookup", async {
+        let m = answered(host, "a file lookup", &self.heard, async {
             self.sftp
                 .metadata(full.clone())
                 .await
@@ -423,6 +547,7 @@ impl RemoteFs for SftpFs {
         }
         Ok(Arc::new(SftpFile {
             sftp: Arc::clone(&self.sftp),
+            heard: Arc::clone(&self.heard),
             host: self.host.clone(),
             path: under(&self.home, path),
             size: e.size,
@@ -433,6 +558,7 @@ impl RemoteFs for SftpFs {
     async fn open_listed(&self, path: &str, size: u64) -> Result<Arc<dyn RemoteFile>, RemoteError> {
         Ok(Arc::new(SftpFile {
             sftp: Arc::clone(&self.sftp),
+            heard: Arc::clone(&self.heard),
             host: self.host.clone(),
             path: under(&self.home, path),
             size,
@@ -480,7 +606,7 @@ impl RemoteFs for SftpFs {
     async fn create_dir(&self, path: &str) -> Result<(), RemoteError> {
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        let made = timed(host, "making a folder", async {
+        let made = answered(host, "making a folder", &self.heard, async {
             self.sftp
                 .create_dir(full.clone())
                 .await
@@ -509,7 +635,7 @@ impl RemoteFs for SftpFs {
         use russh_sftp::protocol::OpenFlags;
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        let mut out = timed(host, "starting an upload", async {
+        let mut out = answered(host, "starting an upload", &self.heard, async {
             if from == 0 {
                 self.sftp.create(full).await
             } else {
@@ -527,6 +653,7 @@ impl RemoteFs for SftpFs {
         }
         Ok(Box::new(SftpWriter {
             out,
+            heard: Arc::clone(&self.heard),
             host: self.host.clone(),
             path: path.to_string(),
         }))
@@ -541,7 +668,7 @@ impl RemoteFs for SftpFs {
     async fn free_space(&self, path: &str) -> Result<Option<u64>, RemoteError> {
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        let info = timed(host, "asking for free space", async {
+        let info = answered(host, "asking for free space", &self.heard, async {
             self.sftp.fs_info(full).await.map_err(|e| sftp_err(host, e))
         })
         .await?;
@@ -551,7 +678,7 @@ impl RemoteFs for SftpFs {
     async fn remove_file(&self, path: &str) -> Result<(), RemoteError> {
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        timed(host, "removing a file", async {
+        answered(host, "removing a file", &self.heard, async {
             self.sftp
                 .remove_file(full.clone())
                 .await
@@ -571,7 +698,7 @@ impl RemoteFs for SftpFs {
         }
         let (src, dst) = (under(&self.home, from), under(&self.home, to));
         let host = self.host.as_str();
-        let done = timed(host, "a rename", async {
+        let done = answered(host, "a rename", &self.heard, async {
             self.sftp
                 .rename(src.clone(), dst.clone())
                 .await
@@ -599,7 +726,7 @@ impl RemoteFs for SftpFs {
         }
         let full = under(&self.home, path);
         let host = self.host.as_str();
-        timed(host, "removing a folder", async {
+        answered(host, "removing a folder", &self.heard, async {
             self.sftp
                 .remove_dir(full.clone())
                 .await
@@ -612,6 +739,39 @@ impl RemoteFs for SftpFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_is_waited_for_while_the_server_sends_and_not_when_it_is_silent() {
+        let heard = Arc::<Heard>::default();
+        let answer = |after: u64| async move {
+            tokio::time::sleep(Duration::from_secs(after)).await;
+            Ok(7)
+        };
+        // Others' data comes in for three minutes before this one's.
+        let h = Arc::clone(&heard);
+        let server = tokio::spawn(async move {
+            for _ in 0..18 {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                h.0.fetch_add(1000, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(
+            answered("s", "a read", &heard, answer(185)).await.unwrap(),
+            7
+        );
+        server.await.unwrap();
+        // Nothing at all: ended after 30 s.
+        let since = tokio::time::Instant::now();
+        let e = answered("s", "a read", &heard, answer(3600))
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("no answer to a read"), "{e}");
+        assert!(
+            since.elapsed() <= STEP + Duration::from_secs(1),
+            "{:?}",
+            since.elapsed()
+        );
+    }
 
     /// `docker run -d -p 2222:22 -v <dir>:/home/t/data atmoz/sftp t:t:1000`, then
     /// `PS5UPLOAD_SFTP_TEST=127.0.0.1:2222`. The first connection is refused with the host key's
@@ -658,6 +818,53 @@ mod tests {
             SftpFs::connect(&conn, &secret).await,
             Err(RemoteError::HostKey { changed: true, .. })
         ));
+    }
+
+    /// The server of the test above behind a line that lets 300 KB/s through, with a file
+    /// `data/big.bin` of 12 MiB, and `PS5UPLOAD_SFTP_SLOW_TEST=<the line's address>`. Two pieces read
+    /// side by side took longer than russh-sftp's 10 s for an answer.
+    #[tokio::test]
+    #[ignore = "needs a slow SFTP server; see the doc comment"]
+    async fn a_slow_server_is_read_and_heard_all_the_time() {
+        let Ok(addr) = std::env::var("PS5UPLOAD_SFTP_SLOW_TEST") else {
+            return;
+        };
+        let (host, port) = addr.split_once(':').unwrap();
+        let mut conn = crate::remote::store::conn("t", crate::remote::store::Protocol::Sftp);
+        conn.host = host.into();
+        conn.port = port.parse().unwrap();
+        conn.user = "t".into();
+        let secret = Secret::Password {
+            password: "t".into(),
+        };
+        if let Err(RemoteError::HostKey { fingerprint, .. }) = SftpFs::connect(&conn, &secret).await
+        {
+            conn.host_key = Some(fingerprint);
+        }
+        let fs = SftpFs::connect(&conn, &secret).await.unwrap();
+        let file = fs.open("/data/big.bin").await.unwrap();
+        let arrived = AtomicU64::new(0);
+        let longest = async {
+            let (mut seen, mut quiet, mut worst) = (0, 0u32, 0u32);
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let now = arrived.load(Ordering::Relaxed);
+                quiet = if now == seen { quiet + 1 } else { 0 };
+                (seen, worst) = (now, worst.max(quiet));
+                assert!(worst < 10, "nothing said for {worst} s");
+            }
+        };
+        let reads = async {
+            tokio::join!(
+                file.read_counted(0, 4 << 20, &arrived),
+                file.read_counted(4 << 20, 4 << 20, &arrived)
+            )
+        };
+        let (a, b) = tokio::select! {
+            r = reads => r,
+            () = longest => unreachable!("it never ends"),
+        };
+        assert_eq!((a.unwrap().len(), b.unwrap().len()), (4 << 20, 4 << 20));
     }
 
     /// A folder outside the user's home (Discord report, 2026-10-30: the start folder "No such
