@@ -414,6 +414,12 @@ update_downloaded_title: "Downloaded. Finish installing:",
 update_notif_title: "Update available — v{ver}",
 update_notif_body:
   "A newer version of PS5Upload is ready. Open Settings → Updates to download it.",
+update_from_label: "Update from",
+update_from_auto: "Automatic",
+update_from_hint: "Automatic asks GitHub first, and {mirrors} when GitHub doesn't answer. Every file is checked before it's installed, wherever it comes from.",
+update_from_source: "From {source}",
+update_from_other: "{chosen} didn't work, so this is from {source}.",
+update_checking_any: "Checking for updates…",
 update_autocheck_label: "Check for updates automatically",
 update_autocheck_hint:
   "Looks for a new release on launch (at most once a day) and notifies you if one is available.",

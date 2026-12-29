@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 
-import { updateDownloadApk, type UpdateCheck } from "../api/ps5";
+import { updateDownloadApk, type UpdateCheck, type UpdateDownloadProgress } from "../api/ps5";
 import { openExternalUrl } from "../lib/openExternalUrl";
 import { shellErrorText } from "../lib/shellError";
 import { t as translate } from "../i18n";
@@ -43,7 +43,7 @@ export function apkUpdaterAvailable(w?: Window): boolean {
 
 export type ApkStep =
   | { kind: "idle" }
-  | { kind: "downloading"; received: number; total: number }
+  | { kind: "downloading"; received: number; total: number; source?: string }
   /** "Install unknown apps" is off; the setting was opened. Continues on return. */
   | { kind: "needs-permission" }
   /** Handing over to Android, or its dialog is up. */
@@ -272,11 +272,11 @@ export async function downloadAndInstallApk(result: UpdateCheck): Promise<string
   setStep({ kind: "downloading", received: 0, total: 0 });
   let unlisten: (() => void) | undefined;
   try {
-    unlisten = await listen<{ received: number; total: number }>(
+    unlisten = await listen<UpdateDownloadProgress>(
       "update-apk-progress",
       (e) => {
         if (useApkUpdateStore.getState().step.kind !== "downloading") return;
-        setStep({ kind: "downloading", received: e.payload.received, total: e.payload.total });
+        setStep({ kind: "downloading", ...e.payload });
       },
     );
   } catch {

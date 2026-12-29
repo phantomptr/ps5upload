@@ -387,6 +387,12 @@ update_downloaded_title: "Letöltve. Fejezd be a telepítést:",
 update_notif_title: "Frissítés elérhető — v{ver}",
 update_notif_body:
   "A PS5Upload újabb verziója elérhető. Nyisd meg a Beállítások → Frissítések menüt a letöltéshez.",
+update_from_label: "Frissítés innen",
+update_from_auto: "Automatikus",
+update_from_hint: "Az automatikus mód először a GitHubot kérdezi, és ha az nem válaszol, ezt: {mirrors}. Minden fájlt ellenőriz a telepítés előtt, bárhonnan is jön.",
+update_from_source: "Forrás: {source}",
+update_from_other: "Nem sikerült innen: {chosen}, ezért a forrás: {source}.",
+update_checking_any: "Frissítések keresése…",
 update_autocheck_label: "Frissítések automatikus ellenőrzése",
 update_autocheck_hint:
   "Indításkor (naponta legfeljebb egyszer) keres új kiadást, és értesít, ha elérhető.",

@@ -118,6 +118,8 @@ fn looks_like_apk(path: &std::path::Path) -> bool {
 
 #[derive(Serialize, Clone)]
 struct Progress {
+    /// The place it comes from: "github" or a mirror's id.
+    source: &'static str,
     received: u64,
     /// 0 when the server did not say.
     total: u64,
@@ -145,6 +147,7 @@ pub async fn update_download_apk(
     url: String,
     filename: String,
     sha256: Option<String>,
+    source: Option<String>,
 ) -> Result<ApkDownload, String> {
     if !super::updates::is_allowed_download_url(&url) {
         return Err(coded(
@@ -184,16 +187,26 @@ pub async fn update_download_apk(
 
     let part = dir.join(part_name(&filename));
     let progress_app = app.clone();
-    let mut report = move |received: u64, total: u64| {
-        let _ = progress_app.emit(PROGRESS_EVENT, Progress { received, total });
+    let mut report = move |source: &'static str, received: u64, total: u64| {
+        let progress = Progress {
+            source,
+            received,
+            total,
+        };
+        let _ = progress_app.emit(PROGRESS_EVENT, progress);
     };
     let done = super::update_fetch::download_verified(
-        super::update_sources::routes_for(&url, super::update_sources::github())?,
+        super::update_sources::routes_for(
+            &url,
+            super::update_sources::sources(),
+            source.as_deref(),
+        )?,
         &part,
         APK_MAX_BYTES,
         Some(&expected),
         active.cancel_signal(),
         &mut report,
+        &super::update_files::source_log(&app),
     )
     .await?;
 

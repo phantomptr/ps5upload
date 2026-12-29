@@ -792,6 +792,7 @@ pub fn run() {
             // commands/updates.rs for the full flow.
             commands::update_check,
             commands::update_download,
+            commands::update_mirrors,
             commands::update_download_cancel,
             commands::update_install,
             commands::update_install_on_quit,

@@ -4675,6 +4675,7 @@ dependencies = [
  "ps5upload-engine",
  "ps5upload-pkg",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

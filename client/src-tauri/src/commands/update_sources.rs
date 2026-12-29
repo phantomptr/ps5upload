@@ -1,5 +1,5 @@
-//! Where an update comes from: GitHub at its usual address, and the same release at GitHub's
-//! other one.
+//! Where an update comes from: GitHub at its usual address, the same release at GitHub's other
+//! one, and mirrors.
 //!
 //! Some networks don't let github.com through while api.github.com and GitHub's file host answer
 //! (measured from China: 12 of 20 places against 20 and 18). So when github.com gives no answer,
@@ -9,6 +9,14 @@
 //!
 //! With github.com answering nobody else is asked. The API allows 60 requests an hour per
 //! address: a check spends at most two, a download at most two more.
+//!
+//! A mirror ([`MIRRORS`]) holds copies of the release files. It is asked when neither of GitHub's
+//! addresses answers, or first when the person chose it in Settings. What a mirror says is
+//! believed only when we signed it: its `latest.json` counts only with an Ed25519 signature over
+//! its exact bytes (`latest.json.sig`, made by publish.yml) by one of [`PUBLIC_KEYS`]. Without a
+//! key in that list there are no mirrors at all. The files' SHA-256 come from that manifest, and
+//! its URLs stay GitHub's: they are what a check offers and `update_download` accepts, so nothing
+//! a page or a mirror says can add an address.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -20,6 +28,29 @@ use super::update_fetch::Route;
 /// How long github.com alone gets before the other address is asked as well. It keeps its own
 /// longer limit: whichever answers first counts, so a slow github.com still does.
 const PATIENCE: Duration = Duration::from_secs(8);
+
+/// The keys that sign `latest.json` for the mirrors: Ed25519 public keys, 32 bytes as base64
+/// (`scripts/release/sign-manifest.mjs public-key`). A list, so that the next key can be in the
+/// installed apps before publish.yml starts to sign with it.
+const PUBLIC_KEYS: &[&str] = &[];
+
+/// The mirrors, in the order they are asked. A new one is one entry here and its name in the
+/// page's list (client/src/lib/updateSource.ts).
+const MIRRORS: &[Mirror] = &[Mirror {
+    id: "sourceforge",
+    manifest: "https://downloads.sourceforge.net/project/phantomptr/PS5Upload/latest.json",
+    file: "https://downloads.sourceforge.net/project/phantomptr/PS5Upload/{version}/{file}",
+    hosts: &["downloads.sourceforge.net", ".dl.sourceforge.net"],
+}];
+
+/// What the page and the log call GitHub, at either address.
+pub(crate) const GITHUB: &str = "github";
+
+/// A transfer slower than this is given to the next place, when that is another host.
+const PACE: Pace = Pace {
+    bytes: 20 * 1024 * 60,
+    every: Duration::from_secs(60),
+};
 
 /// How long the address that worked is asked first. Not for the whole run: an app stays open for
 /// days, and github.com is the one to ask once it answers again.
@@ -33,6 +64,105 @@ const MANIFEST: &str = "latest.json";
 
 /// A release list or one release, with notes and file list: tens of KiB each.
 const RELEASE_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// At least `bytes` in each `every`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pace {
+    pub(crate) bytes: u64,
+    pub(crate) every: Duration,
+}
+
+/// A place with copies of the release files.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mirror {
+    /// The setting's value for it, and its name in the log.
+    id: &'static str,
+    /// The address of `latest.json`; its signature is beside it as `latest.json.sig`.
+    manifest: &'static str,
+    /// The address of a release file, with `{version}` and `{file}` to fill in.
+    file: &'static str,
+    /// The hosts it may redirect to; one that starts with a dot is any name under it.
+    hosts: &'static [&'static str],
+}
+
+impl Mirror {
+    fn file_url(&self, version: &str, name: &str) -> String {
+        self.file
+            .replace("{version}", version)
+            .replace("{file}", name)
+    }
+
+    /// Whether a request to this mirror may go to `url`: one of its hosts, and never from HTTPS
+    /// down to anything else.
+    fn allows(&self, url: &reqwest::Url) -> bool {
+        let host = url.host_str().unwrap_or("");
+        self.manifest.split(':').next() == Some(url.scheme())
+            && self
+                .hosts
+                .iter()
+                .any(|h| *h == host || (h.starts_with('.') && host.ends_with(*h)))
+    }
+
+    /// Redirects only to the mirror's own hosts. (GitHub's are not limited: it has changed the
+    /// host of its files before, and the apps in use then had to follow.)
+    fn redirects(&self) -> reqwest::redirect::Policy {
+        let mirror = *self;
+        reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() > 5 {
+                attempt.error("too many redirects")
+            } else if mirror.allows(attempt.url()) {
+                attempt.follow()
+            } else {
+                attempt.error("redirected to a host that is not the mirror's")
+            }
+        })
+    }
+}
+
+/// Everything an update can come from. Tests make their own; the app has one ([`sources`]).
+#[derive(Debug, Clone)]
+pub(crate) struct Sources {
+    pub(crate) github: GitHub,
+    mirrors: &'static [Mirror],
+    keys: &'static [&'static str],
+}
+
+pub(crate) fn sources() -> &'static Sources {
+    static SOURCES: OnceLock<Sources> = OnceLock::new();
+    SOURCES.get_or_init(|| Sources {
+        github: GitHub::at(
+            "https://github.com/phantomptr/ps5upload",
+            "https://api.github.com/repos/phantomptr/ps5upload",
+        ),
+        mirrors: MIRRORS,
+        keys: PUBLIC_KEYS,
+    })
+}
+
+impl Sources {
+    /// The mirrors in use: none without a key to check them by.
+    fn mirrors(&self) -> &'static [Mirror] {
+        if self.keys.is_empty() {
+            &[]
+        } else {
+            self.mirrors
+        }
+    }
+
+    /// The mirror the person chose. Anything that isn't one of ours is Automatic, whoever says it.
+    fn chosen(&self, choice: Option<&str>) -> Option<&'static Mirror> {
+        self.mirrors().iter().find(|m| Some(m.id) == choice)
+    }
+}
+
+/// The mirrors the person can choose from ("Update from" in Settings): empty hides the setting.
+#[tauri::command]
+pub fn update_mirrors() -> Vec<&'static str> {
+    sources().mirrors().iter().map(|m| m.id).collect()
+}
+
+/// Where the log lines of a check or a download go.
+pub(crate) type Log<'a> = &'a (dyn Fn(&str) + Send + Sync);
 
 /// Why a place gave no manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,33 +181,30 @@ impl Miss {
     }
 }
 
-/// The two addresses of this project on GitHub, and what is known about them. Tests make their own
-/// with a local server's addresses; the app has one ([`github`]).
+/// The two addresses of this project on GitHub, and what is known about the places so far.
 #[derive(Debug, Clone)]
 pub(crate) struct GitHub {
     web: String,
     api: String,
     pub(crate) patience: Duration,
+    pub(crate) pace: Pace,
     known: Arc<Mutex<Known>>,
 }
 
 #[derive(Debug, Default)]
 struct Known {
-    /// When the other address was the one that worked, if it was the last to.
-    other_worked: Option<Instant>,
+    /// The place that worked last, when that was not github.com, and when.
+    worked: Option<(Via, Instant)>,
     /// The tag of the release last read from the API and the ids of its files: a download after a
     /// check then needs one request, not two.
     release: Option<(String, HashMap<String, u64>)>,
 }
 
-pub(crate) fn github() -> &'static GitHub {
-    static GITHUB: OnceLock<GitHub> = OnceLock::new();
-    GITHUB.get_or_init(|| {
-        GitHub::at(
-            "https://github.com/phantomptr/ps5upload",
-            "https://api.github.com/repos/phantomptr/ps5upload",
-        )
-    })
+/// A place that is not github.com itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Via {
+    OtherAddress,
+    Mirror(&'static str),
 }
 
 impl GitHub {
@@ -86,6 +213,7 @@ impl GitHub {
             web: web.into(),
             api: api.into(),
             patience: PATIENCE,
+            pace: PACE,
             known: Arc::default(),
         }
     }
@@ -94,15 +222,14 @@ impl GitHub {
         self.known.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Remember which address gave the last answer.
-    pub(crate) fn worked(&self, other_address: bool) {
-        self.known().other_worked = other_address.then(Instant::now);
+    /// Remember what worked last; `None` is github.com.
+    pub(crate) fn worked(&self, via: Option<Via>) {
+        self.known().worked = via.map(|v| (v, Instant::now()));
     }
 
-    fn other_first(&self) -> bool {
-        self.known()
-            .other_worked
-            .is_some_and(|at| at.elapsed() < REMEMBER_FOR)
+    fn worked_last(&self) -> Option<Via> {
+        let (via, at) = self.known().worked?;
+        (at.elapsed() < REMEMBER_FOR).then_some(via)
     }
 
     fn keep_release(&self, release: &Release) {
@@ -202,59 +329,62 @@ fn no_manifest() -> Miss {
     Miss::Answer(super::shell_error::code_only("update_no_manifest"))
 }
 
-/// Ask `first`; when it stays silent, ask `second` as well. `first` is not given up when its
-/// `patience` runs out, only when it ends: the first of the two to succeed counts. Returns
-/// whether that was `second`. When neither does, `first`'s reason is the one returned. With
-/// `an_answer_ends_it`, a [`Miss::Answer`] from `first` is final and `second` isn't asked.
-async fn first_or_second<T>(
-    first: impl Future<Output = Result<T, Miss>>,
-    second: impl Future<Output = Result<T, Miss>>,
-    patience: Duration,
-    an_answer_ends_it: bool,
-) -> Result<(T, bool), Miss> {
-    let ends = |miss: &Miss| an_answer_ends_it && matches!(miss, Miss::Answer(_));
-    tokio::pin!(first);
-    tokio::pin!(second);
-    let why = match tokio::time::timeout(patience, &mut first).await {
-        Ok(Ok(v)) => return Ok((v, false)),
-        Ok(Err(miss)) if ends(&miss) => return Err(miss),
-        Ok(Err(miss)) => miss,
-        Err(_) => tokio::select! {
-            out = &mut first => match out {
-                Ok(v) => return Ok((v, false)),
-                Err(miss) if ends(&miss) => return Err(miss),
-                Err(miss) => miss,
-            },
-            out = &mut second => return match out {
-                Ok(v) => Ok((v, true)),
-                Err(_) => first.await.map(|v| (v, false)),
-            },
-        },
-    };
-    second.await.map(|v| (v, true)).map_err(|_| why)
-}
-
-/// `usual` (github.com) and `other` (the API) in the order that worked last.
+/// Ask `usual` (github.com); when it stays silent, ask `other` (the API) as well. The first is not
+/// given up when the patience runs out, only when it ends: the first of the two to succeed
+/// counts. An answer from github.com is final, whatever it is. When the API was the one that
+/// worked last, the two change places, and github.com is asked after any failure of the API's (its
+/// rate limit says nothing about github.com). When neither has it, the reason is github.com's.
 async fn either_address<T>(
     github: &GitHub,
     usual: impl Future<Output = Result<T, Miss>>,
     other: impl Future<Output = Result<T, Miss>>,
+    log: Log<'_>,
 ) -> Result<T, Miss> {
-    let (value, was_other) = if github.other_first() {
-        // An answer of the API's that is no manifest (its rate limit) says nothing about
-        // github.com, so that one is asked after any failure.
-        match first_or_second(other, usual, github.patience, false).await {
-            Ok((v, was_usual)) => (v, !was_usual),
-            Err(miss) => {
-                github.worked(false);
-                return Err(miss);
+    tokio::pin!(usual);
+    tokio::pin!(other);
+    let patience = tokio::time::sleep(github.patience);
+    tokio::pin!(patience);
+    let mut ask_other = github.worked_last() == Some(Via::OtherAddress);
+    let mut ask_usual = !ask_other;
+    // github.com's reason once it ended without the file, and whether the API did.
+    let (mut why, mut other_failed) = (None, false);
+    loop {
+        tokio::select! {
+            biased;
+            out = &mut usual, if ask_usual && why.is_none() => match out {
+                Ok(v) => {
+                    github.worked(None);
+                    return Ok(v);
+                }
+                Err(miss @ Miss::Answer(_)) => return Err(miss),
+                Err(miss) => {
+                    why = Some(miss);
+                    ask_other = true;
+                }
+            },
+            out = &mut other, if ask_other && !other_failed => match out {
+                Ok(v) => {
+                    log("github.com gave no answer: latest.json from api.github.com");
+                    github.worked(Some(Via::OtherAddress));
+                    return Ok(v);
+                }
+                Err(_) => {
+                    other_failed = true;
+                    ask_usual = true;
+                }
+            },
+            _ = &mut patience, if !(ask_usual && ask_other) => {
+                ask_usual = true;
+                ask_other = true;
             }
         }
-    } else {
-        first_or_second(usual, other, github.patience, true).await?
-    };
-    github.worked(was_other);
-    Ok(value)
+        if other_failed {
+            if let Some(why) = why {
+                github.worked(None);
+                return Err(why);
+            }
+        }
+    }
 }
 
 /// The newest full release's `latest.json`.
@@ -262,6 +392,7 @@ pub(crate) async fn stable_manifest(
     client: &reqwest::Client,
     github: &GitHub,
     max: usize,
+    log: Log<'_>,
 ) -> Result<Vec<u8>, Miss> {
     let usual = body_of(client.get(github.manifest_url()), max);
     let other = async {
@@ -274,7 +405,7 @@ pub(crate) async fn stable_manifest(
             .ok_or_else(no_manifest)?;
         body_of(api_file(client, &github.asset_url(id)), max).await
     };
-    either_address(github, usual, other).await
+    either_address(github, usual, other, log).await
 }
 
 /// The newest release's `latest.json`, pre-releases included. The list only comes from the API.
@@ -285,6 +416,7 @@ pub(crate) async fn prerelease_manifest(
     client: &reqwest::Client,
     github: &GitHub,
     max: usize,
+    log: Log<'_>,
 ) -> Result<Vec<u8>, Miss> {
     let body = body_of(api_json(client, &github.list_url()), RELEASE_MAX_BYTES).await?;
     let releases: Vec<Release> = read_json(&body)?;
@@ -300,23 +432,160 @@ pub(crate) async fn prerelease_manifest(
     }
     let usual = body_of(client.get(url), max);
     let other = body_of(api_file(client, &github.asset_url(manifest.id)), max);
-    either_address(github, usual, other).await
+    either_address(github, usual, other, log).await
 }
 
-/// The places to download the release file at `url` from, best first. `url` is the one a check
-/// offered (GitHub's, whichever place the check itself used).
-pub(crate) fn routes_for(url: &str, github: &GitHub) -> Result<Vec<Route>, String> {
-    let client = super::update_fetch::client()?;
+/// A `latest.json` and where it came from ([`GITHUB`] or a mirror's id).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) manifest: Vec<u8>,
+    pub(crate) source: &'static str,
+}
+
+/// The client for a manifest: 15 seconds for all of it.
+pub(crate) fn manifest_client(
+    redirects: reqwest::redirect::Policy,
+) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(redirects)
+        .build()
+        .map_err(|e| super::updates::network_error(&e))
+}
+
+/// The newest `latest.json`: GitHub's; from a mirror when GitHub gives no answer at either address,
+/// or first when `choice` names one. When all fail the reason is GitHub's.
+///
+/// The mirrors hold full releases only. For the pre-release channel that is still the right thing
+/// to be offered while GitHub is out of reach, and the page says where it comes from.
+pub(crate) async fn newest_manifest(
+    sources: &Sources,
+    prerelease: bool,
+    choice: Option<&str>,
+    max: usize,
+    log: Log<'_>,
+) -> Result<Found, String> {
+    let github = &sources.github;
+    let chosen = sources.chosen(choice);
+    if let Some(mirror) = chosen {
+        if let Some(found) = mirror_manifest(sources, mirror, max, log).await {
+            return Ok(found);
+        }
+    }
+    let client = manifest_client(Default::default())?;
+    let got = if prerelease {
+        prerelease_manifest(&client, github, max, log).await
+    } else {
+        stable_manifest(&client, github, max, log).await
+    };
+    let why = match got {
+        Ok(manifest) => {
+            return Ok(Found {
+                manifest,
+                source: GITHUB,
+            })
+        }
+        Err(Miss::Answer(why)) => return Err(why),
+        Err(Miss::Silent(why)) => why,
+    };
+    log(&format!("GitHub gave no answer: {why}"));
+    for mirror in sources.mirrors() {
+        if chosen.is_some_and(|c| c.id == mirror.id) {
+            continue;
+        }
+        if let Some(found) = mirror_manifest(sources, mirror, max, log).await {
+            return Ok(found);
+        }
+    }
+    Err(why)
+}
+
+/// A mirror's `latest.json`, when it has one with a good signature.
+async fn mirror_manifest(
+    sources: &Sources,
+    mirror: &Mirror,
+    max: usize,
+    log: Log<'_>,
+) -> Option<Found> {
+    let got = async {
+        let client = manifest_client(mirror.redirects())?;
+        let manifest = body_of(mirror_file(&client, mirror.manifest), max);
+        let manifest = manifest.await.map_err(Miss::into_message)?;
+        let signature = format!("{}.sig", mirror.manifest);
+        let signature = body_of(mirror_file(&client, &signature), 1024);
+        let signature = signature.await.map_err(Miss::into_message)?;
+        if signed(sources.keys, &manifest, &signature) {
+            Ok(manifest)
+        } else {
+            Err("its latest.json has no valid signature".to_string())
+        }
+    };
+    match got.await {
+        Ok(manifest) => {
+            log(&format!("latest.json from {}", mirror.id));
+            sources.github.worked(Some(Via::Mirror(mirror.id)));
+            Some(Found {
+                manifest,
+                source: mirror.id,
+            })
+        }
+        Err(why) => {
+            log(&format!("{} not used: {why}", mirror.id));
+            None
+        }
+    }
+}
+
+/// Whether `signature` (base64, as latest.json.sig has it) is one of `manifest`'s exact bytes by
+/// one of `keys`.
+fn signed(keys: &[&str], manifest: &[u8], signature: &[u8]) -> bool {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ring::signature::{UnparsedPublicKey, ED25519};
+    let Ok(signature) = STANDARD.decode(signature.trim_ascii()) else {
+        return false;
+    };
+    let mut keys = keys.iter().filter_map(|k| STANDARD.decode(k).ok());
+    keys.any(|k| {
+        let key = UnparsedPublicKey::new(&ED25519, k);
+        key.verify(manifest, &signature).is_ok()
+    })
+}
+
+/// A request to a mirror. It says what asks: a file host may answer a browser with a page.
+pub(crate) fn mirror_file(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+}
+
+/// The places to download the release file at `url` from, in the order to try them. `url` is the
+/// one a check offered: GitHub's, whichever place the check itself used.
+pub(crate) fn routes_for(
+    url: &str,
+    sources: &Sources,
+    choice: Option<&str>,
+) -> Result<Vec<Route>, String> {
+    let github = &sources.github;
+    let client = super::update_fetch::client(Default::default())?;
     let Some((tag, name)) = github.release_file(url) else {
         return Ok(vec![Route::to(&client, url)]);
     };
-    let usual = Route::usual_address(&client, github, url);
     let other = Route::other_address(&client, github, tag, name);
-    Ok(if github.other_first() {
-        vec![other, usual]
-    } else {
-        vec![usual, other]
-    })
+    let mut routes = vec![
+        (None, Route::usual_address(&client, github, url)),
+        (Some(Via::OtherAddress), other),
+    ];
+    for mirror in sources.mirrors() {
+        let client = super::update_fetch::client(mirror.redirects())?;
+        let url = mirror.file_url(tag.strip_prefix('v').unwrap_or(tag), name);
+        let route = Route::mirror(&client, github, mirror.id, url);
+        routes.push((Some(Via::Mirror(mirror.id)), route));
+    }
+    // What the person chose, else what worked last, goes first; the others keep their order.
+    let chosen = sources.chosen(choice).map(|m| Via::Mirror(m.id));
+    let first = chosen.or_else(|| github.worked_last());
+    routes.sort_by_key(|(via, _)| *via != first);
+    Ok(routes.into_iter().map(|(_, route)| route).collect())
 }
 
 /// The API address of the file `name` in the release `tag`. A release already read is not asked
@@ -469,7 +738,7 @@ mod tests {
     }
 
     async fn check(github: &GitHub) -> Result<Vec<u8>, Miss> {
-        stable_manifest(&reqwest::Client::new(), github, 1 << 16).await
+        stable_manifest(&reqwest::Client::new(), github, 1 << 16, &|_| {}).await
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -486,16 +755,94 @@ mod tests {
     }
 
     async fn download(github: &GitHub, part: &std::path::Path) -> Result<Verified, String> {
-        let url = format!("{}/releases/download/v9.9.9/{NAME}", github.web);
-        download_verified(
-            routes_for(&url, github).unwrap(),
+        download_from(&only_github(github), None, part)
+            .await
+            .map(|(done, _)| done)
+    }
+
+    fn only_github(github: &GitHub) -> Sources {
+        Sources {
+            github: github.clone(),
+            mirrors: &[],
+            keys: &[],
+        }
+    }
+
+    /// The file, and the place the last bytes came from.
+    async fn download_from(
+        sources: &Sources,
+        choice: Option<&str>,
+        part: &std::path::Path,
+    ) -> Result<(Verified, &'static str), String> {
+        let url = format!("{}/releases/download/v9.9.9/{NAME}", sources.github.web);
+        let mut from = "";
+        let done = download_verified(
+            routes_for(&url, sources, choice).unwrap(),
             part,
             1 << 20,
             Some(&sha_of(FILE)),
             &tokio::sync::Notify::new(),
-            &mut |_, _| {},
+            &mut |source, _, _| from = source,
+            &|_| {},
         )
-        .await
+        .await?;
+        Ok((done, from))
+    }
+
+    async fn check_from(
+        sources: &Sources,
+        choice: Option<&str>,
+    ) -> Result<(Vec<u8>, &'static str), String> {
+        let found = newest_manifest(sources, false, choice, 1 << 16, &|_| {}).await?;
+        Ok((found.manifest, found.source))
+    }
+
+    // The mirrors are only ever signed for by this key in the tests: made here, from a seed.
+    fn test_key() -> ring::signature::Ed25519KeyPair {
+        ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+    }
+
+    fn base64(bytes: &[u8]) -> String {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        STANDARD.encode(bytes)
+    }
+
+    fn signature_of(manifest: &[u8]) -> Vec<u8> {
+        format!("{}\n", base64(test_key().sign(manifest).as_ref())).into_bytes()
+    }
+
+    const MIRRORED: &str = "/PS5Upload/9.9.9/PS5Upload-9.9.9-linux-x64.zip";
+
+    /// A mirror with everything it should have.
+    fn good_mirror() -> (String, Arc<Mutex<Vec<String>>>) {
+        serve(Box::new(|path, start, _| {
+            Some(match path {
+                "/PS5Upload/latest.json" => file(LATEST, start),
+                "/PS5Upload/latest.json.sig" => file(&signature_of(LATEST), start),
+                MIRRORED => file(FILE, start),
+                _ => reply("404 Not Found", "", b""),
+            })
+        }))
+    }
+
+    /// Everything the app has, with a mirror at `mirror` that the test key signs for.
+    fn with_mirror(github: GitHub, mirror: &str) -> Sources {
+        use ring::signature::KeyPair;
+        let text = |t: String| -> &'static str { Box::leak(t.into_boxed_str()) };
+        let mirror = Mirror {
+            id: "sourceforge",
+            manifest: text(format!("{mirror}/PS5Upload/latest.json")),
+            file: text(format!("{mirror}/PS5Upload/{{version}}/{{file}}")),
+            hosts: &["127.0.0.1"],
+        };
+        let key = text(base64(test_key().public_key().as_ref()));
+        // Another key before it: the list may hold the next one already.
+        let other = text(base64(&[9; 32]));
+        Sources {
+            github,
+            mirrors: Box::leak(Box::new([mirror])),
+            keys: Box::leak(Box::new([other, key])),
+        }
     }
 
     fn paths(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
@@ -611,10 +958,10 @@ mod tests {
             Some(reply("403 Forbidden", "x-ratelimit-remaining: 0\r\n", b""))
         }));
         let github = GitHub::at(&web, &api);
-        github.worked(true);
+        github.worked(Some(Via::OtherAddress));
         assert_eq!(check(&github).await.unwrap(), LATEST);
         assert_eq!(paths(&api_seen).len(), 1);
-        github.worked(true);
+        github.worked(Some(Via::OtherAddress));
         download(&github, &scratch("gives-way")).await.unwrap();
         assert_eq!(paths(&api_seen).len(), 1);
         assert_eq!(paths(&web_seen).len(), 2);
@@ -674,14 +1021,14 @@ mod tests {
                 })
             }));
             let client = reqwest::Client::new();
-            let got = prerelease_manifest(&client, &GitHub::at(&web, &api), 1 << 16).await;
+            let got = prerelease_manifest(&client, &GitHub::at(&web, &api), 1 << 16, &|_| {}).await;
             assert_eq!(got.unwrap(), want);
         }
     }
 
     #[test]
     fn only_this_projects_release_files_have_another_address() {
-        let g = github();
+        let g = &sources().github;
         let ours = "https://github.com/phantomptr/ps5upload/releases/download/";
         assert_eq!(
             g.release_file(&format!("{ours}v14.0.17/{NAME}")),
@@ -696,6 +1043,282 @@ mod tests {
             format!("{ours}v1/"),
         ] {
             assert_eq!(g.release_file(&other), None, "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mirror_is_asked_only_when_github_is_silent_at_both_addresses() {
+        let (mirror, mirror_seen) = good_mirror();
+        let (api, _) = api();
+        let sources = with_mirror(GitHub::at(&nobody(), &api), &mirror);
+        let part = scratch("mirror-unused");
+        assert_eq!(check_from(&sources, None).await.unwrap().1, GITHUB);
+        assert_eq!(
+            download_from(&sources, None, &part).await.unwrap().1,
+            GITHUB
+        );
+        assert!(paths(&mirror_seen).is_empty());
+
+        let sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+        let got = check_from(&sources, None).await.unwrap();
+        assert_eq!(got, (LATEST.to_vec(), "sourceforge"));
+        let part = scratch("mirror-used");
+        let from = download_from(&sources, None, &part).await.unwrap().1;
+        assert_eq!(from, "sourceforge");
+        assert_eq!(std::fs::read(&part).unwrap(), FILE);
+        assert_eq!(
+            paths(&mirror_seen),
+            [
+                "/PS5Upload/latest.json",
+                "/PS5Upload/latest.json.sig",
+                MIRRORED
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_of_githubs_is_not_a_reason_to_ask_a_mirror() {
+        let (mirror, mirror_seen) = good_mirror();
+        for status in ["404 Not Found", "429 Too Many Requests"] {
+            let (web, _) = serve(Box::new(move |_, _, _| Some(reply(status, "", b""))));
+            let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
+            let e = check_from(&sources, None).await.unwrap_err();
+            assert!(e.contains("update_http"), "{e}");
+            let part = scratch("mirror-answer");
+            assert!(download_from(&sources, None, &part).await.is_err());
+        }
+        assert!(paths(&mirror_seen).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mirror_without_our_signature_over_its_manifest_is_out() {
+        let old = signature_of(br#"{"version":"9.9.8"}"#);
+        let other_key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[8; 32]).unwrap();
+        let stranger = base64(other_key.sign(LATEST).as_ref()).into_bytes();
+        for (what, signature) in [
+            ("missing", None),
+            ("an older manifest's", Some(old)),
+            ("a stranger's", Some(stranger)),
+            ("no base64", Some(b"<html>".to_vec())),
+            ("empty", Some(Vec::new())),
+        ] {
+            let (mirror, _) = serve(Box::new(move |path, _, _| {
+                Some(match (path, &signature) {
+                    ("/PS5Upload/latest.json", _) => reply("200 OK", "", LATEST),
+                    ("/PS5Upload/latest.json.sig", Some(s)) => reply("200 OK", "", s),
+                    _ => reply("404 Not Found", "", b""),
+                })
+            }));
+            let sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+            for choice in [None, Some("sourceforge")] {
+                let e = check_from(&sources, choice).await.unwrap_err();
+                assert!(e.contains("update_network"), "{what}: {e}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_key_no_mirror_is_ever_asked() {
+        let (mirror, mirror_seen) = good_mirror();
+        let mut sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+        sources.keys = &[];
+        for choice in [None, Some("sourceforge")] {
+            assert!(check_from(&sources, choice).await.is_err());
+            let part = scratch("no-key");
+            assert!(download_from(&sources, choice, &part).await.is_err());
+        }
+        assert!(paths(&mirror_seen).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chosen_mirror_goes_first_and_anything_else_said_is_automatic() {
+        let (web, web_seen) = serve(Box::new(|path, start, _| {
+            Some(file(
+                if path.ends_with(".zip") { FILE } else { LATEST },
+                start,
+            ))
+        }));
+        let (mirror, mirror_seen) = good_mirror();
+        let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
+        let part = scratch("chosen");
+        let chosen = Some("sourceforge");
+        assert_eq!(check_from(&sources, chosen).await.unwrap().1, "sourceforge");
+        let from = download_from(&sources, chosen, &part).await.unwrap().1;
+        assert_eq!(from, "sourceforge");
+        assert!(paths(&web_seen).is_empty());
+        // A page can only name a mirror of ours, not bring one.
+        paths(&mirror_seen);
+        for said in [
+            "github",
+            "",
+            "SourceForge",
+            "https://evil.example/latest.json",
+        ] {
+            assert_eq!(check_from(&sources, Some(said)).await.unwrap().1, GITHUB);
+            let from = download_from(&sources, Some(said), &part).await.unwrap().1;
+            assert_eq!(from, GITHUB);
+        }
+        assert!(paths(&mirror_seen).is_empty());
+        // The chosen one is out: GitHub.
+        let sources = with_mirror(GitHub::at(&web, &nobody()), &nobody());
+        assert_eq!(check_from(&sources, chosen).await.unwrap().1, GITHUB);
+        let from = download_from(&sources, chosen, &part).await.unwrap().1;
+        assert_eq!(from, GITHUB);
+    }
+
+    #[tokio::test]
+    async fn a_mirrors_wrong_file_is_refused_and_github_asked() {
+        let (mirror, mirror_seen) = serve(Box::new(|_, start, _| {
+            Some(file(b"not the release's", start))
+        }));
+        let (web, web_seen) = serve(Box::new(|_, start, _| Some(file(FILE, start))));
+        let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
+        let part = scratch("wrong");
+        let from = download_from(&sources, Some("sourceforge"), &part).await;
+        assert_eq!(from.unwrap().1, GITHUB);
+        assert_eq!(std::fs::read(&part).unwrap(), FILE);
+        assert_eq!(paths(&mirror_seen).len(), 1);
+        assert_eq!(paths(&web_seen).len(), 1, "from the start, not the rest");
+        // Nobody else has it: nothing is kept.
+        let sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+        let part = scratch("wrong-only");
+        assert!(download_from(&sources, None, &part).await.is_err());
+        assert!(!part.exists());
+    }
+
+    #[tokio::test]
+    async fn a_transfer_that_breaks_off_goes_on_from_the_mirror() {
+        let (web, _) = serve(Box::new(|_, _, _| Some(cut_off(FILE, 8))));
+        let (mirror, mirror_seen) = good_mirror();
+        let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
+        let part = scratch("half-mirror");
+        let from = download_from(&sources, None, &part).await.unwrap().1;
+        assert_eq!(from, "sourceforge");
+        assert_eq!(std::fs::read(&part).unwrap(), FILE);
+        assert_eq!(paths(&mirror_seen), [format!("{MIRRORED} from 8")]);
+    }
+
+    #[tokio::test]
+    async fn a_mirror_can_not_send_the_app_to_another_host() {
+        // The same server under a name that is not the mirror's.
+        let (elsewhere, elsewhere_seen) = good_mirror();
+        let elsewhere = elsewhere.replace("127.0.0.1", "localhost");
+        let (mirror, _) = serve(Box::new(move |path, _, _| {
+            let to = format!("Location: {elsewhere}{path}\r\n");
+            Some(reply("302 Found", &to, b""))
+        }));
+        let sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+        assert!(check_from(&sources, None).await.is_err());
+        let part = scratch("elsewhere");
+        assert!(download_from(&sources, None, &part).await.is_err());
+        assert!(paths(&elsewhere_seen).is_empty());
+    }
+
+    #[test]
+    fn a_mirrors_hosts_are_its_own_names_over_https() {
+        let sourceforge = &MIRRORS[0];
+        let allows = |url: &str| sourceforge.allows(&reqwest::Url::parse(url).unwrap());
+        assert!(allows(sourceforge.manifest));
+        assert!(allows(&sourceforge.file_url("14.1.0", NAME)));
+        assert!(allows("https://zenlayer.dl.sourceforge.net/project/x"));
+        for other in [
+            "http://zenlayer.dl.sourceforge.net/project/x",
+            "https://dl.sourceforge.net.evil.example/x",
+            "https://evildl.sourceforge.net/x",
+            "https://sourceforge.net/projects/x",
+            "https://downloads.sourceforge.net@evil.example/x",
+        ] {
+            assert!(!allows(other), "{other}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_in_place_of_the_file_costs_nothing_of_what_is_there() {
+        let (mirror, _) = serve(Box::new(|_, _, _| {
+            Some(reply(
+                "200 OK",
+                "Content-Type: text/html; charset=utf-8\r\n",
+                b"<html>your download starts soon",
+            ))
+        }));
+        let sources = with_mirror(GitHub::at(&nobody(), &nobody()), &mirror);
+        let part = scratch("page");
+        std::fs::write(&part, &FILE[..5]).unwrap();
+        assert!(download_from(&sources, None, &part).await.is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), &FILE[..5]);
+    }
+
+    /// Sends FILE byte by byte, ten a second, whatever part of it is asked for.
+    fn crawling() -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let head = file(FILE, None);
+                    let _ = stream.write_all(&head[..head.len() - FILE.len()]);
+                    for byte in FILE {
+                        let _ = stream.write_all(&[*byte]);
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                });
+            }
+        });
+        base
+    }
+
+    #[tokio::test]
+    async fn a_crawling_transfer_goes_on_elsewhere_and_finishes_when_it_can_not() {
+        let slow = |api: &str| {
+            let mut github = GitHub::at(&crawling(), api);
+            github.pace = Pace {
+                bytes: 1000,
+                every: Duration::from_millis(300),
+            };
+            github
+        };
+        let (api, api_seen) = api();
+        let (mirror, mirror_seen) = good_mirror();
+        let sources = with_mirror(slow(&api), &mirror);
+        let part = scratch("crawl");
+        let from = download_from(&sources, None, &part).await.unwrap().1;
+        assert_eq!(from, "sourceforge");
+        assert!(paths(&mirror_seen)[0].starts_with(&format!("{MIRRORED} from ")));
+        assert!(
+            paths(&api_seen).is_empty(),
+            "the same file host as github.com"
+        );
+        // The mirror is out: the slow one may take its time, as it always could.
+        let sources = with_mirror(slow(&nobody()), &nobody());
+        let part = scratch("crawl-on");
+        let from = download_from(&sources, None, &part).await.unwrap().1;
+        assert_eq!(from, GITHUB);
+        // And without mirrors nobody looks at the speed.
+        let github = slow(&api);
+        download(&github, &scratch("crawl-alone")).await.unwrap();
+        assert!(paths(&api_seen).is_empty());
+    }
+
+    /// The two halves agree: scripts/release/sign-manifest.mjs made this signature with the test
+    /// key (its own test has the same line).
+    #[test]
+    fn a_signature_made_by_the_release_script_is_good() {
+        let key = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+        let signature = b"1Awn4QuhItePOVmIqend4AbbCu/anQ+KWSYRHBGdR7JciqwJrORuO+SY6nt5/Tbidm15xutDczx2lZQHc0LqBQ==\n";
+        assert!(signed(&[key], LATEST, signature));
+        assert!(!signed(&[key], br#"{"version":"9.9.9"} "#, signature));
+        assert!(!signed(&[], LATEST, signature));
+    }
+
+    /// Whatever is in the app's list has to be a key, or no mirror would ever count.
+    #[test]
+    fn the_keys_in_the_app_are_keys() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        for key in PUBLIC_KEYS {
+            assert_eq!(STANDARD.decode(key).map(|k| k.len()), Ok(32), "{key}");
         }
     }
 }

@@ -53,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::shell_error::{code_only, coded};
-use super::update_sources::{self, github, Miss};
+use super::update_sources::{self, sources, Found, Miss, GITHUB};
 
 /// Which releases the updater is willing to offer.
 ///
@@ -104,6 +104,8 @@ pub struct UpdateCheck {
     /// Lowercase hex SHA-256 the manifest publishes for `download_url`, or empty when it
     /// publishes none (releases before 10.2). Handed back to `update_download`.
     pub sha256: String,
+    /// The place that answered: "github" (either address) or a mirror's id.
+    pub source: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -480,7 +482,7 @@ pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
 
 #[cfg(test)]
 mod is_newer_tests {
-    use super::{github, install_command_for, is_newer, is_safe_update_url, UpdateChannel};
+    use super::{install_command_for, is_newer, is_safe_update_url, sources, UpdateChannel};
 
     #[test]
     fn a_packaged_linux_install_gets_its_own_command() {
@@ -586,8 +588,8 @@ mod is_newer_tests {
     fn the_releases_api_host_is_pinned() {
         // The pre-release channel resolves through api.github.com, so it has to
         // pass the production pin or the channel is dead on arrival.
-        assert!(is_safe_update_url(&github().list_url()));
-        assert!(is_safe_update_url(&github().manifest_url()));
+        assert!(is_safe_update_url(&sources().github.list_url()));
+        assert!(is_safe_update_url(&sources().github.manifest_url()));
         assert!(!is_safe_update_url("https://evil.example.com/latest.json"));
     }
 
@@ -632,34 +634,37 @@ pub(crate) async fn read_capped(resp: reqwest::Response, max: usize) -> Result<V
 /// Where a developer points the updater instead (a staging release for QA).
 const MANIFEST_URL_ENV: &str = "PS5UPLOAD_UPDATE_MANIFEST_URL";
 
-async fn fetch_manifest(channel: UpdateChannel) -> Result<Manifest, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| network_error(&e))?;
-    let github = github();
-    let body = match (std::env::var(MANIFEST_URL_ENV), channel) {
-        (Ok(url), _) => staging_manifest(&client, &url).await,
-        (Err(_), UpdateChannel::Prerelease) => {
-            update_sources::prerelease_manifest(&client, github, MANIFEST_MAX_BYTES).await
+async fn fetch_manifest(
+    channel: UpdateChannel,
+    source: Option<&str>,
+    log: update_sources::Log<'_>,
+) -> Result<(Manifest, &'static str), String> {
+    let found = match std::env::var(MANIFEST_URL_ENV) {
+        Ok(url) => Found {
+            manifest: staging_manifest(&url).await?,
+            source: GITHUB,
+        },
+        Err(_) => {
+            let pre = channel == UpdateChannel::Prerelease;
+            update_sources::newest_manifest(sources(), pre, source, MANIFEST_MAX_BYTES, log).await?
         }
-        (Err(_), UpdateChannel::Stable) => {
-            update_sources::stable_manifest(&client, github, MANIFEST_MAX_BYTES).await
-        }
-    }
-    .map_err(Miss::into_message)?;
-    serde_json::from_slice::<Manifest>(&body).map_err(|e| bad_manifest(&e))
+    };
+    let manifest = serde_json::from_slice(&found.manifest).map_err(|e| bad_manifest(&e))?;
+    Ok((manifest, found.source))
 }
 
 /// The manifest at an address set by hand. It gets a relaxed check that only requires HTTPS or
 /// loopback HTTP: the pin would block a tester from pointing at
 /// https://staging-internal.example.com/latest.json. Acceptable because the variable is set
 /// explicitly by the developer, unlike the manifest's contents.
-async fn staging_manifest(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Miss> {
+async fn staging_manifest(url: &str) -> Result<Vec<u8>, String> {
     if !is_safe_dev_url(url) {
-        return Err(Miss::Answer(unsafe_url(url)));
+        return Err(unsafe_url(url));
     }
-    update_sources::body_of(client.get(url), MANIFEST_MAX_BYTES).await
+    let client = update_sources::manifest_client(Default::default())?;
+    update_sources::body_of(client.get(url), MANIFEST_MAX_BYTES)
+        .await
+        .map_err(Miss::into_message)
 }
 
 pub(crate) fn unsafe_url(url: &str) -> String {
@@ -734,10 +739,18 @@ fn rate_limit_reset(
     )
 }
 
+/// `source` is where the person wants updates from (Settings): a mirror's id, or anything else for
+/// GitHub first. It only orders the places the app has (`update_sources`); it can't add one.
 #[tauri::command]
-pub async fn update_check(app: AppHandle, channel: Option<String>) -> Result<UpdateCheck, String> {
+pub async fn update_check(
+    app: AppHandle,
+    channel: Option<String>,
+    source: Option<String>,
+) -> Result<UpdateCheck, String> {
     let current_version = app.package_info().version.to_string();
-    let manifest = fetch_manifest(UpdateChannel::from_opt(channel.as_deref())).await?;
+    let log = super::update_files::source_log(&app);
+    let channel = UpdateChannel::from_opt(channel.as_deref());
+    let (manifest, source) = fetch_manifest(channel, source.as_deref(), &log).await?;
     let latest_version = manifest.version.clone();
     let available = is_newer(&current_version, &latest_version);
     // Most-specific-first: a packaged Linux install gets its own format,
@@ -763,6 +776,7 @@ pub async fn update_check(app: AppHandle, channel: Option<String>) -> Result<Upd
         download_url,
         download_filename,
         sha256,
+        source,
     })
 }
 
@@ -883,6 +897,8 @@ pub const DOWNLOAD_PROGRESS_EVENT: &str = "update-download-progress";
 
 #[derive(Serialize, Clone)]
 struct DownloadProgress {
+    /// As in [`UpdateCheck::source`].
+    source: &'static str,
     received: u64,
     total: u64,
 }
@@ -942,6 +958,7 @@ pub async fn update_download(
     url: String,
     filename: String,
     sha256: Option<String>,
+    source: Option<String>,
 ) -> Result<UpdateDownload, String> {
     let _ = sha256;
     if url.is_empty() {
@@ -1018,19 +1035,24 @@ pub async fn update_download(
 
     let part = target.with_extension("part");
     let progress_app = app.clone();
-    let mut report = move |received: u64, total: u64| {
+    let mut report = move |source: &'static str, received: u64, total: u64| {
         let _ = progress_app.emit(
             DOWNLOAD_PROGRESS_EVENT,
-            DownloadProgress { received, total },
+            DownloadProgress {
+                source,
+                received,
+                total,
+            },
         );
     };
     let done = super::update_fetch::download_verified(
-        update_sources::routes_for(&url, github())?,
+        update_sources::routes_for(&url, sources(), source.as_deref())?,
         &part,
         DOWNLOAD_MAX_BYTES,
         Some(&expected),
         active.cancel_signal(),
         &mut report,
+        &super::update_files::source_log(&app),
     )
     .await?;
     // In the updates folder this is now the one update waiting: earlier versions' downloads go.

@@ -27,6 +27,7 @@ import { withActivation } from "../screens/Accounts/userSlots";
 import { ENGINE_LONG_TIMEOUT_MS, ENGINE_TIMEOUT_MS, engineFetch, engineLongPost } from "../lib/engineFetch";
 import { WORDED_ERROR_CODES } from "../lib/payloadErrors";
 import { errorWithApiCode } from "../lib/apiError";
+import { updateSource } from "../lib/updateSource";
 // Logging wrapper: every command leaves a trace breadcrumb + logs failures at
 // warn. See lib/invokeLogged.ts. (Channel still comes straight from core.)
 import { isTauriEnv } from "../lib/tauriEnv";
@@ -5964,6 +5965,9 @@ export interface UpdateCheck {
   /** Lowercase hex SHA-256 the release publishes for `download_url`; empty for releases
    *  before 10.2 (and absent in a result cached by an older build). */
   sha256?: string;
+  /** The place that answered: "github" or a mirror's id (`updateMirrors`). Absent in a result
+   *  cached by an older build. */
+  source?: string;
 }
 
 export interface UpdateDownload {
@@ -5989,7 +5993,12 @@ export interface UpdateDownload {
 export async function updateCheck(
   channel: "stable" | "prerelease" = "stable",
 ): Promise<UpdateCheck> {
-  return invoke<UpdateCheck>("update_check", { channel });
+  return invoke<UpdateCheck>("update_check", { channel, source: updateSource() });
+}
+
+/** The mirrors this app can update from besides GitHub ("Update from" in Settings). */
+export async function updateMirrors(): Promise<string[]> {
+  return invoke<string[]>("update_mirrors");
 }
 
 /** Stream the update archive into the app's updates folder (a download
@@ -6008,6 +6017,7 @@ export async function updateDownload(
     url,
     filename,
     sha256: sha256 || null,
+    source: updateSource(),
   });
 }
 
@@ -6016,6 +6026,8 @@ export const UPDATE_DOWNLOAD_PROGRESS_EVENT = "update-download-progress";
 
 /** How far an update download is, in bytes (`total` 0 until the server says). */
 export interface UpdateDownloadProgress {
+  /** Where the bytes come from now, as in `UpdateCheck.source`. */
+  source?: string;
   received: number;
   total: number;
 }
@@ -6040,7 +6052,12 @@ export async function updateDownloadApk(
   filename: string,
   sha256?: string,
 ): Promise<ApkDownload> {
-  return invoke<ApkDownload>("update_download_apk", { url, filename, sha256: sha256 || null });
+  return invoke<ApkDownload>("update_download_apk", {
+    url,
+    filename,
+    sha256: sha256 || null,
+    source: updateSource(),
+  });
 }
 
 /** Install a downloaded update (`version`) and restart into it (desktop: Windows, macOS, a

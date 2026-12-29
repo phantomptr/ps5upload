@@ -94,7 +94,7 @@ import { openExternalUrl } from "../../lib/openExternalUrl";
 import { releasePageUrl, UpdateToast } from "../../layout/UpdateToast";
 import { WebUpdateToast } from "../../layout/WebUpdateToast";
 import { isIOS, isMobile } from "../../lib/platform";
-import { apkUpdaterAvailable } from "../../state/apkUpdate";
+import { apkUpdaterAvailable, useApkUpdateStore } from "../../state/apkUpdate";
 import { ApkProgress, ApkUpdateStatus } from "../../layout/ApkUpdateStatus";
 import { useApkInstallGuard } from "../../layout/useApkInstallGuard";
 import { settingsVisibility } from "./visibility";
@@ -113,6 +113,7 @@ import { SettingsBackups } from "./SettingsBackups";
 import { AlertsSettings } from "./AlertsSettings";
 import { AutomationsSettings } from "./AutomationsSettings";
 import { HOME_ASSISTANT, HomeAssistantSettings } from "./HomeAssistantSettings";
+import { UpdateSourceLine, UpdateSourceSetting, useUpdateMirrors } from "./UpdateSource";
 import { TraySettings } from "./TraySettings";
 import { PlayTogetherSettings } from "./PlayTogetherSettings";
 import { TailscaleSettings } from "./TailscaleSettings";
@@ -1871,6 +1872,10 @@ function UpdatesPanel() {
   // manifest has no APK asset (the release page is always a target).
   const mobile = isMobile();
 
+  const mirrors = useUpdateMirrors();
+  const desktopSource = useUpdateStore((s) => s.downloadProgress?.source);
+  const apkSource = useApkUpdateStore((s) => (s.step.kind === "downloading" ? s.step.source : undefined));
+
   const [busy, setBusy] = useState(false);
 
   const handleCheck = async () => {
@@ -1928,6 +1933,13 @@ function UpdatesPanel() {
   // Android with the installer bridge: download and install inside the app.
   const apkInstall = mobile && !!hasPlatformBundle && apkUpdaterAvailable();
 
+  // While it downloads, the place the bytes come from now: it can change on the way.
+  const source =
+    "result" in phase
+      ? ((phase.kind === "downloading" ? (mobile ? apkSource : desktopSource) : undefined) ??
+        phase.result.source)
+      : undefined;
+
   // The last install failed (#611): say why, and offer it again or the download page. "Try
   // again" only while that version is the one on offer.
   const failed = lastInstall && !lastInstall.installed ? lastInstall : null;
@@ -1936,7 +1948,8 @@ function UpdatesPanel() {
   return (
     <div className="flex flex-col gap-3">
       {guardDialog}
-      <StatusRow phase={phase} />
+      <StatusRow phase={phase} anySource={mirrors.length > 0} />
+      <UpdateSourceLine mirrors={mirrors} source={source} />
       {phase.kind === "downloading" && !mobile && <UpdateDownloadProgressRow />}
       {failed && (
         <div className="rounded-[var(--radius-card)] border border-[var(--color-warn)] bg-[var(--color-surface)] p-3 text-xs">
@@ -2216,6 +2229,7 @@ function UpdatesPanel() {
         )}
         className="text-xs"
       />
+      <UpdateSourceSetting mirrors={mirrors} />
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -2398,7 +2412,7 @@ function UpdateDownloadProgressRow() {
 
 /** One-line summary of the current phase — the line the sidebar badge
  *  corresponds to. Kept minimal so the eye lands on the CTA below it. */
-function StatusRow({ phase }: { phase: UpdatePhase }) {
+function StatusRow({ phase, anySource }: { phase: UpdatePhase; anySource: boolean }) {
   const tr = useTr();
   if (phase.kind === "idle") {
     return (
@@ -2415,7 +2429,9 @@ function StatusRow({ phase }: { phase: UpdatePhase }) {
     return (
       <div className="inline-flex items-center gap-2 text-xs text-[var(--color-muted)]">
         <Spinner size={12} />
-        {tr("update_checking", undefined, "Checking GitHub releases…")}
+        {anySource
+          ? tr("update_checking_any", undefined, "Checking for updates…")
+          : tr("update_checking", undefined, "Checking GitHub releases…")}
       </div>
     );
   }
