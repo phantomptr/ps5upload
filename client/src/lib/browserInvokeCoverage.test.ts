@@ -113,6 +113,7 @@ const NATIVE_ONLY: Record<string, string> = {
   computer_shutdown_soon: "native: brings the desktop window up for the countdown",
   update_check: "native: desktop self-update",
   update_download: "native: desktop self-update",
+  update_mirrors: "native: desktop self-update",
   update_install: "native: desktop self-update",
   update_install_on_quit: "native: desktop self-update",
   update_quit_for_manual_install: "native: desktop self-update",

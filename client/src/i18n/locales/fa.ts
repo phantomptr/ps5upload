@@ -384,6 +384,12 @@ update_downloaded_title: "دانلود شد. نصب را کامل کنید:",
 update_notif_title: "به‌روزرسانی موجود است — v{ver}",
 update_notif_body:
   "نسخه‌ی جدیدتری از PS5Upload آماده است. تنظیمات → به‌روزرسانی‌ها را باز کنید تا دانلودش کنید.",
+update_from_label: "دریافت به‌روزرسانی از",
+update_from_auto: "خودکار",
+update_from_hint: "حالت خودکار اول از GitHub می‌پرسد و اگر GitHub پاسخ ندهد از {mirrors}. هر فایل پیش از نصب بررسی می‌شود، از هر جا که آمده باشد.",
+update_from_source: "از {source}",
+update_from_other: "{chosen} کار نکرد، پس این از {source} است.",
+update_checking_any: "در حال بررسی به‌روزرسانی…",
 update_autocheck_label: "بررسی خودکار به‌روزرسانی‌ها",
 update_autocheck_hint:
   "هنگام اجرا به دنبال انتشار جدید می‌گردد (حداکثر یک‌بار در روز) و در صورت وجود به شما اطلاع می‌دهد.",

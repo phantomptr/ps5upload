@@ -378,6 +378,12 @@ update_downloaded_title: "Pobrano. Zakończ instalację:",
 update_notif_title: "Dostępna aktualizacja — v{ver}",
 update_notif_body:
   "Dostępna jest nowa wersja PS5Upload. Otwórz Ustawienia → Aktualizacje, aby ją pobrać.",
+update_from_label: "Aktualizuj z",
+update_from_auto: "Automatycznie",
+update_from_hint: "Tryb automatyczny pyta najpierw GitHub, a gdy GitHub nie odpowiada, {mirrors}. Każdy plik jest sprawdzany przed instalacją, skądkolwiek pochodzi.",
+update_from_source: "Źródło: {source}",
+update_from_other: "{chosen}: nie udało się, więc źródłem jest {source}.",
+update_checking_any: "Sprawdzanie aktualizacji…",
 update_autocheck_label: "Sprawdzaj aktualizacje automatycznie",
 update_autocheck_hint:
   "Sprawdza nowe wydania przy uruchomieniu (co najwyżej raz dziennie) i informuje cię, jeśli jest dostępne.",

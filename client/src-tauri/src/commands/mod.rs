@@ -67,6 +67,7 @@ pub mod title_meta;
 pub mod update_android;
 pub mod update_fetch;
 pub mod update_files;
+pub mod update_sources;
 pub mod updates;
 pub mod usb_autoloader;
 pub mod user_config;
@@ -153,6 +154,7 @@ pub use title_meta::*;
 pub use update_android::*;
 pub use update_fetch::*;
 pub use update_files::*;
+pub use update_sources::*;
 pub use updates::*;
 pub use usb_autoloader::*;
 

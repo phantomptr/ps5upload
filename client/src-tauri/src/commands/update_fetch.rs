@@ -8,7 +8,12 @@
 //! `Range` request (GitHub's CDN answers them). The checksum is taken over the file on disk once
 //! it is whole, so a resumed file is checked like any other, and one that does not match after a
 //! resume is downloaded once more from the start.
+//!
+//! A download is given the places the file can come from (`update_sources`), best first. One that
+//! gives no answer or breaks off hands over to the next, which carries on from the same `.part`:
+//! the checksum over the whole file is the same wherever the bytes came from.
 
+use std::collections::VecDeque;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -19,6 +24,7 @@ use reqwest::StatusCode;
 use tokio::sync::Notify;
 
 use super::shell_error::{code_only, coded};
+use super::update_sources::{self, GitHub, Log, Miss, Pace, Via, GITHUB};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// The connection counts as lost when no byte arrives for this long.
@@ -27,12 +33,16 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 
 /// The client for an update file: an idle limit and a connect limit, no limit on the whole.
-pub(crate) fn client() -> Result<reqwest::Client, String> {
-    client_going_quiet_after(IDLE_TIMEOUT)
+pub(crate) fn client(redirects: reqwest::redirect::Policy) -> Result<reqwest::Client, String> {
+    client_going_quiet_after(IDLE_TIMEOUT, redirects)
 }
 
-fn client_going_quiet_after(idle: Duration) -> Result<reqwest::Client, String> {
+fn client_going_quiet_after(
+    idle: Duration,
+    redirects: reqwest::redirect::Policy,
+) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .redirect(redirects)
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(idle)
         .build()
@@ -90,8 +100,151 @@ pub async fn update_download_cancel() -> bool {
     }
 }
 
+/// One place a release file can be downloaded from.
+#[derive(Debug, Clone)]
+pub(crate) struct Route {
+    client: reqwest::Client,
+    place: Place,
+}
+
+#[derive(Debug, Clone)]
+enum Place {
+    /// An address and nothing else: a developer's staging release.
+    Url(String),
+    /// The address the release names, on github.com.
+    Usual { github: GitHub, url: String },
+    /// The same file at GitHub's other address, by its release and name.
+    Other {
+        github: GitHub,
+        tag: String,
+        name: String,
+    },
+    /// A copy on a mirror (its id). `github` is where it is remembered that this one worked.
+    Mirror {
+        github: GitHub,
+        id: &'static str,
+        url: String,
+    },
+}
+
+impl Route {
+    fn new(client: &reqwest::Client, place: Place) -> Self {
+        Self {
+            client: client.clone(),
+            place,
+        }
+    }
+
+    pub(crate) fn to(client: &reqwest::Client, url: &str) -> Self {
+        Self::new(client, Place::Url(url.into()))
+    }
+
+    pub(crate) fn usual_address(client: &reqwest::Client, github: &GitHub, url: &str) -> Self {
+        let (github, url) = (github.clone(), url.into());
+        Self::new(client, Place::Usual { github, url })
+    }
+
+    pub(crate) fn other_address(
+        client: &reqwest::Client,
+        github: &GitHub,
+        tag: &str,
+        name: &str,
+    ) -> Self {
+        let (github, tag, name) = (github.clone(), tag.into(), name.into());
+        Self::new(client, Place::Other { github, tag, name })
+    }
+
+    pub(crate) fn mirror(
+        client: &reqwest::Client,
+        github: &GitHub,
+        id: &'static str,
+        url: String,
+    ) -> Self {
+        let github = github.clone();
+        Self::new(client, Place::Mirror { github, id, url })
+    }
+
+    fn is_mirror(&self) -> bool {
+        matches!(self.place, Place::Mirror { .. })
+    }
+
+    /// What the page calls this place.
+    fn source(&self) -> &'static str {
+        match &self.place {
+            Place::Mirror { id, .. } => id,
+            _ => GITHUB,
+        }
+    }
+
+    /// What the log calls it.
+    fn name(&self) -> &'static str {
+        match &self.place {
+            Place::Url(_) => "the release",
+            Place::Usual { .. } => "github.com",
+            Place::Other { .. } => "api.github.com",
+            Place::Mirror { id, .. } => id,
+        }
+    }
+
+    /// Where the file is, looked up first where that takes a request of its own.
+    async fn address(&self) -> Result<String, FetchError> {
+        match &self.place {
+            Place::Url(url) | Place::Usual { url, .. } | Place::Mirror { url, .. } => {
+                Ok(url.clone())
+            }
+            Place::Other { github, tag, name } => {
+                update_sources::asset_address(&self.client, github, tag, name)
+                    .await
+                    .map_err(FetchError::NoSuchFile)
+            }
+        }
+    }
+
+    fn get(&self, address: &str) -> reqwest::RequestBuilder {
+        match &self.place {
+            Place::Url(_) | Place::Usual { .. } => self.client.get(address),
+            Place::Other { .. } => update_sources::api_file(&self.client, address),
+            Place::Mirror { .. } => update_sources::mirror_file(&self.client, address),
+        }
+    }
+
+    /// The file came from here: this place is the first to be asked next.
+    fn worked(&self) {
+        match &self.place {
+            Place::Url(_) => {}
+            Place::Usual { github, .. } => github.worked(None),
+            Place::Other { github, .. } => github.worked(Some(Via::OtherAddress)),
+            Place::Mirror { github, id, .. } => github.worked(Some(Via::Mirror(id))),
+        }
+    }
+
+    /// Whether the next place may be tried after `e`. What the address the release names answers
+    /// (a 404, a rate limit) is final; the other places may fail in any way.
+    fn hands_over_after(&self, e: &FetchError) -> bool {
+        if let (Place::Other { github, .. }, FetchError::Http(404)) = (&self.place, e) {
+            github.forget_release();
+        }
+        !self.is_named_by_release() || !matches!(e, FetchError::Http(_))
+    }
+
+    /// How long it gets to start answering, and how fast it has to be, while there is another
+    /// place to ask.
+    fn limits(&self) -> Option<(Duration, Pace)> {
+        match &self.place {
+            Place::Url(_) => None,
+            Place::Usual { github, .. }
+            | Place::Other { github, .. }
+            | Place::Mirror { github, .. } => Some((github.patience, github.pace)),
+        }
+    }
+
+    fn is_named_by_release(&self) -> bool {
+        matches!(self.place, Place::Url(_) | Place::Usual { .. })
+    }
+}
+
 /// Why a transfer stopped.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum FetchError {
     /// The person cancelled it.
     Cancelled,
@@ -101,6 +254,12 @@ enum FetchError {
     TooLarge,
     /// The connection failed or went quiet; what arrived is kept for the next try.
     Network(String),
+    /// No answer within the short time a place gets while there is another one to ask.
+    NoAnswerYet,
+    /// Slower than another place may be.
+    Crawls,
+    /// The other address could not say where the file is.
+    NoSuchFile(Miss),
     /// The file could not be written.
     Disk(String),
 }
@@ -115,6 +274,15 @@ impl FetchError {
                 "update_interrupted",
                 serde_json::json!({ "detail": detail }),
             ),
+            Self::NoAnswerYet => coded(
+                "update_interrupted",
+                serde_json::json!({ "detail": "no answer" }),
+            ),
+            Self::Crawls => coded(
+                "update_interrupted",
+                serde_json::json!({ "detail": "too slow" }),
+            ),
+            Self::NoSuchFile(miss) => miss.into_message(),
             Self::Disk(detail) => coded("update_disk", serde_json::json!({ "detail": detail })),
         }
     }
@@ -123,7 +291,14 @@ impl FetchError {
     /// (a server error says nothing about it either). A person's cancel, a file too large and a
     /// disk that failed leave nothing behind.
     fn keeps_part(&self) -> bool {
-        matches!(self, Self::Http(_) | Self::Network(_))
+        matches!(
+            self,
+            Self::Http(_)
+                | Self::Network(_)
+                | Self::NoAnswerYet
+                | Self::Crawls
+                | Self::NoSuchFile(_)
+        )
     }
 }
 
@@ -182,6 +357,10 @@ async fn on_disk<T: Send + 'static>(
         .map_err(|e| FetchError::Disk(e.to_string()))
 }
 
+/// Told where the bytes come from now, how many there are and how many there will be (0 when not
+/// said).
+pub(crate) type OnProgress<'a> = &'a mut (dyn FnMut(&'static str, u64, u64) + Send);
+
 /// What a finished transfer left in the `.part` file.
 #[derive(Debug, PartialEq, Eq)]
 struct Fetched {
@@ -190,14 +369,16 @@ struct Fetched {
     resumed: bool,
 }
 
-/// Bring `part` up to the whole file at `url`, resuming what is already there.
+/// Bring `part` up to the whole file at `route`, resuming what is already there. The answer has to
+/// start within `patience` and then keep to `pace`, when given.
 async fn fetch(
-    client: &reqwest::Client,
-    url: &str,
+    route: &Route,
+    patience: Option<Duration>,
+    pace: Option<Pace>,
     part: &Path,
     max_bytes: u64,
     cancel: &Notify,
-    on_progress: &mut (dyn FnMut(u64, u64) + Send),
+    on_progress: OnProgress<'_>,
 ) -> Result<Fetched, FetchError> {
     use futures_util::StreamExt;
 
@@ -208,17 +389,22 @@ async fn fetch(
     if have > max_bytes {
         have = 0;
     }
+    let address = tokio::select! {
+        biased;
+        _ = cancel.notified() => return Err(FetchError::Cancelled),
+        found = within(patience, route.address()) => found?,
+    };
     // A second round only when a resume was refused: the first asked with a Range, the next
     // does not, so this ends.
     let (resp, offset, total) = loop {
-        let mut request = client.get(url);
+        let mut request = route.get(&address);
         if have > 0 {
             request = request.header(RANGE, format!("bytes={have}-"));
         }
         let resp = tokio::select! {
             biased;
             _ = cancel.notified() => return Err(FetchError::Cancelled),
-            r = request.send() => r.map_err(|e| network(&e))?,
+            r = within(patience, async { request.send().await.map_err(|e| network(&e)) }) => r?,
         };
         let status = resp.status();
         let content_range = resp
@@ -239,6 +425,10 @@ async fn fetch(
         }
         if !status.is_success() {
             return Err(FetchError::Http(status.as_u16()));
+        }
+        // Not one byte of it goes over what is there already.
+        if route.is_mirror() && is_page(&resp) {
+            return Err(FetchError::Network("a web page instead of the file".into()));
         }
         match read_answer(status, content_range.as_deref(), have) {
             Answer::Rest { total } => {
@@ -287,7 +477,8 @@ async fn fetch(
     let mut received = offset;
     let mut stream = resp.bytes_stream();
     let mut last_report = Instant::now();
-    on_progress(received, total);
+    let mut lap = (Instant::now(), received);
+    on_progress(route.source(), received, total);
     loop {
         let next = tokio::select! {
             biased;
@@ -305,12 +496,18 @@ async fn fetch(
             Ok(file)
         })
         .await?;
+        if let Some(pace) = pace.filter(|p| lap.0.elapsed() >= p.every) {
+            if received - lap.1 < pace.bytes && received != total {
+                return Err(FetchError::Crawls);
+            }
+            lap = (Instant::now(), received);
+        }
         if last_report.elapsed() >= PROGRESS_EVERY {
             last_report = Instant::now();
-            on_progress(received, total);
+            on_progress(route.source(), received, total);
         }
     }
-    on_progress(received, total);
+    on_progress(route.source(), received, total);
     on_disk(move || file.sync_all()).await?;
     if total > 0 && received != total {
         return Err(FetchError::Network(format!(
@@ -321,6 +518,26 @@ async fn fetch(
         bytes: received,
         resumed: offset > 0,
     })
+}
+
+/// A file host's "your download will start shortly", or its error page sent as a success.
+fn is_page(resp: &reqwest::Response) -> bool {
+    resp.headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().to_ascii_lowercase().starts_with("text/html"))
+}
+
+async fn within<T>(
+    patience: Option<Duration>,
+    work: impl std::future::Future<Output = Result<T, FetchError>>,
+) -> Result<T, FetchError> {
+    match patience {
+        Some(limit) => tokio::time::timeout(limit, work)
+            .await
+            .unwrap_or(Err(FetchError::NoAnswerYet)),
+        None => work.await,
+    }
 }
 
 /// Lowercase hex SHA-256 of a file on disk.
@@ -346,32 +563,66 @@ pub(crate) struct Verified {
     pub(crate) sha256: String,
 }
 
-/// Download `url` to `part` (carrying on from what is there) and check it against `expected`.
-/// A failed transfer keeps the bytes for the next try; a file that does not match is deleted, and
-/// when it was a resumed one it is downloaded once more from the start, since the bytes from
-/// before may be what is wrong. With no checksum published (a release before 10.2) nothing could
-/// tell, so such a download always starts from the start.
+/// Download the file to `part` (carrying on from what is there) from the first of `routes` that
+/// delivers it, and check it against `expected`. A failed transfer keeps the bytes for the next
+/// try; a file that does not match is deleted, and when it was a resumed one it is downloaded once
+/// more from the start, since the bytes from before may be what is wrong. With no checksum
+/// published (a release before 10.2) nothing could tell, so such a download always starts from the
+/// start.
+///
+/// The next route is taken when one gives no answer or breaks off ([`Route::hands_over_after`]),
+/// when it crawls and there is another host to ask, and when a mirror's file is the wrong one. One
+/// passed over only because it was slow gets its usual limits at the end.
 pub(crate) async fn download_verified(
-    client: &reqwest::Client,
-    url: &str,
+    routes: Vec<Route>,
     part: &Path,
     max_bytes: u64,
     expected: Option<&str>,
     cancel: &Notify,
-    on_progress: &mut (dyn FnMut(u64, u64) + Send),
+    on_progress: OnProgress<'_>,
+    log: Log<'_>,
 ) -> Result<Verified, String> {
     if expected.is_none() {
         remove_quietly(part).await;
     }
     let mut started_over = false;
-    loop {
-        let fetched = match fetch(client, url, part, max_bytes, cancel, on_progress).await {
+    // Each with the limits it has while there is another one to ask; without: its usual ones.
+    let mut queue: VecDeque<(Option<(Duration, Pace)>, Route)> =
+        routes.into_iter().map(|r| (r.limits(), r)).collect();
+    // What the address the release names said, which is what the person is told.
+    let mut why: Option<String> = None;
+    while let Some((limits, route)) = queue.pop_front() {
+        // GitHub's two addresses have the same file host, and so the same speed.
+        let another_host = |(_, r): &(_, Route)| r.is_mirror() != route.is_mirror();
+        let patience = limits.filter(|_| !queue.is_empty()).map(|(p, _)| p);
+        let pace = limits
+            .filter(|_| queue.iter().any(another_host))
+            .map(|(_, p)| p);
+        let got = fetch(&route, patience, pace, part, max_bytes, cancel, on_progress).await;
+        let fetched = match got {
             Ok(f) => f,
-            Err(e) => {
-                if !e.keeps_part() {
-                    remove_quietly(part).await;
-                }
+            Err(e) if !e.keeps_part() => {
+                remove_quietly(part).await;
                 return Err(e.into_message());
+            }
+            Err(e) => {
+                let go_on = route.hands_over_after(&e);
+                let slow = matches!(e, FetchError::NoAnswerYet | FetchError::Crawls);
+                if e == FetchError::Crawls {
+                    queue.retain(another_host);
+                }
+                let message = e.into_message();
+                log(&format!("{}: {message}", route.name()));
+                if why.is_none() || route.is_named_by_release() {
+                    why = Some(message);
+                }
+                if slow {
+                    queue.push_back((None, route));
+                }
+                if go_on {
+                    continue;
+                }
+                break;
             }
         };
         // A cancel is still a cancel while the file is being checked (a big one takes seconds),
@@ -396,20 +647,30 @@ pub(crate) async fn download_verified(
             }
         };
         if !expected.is_some_and(|want| !want.eq_ignore_ascii_case(&actual)) {
+            route.worked();
+            log(&format!("the update's file is from {}", route.name()));
             return Ok(Verified {
                 bytes: fetched.bytes,
                 sha256: actual,
             });
         }
         remove_quietly(part).await;
+        let wrong = coded(
+            "update_checksum",
+            serde_json::json!({ "expected": expected, "actual": actual }),
+        );
+        log(&format!("{}: {wrong}", route.name()));
+        if route.is_mirror() && !queue.is_empty() {
+            why.get_or_insert(wrong);
+            continue;
+        }
         if !fetched.resumed || started_over {
-            return Err(coded(
-                "update_checksum",
-                serde_json::json!({ "expected": expected, "actual": actual }),
-            ));
+            return Err(wrong);
         }
         started_over = true;
+        queue.push_front((None, route));
     }
+    Err(why.unwrap_or_else(|| code_only("update_no_bundle")))
 }
 
 async fn remove_quietly(path: &Path) {
@@ -433,6 +694,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d.join("file.part")
+    }
+
+    fn only(client: &reqwest::Client, url: &str) -> Vec<Route> {
+        vec![Route::to(client, url)]
     }
 
     /// One answer of the test server: what it sends for a request.
@@ -499,13 +764,13 @@ mod tests {
     async fn run(url: &str, part: &Path, expected: Option<&str>) -> Result<Verified, String> {
         let cancel = Notify::new();
         download_verified(
-            &client().unwrap(),
-            url,
+            only(&client(Default::default()).unwrap(), url),
             part,
             1 << 20,
             expected,
             &cancel,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
+            &|_| {},
         )
         .await
     }
@@ -654,13 +919,13 @@ mod tests {
         let part = scratch("large");
         let cancel = Notify::new();
         let err = download_verified(
-            &client().unwrap(),
-            &url,
+            only(&client(Default::default()).unwrap(), &url),
             &part,
             4,
             None,
             &cancel,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
+            &|_| {},
         )
         .await
         .err()
@@ -694,13 +959,13 @@ mod tests {
             let part = part.clone();
             async move {
                 download_verified(
-                    &client().unwrap(),
-                    &url,
+                    only(&client(Default::default()).unwrap(), &url),
                     &part,
                     1 << 20,
                     None,
                     &cancel,
-                    &mut |_, total| assert_eq!(total, 1000),
+                    &mut |_, _, total| assert_eq!(total, 1000),
+                    &|_| {},
                 )
                 .await
             }
@@ -720,19 +985,19 @@ mod tests {
         let part = scratch("cancel-check");
         let cancel = Notify::new();
         // Cancelled as the last byte is reported: the transfer no longer looks, the check must.
-        let mut at_the_end = |got: u64, total: u64| {
+        let mut at_the_end = |_: &str, got: u64, total: u64| {
             if total > 0 && got == total {
                 cancel.notify_one();
             }
         };
         let out = download_verified(
-            &client().unwrap(),
-            &url,
+            only(&client(Default::default()).unwrap(), &url),
             &part,
             1 << 20,
             Some(&sha_of(FILE)),
             &cancel,
             &mut at_the_end,
+            &|_| {},
         )
         .await;
         assert!(out.err().unwrap().contains("update_cancelled"));
@@ -758,13 +1023,16 @@ mod tests {
         let cancel = Notify::new();
         let started = Instant::now();
         let err = download_verified(
-            &client_going_quiet_after(Duration::from_millis(200)).unwrap(),
-            &url,
+            only(
+                &client_going_quiet_after(Duration::from_millis(200), Default::default()).unwrap(),
+                &url,
+            ),
             &part,
             1 << 20,
             None,
             &cancel,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
+            &|_| {},
         )
         .await
         .err()
@@ -804,13 +1072,16 @@ mod tests {
         let part = scratch("slow");
         let cancel = Notify::new();
         let done = download_verified(
-            &client_going_quiet_after(Duration::from_millis(600)).unwrap(),
-            &url,
+            only(
+                &client_going_quiet_after(Duration::from_millis(600), Default::default()).unwrap(),
+                &url,
+            ),
             &part,
             1 << 20,
             Some(&sha_of(FILE)),
             &cancel,
-            &mut |_, _| {},
+            &mut |_, _, _| {},
+            &|_| {},
         )
         .await
         .unwrap();
@@ -827,16 +1098,16 @@ mod tests {
         let mut last = (0, 0);
         let mut first = None;
         download_verified(
-            &client().unwrap(),
-            &url,
+            only(&client(Default::default()).unwrap(), &url),
             &part,
             1 << 20,
             Some(&sha_of(FILE)),
             &cancel,
-            &mut |r, t| {
+            &mut |_, r, t| {
                 first.get_or_insert((r, t));
                 last = (r, t);
             },
+            &|_| {},
         )
         .await
         .unwrap();

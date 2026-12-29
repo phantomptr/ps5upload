@@ -157,7 +157,7 @@ export function routeForTask(task: Task): string {
   if (k === "cheat-download") return "/cheats";
   if (k === "helper-send") return "/connection";
   if (k === "payload-playlist") return "/payloads";
-  if (k === "app-update") return "/settings";
+  if (k === "app-update") return "/settings#updates";
   return "/tasks";
 }
 

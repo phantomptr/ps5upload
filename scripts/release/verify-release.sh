@@ -11,12 +11,14 @@
 # phone builds it copies, the manifests it writes with --out, and the LICENSE it copies in), so
 # this cannot drift from the workflow, and the two counts on the last line agree on a complete
 # release. The Android APKs and the iPhone IPA are optional there (their jobs are
-# continue-on-error) and only warn here.
+# continue-on-error) and only warn here, and so is latest.json.sig: without the signing key a release
+# comes out unsigned, and only a mirror needs it.
 #
 # Also checks that each asset is the file publish.yml built: GitHub's SHA-256 of it must be the one
 # in the release's build attestation. One attestation names every asset, so only latest.json (a
 # few KB, different in every release) is downloaded, for `gh attestation verify`, which checks the
-# signature and that publish.yml made it. Read only.
+# signature and that publish.yml made it. A latest.json.sig is downloaded with it and has to be one
+# by a key the app has (sign-manifest.mjs). Read only.
 #
 # --promote runs `gh release edit vX.Y.Z --prerelease=false --latest` once every check
 # passes, and refuses a version older than the current latest release. That also fires docker-engine.yml's `promote` job (:latest and :<major.minor>), and it
@@ -100,6 +102,11 @@ if ! grep -qxF LICENSE <<<"$fixed"; then
   exit 2
 fi
 
+# Written by publish.yml when it has the signing key.
+if grep -qF 'release/latest.json.sig' "$workflow"; then
+  optional="$(printf '%s\n%s' "$optional" latest.json.sig)"
+fi
+
 n_required="$(printf '%s\n' "$required" | grep -c .)"
 if (( n_required < 20 )); then
   echo "verify-release: read only $n_required required names from $workflow; did its asset list change shape?" >&2
@@ -164,6 +171,14 @@ if [[ -n "$(size_of latest.json)" ]]; then
         --signer-workflow "$repo/.github/workflows/publish.yml" --format json > "$tmp/attestation.json"; then
     attested="$(jq -r '.[].verificationResult.statement.subject[] | "\(.digest.sha256)\t\(.name)"' "$tmp/attestation.json")" || attested=""
   fi
+  if [[ -n "$(size_of latest.json.sig)" ]]; then
+    if gh release download "$tag" --pattern latest.json.sig --dir "$tmp" >&2 \
+        && said="$(node scripts/release/sign-manifest.mjs verify "$tmp/latest.json" "$tmp/latest.json.sig" 2>&1)"; then
+      echo "ok    $said"
+    else
+      echo "FAIL  latest.json.sig does not check out: ${said:-not downloaded}"; fail=1
+    fi
+  fi
   rm -rf "$tmp"
 fi
 if [[ -z "$attested" ]]; then
@@ -190,7 +205,7 @@ if (( fail )); then
   echo "verify-release: $tag is NOT complete" >&2
   exit 1
 fi
-(( warn )) && echo "verify-release: complete apart from the optional phone builds above"
+(( warn )) && echo "verify-release: complete apart from the optional files above"
 (( warn )) || echo "verify-release: complete"
 
 if (( promote )); then

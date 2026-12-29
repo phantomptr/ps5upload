@@ -380,6 +380,40 @@ The version-sync job in engine-ci runs the check on every PR. Fuzzing (`cargo +n
 PS5Upload Play build (`PLAY_RUST_TOOLCHAIN`) keep their own nightly. `third_party/ava1` builds
 with the pin here; its own repository tests its minimum Rust.
 
+## The mirror on SourceForge
+
+When GitHub doesn't answer, the app can take an update from a mirror (`update_sources.rs`). It
+believes a mirror only with `latest.json.sig`, a signature over the exact `latest.json` by a key in
+its `PUBLIC_KEYS`. With that list empty there are no mirrors, and Settings doesn't show
+**Update from**.
+
+Once, to turn it on:
+
+```sh
+install -d -m 700 ~/.config/ps5upload
+(umask 077; openssl genpkey -algorithm ed25519 -out ~/.config/ps5upload/update-signing.key)
+gh secret set UPDATE_SIGNING_KEY < ~/.config/ps5upload/update-signing.key
+node scripts/release/sign-manifest.mjs public-key ~/.config/ps5upload/update-signing.key
+```
+
+The last line prints the public key: it goes into `PUBLIC_KEYS` as a string, with a line in the
+changelog and the FAQ, in the release that is to use the mirror. Keep a copy of the private key: if
+it is lost, installed apps can use the mirror again only after an update from GitHub.
+
+After each promotion:
+
+```sh
+scripts/release/mirror-sourceforge.sh v14.1.0 --dry-run   # checks everything, sends nothing
+scripts/release/mirror-sourceforge.sh v14.1.0
+```
+
+It refuses a release that isn't promoted, isn't signed by a key in this checkout's app, or is older
+than the mirror's. Without the secret a release comes out as before, unsigned, with a warning, and
+`verify-release.sh` warns too.
+
+To change the key: put the new public key beside the old one, release, and set the secret to the new
+key only when most people have that release.
+
 ## Gradle checksums (Android)
 
 `client/src-tauri/android-gradle/` has the SHA-256 of Gradle and of every package the Android build

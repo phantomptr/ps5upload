@@ -9,6 +9,7 @@ import { useHelperSendStore, type HelperSendState } from "./helperSend";
 import { usePayloadPlaylistsStore } from "./payloadPlaylists";
 import { useTaskStore } from "./tasks";
 import { useUpdateStore, type UpdatePhase } from "./update";
+import { useApkUpdateStore } from "./apkUpdate";
 import type { PlaylistRunStatus } from "../lib/playlistOps";
 
 const fill = (text: string, vars: Record<string, string | number>) =>
@@ -137,6 +138,11 @@ function installPlaylistBridge() {
 
 function installUpdateBridge() {
   let id: string | null = null;
+  // Android downloads its APK by a way of its own: without this its row stayed at nothing.
+  useApkUpdateStore.subscribe(({ step }) => {
+    if (id && step.kind === "downloading" && step.received > 0)
+      useTaskStore.getState().updateTask(id, { progress: { current: step.received, total: step.total, unit: "bytes" } });
+  });
   useUpdateStore.subscribe((s, p) => {
     // The download's bytes as they come in: the row shows its speed and time left (#981).
     if (id && s.downloadProgress && s.downloadProgress !== p.downloadProgress) {

@@ -275,7 +275,7 @@ describe("desktop updates", () => {
     expect(notes.pushNotification).toHaveBeenCalledWith(
       "warning",
       expect.any(String),
-      expect.objectContaining({ link: "/settings" }),
+      expect.objectContaining({ link: "/settings#updates" }),
     );
     // The launch check finds 10.2.0 again: no download, no install, no quit.
     vi.mocked(api.updateCheck).mockResolvedValue(result("10.2.0"));

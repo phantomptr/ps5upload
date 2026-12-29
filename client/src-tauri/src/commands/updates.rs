@@ -4,7 +4,9 @@
 //! The whole flow is:
 //!
 //!   1. `update_check` fetches `latest.json` from the GitHub Releases
-//!      endpoint and reports version/notes/asset-url to the renderer.
+//!      endpoint and reports version/notes/asset-url to the renderer. When
+//!      github.com gives no answer, the same release is asked for at
+//!      GitHub's other address (`update_sources`), here and in step 2.
 //!   2. If the renderer decides to update, it calls `update_download`
 //!      which streams the platform-appropriate archive into the app's own
 //!      updates folder (`update_files`; since 10.5.1, #611), checked against
@@ -51,17 +53,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::shell_error::{code_only, coded};
-
-/// Where to fetch the manifest. Stable URL — GitHub redirects
-/// `/releases/latest/download/<asset>` to the actual release's asset.
-/// Overridable via env var so we can point at a staging release for QA.
-const DEFAULT_MANIFEST_URL: &str =
-    "https://github.com/phantomptr/ps5upload/releases/latest/download/latest.json";
-
-/// Newest release INCLUDING pre-releases. The API lists newest-first and omits
-/// drafts, so the first entry is what the pre-release channel wants.
-const PRERELEASE_LIST_URL: &str =
-    "https://api.github.com/repos/phantomptr/ps5upload/releases?per_page=10";
+use super::update_sources::{self, sources, Found, Miss, GITHUB};
 
 /// Which releases the updater is willing to offer.
 ///
@@ -112,6 +104,8 @@ pub struct UpdateCheck {
     /// Lowercase hex SHA-256 the manifest publishes for `download_url`, or empty when it
     /// publishes none (releases before 10.2). Handed back to `update_download`.
     pub sha256: String,
+    /// The place that answered: "github" (either address) or a mirror's id.
+    pub source: &'static str,
 }
 
 #[derive(Deserialize)]
@@ -488,10 +482,7 @@ pub(crate) fn is_newer(current: &str, latest: &str) -> bool {
 
 #[cfg(test)]
 mod is_newer_tests {
-    use super::{
-        install_command_for, is_newer, is_safe_update_url, UpdateChannel, DEFAULT_MANIFEST_URL,
-        PRERELEASE_LIST_URL,
-    };
+    use super::{install_command_for, is_newer, is_safe_update_url, sources, UpdateChannel};
 
     #[test]
     fn a_packaged_linux_install_gets_its_own_command() {
@@ -597,8 +588,8 @@ mod is_newer_tests {
     fn the_releases_api_host_is_pinned() {
         // The pre-release channel resolves through api.github.com, so it has to
         // pass the production pin or the channel is dead on arrival.
-        assert!(is_safe_update_url(PRERELEASE_LIST_URL));
-        assert!(is_safe_update_url(DEFAULT_MANIFEST_URL));
+        assert!(is_safe_update_url(&sources().github.list_url()));
+        assert!(is_safe_update_url(&sources().github.manifest_url()));
         assert!(!is_safe_update_url("https://evil.example.com/latest.json"));
     }
 
@@ -617,129 +608,78 @@ mod is_newer_tests {
 /// default-unlimited body buffer.
 const MANIFEST_MAX_BYTES: usize = 64 * 1024;
 
-/// Hard cap on the releases list the pre-release channel reads: ten releases with their notes
-/// and asset lists come to some tens of KiB.
-const RELEASE_LIST_MAX_BYTES: usize = 4 * 1024 * 1024;
-
 /// A response body, refused past `max` bytes. The Content-Length check is only an early-out:
 /// it is absent for chunked transfer-encoding, and `resp.bytes()` / `resp.json()` would then
 /// buffer the entire body before any cap fires. The running total is what holds the limit.
-async fn read_capped(resp: reqwest::Response, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn read_capped(resp: reqwest::Response, max: usize) -> Result<Vec<u8>, Miss> {
+    let too_large = || Miss::Answer(code_only("update_too_large"));
     if let Some(len) = resp.content_length() {
         if len > max as u64 {
-            return Err(code_only("update_too_large"));
+            return Err(too_large());
         }
     }
     let mut stream = resp.bytes_stream();
     use futures_util::StreamExt;
     let mut body: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| network_error(&e))?;
+        let chunk = chunk.map_err(|e| Miss::Silent(network_error(&e)))?;
         if body.len().saturating_add(chunk.len()) > max {
-            return Err(code_only("update_too_large"));
+            return Err(too_large());
         }
         body.extend_from_slice(&chunk);
     }
     Ok(body)
 }
 
-/// Ask the releases API for the newest release of any kind and return its
-/// `latest.json` asset URL.
-///
-/// Only used by the pre-release channel. Any failure here is reported rather
-/// than silently falling back to stable: a user who opted into pre-releases
-/// and is quietly served a stable manifest has no way to tell.
-async fn prerelease_manifest_url(client: &reqwest::Client) -> Result<String, String> {
-    #[derive(serde::Deserialize)]
-    struct Asset {
-        name: String,
-        browser_download_url: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Release {
-        draft: bool,
-        assets: Vec<Asset>,
-    }
-    let resp = client
-        .get(PRERELEASE_LIST_URL)
-        // The API rejects requests without one.
-        .header("User-Agent", "ps5upload-updater")
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|e| network_error(&e))?;
-    if !resp.status().is_success() {
-        return Err(http_error(&resp));
-    }
-    let body = read_capped(resp, RELEASE_LIST_MAX_BYTES).await?;
-    let releases: Vec<Release> = serde_json::from_slice(&body).map_err(|e| {
-        coded(
-            "update_bad_manifest",
-            serde_json::json!({ "detail": e.to_string() }),
-        )
-    })?;
-    let url = releases
-        .into_iter()
-        .filter(|r| !r.draft)
-        .find_map(|r| {
-            r.assets
-                .into_iter()
-                .find(|a| a.name == "latest.json")
-                .map(|a| a.browser_download_url)
-        })
-        .ok_or_else(|| code_only("update_no_manifest"))?;
-    Ok(url)
+/// Where a developer points the updater instead (a staging release for QA).
+const MANIFEST_URL_ENV: &str = "PS5UPLOAD_UPDATE_MANIFEST_URL";
+
+async fn fetch_manifest(
+    channel: UpdateChannel,
+    source: Option<&str>,
+    log: update_sources::Log<'_>,
+) -> Result<(Manifest, &'static str), String> {
+    let found = match std::env::var(MANIFEST_URL_ENV) {
+        Ok(url) => Found {
+            manifest: staging_manifest(&url).await?,
+            source: GITHUB,
+        },
+        Err(_) => {
+            let pre = channel == UpdateChannel::Prerelease;
+            update_sources::newest_manifest(sources(), pre, source, MANIFEST_MAX_BYTES, log).await?
+        }
+    };
+    let manifest = serde_json::from_slice(&found.manifest).map_err(|e| bad_manifest(&e))?;
+    Ok((manifest, found.source))
 }
 
-async fn fetch_manifest(channel: UpdateChannel) -> Result<Manifest, String> {
-    let env_override = std::env::var("PS5UPLOAD_UPDATE_MANIFEST_URL").ok();
-    let resolver = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| network_error(&e))?;
-    let url = match (&env_override, channel) {
-        (Some(u), _) => u.clone(),
-        (None, UpdateChannel::Prerelease) => prerelease_manifest_url(&resolver).await?,
-        (None, UpdateChannel::Stable) => DEFAULT_MANIFEST_URL.to_string(),
-    };
-    // Production default URL requires HTTPS + a pinned GitHub host.
-    // Env-overridden URL (dev/staging) gets a relaxed check that only
-    // requires HTTPS or loopback HTTP — pinning would block a tester
-    // from pointing at https://staging-internal.example.com/latest.json,
-    // which the comment in this module's history has always promised
-    // would work. The relaxation is acceptable because the env var is
-    // set explicitly by the dev (not user input the way the manifest
-    // contents are), so the threat model is different.
-    let is_safe = if env_override.is_some() {
-        is_safe_dev_url(&url)
-    } else {
-        is_safe_update_url(&url)
-    };
-    if !is_safe {
-        return Err(coded(
-            "update_unsafe_url",
-            serde_json::json!({ "url": url }),
-        ));
+/// The manifest at an address set by hand. It gets a relaxed check that only requires HTTPS or
+/// loopback HTTP: the pin would block a tester from pointing at
+/// https://staging-internal.example.com/latest.json. Acceptable because the variable is set
+/// explicitly by the developer, unlike the manifest's contents.
+async fn staging_manifest(url: &str) -> Result<Vec<u8>, String> {
+    if !is_safe_dev_url(url) {
+        return Err(unsafe_url(url));
     }
-    let resp = resolver
-        .get(&url)
-        .send()
+    let client = update_sources::manifest_client(Default::default())?;
+    update_sources::body_of(client.get(url), MANIFEST_MAX_BYTES)
         .await
-        .map_err(|e| network_error(&e))?;
-    if !resp.status().is_success() {
-        return Err(http_error(&resp));
-    }
-    let body = read_capped(resp, MANIFEST_MAX_BYTES).await?;
-    serde_json::from_slice::<Manifest>(&body).map_err(|e| {
-        coded(
-            "update_bad_manifest",
-            serde_json::json!({ "detail": e.to_string() }),
-        )
-    })
+        .map_err(Miss::into_message)
+}
+
+pub(crate) fn unsafe_url(url: &str) -> String {
+    coded("update_unsafe_url", serde_json::json!({ "url": url }))
+}
+
+pub(crate) fn bad_manifest(e: &serde_json::Error) -> String {
+    coded(
+        "update_bad_manifest",
+        serde_json::json!({ "detail": e.to_string() }),
+    )
 }
 
 /// A request that never got an answer, with every underlying cause for the log.
-fn network_error(e: &reqwest::Error) -> String {
+pub(crate) fn network_error(e: &reqwest::Error) -> String {
     coded(
         "update_network",
         serde_json::json!({ "detail": crate::engine_http::error_chain(e) }),
@@ -747,7 +687,7 @@ fn network_error(e: &reqwest::Error) -> String {
 }
 
 /// A non-success answer from GitHub: said as a rate limit when it is one.
-fn http_error(resp: &reqwest::Response) -> String {
+pub(crate) fn http_error(resp: &reqwest::Response) -> String {
     let header = |name: &str| {
         resp.headers()
             .get(name)
@@ -799,10 +739,18 @@ fn rate_limit_reset(
     )
 }
 
+/// `source` is where the person wants updates from (Settings): a mirror's id, or anything else for
+/// GitHub first. It only orders the places the app has (`update_sources`); it can't add one.
 #[tauri::command]
-pub async fn update_check(app: AppHandle, channel: Option<String>) -> Result<UpdateCheck, String> {
+pub async fn update_check(
+    app: AppHandle,
+    channel: Option<String>,
+    source: Option<String>,
+) -> Result<UpdateCheck, String> {
     let current_version = app.package_info().version.to_string();
-    let manifest = fetch_manifest(UpdateChannel::from_opt(channel.as_deref())).await?;
+    let log = super::update_files::source_log(&app);
+    let channel = UpdateChannel::from_opt(channel.as_deref());
+    let (manifest, source) = fetch_manifest(channel, source.as_deref(), &log).await?;
     let latest_version = manifest.version.clone();
     let available = is_newer(&current_version, &latest_version);
     // Most-specific-first: a packaged Linux install gets its own format,
@@ -828,6 +776,7 @@ pub async fn update_check(app: AppHandle, channel: Option<String>) -> Result<Upd
         download_url,
         download_filename,
         sha256,
+        source,
     })
 }
 
@@ -948,6 +897,8 @@ pub const DOWNLOAD_PROGRESS_EVENT: &str = "update-download-progress";
 
 #[derive(Serialize, Clone)]
 struct DownloadProgress {
+    /// As in [`UpdateCheck::source`].
+    source: &'static str,
     received: u64,
     total: u64,
 }
@@ -1007,6 +958,7 @@ pub async fn update_download(
     url: String,
     filename: String,
     sha256: Option<String>,
+    source: Option<String>,
 ) -> Result<UpdateDownload, String> {
     let _ = sha256;
     if url.is_empty() {
@@ -1062,7 +1014,6 @@ pub async fn update_download(
         DownloadPlace::Downloads => resolve_downloads_dir(&app)?,
     };
     let target = dl_dir.join(&filename);
-    let client = super::update_fetch::client()?;
 
     // A complete copy from a prior run: we stream to `<target>.part` and rename only after the
     // file checked out, so `target` existing at all means an earlier call finished. It is reused
@@ -1084,20 +1035,24 @@ pub async fn update_download(
 
     let part = target.with_extension("part");
     let progress_app = app.clone();
-    let mut report = move |received: u64, total: u64| {
+    let mut report = move |source: &'static str, received: u64, total: u64| {
         let _ = progress_app.emit(
             DOWNLOAD_PROGRESS_EVENT,
-            DownloadProgress { received, total },
+            DownloadProgress {
+                source,
+                received,
+                total,
+            },
         );
     };
     let done = super::update_fetch::download_verified(
-        &client,
-        &url,
+        update_sources::routes_for(&url, sources(), source.as_deref())?,
         &part,
         DOWNLOAD_MAX_BYTES,
         Some(&expected),
         active.cancel_signal(),
         &mut report,
+        &super::update_files::source_log(&app),
     )
     .await?;
     // In the updates folder this is now the one update waiting: earlier versions' downloads go.
@@ -1182,14 +1137,14 @@ const PINNED_PRODUCTION_HOSTS: &[&str] = &[
 /// Whether an update asset may be downloaded from `url`: the pinned GitHub
 /// hosts, or any HTTPS host once a developer pointed the manifest elsewhere.
 pub(crate) fn is_allowed_download_url(url: &str) -> bool {
-    if std::env::var("PS5UPLOAD_UPDATE_MANIFEST_URL").is_ok() {
+    if std::env::var(MANIFEST_URL_ENV).is_ok() {
         is_safe_dev_url(url)
     } else {
         is_safe_update_url(url)
     }
 }
 
-fn is_safe_update_url(raw: &str) -> bool {
+pub(crate) fn is_safe_update_url(raw: &str) -> bool {
     is_safe_update_url_for_host(raw, PINNED_PRODUCTION_HOSTS)
 }
 
@@ -1422,6 +1377,7 @@ mod tests {
         });
         let resp = reqwest::get(format!("http://{addr}/")).await.unwrap();
         let e = super::read_capped(resp, 64 * 1024).await.unwrap_err();
+        let e = e.into_message();
         assert!(e.contains("update_too_large"), "{e}");
     }
 

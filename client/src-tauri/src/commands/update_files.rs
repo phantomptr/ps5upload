@@ -98,6 +98,19 @@ pub(crate) fn log(dir: &Path, line: &str) {
     }
 }
 
+/// Before a line of `update.log` that says where an update came from, not what an install did.
+const SOURCE_LINE: &str = "source: ";
+
+/// Appends where a check or a download found its files to `update.log`.
+pub(crate) fn source_log(app: &AppHandle) -> impl Fn(&str) + Send + Sync {
+    let dir = updates_dir(app).ok();
+    move |line: &str| {
+        if let Some(dir) = &dir {
+            log(dir, &format!("{SOURCE_LINE}{line}"));
+        }
+    }
+}
+
 /// The installer at work, as its marker names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Marker {
@@ -194,14 +207,18 @@ pub(crate) fn clear_stale_marker(dir: &Path, m: Marker, current: &str) {
     }
 }
 
-/// The last line of `update.log`, without its timestamp.
+/// The last line an install wrote to `update.log`, without its timestamp.
 fn last_log_line(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(log_path(dir)).ok()?;
-    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    let msg = match line.split_once(' ') {
+    let message = |line| match str::split_once(line, ' ') {
         Some((ts, rest)) if ts.chars().all(|c| c.is_ascii_digit()) => rest,
         _ => line,
     };
+    let msg = text
+        .lines()
+        .rev()
+        .map(message)
+        .find(|m| !m.trim().is_empty() && !m.starts_with(SOURCE_LINE))?;
     Some(msg.trim().chars().take(300).collect())
 }
 
@@ -556,6 +573,8 @@ mod tests {
             &dir,
             "could not replace C:\\Apps\\PS5Upload.exe: Access is denied.",
         );
+        // A check since then says where it looked: that is not why the install failed.
+        log(&dir, &format!("{SOURCE_LINE}github.com: no answer"));
         let first = settle(&dir, "10.4.1").unwrap();
         assert!(!first.installed && first.new);
         assert_eq!(
