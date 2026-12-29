@@ -2,6 +2,7 @@
 // there and has the SHA-256 its build attestation names.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,7 +24,10 @@ case "$1 $2" in
   "release view") cat "$S/release.json" ;;
   "repo view") echo "o/r" ;;
   "release download")
-    while [ $# -gt 0 ]; do if [ "$1" = --dir ]; then echo '{}' > "$2/latest.json"; fi; shift; done ;;
+    while [ $# -gt 0 ]; do
+      case "$1" in --pattern) name="$2" ;; --dir) dir="$2" ;; esac; shift
+    done
+    cp "$S/$name" "$dir/$name" ;;
   "attestation verify") cat "$S/attestation.json" 2>/dev/null || { echo "no attestations found" >&2; exit 1; } ;;
   "release edit" | "workflow run") ;;
   "api repos/{owner}/{repo}/releases/latest") echo "v998.0.0" ;;
@@ -33,8 +37,12 @@ esac
 
 const sha = (i) => i.toString(16).padStart(64, "0");
 
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const MANIFEST = "{}\n";
+const signature = (text) => sign(null, Buffer.from(text), privateKey).toString("base64");
+
 /** Runs the script on `assets` ([{name, size, digest}]) and `subjects` (null: no attestation). */
-function run(assets, subjects, args = []) {
+function run(assets, subjects, args = [], sig = signature(MANIFEST)) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "verify-release-"));
   try {
     fs.writeFileSync(path.join(dir, "gh"), FAKE_GH, { mode: 0o755 });
@@ -42,6 +50,10 @@ function run(assets, subjects, args = []) {
       path.join(dir, "release.json"),
       JSON.stringify({ isPrerelease: true, isDraft: false, url: "https://example.invalid", assets }),
     );
+    fs.writeFileSync(path.join(dir, "latest.json"), MANIFEST);
+    fs.writeFileSync(path.join(dir, "latest.json.sig"), sig);
+    const key = publicKey.export({ type: "spki", format: "der" }).subarray(12).toString("base64");
+    fs.writeFileSync(path.join(dir, "keys.rs"), `const PUBLIC_KEYS: &[&str] = &["${key}"];`);
     if (subjects) {
       fs.writeFileSync(
         path.join(dir, "attestation.json"),
@@ -50,7 +62,7 @@ function run(assets, subjects, args = []) {
     }
     const r = spawnSync("bash", [script, TAG, ...args], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, FAKE_STATE: dir },
+      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}`, FAKE_STATE: dir, UPDATE_KEYS_SOURCE: path.join(dir, "keys.rs") },
     });
     return { code: r.status, out: r.stdout + r.stderr, calls: fs.readFileSync(path.join(dir, "calls.log"), "utf8") };
   } finally {
@@ -104,6 +116,22 @@ test("an extra file nobody attested fails, and so does one without a SHA-256", (
   const r = run(assets, subjects);
   assert.equal(r.code, 1);
   assert.match(r.out, /FAIL {2}GitHub gives no SHA-256 for: /);
+});
+
+test("latest.json.sig may be missing, but a wrong one is not promoted", () => {
+  const assets = complete();
+  assert.ok(assets.some((a) => a.name === "latest.json.sig"));
+  assert.match(run(assets, attest(assets)).out, /ok {4}latest\.json: signature good/);
+
+  const unsigned = assets.filter((a) => a.name !== "latest.json.sig");
+  const without = run(unsigned, attest(unsigned));
+  assert.equal(without.code, 0, without.out);
+  assert.match(without.out, /warn {2}missing \(optional\): latest\.json\.sig/);
+
+  const wrong = run(assets, attest(assets), ["--promote"], signature("another release"));
+  assert.equal(wrong.code, 1, wrong.out);
+  assert.match(wrong.out, /FAIL {2}latest\.json\.sig does not check out/);
+  assert.doesNotMatch(wrong.calls, /release edit/);
 });
 
 test("no attestation that verifies is a failure, not a pass", () => {

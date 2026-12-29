@@ -1714,6 +1714,17 @@ jobs:
           echo "---latest.json---"
           cat release/latest.json
 
+      # latest.json.sig: only with it does the app believe a latest.json that comes from a mirror
+      # (scripts/release/mirror-sourceforge.sh). GitHub's own needs no signature, so a release
+      # without the key, or one that could not be signed, still comes out, with a warning.
+      # Nothing may change latest.json after this step.
+      - name: Sign latest.json for the mirrors
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          node scripts/release/sign-manifest.mjs sign release/latest.json release/latest.json.sig \
+            || { rm -f release/latest.json.sig; echo "::warning::latest.json could not be signed: mirrors can't use this release"; }
+
       # The iOS source for AltStore / SideStore / Feather (#512): read from the .ipa, so it can
       # only describe what it links. `releases/latest/download/altstore.json` then always names
       # the newest promoted release. The last promoted release's file goes in too: it keeps the
