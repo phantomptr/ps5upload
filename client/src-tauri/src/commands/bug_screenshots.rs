@@ -111,7 +111,7 @@ pub async fn screenshot_save(
         .decode(base64_png.as_bytes())
         .map_err(|e| format!("base64 decode: {e}"))?;
     let path = dir.join(&leaf);
-    std::fs::write(&path, &data).map_err(|e| format!("write {path:?}: {e}"))?;
+    super::save_text_file::write_replacing(&path, &data)?;
 
     // Prune oldest beyond the cap.
     let files = list_png_files(&dir); // newest-first

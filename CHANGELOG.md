@@ -15,6 +15,8 @@ What's new in ps5upload, written for humans.
 - **PS5 Minion on the TV: save backups show the right time.** On some PS5s they showed the time in UTC, so a backup of 17:02 in China read 09:02, and **Settings › Time zone** changed nothing. The backups themselves were fine, only the time shown was wrong. Not tried on a real PS5.
 - **PS5 Minion on the TV: Install is always in sight when you open a package.** With a long description the button was below the edge of the window, and it looked as if the page couldn't be scrolled. Not tried on a real PS5.
 - **PlayStation Portal: a friend's game shows its picture too (#1358).** Your own Remote Play has used the Portal's video chip since 14.0.9, but in a friend's game the picture stayed empty. Now both do. Tried in a browser that pretends to be a Portal; not tried on a real Portal or PS5.
+- **"Saved" now means it's really on the drive.** After a save zip, a bug report, crash reports, a received share, a clip turned into an MP4, a decrypted save, a payload USB stick or a picture in a phone's gallery, the last part could still be in the computer's memory. A power cut or a USB drive pulled out right then left a broken or empty file. The app now waits for the drive, and says so if that fails. The part for a phone's gallery is not tried on a phone.
+- **A bug report that fails no longer deletes the file it was to replace.**
 
 ## 14.0.15
 

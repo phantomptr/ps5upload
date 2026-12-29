@@ -90,10 +90,17 @@ impl ReplacingFile {
         &self.path
     }
 
-    /// All written: this is now the destination.
-    pub(super) fn commit(mut self) -> std::io::Result<()> {
+    /// All written: this is now the destination, and on the disk (`file` is what `create` gave).
+    /// "Saved" used to come while a zip was still in memory only: a power cut or a USB drive pulled
+    /// out right after it left an empty or broken file.
+    pub(super) fn commit(mut self, file: std::fs::File) -> std::io::Result<()> {
+        ps5upload_pkg::durable::sync_all(&file)?;
+        drop(file);
         if let Some(dest) = self.dest.take() {
             super::replace_file(&self.path, &dest)?;
+            if let Some(dir) = dest.parent() {
+                super::sync_dir(dir);
+            }
         }
         self.remove_on_drop = false;
         Ok(())
@@ -109,13 +116,11 @@ impl Drop for ReplacingFile {
 }
 
 /// Write `bytes` to `dest`, replacing what is there only when all of them made it.
-fn write_replacing(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_replacing(dest: &Path, bytes: &[u8]) -> Result<(), String> {
     let describe = |e: std::io::Error| format!("write {}: {e}", dest.display());
     let (replacing, mut file) = ReplacingFile::create(dest).map_err(describe)?;
     file.write_all(bytes).map_err(describe)?;
-    ps5upload_pkg::durable::sync_all(&file).map_err(describe)?;
-    drop(file);
-    replacing.commit().map_err(describe)
+    replacing.commit(file).map_err(describe)
 }
 
 /// Write `contents` to `path` (an absolute path the user picked via the
@@ -319,6 +324,27 @@ mod replacing_tests {
         drop(file);
         drop(replacing);
         assert_eq!(names_in(&dir), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A handle whose flush fails (EBADF), as one on a drive that is gone does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_flush_that_fails_is_a_failed_save() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = scratch("flush");
+        let dest = dir.join("backup.zip");
+        std::fs::write(&dest, b"older backup").unwrap();
+        let (replacing, mut file) = ReplacingFile::create(&dest).unwrap();
+        file.write_all(b"new").unwrap();
+        let no_flush = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(replacing.path())
+            .unwrap();
+        assert!(replacing.commit(no_flush).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"older backup");
+        assert_eq!(names_in(&dir), ["backup.zip"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

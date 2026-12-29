@@ -50,6 +50,10 @@ const IDLE_WAIT: Duration = Duration::from_secs(120);
 /// A sender that said nothing for this long while a file was coming, or before its offer, has
 /// gone: the receive ends as a lost connection (and connects again with its token, if it has one).
 pub(crate) const RX_IDLE_WAIT: Duration = Duration::from_secs(90);
+/// The most received bytes, and files, that may be only in memory: flushing them takes a moment also
+/// on a slow USB drive, not longer than the sender waits ([`IDLE_WAIT`]).
+const FLUSH_BYTES: u64 = 64 << 20;
+const FLUSH_FILES: usize = 64;
 /// The longest file or folder name written, in bytes: under the 255 every file system takes,
 /// with room for `.part` and a ` (2)`.
 pub(crate) const NAME_MAX: usize = 200;
@@ -236,6 +240,26 @@ fn data_header(n: u32, offset: u64) -> [u8; HEADER] {
     h[..4].copy_from_slice(&n.to_le_bytes());
     h[4..].copy_from_slice(&offset.to_le_bytes());
     h
+}
+
+/// What was written to `files` is on the disk. Off the async threads, as a slow drive takes its time,
+/// and several at once: one after the other, many small files took several milliseconds each.
+async fn flushed(files: Vec<std::fs::File>) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        std::thread::scope(|s| {
+            let each = files.len().div_ceil(16).max(1);
+            let threads: Vec<_> = files
+                .chunks(each)
+                .map(|some| s.spawn(|| some.iter().try_for_each(ps5upload_pkg::durable::sync_all)))
+                .collect();
+            threads.into_iter().try_for_each(|t| {
+                t.join()
+                    .unwrap_or_else(|_| Err(std::io::Error::other("the flush stopped")))
+            })
+        })
+    })
+    .await
+    .map_err(std::io::Error::other)?
 }
 
 /// `(n, offset, bytes)` of a data message.
@@ -1131,9 +1155,23 @@ pub(crate) async fn receive_with<L: Link>(
         s.received = dirs.clone();
     });
     let mut done_bytes: u64 = 0;
+    // "Done" means on the disk: a power cut or a USB drive pulled out right after it took what was
+    // still in memory. The finished files not flushed yet, and the bytes written since a flush.
+    let mut unflushed: Vec<std::fs::File> = Vec::new();
+    let mut in_memory: u64 = 0;
+    const DISK: &str = "Writing the file failed (is the disk full?)";
     for (n, (f, t)) in plan.iter().enumerate() {
+        if unflushed.len() >= FLUSH_FILES {
+            in_memory = 0;
+            if flushed(std::mem::take(&mut unflushed)).await.is_err() {
+                let _ = link.send_text(json!({"cancel": {}}).to_string()).await;
+                return fail(&sh, "failed", Some(DISK.into()));
+            }
+        }
         let n = n as u32 + 1;
         if std::fs::metadata(t).is_ok_and(|m| m.is_file() && m.len() == f.size) {
+            // From before the connection was lost, maybe not flushed then.
+            unflushed.extend(std::fs::OpenOptions::new().write(true).open(t).ok());
             done_bytes += f.size;
             set(&sh, |s| s.bytes_done = done_bytes);
             continue;
@@ -1205,17 +1243,23 @@ pub(crate) async fn receive_with<L: Link>(
                         return fail(&sh, "failed", Some("The data came out of order.".into()));
                     }
                     use std::io::{Seek, SeekFrom, Write};
-                    if file
+                    let mut wrote = file
                         .seek(SeekFrom::Start(at))
-                        .and_then(|_| file.write_all(data))
-                        .is_err()
-                    {
+                        .and_then(|_| file.write_all(data));
+                    in_memory += data.len() as u64;
+                    if wrote.is_ok() && in_memory >= FLUSH_BYTES {
+                        in_memory = 0;
+                        wrote = match file.try_clone() {
+                            Ok(this) => {
+                                unflushed.push(this);
+                                flushed(std::mem::take(&mut unflushed)).await
+                            }
+                            Err(e) => Err(e),
+                        };
+                    }
+                    if wrote.is_err() {
                         let _ = link.send_text(json!({"cancel": {}}).to_string()).await;
-                        return fail(
-                            &sh,
-                            "failed",
-                            Some("Writing the file failed (is the disk full?)".into()),
-                        );
+                        return fail(&sh, "failed", Some(DISK.into()));
                     }
                     at += data.len() as u64;
                     set(&sh, |s| s.bytes_done = done_bytes + at);
@@ -1250,12 +1294,16 @@ pub(crate) async fn receive_with<L: Link>(
                 None => return RxEnd::Lost,
             }
         }
-        drop(file);
         if let Err(e) = std::fs::rename(&part, t) {
             return fail(&sh, "failed", Some(format!("Can't finish {}: {e}", f.path)));
         }
+        unflushed.push(file);
         done_bytes += f.size;
         set(&sh, |s| s.bytes_done = done_bytes);
+    }
+    if flushed(unflushed).await.is_err() {
+        let _ = link.send_text(json!({"cancel": {}}).to_string()).await;
+        return fail(&sh, "failed", Some(DISK.into()));
     }
     let _ = link.send_text(json!({"done": {}}).to_string()).await;
     // The bye, briefly, so the sender has the done before the connection closes.

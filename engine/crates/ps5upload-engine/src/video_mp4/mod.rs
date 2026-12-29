@@ -180,7 +180,10 @@ fn convert(
             format!("{} appeared meanwhile", out.display()),
         ));
     }
-    std::fs::rename(&part, &out).map_err(|e| failure("disk", e.to_string()))?;
+    // On the disk before the clip it was made from may go.
+    crate::save_backup::sync_file(&part)
+        .and_then(|()| std::fs::rename(&part, &out))
+        .map_err(|e| failure("disk", e.to_string()))?;
     guard.0 = None;
     if remove_source {
         if let Err(e) = std::fs::remove_file(src) {
@@ -410,6 +413,24 @@ mod tests {
             ["My clip (2).mp4", "My clip (3).mp4", "My clip.mp4"]
         );
         assert_eq!(std::fs::read(d.join("My clip.mp4")).unwrap(), b"mine");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The clip goes only once the .mp4 is on the disk. A folder in the .mp4's place is what can't be
+    /// flushed here: it has a size and can be renamed, but not opened for writing.
+    #[cfg(unix)]
+    #[test]
+    fn an_mp4_that_cannot_be_flushed_is_a_failure_and_the_clip_stays() {
+        let d = dir("flush");
+        let clip = d.join("clip.webm");
+        std::fs::write(&clip, b"webm").unwrap();
+        let e = convert(&clip, true, &Control::default(), |_, part, _| {
+            std::fs::create_dir(part).unwrap();
+            std::fs::write(part.join("x"), b"x").unwrap();
+            Ok(())
+        });
+        assert_eq!(e.unwrap_err().code, "disk");
+        assert!(clip.exists() && !d.join("clip.mp4").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

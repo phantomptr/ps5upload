@@ -159,11 +159,10 @@ fn zip_replacing(src_dir: &Path, inner_root: &str, dest: &Path, note: &str) -> R
     }
     let (replacing, file) = super::save_text_file::ReplacingFile::create(dest)
         .map_err(|e| format!("create {}: {e}", dest.display()))?;
-    drop(file);
     zip_folder_noted(src_dir, inner_root, replacing.path(), note)
         .map_err(|e| format!("zip: {e:#}"))?;
     replacing
-        .commit()
+        .commit(file)
         .map_err(|e| format!("save {}: {e}", dest.display()))
 }
 

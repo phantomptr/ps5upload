@@ -1191,6 +1191,7 @@ pub(crate) fn export_decrypted_local(
     let dest = folder.join(&name);
     let part = folder.join(format!("{name}.part"));
     std::fs::copy(&shared.zip, &part)
+        .and_then(|_| sync_file(&part))
         .and_then(|_| std::fs::rename(&part, &dest))
         .map_err(|e| {
             let _ = std::fs::remove_file(&part);

@@ -475,12 +475,7 @@ fn assemble_zip(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("ps5upload-bugreport.zip");
     let dest_path = super::save_dest::resolve_save_dest(&args.dest, fallback_name)?;
-    let res = assemble_zip_at(args, dirs, now_ms, &dest_path);
-    if res.is_err() {
-        // A half-written zip would otherwise sit where the report was meant to be.
-        let _ = std::fs::remove_file(&dest_path);
-    }
-    res
+    assemble_zip_at(args, dirs, now_ms, &dest_path)
 }
 
 fn assemble_zip_at(
@@ -489,7 +484,8 @@ fn assemble_zip_at(
     now_ms: u64,
     dest_path: &Path,
 ) -> Result<BugReportResult, String> {
-    let f = std::fs::File::create(dest_path)
+    // A failed report leaves nothing half-written there, and what was there before as it was.
+    let (replacing, f) = super::save_text_file::ReplacingFile::create(dest_path)
         .map_err(|e| format!("create {}: {e}", dest_path.display()))?;
     let mut zw = zip::ZipWriter::new(f);
     let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -771,7 +767,10 @@ fn assemble_zip_at(
         }
     }
 
-    zw.finish().map_err(|e| format!("zip finish: {e}"))?;
+    let f = zw.finish().map_err(|e| format!("zip finish: {e}"))?;
+    replacing
+        .commit(f)
+        .map_err(|e| format!("save {}: {e}", dest_path.display()))?;
 
     let bytes = std::fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0);
     Ok(BugReportResult {

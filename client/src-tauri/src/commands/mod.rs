@@ -102,6 +102,17 @@ pub(crate) fn replace_file(from: &std::path::Path, to: &std::path::Path) -> std:
     }
 }
 
+/// A folder's entries flushed to the disk, so a file just renamed in it keeps its new name through a
+/// power cut or a pulled USB drive. As far as it goes: Windows and some drives have no such flush.
+pub(crate) fn sync_dir(dir: &std::path::Path) {
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 // Glob imports pull in both the command fn and the `#[tauri::command]`-
 // generated `__cmd__<name>` helper macros need to find via `commands::*`.
 // Explicit lists break `generate_handler!`.
