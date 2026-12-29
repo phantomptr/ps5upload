@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { apply, changes, madeFor, relax, trustUnlisted } from "./android-gradle-checksums.mjs";
+import { apply, changes, madeFor, NATIVE_COMPRESSED, relax, trustUnlisted } from "./android-gradle-checksums.mjs";
 
 const HASH = "ab".repeat(32);
 const lock = (tauri) =>
@@ -63,6 +63,15 @@ test("another Tauri or another package list: no checks, a warning that names it,
     assert.doesNotMatch(wrapper(), /distributionSha256Sum/);
     put("client/src-tauri/Cargo.lock", lock("2.13.1"));
     put(`${gen}/app/build.gradle.kts`, "// a new dependency\n");
+    assert.match(apply(root, "linux-x64"), /^::warning::.*app\/build\.gradle\.kts/);
+  });
+});
+
+test("the lines that compress the native code are known; the same file with more in it is not", () => {
+  withProject(({ root, put, gen }) => {
+    put(`${gen}/app/build.gradle.kts`, `// app/build.gradle.kts\n${NATIVE_COMPRESSED}`);
+    assert.match(apply(root, "linux-x64"), /are checked by SHA-256/);
+    put(`${gen}/app/build.gradle.kts`, `// app/build.gradle.kts\n${NATIVE_COMPRESSED}// more\n`);
     assert.match(apply(root, "linux-x64"), /^::warning::.*app\/build\.gradle\.kts/);
   });
 });

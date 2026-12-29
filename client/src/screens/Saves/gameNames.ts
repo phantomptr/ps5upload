@@ -1,8 +1,16 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 
 import type { InstalledTitle } from "../../api/ps5";
 import { iconTitleId } from "../../lib/titleId";
-import { fetchTitleInfo } from "../../lib/titleDetails";
+import { fetchTitleInfo, onTitleLookupRound, titleLookupRound } from "../../lib/titleDetails";
 import { useTitleInfo } from "../../lib/useTitleInfo";
 
 /** Title ID (upper case) → the name the console's app.db gives it, as Games shows it. */
@@ -68,8 +76,8 @@ export async function saveGameNameNow(
 }
 
 /** The game's name for a save folder, or null while neither the console nor the online lookup
- *  knows it. */
-export function useSaveGameName(folder: string): {
+ *  knows it. `shownIn`: the row that shows it ({@link useTitleInfo}). */
+export function useSaveGameName(folder: string, shownIn?: RefObject<Element | null>): {
   name: string | null;
   coverUrl: string | null;
   /** The game the folder belongs to: its own title ID, or the installed edition that shares it. */
@@ -79,7 +87,7 @@ export function useSaveGameName(folder: string): {
   const games = useContext(SaveGamesContext);
   const id = (iconTitleId(folder) ?? folder).toUpperCase();
   const gameId = games.get(id) ?? id;
-  const info = useTitleInfo(gameId);
+  const info = useTitleInfo(gameId, shownIn);
   return { name: saveGameName(folder, names, info?.title), coverUrl: info?.coverImageUrl ?? null, gameId };
 }
 
@@ -102,6 +110,7 @@ export function useSaveNames(
     }
     return out;
   }, [folders, games]);
+  const round = useSyncExternalStore(onTitleLookupRound, titleLookupRound, titleLookupRound);
   const wanted = useMemo(() => [...new Set(lookups.values())].sort().join(" "), [lookups]);
   useEffect(() => {
     const ids = wanted ? wanted.split(" ") : [];
@@ -114,7 +123,8 @@ export function useSaveNames(
       if (!controller.signal.aborted) setOnline(new Map(found));
     };
     for (const id of ids) {
-      void fetchTitleInfo(id, controller.signal)
+      // For the search and the order only: the rows on the screen come first.
+      void fetchTitleInfo(id, controller.signal, { rank: () => 2 })
         .then((info) => {
           const title = info?.title?.trim();
           if (!title || controller.signal.aborted) return;
@@ -129,7 +139,7 @@ export function useSaveNames(
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [wanted]);
+  }, [wanted, round]);
   return useMemo(() => {
     const out = new Map<string, string>();
     for (const [folder, game] of lookups) {

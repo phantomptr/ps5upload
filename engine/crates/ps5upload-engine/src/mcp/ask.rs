@@ -37,7 +37,7 @@ const ENV: &str = "PS5UPLOAD_MCP_ASK";
 
 /// The tools worth a question: what they take away does not come back by itself. Not every tool
 /// marked destructive: a question per button press would make Remote Play unusable.
-const ASKS: [&str; 11] = [
+const ASKS: [&str; 12] = [
     "cleanup_apply",
     "files_delete",
     "files_write",
@@ -48,6 +48,7 @@ const ASKS: [&str; 11] = [
     "power_control",
     "processes_kill",
     "saves_restore",
+    "saves_restore_to_console",
     "shell_run",
 ];
 

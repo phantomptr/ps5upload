@@ -31,6 +31,7 @@ map $http_upgrade $connection_upgrade {
 
 server {
     listen 443 ssl;
+    http2 on;
     server_name ps5upload.home;
     ssl_certificate     /etc/nginx/ps5upload.home.crt;
     ssl_certificate_key /etc/nginx/ps5upload.home.key;
@@ -53,8 +54,12 @@ server {
 }
 ```
 
-Three of those lines matter more than they look:
+Four of those lines matter more than they look:
 
+- `http2 on;` (nginx 1.25.1 and newer; before that, `listen 443 ssl http2;`): without HTTP/2 a
+  browser opens only about six connections to the site at once, for all its tabs together. A few
+  slow answers, such as those about a PS5 that is switched off, then hold up everything else the
+  page asks. The line to the engine stays HTTP/1.1.
 - `Upgrade` and `Connection`: Play, the phone controller, watching and Play Together all run on
   WebSockets, and nginx does not forward those two headers unless told to. Without them the file
   screens work, and every socket fails with only a dropped connection on the page.

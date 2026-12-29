@@ -575,6 +575,13 @@ fn total_size(files: &[StickFile]) -> Result<u64, String> {
     Ok(total)
 }
 
+/// `from` written as the new file `to`, and flushed: the stick is often pulled out right after.
+fn put_on_stick(from: &mut impl std::io::Read, to: &std::path::Path) -> std::io::Result<()> {
+    let mut out = std::fs::File::create(to)?;
+    std::io::copy(from, &mut out)?;
+    ps5upload_pkg::durable::sync_all(&out)
+}
+
 /// Write the folder as one step, as far as a stick allows. Every file is copied to a temporary
 /// name first, so a full or failing stick leaves what was there before untouched; only then do
 /// the names change, `autoload.txt` last. ELFs of an earlier run that this one doesn't name go
@@ -601,17 +608,19 @@ fn write_autoloader_folder(
     for f in files {
         let tmp = folder.join(format!("{}.tmp", f.name));
         tmps.0.push(tmp.clone());
-        std::fs::copy(&f.src, &tmp).map_err(|e| {
-            format!(
-                "usb_write_failed: copy {} -> {}: {e}",
-                f.src.display(),
-                tmp.display()
-            )
-        })?;
+        std::fs::File::open(&f.src)
+            .and_then(|mut src| put_on_stick(&mut src, &tmp))
+            .map_err(|e| {
+                format!(
+                    "usb_write_failed: copy {} -> {}: {e}",
+                    f.src.display(),
+                    tmp.display()
+                )
+            })?;
     }
     let autoload_tmp = folder.join("autoload.txt.tmp");
     tmps.0.push(autoload_tmp.clone());
-    std::fs::write(&autoload_tmp, autoload_txt.as_bytes())
+    put_on_stick(&mut autoload_txt.as_bytes(), &autoload_tmp)
         .map_err(|e| format!("usb_write_failed: write autoload.txt: {e}"))?;
 
     let mut written = Vec::with_capacity(files.len() + 1);
@@ -637,6 +646,7 @@ fn write_autoloader_folder(
             }
         }
     }
+    super::sync_dir(folder);
     Ok(written)
 }
 

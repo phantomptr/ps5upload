@@ -33,6 +33,11 @@ describe("what a restart would end", () => {
     expect(restartWarning(tr, [item("1", "upload")], [])).toContain("An upload is running");
   });
 
+  it("names a save backup the engine runs, whoever started it (#1412)", () => {
+    expect(runningWorkKind(item("local-1", "save-backup"), [])).toBe("backup");
+    expect(restartWarning(tr, [item("local-1", "save-backup")], [])).toContain("A save backup is running");
+  });
+
   it("counts several, and says nothing when nothing runs", () => {
     expect(restartWarning(tr, [item("1"), item("2", "upload"), item("3")], [])).toBe(
       "3 jobs are running. Restarting the engine ends them.",

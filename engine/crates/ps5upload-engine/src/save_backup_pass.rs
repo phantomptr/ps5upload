@@ -1678,6 +1678,16 @@ pub async fn get_runs(
     }
 }
 
+/// `GET /api/save-backup/runs/now` — the last run of each kind in short, running or not, without
+/// its saves: `{share, local, now}` (null: none yet). Small enough to ask for every few seconds.
+pub async fn get_runs_now() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match tokio::task::spawn_blocking(|| journal::global().now_view()).await {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(e) => local::json_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub struct RunsBody {
     pub which: String,

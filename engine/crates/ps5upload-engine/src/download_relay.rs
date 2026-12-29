@@ -851,7 +851,7 @@ mod tests {
     }
 
     /// Every file waited for the rest of a 200 ms nap: half an hour for 10,000 small files (found by
-    /// Console-TestBed).
+    /// Emutron).
     #[test]
     fn many_small_files_do_not_wait_for_each_other() {
         let tmp = Scratch::new("many");

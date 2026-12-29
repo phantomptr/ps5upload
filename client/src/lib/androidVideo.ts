@@ -11,6 +11,9 @@
  * reads the picture (filters, snapshot, clips) has nothing to read here.
  */
 
+import type { DeviceVideo } from "../pad/watchPlayer";
+import { safeGetItem } from "./safeStorage";
+
 /** The activity's JavaScript interface. Answers are JSON text (`Report`). */
 export interface AndroidVideoBridge {
   /** Whether a decoder here takes H.264 of this size. */
@@ -258,6 +261,25 @@ export function pictureIn(box: DOMRect, fit: string, shape: number): { left: num
   const w = byHeight ? height * shape : width;
   const h = byHeight ? height : width / shape;
   return { left: left + (width - w) / 2, top: top + (height - h) / 2, width: w, height: h };
+}
+
+/** A friend's game (pad/watchPlayer) shown by the device, where this WebView has no H.264: such a one
+ *  takes none in a media element either, which can be asked at once. */
+export function deviceVideoForGuests(): DeviceVideo | null {
+  const here = typeof MediaSource !== "undefined" && MediaSource.isTypeSupported('video/mp4; codecs="avc1.640028"');
+  if ((here && safeGetItem(FORCE_KEY) !== "1") || !androidDecodesAvc(1280, 720)) return null;
+  let place: PictureWindow | null = null;
+  let shape = 16 / 9;
+  return {
+    open: (canvas, init, { w, h }) => {
+      shape = w / h;
+      place ??= new PictureWindow(() => canvas, () => shape);
+      place.start();
+      return new AndroidVideoDecoder(init, { width: w, height: h, fps: 60 }) as unknown as VideoDecoder;
+    },
+    chunk: deviceChunk,
+    stop: () => place?.stop(),
+  };
 }
 
 function coversWindow(e: Element): boolean {

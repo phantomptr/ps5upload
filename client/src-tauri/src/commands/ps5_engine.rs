@@ -1470,6 +1470,9 @@ pub async fn cheats_engine_set(req: CheatsEngineSetReq) -> Result<JsonValue, Str
 pub struct CheatsRepoSearchReq {
     #[serde(default)]
     pub query: String,
+    /// The user asked for this search: ask a site that gave no answer a moment ago again.
+    #[serde(default)]
+    pub retry: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1492,7 +1495,10 @@ pub async fn cheats_repos_list() -> Result<JsonValue, String> {
 pub async fn cheats_repos_search(req: CheatsRepoSearchReq) -> Result<JsonValue, String> {
     get_json(&engine_url(
         "/api/ps5/cheats/repos/search",
-        &[("query", Some(&req.query))],
+        &[
+            ("query", Some(&req.query)),
+            ("retry", req.retry.then_some("1")),
+        ],
     ))
     .await
 }

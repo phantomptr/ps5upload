@@ -650,7 +650,7 @@ export function AddConsoleSheet({
 
   return (
     <>
-    <Modal open={open} onClose={onClose} title={tr("cs_add_title", undefined, "Add a PS5")} size="lg">
+    <Modal open={open} onClose={onClose} title={tr("cs_add_title", undefined, "Add a PS5")} size="lg" bodyClassName="">
       <AddSheetView
         scan={scan}
         invite={invite}

@@ -35,6 +35,12 @@
 //!   backup put into the target's folder as it is, shared from there, the target's own save put
 //!   back, and the shared files used in it. A target with no save of the game, or without one
 //!   of its images, gets the backup's images whole, each made theirs.
+//! - **Restore to another PS5** (`POST /api/save-backup/restore-to-console`, #1101): the same
+//!   with a backup made on another PS5, which can be off. Whether an image opens on another
+//!   firmware than its own is not known, so the backup is opened on the target first, from a
+//!   folder of its own (`try_backup`): one that does not open ends there, with nothing of the
+//!   target's touched. Then its files go into the target's save, or, for a user lacking one of
+//!   its images, the images whole, as above.
 //! - **Convert** (`POST /api/save-backup/convert`): a user's PS4 save of one version of a game
 //!   into their save of another version (another region, or the digital edition of a disc).
 //!
@@ -112,6 +118,10 @@ pub trait Console {
     fn host(&self) -> Option<&str> {
         None
     }
+    /// Which PS5 it is (`local::console_identity`); None when it does not say.
+    fn identity(&self) -> Option<String> {
+        None
+    }
     /// Every save on the console.
     fn saves(&self) -> Result<Vec<SaveEntry>, String>;
     /// Whether `title_id` runs now.
@@ -180,6 +190,11 @@ pub trait Console {
     fn make_owner(&self, _image: &str) -> Result<(), String> {
         Err(OWNER_UNSUPPORTED.into())
     }
+    /// Copies the files of `src` into `folder`, a folder that is no save's and holds nothing but
+    /// what an earlier try left (`try_backup`).
+    fn put_try(&self, src: &Path, folder: &str) -> Result<(), String>;
+    /// Removes what `put_try` made.
+    fn drop_try(&self, folder: &str) -> Result<(), String>;
     /// Takes away what `add_raw` and `make_owner` added: the console's record of each of
     /// `images`, and the files (the whole `folder` when `whole`).
     fn take_away(&self, _folder: &str, _images: &[String], _whole: bool) -> Result<(), String> {
@@ -456,17 +471,7 @@ pub fn share_file(c: &dyn Console, folder: &str) -> Result<SharedZip, String> {
             read_image(c, &format!("{folder}/{name}"), &dest)?;
             let _ = std::fs::remove_dir_all(dest.join(SYS_DIR));
         }
-        let manifest = json!({
-            "kind": SHARE_KIND,
-            "title_id": title_id,
-            "images": images,
-            "shared_at_ms": local::now_ms(),
-            "app": env!("CARGO_PKG_VERSION"),
-        });
-        std::fs::write(dir.join(SHARE_MANIFEST), manifest.to_string())
-            .map_err(|e| format!("manifest: {e}"))?;
-        let zip = tmp.join("share.zip");
-        zip_folder(&tmp, &title_id, &zip).map_err(|e| format!("zip: {e:#}"))?;
+        let zip = zip_shared(&tmp, &title_id, &images)?;
         let file = format!(
             "{title_id} save shared {}.zip",
             local::stamp(local::now_ms())
@@ -484,6 +489,25 @@ pub fn share_file(c: &dyn Console, folder: &str) -> Result<SharedZip, String> {
             Err(e)
         }
     }
+}
+
+/// The images' files in `dir/<title_id>/<image>/` as a shared save's zip, `dir/share.zip`.
+fn zip_shared(dir: &Path, title_id: &str, images: &[String]) -> Result<PathBuf, String> {
+    let manifest = json!({
+        "kind": SHARE_KIND,
+        "title_id": title_id,
+        "images": images,
+        "shared_at_ms": local::now_ms(),
+        "app": env!("CARGO_PKG_VERSION"),
+    });
+    std::fs::write(
+        dir.join(title_id).join(SHARE_MANIFEST),
+        manifest.to_string(),
+    )
+    .map_err(|e| format!("manifest: {e}"))?;
+    let zip = dir.join("share.zip");
+    zip_folder(dir, title_id, &zip).map_err(|e| format!("zip: {e:#}"))?;
+    Ok(zip)
 }
 
 /// One image's files in a shared save. `name` is None for a file from before 10.6.0 that did not
@@ -628,8 +652,8 @@ fn wrapper_of(zip: &Path, title_id: &str) -> Option<String> {
 }
 
 /// The parts of a zip with no share manifest in `dir` (`<title_id>/`): a save backup is refused
-/// as one (#633: the zip beside a shared save, easy to pick instead; it holds the console's
-/// sealed images, which only the PS5 that made it can use), and a folder per part named as the
+/// as one (#633: the zip beside a shared save, easy to pick instead; it holds sealed images, not
+/// files), and a folder per part named as the
 /// target's `images` (a shared save whose manifest was lost, zipped again by hand) is taken.
 fn unlabelled_parts(zip: &Path, dir: &Path, images: &[String]) -> Result<Vec<Part>, String> {
     let noted = local::noted_backup(zip);
@@ -656,9 +680,9 @@ fn unlabelled_parts(zip: &Path, dir: &Path, images: &[String]) -> Result<Vec<Par
             dir.display()
         );
         return Err(
-            "this file is a save backup, not a save file: a backup only works on the PS5 \
-                    that made it (Restore… there). To move a save to another PS5, use Copy to › \
-                    Save as a file on the PS5 that has it, and load that file here"
+            "this file is a save backup, not a save file, so it can't be loaded here. Backups in \
+                    your backup folder are in Save Data: Restore… puts one back, and Restore to \
+                    another PS5… puts it on another one"
                 .into(),
         );
     }
@@ -1025,7 +1049,7 @@ fn copy_whole(
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let d = put_backup(dst, title_id, &file, &zip, to_user)?;
+    let d = put_backup(dst, title_id, &file, &zip, to_user, false)?;
     Ok(Done {
         from: from.path.clone(),
         ..d
@@ -1196,10 +1220,58 @@ pub fn restore_to_user(
     }
     let (from_user, _) = local::parse_backup_name(&title_id, file)
         .ok_or_else(|| format!("{file} is not a backup of {title_id}"))?;
-    if from_user == to_user {
+    // On another PS5 the same user ID is not the same user.
+    let elsewhere = made_elsewhere(c, zip);
+    if from_user == to_user && !elsewhere {
         return Err("This backup is already this user's: use Restore.".into());
     }
-    put_backup(c, &title_id, file, zip, to_user)
+    put_backup(c, &title_id, file, zip, to_user, elsewhere)
+}
+
+/// Whether the backup `zip` says it was made on another PS5 than `c`. One that does not say where
+/// it was made, or a PS5 that does not say which it is (both with Remote Play off), is not.
+fn made_elsewhere(c: &dyn Console, zip: &Path) -> bool {
+    match (local::backup_console(zip), c.identity()) {
+        (Some(made), Some(here)) => !crate::save_layout::same_console_id(&made, &here),
+        _ => false,
+    }
+}
+
+/// The refusal of a PS4 save for another PS5: as Copy to another console, which has none either.
+pub(crate) const PS4_OTHER_PS5: &str =
+    "This is a PS4 save, and a PS4 save can't be put on another PS5 this way yet. Nothing was changed.";
+
+/// Puts the backup zip `zip`, made on another PS5, into `to_user`'s save of the game on `c`
+/// (#1101): that PS5 can be off. The person says it is from another PS5, so a backup that does
+/// not say where it was made (Remote Play was off there) is taken for one: it is tried first and
+/// made theirs, never put in as it is, which is also right for a backup of this PS5's own. One
+/// known to be this PS5's goes the way it would here.
+pub fn restore_to_console(
+    c: &dyn Console,
+    title_id: &str,
+    file: &str,
+    zip: &Path,
+    to_user: u32,
+) -> Result<Done, Failed> {
+    let _op = hold(&[c]);
+    let title_id = title_id.trim().to_ascii_uppercase();
+    if !plain(&title_id) || !plain(file) || !file.ends_with(".zip") {
+        return Err("unexpected backup name".into());
+    }
+    if local::parse_backup_name(&title_id, file).is_none() {
+        return Err(format!("{file} is not a backup of {title_id}").into());
+    }
+    if title_id.starts_with("CUSA") {
+        return Err(PS4_OTHER_PS5.into());
+    }
+    let here = c.identity();
+    let own = local::backup_console(zip)
+        .zip(here)
+        .is_some_and(|(made, here)| crate::save_layout::same_console_id(&made, &here));
+    if own {
+        return restore_to_user(c, &title_id, file, zip, to_user);
+    }
+    put_backup(c, &title_id, file, zip, to_user, true)
 }
 
 /// `restore_to_user` for a backup whose owner is not asked: one from a user this console no
@@ -1217,22 +1289,24 @@ pub(crate) fn restore_backup_into(
     if !plain(&title_id) || !plain(file) || !file.ends_with(".zip") {
         return Err("unexpected backup name".into());
     }
-    put_backup(c, &title_id, file, zip, to_user)
+    put_backup(c, &title_id, file, zip, to_user, made_elsewhere(c, zip))
 }
 
 /// `restore_to_user` once the backup is known to be another user's (`title_id` checked
-/// already); `file` names the backup in what is done.
+/// already); `file` names the backup in what is done. `try_first`: it is from another PS5, and is
+/// opened here from a folder of its own before the target's save is touched (`try_backup`).
 fn put_backup(
     c: &dyn Console,
     title_id: &str,
     file: &str,
     zip: &Path,
     to_user: u32,
+    try_first: bool,
 ) -> Result<Done, Failed> {
     let _op = hold(&[c]);
     let title_id = title_id.to_string();
-    // A backup made on another PS5 opens here too (a save image is not tied to the console that
-    // made it: measured on FW 13.60, #809), so where it was made is not asked.
+    // A save image is not tied to the PS5 that made it (measured between two on FW 13.60, #809).
+    // Between two firmwares nobody has looked, hence `try_first`.
     let saves = c.saves()?;
     let to = match target_save(&saves, &title_id, to_user) {
         Ok(to) => Some(to.clone()),
@@ -1273,6 +1347,38 @@ fn put_backup(
                 Some(_) => missing_error(&title_id, "the other user", missing, Slots::Helper),
                 None => no_target_save(&title_id).into(),
             });
+        }
+        if try_first {
+            if in_backup.iter().any(|i| ps4_image(&src.join(i))) {
+                return Err(PS4_OTHER_PS5.into());
+            }
+            if !missing.is_empty() && !c.user_has_saves(to_user)? {
+                return Err(NO_SAVED_DATA.into());
+            }
+            drop_console_copies(&src)?;
+            let out = tmp.join("opened");
+            try_backup(
+                c,
+                &src,
+                to_user,
+                &title_id,
+                &in_backup,
+                &out.join(&title_id),
+            )?;
+            // That took a while: the game may have been started meanwhile.
+            checks(c, &title_id)?;
+            if let (Some(to), true) = (&to, missing.is_empty()) {
+                let shared = zip_shared(&out, &title_id, &in_backup)?;
+                return import_as(
+                    c,
+                    &to.path,
+                    to_user,
+                    "the other user",
+                    ZipIn::File(&shared),
+                    None,
+                    None,
+                );
+            }
         }
         if !missing.is_empty() {
             // The files of a save can only go into an image the user has. With one missing, the
@@ -1342,6 +1448,69 @@ fn put_backup(
     })
 }
 
+/// Where a backup from another PS5 is opened to see whether it opens (`try_backup`): among
+/// `user`'s saves, where an image from another PS5 was seen to open (#809), and hidden, so that
+/// nothing lists it as a save. One per game: two apps can restore two games of a user at once, and
+/// images of different games have the same names.
+fn try_folder(user: u32, title_id: &str) -> String {
+    format!("/user/home/{user:08x}/savedata_prospero/.ps5upload_try_{title_id}")
+}
+
+/// Opens every image of the unpacked backup `src` on `c`, from a folder of its own that is removed
+/// again, and takes their files out into `out/<image>/` (without the first owner's sce_sys).
+/// Nothing of any save there is touched: an Err says so.
+fn try_backup(
+    c: &dyn Console,
+    src: &Path,
+    to_user: u32,
+    title_id: &str,
+    images: &[String],
+    out: &Path,
+) -> Result<(), String> {
+    let folder = try_folder(to_user, title_id);
+    let tried = (|| {
+        std::fs::create_dir_all(out).map_err(|e| format!("copy: {e}"))?;
+        c.put_try(src, &folder)
+            .map_err(|e| format!("the backup could not be sent to the PS5 to try it: {e}"))?;
+        for i in images {
+            let dest = out.join(i);
+            read_image(c, &format!("{folder}/{i}"), &dest).map_err(|e| {
+                if e.starts_with(IMAGE_OPEN_FAILED) {
+                    format!(
+                        "this PS5 can't open the backup, maybe because the PS5 it is from has different firmware ({}: {e})",
+                        part_label(i)
+                    )
+                } else {
+                    format!("the backup could not be read on this PS5: {e}")
+                }
+            })?;
+            let _ = std::fs::remove_dir_all(dest.join(SYS_DIR));
+        }
+        Ok(())
+    })();
+    if let Err(e) = c.drop_try(&folder) {
+        crate::log_warn!("save copy: {folder} could not be removed: {e}");
+    }
+    tried.map_err(|e: String| format!("{e}. The saves on this PS5 were not touched."))
+}
+
+/// Takes the console's own backup copies (`sdimg_sce_bu_*`, still the first owner's) out of the
+/// unpacked backup `src`: the console makes its own on the next save.
+fn drop_console_copies(src: &Path) -> Result<(), String> {
+    for e in std::fs::read_dir(src)
+        .map_err(|e| format!("the backup: {e}"))?
+        .flatten()
+    {
+        if is_console_backup_image(&e.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(())
+}
+
+/// The refusal for a user who has no save database on the PS5 yet.
+const NO_SAVED_DATA: &str = "That user has no saved data on this PS5 yet, so a save can't be added for them. Start any PS5 game once as that user and save, then try again.";
+
 /// Where user `user` keeps the PS5 saves of `title_id`.
 fn save_folder_of(user: u32, title_id: &str) -> String {
     format!("/user/home/{user:08x}/savedata_prospero/{title_id}")
@@ -1377,7 +1546,7 @@ fn restore_owned(
         return Err(PS4_NOT_MADE_THEIRS.into());
     }
     if !c.user_has_saves(to_user)? {
-        return Err("That user has no saved data on this PS5 yet, so a save can't be added for them. Start any PS5 game once as that user and save, then try again.".into());
+        return Err(NO_SAVED_DATA.into());
     }
     let folder = to
         .map(|t| t.path.clone())
@@ -1400,14 +1569,7 @@ fn restore_owned(
         ),
         None => None,
     };
-    for e in std::fs::read_dir(src)
-        .map_err(|e| format!("the backup: {e}"))?
-        .flatten()
-    {
-        if is_console_backup_image(&e.file_name().to_string_lossy()) {
-            let _ = std::fs::remove_file(e.path());
-        }
-    }
+    drop_console_copies(src)?;
     let put = c.add_raw(src, &folder).and_then(|()| {
         images
             .iter()
@@ -1484,6 +1646,9 @@ impl<'a> Live<'a> {
 impl Console for Live<'_> {
     fn host(&self) -> Option<&str> {
         Some(self.host)
+    }
+    fn identity(&self) -> Option<String> {
+        local::console_identity(self.host)
     }
     fn saves(&self) -> Result<Vec<SaveEntry>, String> {
         local::list_all_saves(self.host)
@@ -1705,6 +1870,24 @@ impl Console for Live<'_> {
     }
     fn make_owner(&self, image: &str) -> Result<(), String> {
         owner_call(self.host, "set", image).map(|_| ())
+    }
+    fn put_try(&self, src: &Path, folder: &str) -> Result<(), String> {
+        self.drop_try(folder)?;
+        local::post(
+            "/api/ps5/fs/mkdir",
+            json!({ "addr": self.host, "path": folder }),
+        )?;
+        local::upload_kept(self.host, src, folder)
+    }
+    fn drop_try(&self, folder: &str) -> Result<(), String> {
+        if self.folder_filled(folder)?.is_none() {
+            return Ok(());
+        }
+        local::post(
+            "/api/ps5/fs/delete",
+            json!({ "addr": self.host, "path": folder }),
+        )
+        .map(|_| ())
     }
     fn take_away(&self, folder: &str, images: &[String], whole: bool) -> Result<(), String> {
         // Every image is taken away even when one can't be: a file left behind is another
@@ -2253,39 +2436,51 @@ pub struct RestoreToUserBody {
 /// `POST /api/save-backup/restore-to-user` `{addr, title_id, file, to_user, server?, on_console?}`: a backup
 /// of one user's save into another user's save of the game.
 pub async fn post_restore_to_user(Json(b): Json<RestoreToUserBody>) -> Response {
-    blocking(
-        move || {
-            let title_id = b.title_id.trim().to_ascii_uppercase();
-            let file = b.file.trim().to_string();
-            if !plain(&title_id) || !plain(&file) || !file.ends_with(".zip") {
-                return Err("unexpected backup name".into());
-            }
-            let host = b.addr.trim().to_string();
-            let live = Live::new(&host);
-            let d = if b.server || b.on_console {
-                let tmp = make_temp_dir(&title_id)?;
-                let zip = tmp.join("restore.zip");
-                let fetched = if b.on_console {
-                    crate::save_backup_console::fetch_to(&host, &title_id, &file, &zip)
-                } else {
-                    crate::save_backup_server::fetch_to(&title_id, &file, &zip)
-                };
-                let r = fetched
-                    .map_err(Failed::from)
-                    .and_then(|()| restore_to_user(&live, &title_id, &file, &zip, b.to_user));
-                let _ = cleanup_temp_dir(&tmp.to_string_lossy());
-                r?
-            } else {
-                let zip = local::find_backup(&local::settings().read_dirs(), &title_id, &file)
-                    .ok_or_else(|| format!("no backup {file}"))?;
-                restore_to_user(&live, &title_id, &file, &zip, b.to_user)?
-            };
-            crate::log_info!("save backup: {} restored into {}", d.from, d.to);
-            Ok(d)
-        },
-        done_json,
-    )
-    .await
+    blocking(move || restore_listed(&b, restore_to_user), done_json).await
+}
+
+/// `POST /api/save-backup/restore-to-console` `{addr, title_id, file, to_user, server?, on_console?}` (#1101):
+/// a backup made on another PS5, which can be off, into the save of `to_user` on the PS5 at `addr`,
+/// as theirs. It is opened there first, away from the saves: one that PS5 can't open (which may
+/// happen between two firmwares) is refused with nothing changed. The save there now is backed up,
+/// and put back if a step fails. PS5 saves only.
+pub async fn post_restore_to_console(Json(b): Json<RestoreToUserBody>) -> Response {
+    blocking(move || restore_listed(&b, restore_to_console), done_json).await
+}
+
+/// [`restore_to_user`] or [`restore_to_console`].
+type Restore = fn(&dyn Console, &str, &str, &Path, u32) -> Result<Done, Failed>;
+
+/// `restore` with the backup `b` names, from the backup folder, the network share or the PS5's
+/// own drive.
+fn restore_listed(b: &RestoreToUserBody, restore: Restore) -> Result<Done, Failed> {
+    let title_id = b.title_id.trim().to_ascii_uppercase();
+    let file = b.file.trim().to_string();
+    if !plain(&title_id) || !plain(&file) || !file.ends_with(".zip") {
+        return Err("unexpected backup name".into());
+    }
+    let host = b.addr.trim().to_string();
+    let live = Live::new(&host);
+    let d = if b.server || b.on_console {
+        let tmp = make_temp_dir(&title_id)?;
+        let zip = tmp.join("restore.zip");
+        let fetched = if b.on_console {
+            crate::save_backup_console::fetch_to(&host, &title_id, &file, &zip)
+        } else {
+            crate::save_backup_server::fetch_to(&title_id, &file, &zip)
+        };
+        let r = fetched
+            .map_err(Failed::from)
+            .and_then(|()| restore(&live, &title_id, &file, &zip, b.to_user));
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+        r?
+    } else {
+        let zip = local::find_backup(&local::settings().read_dirs(), &title_id, &file)
+            .ok_or_else(|| format!("no backup {file}"))?;
+        restore(&live, &title_id, &file, &zip, b.to_user)?
+    };
+    crate::log_info!("save backup: {} restored into {} on {host}", d.from, d.to);
+    Ok(d)
 }
 
 #[cfg(test)]
@@ -2468,6 +2663,8 @@ mod tests {
         source_zip: Option<PathBuf>,
         /// Every open: the image's name and whether it was read-only.
         opens: RefCell<Vec<(String, bool)>>,
+        /// Which PS5 it says it is.
+        id: Option<&'static str>,
     }
 
     impl Fake {
@@ -2498,6 +2695,7 @@ mod tests {
                 replaced: RefCell::default(),
                 source_zip: None,
                 opens: RefCell::default(),
+                id: None,
             }
         }
         fn both(images: &[&str]) -> Self {
@@ -2518,6 +2716,19 @@ mod tests {
     }
 
     impl Console for Fake {
+        fn identity(&self) -> Option<String> {
+            self.id.map(String::from)
+        }
+        fn put_try(&self, src: &Path, folder: &str) -> Result<(), String> {
+            // The first owner's console backup copies never go across.
+            assert!(!src.join("sdimg_sce_bu_STARBOARD").exists());
+            self.log(format!("try {folder}"));
+            Ok(())
+        }
+        fn drop_try(&self, folder: &str) -> Result<(), String> {
+            self.log(format!("drop_try {folder}"));
+            Ok(())
+        }
         fn saves(&self) -> Result<Vec<SaveEntry>, String> {
             Ok(self.saves.clone())
         }
@@ -3472,6 +3683,248 @@ mod tests {
         let file = zip.file_name().unwrap().to_string_lossy().into_owned();
         let c = Fake::both(&[MAIN, STAR]);
         assert!(restore_to_user(&c, T, &file, &zip, B).is_ok());
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    const PS5_1: &str = "A0B1C2D3E4F5";
+    const PS5_2: &str = "F5E4D3C2B1A0";
+
+    /// A backup made on `console` and its name.
+    fn from_ps5(tmp: &Path, console: Option<&str>) -> (PathBuf, String) {
+        let zip = backup_zip_from(tmp, &[MAIN, STAR], console);
+        let file = zip.file_name().unwrap().to_string_lossy().into_owned();
+        (zip, file)
+    }
+
+    /// Restore to another PS5 (#1101): the backup is opened from a folder of its own first, and
+    /// only then is the save there backed up and filled. The same for a backup that does not say
+    /// where it was made, and for a user with the same ID on both PS5s.
+    #[test]
+    fn a_backup_from_another_ps5_is_opened_before_the_save_is_touched() {
+        let tmp = make_temp_dir("elsewhere").unwrap();
+        for (made, to) in [(Some(PS5_1), B), (None, B), (Some(PS5_1), A)] {
+            let dir = tmp.join(format!("{made:?}{to}").replace('"', ""));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (zip, file) = from_ps5(&dir, made);
+            let c = Fake {
+                id: Some(PS5_2),
+                ..Fake::both(&[MAIN, STAR])
+            };
+            let d = restore_to_console(&c, T, &file, &zip, to).unwrap();
+            assert_eq!((d.from, d.to), (file, folder(to)));
+            let t = try_folder(to, T);
+            assert_eq!(
+                c.calls(),
+                vec![
+                    format!("try {t}"),
+                    format!("read {t}/{STAR}"),
+                    format!("read {t}/{MAIN}"),
+                    format!("drop_try {t}"),
+                    format!("back_up {} beforeshare", folder(to)),
+                    format!("replace {}/{STAR}", folder(to)),
+                    format!("replace {}/{MAIN}", folder(to)),
+                ]
+            );
+            // What went in is the backup's, opened without writing anything back to it.
+            assert_eq!(
+                c.replaced.borrow()[MAIN],
+                format!("{t}/{MAIN}").into_bytes()
+            );
+            assert_eq!(c.opens.borrow()[0], (STAR.to_string(), true));
+        }
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// A backup the other PS5 can't open (another firmware, perhaps) or read: the save there is
+    /// not touched, not even backed up, and the folder it was tried in goes.
+    #[test]
+    fn a_backup_the_ps5_cannot_open_stops_before_the_save() {
+        let tmp = make_temp_dir("elsewhere").unwrap();
+        let (zip, file) = from_ps5(&tmp, Some(PS5_1));
+        for fail_open in [true, false] {
+            for has_save in [true, false] {
+                let mut c = Fake {
+                    fail_open,
+                    fail_read: !fail_open,
+                    owner: true,
+                    id: Some(PS5_2),
+                    ..Fake::both(&[MAIN, STAR])
+                };
+                if !has_save {
+                    c.saves = vec![];
+                }
+                let e = restore_to_console(&c, T, &file, &zip, B).unwrap_err().msg;
+                assert!(
+                    e.ends_with("The saves on this PS5 were not touched."),
+                    "{e}"
+                );
+                assert_eq!(e.contains("firmware"), fail_open, "{e}");
+                assert!(!c.wrote(), "{:?}", c.calls());
+                assert_eq!(
+                    c.calls().last(),
+                    Some(&format!("drop_try {}", try_folder(B, T)))
+                );
+            }
+        }
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// A user there with no save of the game, or without one of its parts, gets the images whole,
+    /// as a copy to another console gives them; a step that fails puts everything back.
+    #[test]
+    fn a_backup_from_another_ps5_becomes_the_save_of_a_user_without_one() {
+        let tmp = make_temp_dir("elsewhere").unwrap();
+        let (zip, file) = from_ps5(&tmp, Some(PS5_1));
+        let c = Fake {
+            saves: vec![],
+            owner: true,
+            id: Some(PS5_2),
+            ..Fake::both(&[MAIN, STAR])
+        };
+        restore_to_console(&c, T, &file, &zip, B).unwrap();
+        assert_eq!(
+            c.calls()[4..],
+            [
+                format!("put_added {}", folder(B)),
+                format!("owner {}/{STAR}", folder(B)),
+                format!("owner {}/{MAIN}", folder(B)),
+            ]
+        );
+        let c = Fake {
+            owner: true,
+            fail_owner: Some(STAR.into()),
+            id: Some(PS5_2),
+            ..Fake::two_users(&[MAIN], &[MAIN])
+        };
+        let e = restore_to_console(&c, T, &file, &zip, B).unwrap_err().msg;
+        assert!(e.ends_with("The save there before was put back."), "{e}");
+        assert_eq!(c.calls()[4], format!("back_up {} beforecopy", folder(B)));
+        assert!(c.calls().last().unwrap().starts_with("put_back"));
+        // The files' way: the same.
+        let c = Fake {
+            fail_replace: Some(MAIN.into()),
+            id: Some(PS5_2),
+            ..Fake::both(&[MAIN, STAR])
+        };
+        let e = restore_to_console(&c, T, &file, &zip, B).unwrap_err().msg;
+        assert!(e.ends_with("The save there before was put back."), "{e}");
+        assert!(c.calls().last().unwrap().starts_with("put_back"));
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// What Restore to another PS5 refuses, with nothing sent to the console at all.
+    #[test]
+    fn restore_to_another_ps5_refusals_change_nothing() {
+        let tmp = make_temp_dir("elsewhere").unwrap();
+        let (zip, file) = from_ps5(&tmp, Some(PS5_1));
+        let there = || Fake {
+            id: Some(PS5_2),
+            owner: true,
+            ..Fake::both(&[MAIN, STAR])
+        };
+        let ps4 = Fake {
+            saves: vec![entry(B, "ps4")],
+            ..there()
+        };
+        let cases = [
+            (
+                Fake {
+                    running: true,
+                    ..there()
+                },
+                "is running",
+            ),
+            (
+                Fake {
+                    open: true,
+                    ..there()
+                },
+                "A save is open",
+            ),
+            (
+                Fake {
+                    no_backup_dir: true,
+                    ..there()
+                },
+                "no backup folder",
+            ),
+            (ps4, "not a PS5 save"),
+            (
+                Fake {
+                    saves: vec![],
+                    no_database: true,
+                    ..there()
+                },
+                "no saved data on this PS5 yet",
+            ),
+            (
+                Fake {
+                    saves: vec![],
+                    owner: false,
+                    ..there()
+                },
+                "Start the game once",
+            ),
+            (
+                Fake {
+                    owner: false,
+                    images: BTreeMap::from([(folder(B), vec![MAIN.to_string()])]),
+                    ..there()
+                },
+                "too old",
+            ),
+        ];
+        for (c, why) in cases {
+            let e = restore_to_console(&c, T, &file, &zip, B).unwrap_err().msg;
+            assert!(e.contains(why), "{why}: {e}");
+            assert!(c.calls().is_empty(), "{why}: {:?}", c.calls());
+        }
+        // A PS4 save: by the game's ID, and by what the image is.
+        let c = there();
+        let cusa = format!("CUSA01650_user{A:08x}_2026-11-01_101500.zip");
+        let e = restore_to_console(&c, "CUSA01650", &cusa, &zip, B).unwrap_err();
+        assert_eq!(e.msg, PS4_OTHER_PS5);
+        let dir = tmp.join("ps4");
+        std::fs::create_dir_all(dir.join(T)).unwrap();
+        std::fs::write(dir.join(T).join(MAIN), [1u8, 0, 0, 0]).unwrap();
+        let zip4 = dir.join("4.zip");
+        zip_folder(&dir, T, &zip4).unwrap();
+        let e = restore_to_console(&c, T, &file, &zip4, B).unwrap_err();
+        assert_eq!(e.msg, PS4_OTHER_PS5);
+        // Another game's backup.
+        assert!(restore_to_console(&c, "PPSA09999", &file, &zip, B).is_err());
+        assert!(c.calls().is_empty());
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// The other ways a backup goes in try one known to be from another PS5 first too; one of
+    /// this PS5's own, or one that does not say, goes as it always did.
+    #[test]
+    fn only_a_backup_known_to_be_from_elsewhere_is_tried_first() {
+        let tmp = make_temp_dir("elsewhere").unwrap();
+        for (i, (made, tried)) in [(Some(PS5_1), true), (Some(PS5_2), false), (None, false)]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = tmp.join(i.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let (zip, file) = from_ps5(&dir, made);
+            for restore in [restore_to_user, restore_backup_into] {
+                let c = Fake {
+                    id: Some(PS5_2),
+                    ..Fake::both(&[MAIN, STAR])
+                };
+                restore(&c, T, &file, &zip, B).unwrap();
+                assert_eq!(c.calls()[0].starts_with("try "), tried, "{:?}", c.calls());
+            }
+            // This PS5's own, asked for as another one's: as Restore to another user.
+            let c = Fake {
+                id: Some(PS5_2),
+                ..Fake::both(&[MAIN, STAR])
+            };
+            let r = restore_to_console(&c, T, &file, &zip, A);
+            assert_eq!(r.is_err(), made == Some(PS5_2), "{r:?}");
+        }
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 

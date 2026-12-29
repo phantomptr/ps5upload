@@ -268,11 +268,32 @@ mod android {
                 break;
             }
         }
+        if result.is_ok() {
+            result = flush(env, &out);
+        }
         if let Err(e) = env.call_method(&out, "close", "()V", &[]) {
             let e = fail(env, "close", e);
             result = result.and(Err(e));
         }
         result
+    }
+
+    /// What was written is on the phone's storage, not only in memory. The stream is a file's
+    /// (`AutoCloseOutputStream`); any other kind has nothing to flush here.
+    fn flush(env: &mut JNIEnv, out: &JObject) -> Result<(), String> {
+        let file = env
+            .is_instance_of(out, "java/io/FileOutputStream")
+            .map_err(|e| fail(env, "FileOutputStream", e))?;
+        if !file {
+            return Ok(());
+        }
+        let fd = env
+            .call_method(out, "getFD", "()Ljava/io/FileDescriptor;", &[])
+            .and_then(|v| v.l())
+            .map_err(|e| fail(env, "getFD", e))?;
+        env.call_method(&fd, "sync", "()V", &[])
+            .map(|_| ())
+            .map_err(|e| fail(env, "sync", e))
     }
 }
 

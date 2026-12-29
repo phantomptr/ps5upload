@@ -5,6 +5,7 @@ import {
   type ServerBackupSettings,
   type ServerBackupStatus,
 } from "../api/saveBackup";
+import { saveBackupChanged } from "./saveBackupRuns";
 
 /**
  * Save backups to a network share (#592): the engine backs up saves to a folder on a saved
@@ -178,6 +179,7 @@ export const useServerBackupStore = create<ServerBackupState>((set) => ({
     try {
       const v = await serverBackupApi.runNow();
       set({ settings: v.settings, status: { ...v.status, running: true }, nextAt: v.next_at, error: null });
+      saveBackupChanged();
     } catch (e) {
       set({ error: message(e) });
     }

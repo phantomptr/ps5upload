@@ -12,7 +12,7 @@ export function isConsoleSaveTitle(titleId: string): boolean {
   return /^[A-Z]{4}\d{5}$/i.test(titleId) && !EMULATORS.has(titleId.toUpperCase());
 }
 
-const isPs4 = (titleId: string) => titleId.toUpperCase().startsWith("CUSA");
+export const isPs4 = (titleId: string) => titleId.toUpperCase().startsWith("CUSA");
 
 /** Whether a backup shows under none of this PS5's saves (Restore… on a save lists the rest). */
 export function hasNoSaveHere(

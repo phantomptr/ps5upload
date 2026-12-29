@@ -962,6 +962,7 @@ mod tests {
         assert_eq!(hints("cleanup_scan"), (true, false));
         assert_eq!(hints("cleanup_apply"), (false, true));
         assert_eq!(hints("saves_restore"), (false, true));
+        assert_eq!(hints("saves_restore_to_console"), (false, true));
         assert_eq!(hints("games_unregister"), (false, true));
         assert_eq!(hints("rp_stop"), (false, true));
         assert_eq!(hints("shell_run"), (false, true));

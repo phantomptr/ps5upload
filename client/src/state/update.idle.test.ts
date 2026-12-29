@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The automatic install restarts the app, which ends everything the engine carries for it.
 // A stream registers no task, so "idle" has to look at it directly.
 
+import { saveBackupRunsApi, type BackupRunSummary } from "../api/saveBackup";
+import * as engine from "./engine";
 import { useGoLiveStore } from "./goLive";
 import { useRemotePlayStore } from "./remotePlay";
 import { appIdle } from "./update";
@@ -43,5 +45,20 @@ describe("appIdle", () => {
     await expect(appIdle()).resolves.toBe(false);
     useGoLiveStore.setState({ status: { live: { phase: "ended" } } } as never);
     await expect(appIdle()).resolves.toBe(true);
+  });
+
+  it("is not idle while this app's engine backs up saves, looked up then and there", async () => {
+    const run = { id: "local-1", state: "running", total: 3, started_at: 1, places: {} } as unknown as BackupRunSummary;
+    const ask = vi.spyOn(saveBackupRunsApi, "now").mockResolvedValue({ share: null, local: run, now: 2 });
+    // An engine elsewhere goes on by itself.
+    await expect(appIdle()).resolves.toBe(true);
+    vi.spyOn(engine, "engineIsOnThisDevice").mockReturnValue(true);
+    await expect(appIdle()).resolves.toBe(false);
+    ask.mockResolvedValue({ share: null, local: { ...run, state: "done" }, now: 3 });
+    // The row it left is asked about again by the watch; here the next look ends it.
+    const { lookAtSaveBackups } = await import("./saveBackupRuns");
+    await lookAtSaveBackups();
+    await expect(appIdle()).resolves.toBe(true);
+    vi.restoreAllMocks();
   });
 });

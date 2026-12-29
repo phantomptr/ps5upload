@@ -453,6 +453,16 @@ pub(crate) fn book_of(host: &str) -> Book {
         .unwrap_or_default()
 }
 
+/// The consoles a helper was sent to that said which they are: `(address, id)`.
+pub(crate) fn console_ids() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = books()
+        .iter()
+        .filter_map(|(addr, b)| Some((addr.clone(), b.host_id.clone()?)))
+        .collect();
+    out.sort();
+    out
+}
+
 /// The status route answered for `console`.
 pub(crate) fn after_status_ok(console: &str, status: &Value) {
     with_book(console, |b| ((), note_status_ok(b, status)));

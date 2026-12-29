@@ -554,7 +554,7 @@ export function ConsoleSwitcherBar() {
         <BadgeButton key={p.id} p={p} active={false} size={32} onPick={() => setActive(p.id)} />
       ))}
       {open && (
-        <Modal open onClose={() => setOpen(false)} title={tr("console_switcher_title", undefined, "Your PS5s")} variant="sheet">
+        <Modal open onClose={() => setOpen(false)} title={tr("console_switcher_title", undefined, "Your PS5s")} variant="sheet" bodyClassName="">
           <div className="p-3" data-testid="console-sheet">
             <ul className="space-y-1.5">
               {profiles.map((p) => (

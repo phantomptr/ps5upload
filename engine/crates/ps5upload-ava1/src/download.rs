@@ -566,6 +566,26 @@ fn no_drive_flush(done: io::Result<()>) -> io::Result<()> {
     }
 }
 
+/// `finish` of a sink on this computer, which opens the finished folders to sync them. Out of
+/// descriptors there, it is waited out here (about 20 s at most): the receiver reports a failed
+/// finish as a refusal, which ends a download that has every byte on the disk.
+fn finish_with_descriptors(sink: &dyn Sink) -> io::Result<()> {
+    let mut pause = Duration::from_millis(250);
+    for _ in 0..MAX_FD_WAITS {
+        match sink.finish() {
+            Err(e) if is_fd_exhausted(&e) => {}
+            done => return done,
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_secs(2));
+        // The folder may have its final name already: the sink looks again, or the next try
+        // refuses it as one that "appeared during the download".
+        let staged = sink.resume_key().is_some_and(|(_, staged)| staged);
+        sink.resume_staged(staged, true);
+    }
+    sink.finish()
+}
+
 impl Sink for CheckedSink {
     /// The checks that need nothing from the disk, run by the library before the job's journal
     /// or manifest is written (ava1 1.0.13): a manifest refused here leaves no trace. `prepare`
@@ -717,7 +737,7 @@ impl Sink for CheckedSink {
                 all_there(&part_of(&self.root), false, m)?;
             }
         }
-        self.inner.finish()?;
+        finish_with_descriptors(&self.inner)?;
         if let Some(m) = landed.as_ref() {
             stamp_mtimes(&self.root, self.single, m);
         }
@@ -2255,6 +2275,76 @@ mod tests {
         fn resume_key(&self) -> Option<(String, bool)> {
             self.inner.resume_key()
         }
+    }
+
+    /// `LocalSink` out of descriptors in its first `finish`, right after the rename: opening the
+    /// folders to sync them is what needs one.
+    struct EmfileAtFinish {
+        inner: LocalSink,
+        failed: AtomicBool,
+    }
+
+    impl Sink for EmfileAtFinish {
+        fn prepare(&self, m: &Manifest) -> io::Result<()> {
+            self.inner.prepare(m)
+        }
+        fn write_at(&self, id: u32, off: u64, data: &[u8]) -> io::Result<()> {
+            self.inner.write_at(id, off, data)
+        }
+        fn write_whole(&self, id: u32, data: &[u8]) -> io::Result<()> {
+            self.inner.write_whole(id, data)
+        }
+        fn sync(&self, ids: &[u32]) -> io::Result<()> {
+            self.inner.sync(ids)
+        }
+        fn read_at(&self, id: u32, off: u64, buf: &mut [u8]) -> io::Result<usize> {
+            self.inner.read_at(id, off, buf)
+        }
+        fn commit(&self, id: u32) -> io::Result<()> {
+            self.inner.commit(id)
+        }
+        fn finish(&self) -> io::Result<()> {
+            self.inner.finish()?;
+            if !self.failed.swap(true, Ordering::Relaxed) {
+                let code = if cfg!(windows) { 4 } else { 24 };
+                return Err(io::Error::from_raw_os_error(code));
+            }
+            Ok(())
+        }
+        fn resume_key(&self) -> Option<(String, bool)> {
+            self.inner.resume_key()
+        }
+        fn resume_staged(&self, journaled: bool, all_done: bool) {
+            self.inner.resume_staged(journaled, all_done)
+        }
+    }
+
+    #[test]
+    fn a_descriptor_shortage_in_the_last_step_does_not_end_a_whole_download() {
+        let d = crate::test_tmp::temp_path(format!("p5a-emfile-end-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut m = Manifest::default();
+        m.entries.push(manifest::Entry {
+            path: "sub/f".into(),
+            size: 3,
+            kind: gen::ENTRY_FILE,
+            mode: 0o644,
+            mtime: 1,
+            root: None,
+        });
+        let sink = EmfileAtFinish {
+            inner: LocalSink::new(d.join("G"), false),
+            failed: AtomicBool::new(false),
+        };
+        sink.prepare(&m).unwrap();
+        sink.write_whole(0, b"abc").unwrap();
+        sink.sync(&[0]).unwrap();
+        sink.commit(0).unwrap();
+        finish_with_descriptors(&sink).unwrap();
+        assert!(sink.failed.load(Ordering::Relaxed));
+        assert_eq!(std::fs::read(d.join("G/sub/f")).unwrap(), b"abc");
+        assert!(!d.join("G.ava-part").exists());
     }
 
     #[test]

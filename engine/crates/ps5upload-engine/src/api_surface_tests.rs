@@ -673,6 +673,48 @@ async fn an_operation_is_an_op_event() {
     assert!(frame_with(&text, &id).contains("event: op"), "{text}");
 }
 
+/// A running save backup is work whoever started it (#1412): the app doesn't shut the computer
+/// down or restart the engine under it without asking, and its indicator can show it.
+#[tokio::test]
+async fn a_running_save_backup_is_known_to_every_client() {
+    use crate::save_backup_run::{global, new_item, Place, Which};
+    let app = app();
+    let of = |v: &Value, id: &str| {
+        let active = v["active"].as_array().unwrap();
+        active.iter().any(|a| a["id"] == id)
+    };
+    let run = global().begin(Which::Share, "interval").unwrap();
+    let id = run.id().to_string();
+    let entry = ps5upload_core::saves::SaveEntry {
+        title_id: "PPSA00001".into(),
+        user_id: 1,
+        path: "/user/home/1/savedata_prospero/PPSA00001".into(),
+        size: 100,
+        mtime: 1,
+        kind: "ps5".into(),
+    };
+    run.add(vec![new_item("h", &entry, "h|a".into(), &[Place::Share])]);
+
+    let work = json_of(get(&app, "/api/at-work").await).await;
+    assert_eq!(work["busy"], true);
+    assert!(
+        work["why"].as_array().unwrap().contains(&json!("backup")),
+        "{work}"
+    );
+    assert!(of(&json_of(get(&app, "/api/activity").await).await, &id));
+    let now = json_of(get(&app, "/api/save-backup/runs/now").await).await;
+    assert_eq!(now["share"]["id"], id.as_str());
+    assert_eq!(now["share"]["state"], "running");
+    assert_eq!(now["share"]["total"], 1);
+
+    run.finish(None);
+    let work = json_of(get(&app, "/api/at-work").await).await;
+    assert!(!work["why"].as_array().unwrap().contains(&json!("backup")));
+    assert!(!of(&json_of(get(&app, "/api/activity").await).await, &id));
+    let now = json_of(get(&app, "/api/save-backup/runs/now").await).await;
+    assert_ne!(now["share"]["state"], "running");
+}
+
 // ── Lists ───────────────────────────────────────────────────────────────────
 
 async fn job_rows(app: &Router, query: &str) -> Vec<Value> {

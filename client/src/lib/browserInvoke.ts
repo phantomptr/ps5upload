@@ -17,7 +17,7 @@
 
 import { resumeForget, resumeLookup, resumeRemember, type ResumeKey } from "./resumeTxidBrowser";
 import { trStatic } from "./trStatic";
-import { heardFromEngine } from "./engineUnreachable";
+import { engineRequest } from "./engineUnreachable";
 import { getEngineUrl } from "../state/engine";
 import { consoleAddr } from "./addr";
 import { WORDED_ERROR_CODES } from "./payloadErrors";
@@ -224,7 +224,7 @@ export function payloadSendReply(code: number, body: string): Record<string, unk
 
 async function getJson<T>(path: string): Promise<T> {
   const url = `${getEngineUrl()}${path}`;
-  const r = heardFromEngine(await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_STANDARD) }));
+  const r = await engineRequest(fetch(url, { signal: AbortSignal.timeout(TIMEOUT_STANDARD) }));
   if (!r.ok) throw new Error(await extractEngineError(r));
   return r.json() as Promise<T>;
 }
@@ -235,13 +235,12 @@ async function postJson<T>(
   long = false,
 ): Promise<T> {
   const url = `${getEngineUrl()}${path}`;
-  const r = await fetch(url, {
+  const r = await engineRequest(fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(long ? TIMEOUT_LONG : TIMEOUT_STANDARD),
-  });
-  heardFromEngine(r);
+  }));
   if (!r.ok) throw new Error(await extractEngineError(r));
   return r.json() as Promise<T>;
 }
@@ -1317,7 +1316,7 @@ export async function browserInvoke<T>(
       try {
         // Longer than the engine's own worst case (a new session, then the status call: about
         // 5 s), so a slow console is answered by the engine, never mistaken for no engine.
-        const r = await fetch(url, { signal: AbortSignal.timeout(STATUS_HTTP_TIMEOUT_MS) });
+        const r = await engineRequest(fetch(url, { signal: AbortSignal.timeout(STATUS_HTTP_TIMEOUT_MS) }));
         if (r.ok) {
           const status = (await r.json()) as unknown;
           return { ok: true, reachable: true, engine: true, status } as unknown as T;
@@ -1699,7 +1698,7 @@ export async function browserInvoke<T>(
 
     case "cheats_repos_search":
       return getJson<T>(
-        qs("/api/ps5/cheats/repos/search", { query: args["req"]?.query }),
+        qs("/api/ps5/cheats/repos/search", { query: args["req"]?.query, retry: args["req"]?.retry ? 1 : undefined }),
       );
 
     case "cheats_repos_download":
@@ -2105,7 +2104,10 @@ export async function browserInvoke<T>(
     // A game's public title page (the name and cover in Game details): the engine fetches it,
     // allowlisted the same way as the desktop command.
     case "title_meta_fetch": {
-      const r = await postJson<{ html?: unknown }>("/api/title-meta/fetch", { url: args["url"] });
+      const r = await postJson<{ html?: unknown }>("/api/title-meta/fetch", {
+        url: args["url"],
+        ...(args["retry"] ? { retry: true } : {}),
+      });
       if (typeof r.html !== "string") throw new Error("title-meta: bad reply");
       return r.html as T;
     }

@@ -148,9 +148,16 @@ export async function appIdle(): Promise<boolean> {
   if (useRemotePlayStore.getState().stream) return false;
   if (activeJoin()) return false;
   if (isLive(useGoLiveStore.getState().status?.live)) return false;
-  return !Object.values(useTransferStore.getState().phasesByHost).some(
-    (p) => p.kind === "starting" || p.kind === "running",
-  );
+  if (Object.values(useTransferStore.getState().phasesByHost).some((p) => p.kind === "starting" || p.kind === "running"))
+    return false;
+  // A save backup the schedule started: a hidden window may not have looked for one.
+  const [{ engineIsOnThisDevice }, { lookAtSaveBackups }] = await Promise.all([
+    import("./engine"),
+    import("./saveBackupRuns"),
+  ]);
+  if (!engineIsOnThisDevice()) return true;
+  await lookAtSaveBackups();
+  return !busyTasks(useTaskStore.getState().tasks);
 }
 
 /** How often an app left running looks whether its daily check is due. */

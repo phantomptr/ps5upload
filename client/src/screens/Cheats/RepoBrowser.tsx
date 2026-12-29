@@ -161,7 +161,7 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
     setError(null);
     setDownloadError(null);
     try {
-      const r = await cheatsReposSearch(q);
+      const r = await cheatsReposSearch(q, true);
       if (mine !== searchSeq.current) return;
       setEntries(r.entries ?? []);
       // A filter from the previous search almost never applies to the next
@@ -183,7 +183,7 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
     setError(null);
     setDownloadError(null);
     try {
-      const r = await cheatsReposSearch(query);
+      const r = await cheatsReposSearch(query, true);
       if (mine !== searchSeq.current) return;
       setEntries(r.entries ?? []);
       // A filter from the previous search almost never applies to the next
@@ -234,6 +234,7 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
       title={tr("cheats_download_title", undefined, "Download Community Cheats")}
       titleIcon={<Package size={18} aria-hidden />}
       panelClassName="max-h-[85dvh]"
+      bodyClassName=""
     >
         <div className="space-y-4 p-5 sm:p-6">
           {repos.length > 0 && (

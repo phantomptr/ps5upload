@@ -235,6 +235,7 @@ export function LinkDialog({
           </Button>
         </div>
       }
+      bodyClassName=""
     >
       <div className="space-y-4 px-5 py-4">
         <p className="text-sm text-[var(--color-muted)]">
@@ -392,6 +393,7 @@ export function ConflictsDialog({
           </Button>
         </div>
       }
+      bodyClassName=""
     >
       <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-[var(--color-muted)]">

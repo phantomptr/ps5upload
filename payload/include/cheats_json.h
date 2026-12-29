@@ -12,6 +12,7 @@
  * Header-only and free of the ptrace / Sony code in cheats.c, so it builds and tests on the host. */
 #include <stddef.h>
 #include <string.h>
+#include <strings.h>
 
 static inline int cj_hex(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -137,6 +138,15 @@ static inline int cj_has_key(const char *json, const char *key) {
         if (*q == ':') return 1;
     }
     return 0;
+}
+
+/* 1 when a cheat's "module_name" is the game's own executable (#1417). Its offsets then count from
+ * where the game is loaded, as with no module_name at all. Looked up by that name it was never found:
+ * a PS5 game's executable has module handle 0, which is also what "no such module" looks like. */
+static inline int cj_module_is_exe(const char *name) {
+    const char *leaf = name ? strrchr(name, '/') : NULL;
+    leaf = leaf ? leaf + 1 : name;
+    return leaf && strcasecmp(leaf, "eboot.bin") == 0;
 }
 
 /* The module a location's offset counts from, given its "section" number: 0 is the game itself.

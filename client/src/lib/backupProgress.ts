@@ -6,10 +6,13 @@ import type {
   BackupPlace,
   BackupRun,
   BackupRunItem,
+  BackupRunSummary,
   BackupRunsView,
   BackupStep,
   BackupWhich,
 } from "../api/saveBackup";
+import type { Translator } from "../state/lang";
+import { formatDate } from "./formatDate";
 
 /** The places of each kind of backup, in the order the view shows them. */
 export const PLACES: Record<BackupWhich, BackupPlace[]> = {
@@ -215,6 +218,69 @@ export function stoppedNote(view: BackupRunsView | null): StoppedNote | null {
     at: run.ended_at || run.updated_at,
     canContinue: s.left > 0,
   };
+}
+
+export function placeLabel(p: BackupPlace, tr: Translator): string {
+  if (p === "share")
+    return tr("backup_place_share", undefined, "Network share");
+  if (p === "drive") return tr("backup_place_drive", undefined, "PS5 drive");
+  return tr("backup_place_local", undefined, "This computer");
+}
+
+export function whyLabel(code: string, tr: Translator): string {
+  switch (code) {
+    case "console_gone":
+      return tr(
+        "backup_why_console_gone",
+        undefined,
+        "the PS5 stopped answering",
+      );
+    case "interrupted":
+      return tr(
+        "backup_why_interrupted",
+        undefined,
+        "the app's engine stopped (closed or restarted)",
+      );
+    case "cancelled":
+      return tr("backup_why_cancelled", undefined, "it was cancelled");
+    default:
+      return tr("backup_why_other", undefined, "it did not finish");
+  }
+}
+
+/** "The last backup stopped after 7 of 66 saves: the PS5 stopped answering at 03:12." */
+export function stoppedText(
+  note: Pick<StoppedNote, "done" | "total" | "code" | "at">,
+  tr: Translator,
+): string {
+  return tr(
+    "backup_stopped_note",
+    {
+      done: note.done,
+      total: note.total,
+      why: whyLabel(note.code, tr),
+      time: formatDate(note.at, "time-short"),
+    },
+    "The last backup stopped after {done} of {total} saves: {why} at {time}.",
+  );
+}
+
+/** Why a run that ended was no success, in words; null when every save it took on is backed up
+ *  (or it was cancelled, which is no failure). */
+export function runFailure(s: BackupRunSummary, tr: Translator): string | null {
+  if (s.state === "stopped" || s.state === "interrupted")
+    return stoppedText(
+      {
+        done: s.verified,
+        total: s.total,
+        code: s.reason_code ?? s.state,
+        at: s.ended_at,
+      },
+      tr,
+    );
+  if (s.state !== "done" || s.failed === 0) return null;
+  const n = tr("backup_progress_failed_n", { n: s.failed }, "{n} failed");
+  return s.first_error ? `${n}: ${s.first_error}` : n;
 }
 
 /** Whether the view should keep asking the engine: while a run runs, and the page is shown. */

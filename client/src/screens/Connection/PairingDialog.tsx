@@ -334,6 +334,7 @@ export function PairingDialog() {
         title={tr("pairing_title", undefined, "Pair with your PS5")}
         size="sm"
         closeOnScrim={false}
+        bodyClassName=""
       >
         <PairingPanel
           view={view}

@@ -497,22 +497,16 @@ impl Journal {
 
     /// Asks the run of `which` to stop after the step it is on; false when none runs.
     pub fn cancel(&self, which: Which) -> bool {
-        let running = self
-            .lock()
-            .side_ref(which)
-            .last
-            .as_ref()
-            .is_some_and(|r| r.state == RunState::Running);
+        let running = self.is_running(which);
         if running {
             self.cancel_flag(which).store(true, Ordering::SeqCst);
         }
         running
     }
 
-    /// `{run, summary, history}` for the app.
-    pub fn view(&self, which: Which) -> Value {
-        let mut run = self.last(which);
-        let history = self.history(which);
+    /// The last run of `which` with how far the copy going now is, whole and in short.
+    fn last_now(&self, which: Which) -> Option<(Run, Summary)> {
+        let mut run = self.last(which)?;
         // The copy going now: how far it is.
         let live = self
             .live
@@ -521,8 +515,8 @@ impl Journal {
             .get(&which)
             .cloned();
         let mut partial = 0u64;
-        if let (Some(r), Some((i, place, sent, size))) = (run.as_mut(), live) {
-            if let Some(it) = r.items.get_mut(i) {
+        if let Some((i, place, sent, size)) = live {
+            if let Some(it) = run.items.get_mut(i) {
                 let sent = sent.load(Ordering::Relaxed).min(size);
                 let places = it.dests.len().max(1) as u64;
                 let item_size = it.size;
@@ -534,12 +528,38 @@ impl Journal {
                 }
             }
         }
-        let summary = run.as_ref().map(|r| {
-            let mut s = r.summary();
-            s.bytes_done += partial;
-            s
-        });
-        json!({ "run": run, "summary": summary, "history": history, "now": now_ms() })
+        let mut s = run.summary();
+        s.bytes_done += partial;
+        Some((run, s))
+    }
+
+    /// `{run, summary, history}` for the app.
+    pub fn view(&self, which: Which) -> Value {
+        let (run, summary) = self.last_now(which).unzip();
+        json!({ "run": run, "summary": summary, "history": self.history(which), "now": now_ms() })
+    }
+
+    /// The last run of each kind in short, without its saves: `{share, local, now}`.
+    pub fn now_view(&self) -> Value {
+        let short = |w| self.last_now(w).map(|(_, s)| s);
+        json!({ "share": short(Which::Share), "local": short(Which::Local), "now": now_ms() })
+    }
+
+    /// The runs going now, in short.
+    pub fn running(&self) -> Vec<(Which, Summary)> {
+        [Which::Share, Which::Local]
+            .into_iter()
+            .filter(|w| self.is_running(*w))
+            .filter_map(|w| Some((w, self.last_now(w)?.1)))
+            .collect()
+    }
+
+    fn is_running(&self, which: Which) -> bool {
+        self.lock()
+            .side_ref(which)
+            .last
+            .as_ref()
+            .is_some_and(|r| r.state == RunState::Running)
     }
 }
 
@@ -554,6 +574,34 @@ fn trigger_word(w: Which) -> &'static str {
 pub fn global() -> &'static Journal {
     static J: OnceLock<Journal> = OnceLock::new();
     J.get_or_init(|| Journal::open(crate::save_backup::state_file(FILE)))
+}
+
+/// Whether a backup runs now, whoever started it.
+pub fn any_running() -> bool {
+    let j = global();
+    j.is_running(Which::Share) || j.is_running(Which::Local)
+}
+
+/// The backups going now, for `GET /api/activity`: the app asks before it restarts this engine,
+/// and on a phone it keeps running. A round that has found no save to back up (most of the
+/// scheduled ones) is over in a moment and is left out.
+pub(crate) fn activity() -> Vec<crate::activity::Active> {
+    active_of(global())
+}
+
+fn active_of(j: &Journal) -> Vec<crate::activity::Active> {
+    j.running()
+        .into_iter()
+        .filter(|(_, s)| s.total > 0)
+        .map(|(_, s)| crate::activity::Active {
+            id: s.id,
+            kind: "save-backup".into(),
+            label: "Save backup".into(),
+            bytes_done: s.bytes_done,
+            bytes_total: s.bytes_total,
+            started_at_ms: s.started_at,
+        })
+        .collect()
 }
 
 /// The id of the last run of `which`.
@@ -878,6 +926,40 @@ mod tests {
         j.discard(Which::Share);
         drop(run);
         assert_eq!(j.last(Which::Share).unwrap().state, RunState::Done);
+    }
+
+    /// What the app's activity indicator reads (#1412): both kinds in short, how far the copy
+    /// going now is counted in, and gone from "running" when it ends or is cancelled.
+    #[test]
+    fn a_running_backup_is_told_in_short() {
+        let j = Journal::open(None);
+        assert!(j.running().is_empty());
+        assert!(j.now_view()["local"].is_null());
+        let run = j.begin(Which::Local, "auto").unwrap();
+        // Still looking for what changed: running, but not worth a row.
+        assert_eq!(j.running().len(), 1);
+        assert!(active_of(&j).is_empty());
+        run.add(vec![
+            new_item("h", &entry("PPSA00001", 100), "h|a".into(), &[Place::Local]),
+            new_item("h", &entry("PPSA00002", 300), "h|b".into(), &[Place::Local]),
+        ]);
+        run.dest(0, Place::Local, |d| d.step = Step::Verified);
+        run.dest(1, Place::Local, |d| d.step = Step::Copying);
+        run.watch(1, Place::Local, Arc::new(AtomicU64::new(5)), 10);
+        let v = j.now_view();
+        assert!(v["share"].is_null());
+        assert_eq!(v["local"]["state"], "running");
+        assert_eq!(v["local"]["total"], 2);
+        assert_eq!(v["local"]["verified"], 1);
+        assert_eq!(v["local"]["bytes_done"], 250);
+        assert!(v["local"].get("items").is_none(), "in short");
+        let a = active_of(&j);
+        assert_eq!((a.len(), a[0].kind.as_str()), (1, "save-backup"));
+        assert_eq!((a[0].bytes_done, a[0].bytes_total), (250, 400));
+        assert!(j.cancel(Which::Local));
+        run.finish(None);
+        assert!(j.running().is_empty());
+        assert_eq!(j.now_view()["local"]["state"], "cancelled");
     }
 
     /// A copy's being verified is on the disk at once, not a second later: an engine stopped in

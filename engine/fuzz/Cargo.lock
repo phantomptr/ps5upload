@@ -143,9 +143,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -858,23 +858,23 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.4",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "aes",
  "crc32fast",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "14.0.14"
+version = "14.0.15"
 dependencies = [
  "aes",
  "blake3",
@@ -1295,22 +1295,23 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
  "thiserror-impl",
 ]
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]

@@ -319,7 +319,11 @@ fn encode_dxt5_dds(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 // ─── online.json ────────────────────────────────────────────────────────────
 
 /// Build the `online.json` the profile cache expects. Mirrors the reference
-/// template; only `firstName` (the display name) is substituted.
+/// template, except for `isOfficiallyVerified`: the template says "true", and the PS5 then shows
+/// the tick of a verified profile next to the name. It is written as the string "false", the
+/// form the console is known to read ("true" as a string is what brought the tick). Applying an
+/// avatar replaces the whole file, so it takes the tick off a profile that has it.
+/// `firstName` (the display name) is substituted.
 fn build_online_json(username: &str) -> Vec<u8> {
     let v = serde_json::json!({
         "avatarUrl": "http://static-resource.np.community.playstation.net/avatar_xl/WWS_E/E0012_XL.png",
@@ -327,7 +331,7 @@ fn build_online_json(username: &str) -> Vec<u8> {
         "lastName": "",
         "pictureUrl": "https://image.api.np.km.playstation.net/images/?format=png&w=440&h=440&image=https%3A%2F%2Fkfscdn.api.np.km.playstation.net%2F00000000000008%2F000000000000003.png&sign=blablabla019501",
         "trophySummary": "{\"level\":1,\"progress\":0,\"earnedTrophies\":{\"platinum\":0,\"gold\":0,\"silver\":0,\"bronze\":0}}",
-        "isOfficiallyVerified": "true"
+        "isOfficiallyVerified": "false"
     });
     // Pretty-print is irrelevant to the console; compact keeps it small.
     serde_json::to_vec(&v).expect("online.json is always serializable")
@@ -1141,7 +1145,20 @@ mod tests {
         let j = build_online_json("Daisy");
         let v: serde_json::Value = serde_json::from_slice(&j).unwrap();
         assert_eq!(v["firstName"], "Daisy");
-        assert_eq!(v["isOfficiallyVerified"], "true");
+    }
+
+    /// An avatar never makes a profile look officially verified; the file is always part of the
+    /// set, so applying one again also takes the tick off.
+    #[test]
+    fn an_avatar_does_not_mark_the_profile_verified() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let files = build_avatar_files(png.get_ref(), SquareMode::Crop, "Daisy").unwrap();
+        let (_, json) = files.iter().find(|(n, _)| n == "online.json").unwrap();
+        let v: serde_json::Value = serde_json::from_slice(json).unwrap();
+        assert_eq!(v["isOfficiallyVerified"], "false");
     }
 
     #[test]

@@ -1,8 +1,10 @@
+import { saveBackupRunsApi } from "../api/saveBackup";
 import { cancelStaging } from "../lib/browserStaging";
 import { cancelConsoleTaskRow } from "./consoleTasks";
 import { useFpkgConversion } from "./fpkgConversion";
 import { useFsBulkOpStore } from "./fsBulkOp";
 import { retryInstallReverify } from "./pkgLibrary";
+import { saveBackupChanged } from "./saveBackupRuns";
 import { useTransferStore } from "./transfer";
 import { isInstallWork, useUploadQueueStore } from "./uploadQueue";
 import { askInstall } from "./installAsk";
@@ -100,7 +102,11 @@ export function taskCapabilities(task: Task): TaskCapabilities {
   if (control.owner === "link-download") {
     return { ...none, canCancel: task.status === "running" || task.status === "queued" };
   }
-  if (control.owner === "remote-fetch" || control.owner === "browser-staging") {
+  if (
+    control.owner === "remote-fetch" ||
+    control.owner === "browser-staging" ||
+    control.owner === "save-backup-run"
+  ) {
     return { ...none, canCancel: task.status === "running" };
   }
   if (control.owner === "console-task") {
@@ -142,6 +148,16 @@ export function taskCapabilities(task: Task): TaskCapabilities {
   };
 }
 
+/** Says that a job is still running because the request to stop it failed. */
+function cancelFailed(e: unknown): false {
+  const msg = e instanceof Error ? e.message : String(e);
+  useToastStore.getState().push({
+    tone: "warn",
+    message: trStatic("engine_job_cancel_failed", "Couldn't stop it: {msg}. It is still running; try again.", { msg }),
+  });
+  return false;
+}
+
 /** Execute a command against the feature that owns the work. Task status is
  * intentionally not touched here; taskWiring observes the owner's resulting
  * state and updates the facade after the command takes effect. */
@@ -179,16 +195,18 @@ export async function commandTask(task: Task, command: TaskCommand): Promise<boo
         await cancelConsoleTaskRow(control.host, control.taskId);
         return true;
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        useToastStore.getState().push({
-          tone: "warn",
-          message: trStatic(
-            "engine_job_cancel_failed",
-            "Couldn't stop it: {msg}. It is still running; try again.",
-            { msg },
-          ),
-        });
-        return false;
+        return cancelFailed(e);
+      }
+    }
+    if (control.owner === "save-backup-run") {
+      try {
+        // It stops after the step it is on; the next look finishes the row.
+        await saveBackupRunsApi.cancel(control.which);
+        return true;
+      } catch (e) {
+        return cancelFailed(e);
+      } finally {
+        saveBackupChanged();
       }
     }
     const item = useUploadQueueStore.getState().items.find((it) => it.id === control.itemId);

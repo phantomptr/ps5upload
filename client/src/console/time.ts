@@ -7,8 +7,10 @@
  * (/api/status `tz_min`, minutes ahead of UTC, summer time included), and every date the page
  * shows goes through here.
  *
- * The console's zone is used only on the console's own browser, and only while that browser has
- * no zone of its own: a browser that knows its zone is never second-guessed.
+ * The console's zone is used only on the console's own browser. There it always is: that browser
+ * can also name the right offset (getTimezoneOffset) and still write its times in UTC, so a backup
+ * of 17:02 in China read 09:02, whatever Settings › Time zone said. So a time is written here with
+ * the offset already in it and as UTC, which every browser does alike.
  *
  * #978: the helper now takes the zone from the console's own clock conversion first (the
  * registry alone gave UTC on a Slim on 13.60), and Settings › Time zone can set it by hand; either
@@ -32,29 +34,31 @@ export function setConsoleZone(min: number | null | undefined, here: boolean = i
     here && typeof min === "number" && Number.isInteger(min) && Math.abs(min) <= MAX_ZONE_MIN ? min : null;
 }
 
-/** Whether this browser reads UTC all year: it has no zone (or is really on UTC, which shows the same). */
-function browserHasNoZone(year: number): boolean {
-  return new Date(year, 0, 1).getTimezoneOffset() === 0 && new Date(year, 6, 1).getTimezoneOffset() === 0;
+/**
+ * The console's zone for `ms`, in minutes ahead of UTC; null: this browser's own is used.
+ * The console says what holds today. The browser's own offset for that day is taken where it agrees
+ * about today, so a date on the other side of a change to summer time is right too; where it does
+ * not agree, Settings › Time zone or the console's clock wins.
+ */
+function zoneAt(ms: number): number | null {
+  if (consoleZoneMin == null) return null;
+  return -new Date().getTimezoneOffset() === consoleZoneMin ? -new Date(ms).getTimezoneOffset() : consoleZoneMin;
 }
 
-/**
- * A Date whose own fields (and toLocaleString) read `ms` on the viewer's clock. It is `ms` itself
- * unless the console's zone stands in for a browser without one.
- */
-function onViewerClock(ms: number): Date {
-  const d = new Date(ms);
-  if (consoleZoneMin == null || !browserHasNoZone(d.getFullYear())) return d;
-  return new Date(ms + consoleZoneMin * 60_000);
+/** What `write` makes of `ms` on the viewer's clock. */
+function onViewerClock(ms: number, write: (d: Date, zone?: { timeZone: "UTC" }) => string): string {
+  const min = zoneAt(ms);
+  return min == null ? write(new Date(ms)) : write(new Date(ms + min * 60_000), { timeZone: "UTC" });
 }
 
 /** Date and time of `ms` (since 1970, UTC) for the viewer, in the page's language. */
 export function formatDateTime(ms: number, lang: string = getLanguage()): string {
-  return onViewerClock(ms).toLocaleString(lang);
+  return onViewerClock(ms, (d, zone) => d.toLocaleString(lang, zone));
 }
 
 /** The date of `ms` for the viewer, in the page's language. */
 export function formatDate(ms: number, lang: string = getLanguage()): string {
-  return onViewerClock(ms).toLocaleDateString(lang);
+  return onViewerClock(ms, (d, zone) => d.toLocaleDateString(lang, zone));
 }
 
 /**

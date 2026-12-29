@@ -5,8 +5,10 @@ import {
   _grabSettled,
   _resetCaptureForTest,
   captureDelta,
+  captureEndReason,
   captureState,
   isCaptured,
+  onBrowserUnlock,
   releaseCapture,
   requestCapture,
   subscribeCapture,
@@ -107,6 +109,37 @@ describe("pointer capture", () => {
     // The browser ending its lock (Esc) is the capture ending.
     doc.exitPointerLock();
     expect(isCaptured()).toBe(false);
+  });
+
+  it("a lock the browser ends leaves the keyboard with the picture only when asked to (#1414)", async () => {
+    setup(false);
+    const el = stage("lock");
+    let keep = true;
+    const undo = onBrowserUnlock((x) => x === el && keep);
+    const lock = async () => {
+      requestCapture(el);
+      await Promise.resolve();
+      expect(captureState().kind).toBe("lock");
+    };
+    await lock();
+    doc.exitPointerLock();
+    // The keys stay, the mouse goes on over the picture, and it can be taken again.
+    expect(captureState()).toMatchObject({ kind: "none", el: null, failed: true, engaged: el });
+    expect(captureEndReason()).toBe("browser");
+    await lock();
+    expect(captureState()).toMatchObject({ kind: "lock", failed: false, engaged: el });
+    // A release is never kept.
+    releaseCapture("release_keys");
+    expect(captureState()).toMatchObject({ kind: "none", engaged: null });
+    await lock();
+    keep = false;
+    doc.exitPointerLock();
+    expect(captureState()).toMatchObject({ kind: "none", engaged: null });
+    keep = true;
+    undo();
+    await lock();
+    doc.exitPointerLock();
+    expect(captureState().engaged).toBe(null);
   });
 
   it("grabs in the desktop app when no lock arrives (WKWebView), and gives the cursor back on release", async () => {

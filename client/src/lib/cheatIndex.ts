@@ -17,8 +17,10 @@ export function loadCheatIndex(): Promise<CheatRepoEntry[]> {
   if (entries) return Promise.resolve(entries);
   pending ??= cheatsReposSearch("")
     .then((r) => {
-      entries = r.entries ?? [];
-      return entries;
+      const list = r.entries ?? [];
+      // Some lists could not be read: use what there is, and ask again the next time.
+      if (!r.error) entries = list;
+      return list;
     })
     .finally(() => {
       pending = null;

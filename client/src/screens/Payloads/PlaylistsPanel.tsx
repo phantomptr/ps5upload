@@ -1038,6 +1038,7 @@ function PlaylistCard({
               </Button>
             </>
           }
+          bodyClassName=""
         >
           <p className="p-5 text-xs text-[var(--color-muted)]">
             {tr(

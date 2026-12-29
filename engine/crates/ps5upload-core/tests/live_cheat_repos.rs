@@ -16,7 +16,7 @@ use ps5upload_core::cheats::{cheat_repos, cheats_repo_search};
 #[ignore = "hits the network (GitHub)"]
 fn live_every_repo_returns_entries() {
     // An empty query matches everything, so each repo should contribute.
-    let res = cheats_repo_search("").expect("search failed");
+    let res = cheats_repo_search("", true).expect("search failed");
     assert!(!res.entries.is_empty(), "no entries from any repo");
 
     for repo in cheat_repos() {
@@ -30,7 +30,7 @@ fn live_every_repo_returns_entries() {
 #[ignore = "hits the network (GitHub)"]
 fn live_henmix_title_id_search_resolves() {
     // Killzone: Shadow Fall — present in HEN-Cheats-Collection.
-    let res = cheats_repo_search("CUSA00002").expect("search failed");
+    let res = cheats_repo_search("CUSA00002", true).expect("search failed");
     let hit = res
         .entries
         .iter()
@@ -45,7 +45,7 @@ fn live_henmix_title_id_search_resolves() {
 #[ignore = "hits the network (GitHub)"]
 fn live_ps_game_patch_lists_demons_souls() {
     // Demon's Souls (PPSA01339) has XML game patches in the PS-Game-Patch release.
-    let res = cheats_repo_search("PPSA01339").expect("search failed");
+    let res = cheats_repo_search("PPSA01339", true).expect("search failed");
     let hit = res
         .entries
         .iter()

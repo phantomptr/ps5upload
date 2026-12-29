@@ -183,7 +183,19 @@ static void a_named_section_is_not_a_module(void) {
     CHECK(cj_has_key("{\"mysectionOffset\":1}", "sectionOffset") == 0);
 }
 
+/* A cheat that names the game's own program is one with no module (#1417). */
+static void the_games_own_program_is_not_a_module(void) {
+    CHECK(cj_module_is_exe("eboot.bin") == 1);
+    CHECK(cj_module_is_exe("EBOOT.BIN") == 1);
+    CHECK(cj_module_is_exe("/app0/eboot.bin") == 1);
+    CHECK(cj_module_is_exe("Il2CppUserAssemblies.prx") == 0);
+    CHECK(cj_module_is_exe("eboot.bin.prx") == 0);
+    CHECK(cj_module_is_exe("") == 0);
+    CHECK(cj_module_is_exe(NULL) == 0);
+}
+
 int main(void) {
+    the_games_own_program_is_not_a_module();
     a_named_section_is_not_a_module();
     version_lock_and_silent_keys();
     game_name_is_the_files_own();

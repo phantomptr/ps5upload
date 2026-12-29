@@ -575,7 +575,7 @@ export function BackportPanel({
   const overlayReady = backportOverlayReady(overlay) || !overlayBlocked;
 
   return (
-    <Modal open={open} onClose={onClose} title={tr("backport_title", { name: title.titleName }, `Backport ${title.titleName}`)} titleIcon={<Layers size={16} />} size="lg">
+    <Modal open={open} onClose={onClose} title={tr("backport_title", { name: title.titleName }, `Backport ${title.titleName}`)} titleIcon={<Layers size={16} />} size="lg" bodyClassName="">
       {makeWayDialog}
       {stopGameDialog}
       <div className="space-y-4 p-4 text-sm">

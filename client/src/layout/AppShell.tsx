@@ -85,6 +85,7 @@ import { ensureOsNotificationPermission } from "../lib/osNotify";
 import { powerTick } from "../api/ps5";
 import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
+import { startSaveBackupWatch } from "../state/saveBackupRuns";
 import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
@@ -389,17 +390,25 @@ function useStatusPolling() {
     let misses = 0;
     // The probe is missing while the engine answers something else: journaled once per spell.
     let starved = false;
-    // Since when only the shell has vouched for the engine in this spell (0: it has not).
-    let shellVouchedSince = 0;
+    // Since when the engine has only been vouched for in this spell (0: it has not): by the
+    // shell, or by a browser with no connection free for the probe.
+    let vouchedSince = 0;
+    // A probe of this spell was sent and got nothing: those after it that wait for a connection
+    // wait behind requests a dead engine left hanging.
+    let sentForNothing = false;
     const tick = async () => {
-      const up = await engineApi.ping();
+      const ping = await engineApi.ping();
       if (cancelled) return;
+      const up = ping === "up";
       const before = useConnectionStore.getState().engineStatus;
       misses = up ? 0 : misses + 1;
       if (up) {
         noteEngineAnswered();
         starved = false;
-        shellVouchedSince = 0;
+        vouchedSince = 0;
+        sentForNothing = false;
+      } else if (ping === "none") {
+        sentForNothing = true;
       }
       // One slow probe is not an engine that went away: ask again in a second first.
       if (engineProbeVerdict(before, up, misses) === null) {
@@ -415,17 +424,19 @@ function useStatusPolling() {
       // nothing else heard from the engine lately and the shell cannot reach it either.
       if (!up && !starting && before !== "down") {
         const heardLately = engineAnsweredWithin();
+        const vouchedTooLong = shellAnswerExpired(vouchedSince);
         const down = await engineConfirmedDown({
           heardLately,
+          queued: ping === "queued" && !sentForNothing && !vouchedTooLong,
           shellProbe:
-            isTauriEnv() && !shellAnswerExpired(shellVouchedSince)
+            isTauriEnv() && !vouchedTooLong
               ? async () => (await engineDiagnose()).answering
               : null,
         });
         if (cancelled) return;
         if (!down) {
-          // Only the shell's word runs out: an answer the window itself got is the real thing.
-          if (!heardLately && !shellVouchedSince) shellVouchedSince = Date.now();
+          // Only that word runs out: an answer the window itself got is the real thing.
+          if (!heardLately && !vouchedSince) vouchedSince = Date.now();
           if (!starved) {
             starved = true;
             recordAppEvent({
@@ -1871,6 +1882,8 @@ export default function AppShell() {
     );
     // Automatic save backups are run by the engine; it backs up the consoles in this list.
     const stopSaveBackupSync = startSaveBackupSync();
+    // The save backups the engine runs, whoever started them, in the activity indicator (#1412).
+    const stopSaveBackupWatch = startSaveBackupWatch();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).
     const stopPayloadUpdateNotices = startPayloadUpdateNotices();
     // Subscribe-once: cross-store accumulator that credits running
@@ -1896,6 +1909,7 @@ export default function AppShell() {
       stopSharedPrefs();
       stopMeshShare();
       stopSaveBackupSync();
+      stopSaveBackupWatch();
       stopPayloadUpdateNotices();
     };
   }, []);

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
+import { NATIVE_COMPRESSED } from "./android-gradle-checksums.mjs";
 
 // The patch is a bash script run by the Android build on Linux; on Windows, CI's `bash` is not
 // one that runs it, so these tests are skipped there, like the other repo script tests that need
@@ -204,6 +205,19 @@ test("patching twice changes nothing, and an older patch starts again from the t
     );
     patch(root);
     assert.equal(readFileSync(activity, "utf8"), once);
+  } finally {
+    done();
+  }
+});
+
+test("the native code is compressed in the APK, by the very lines the checksums know, once", () => {
+  const [root, , done] = project();
+  try {
+    const file = join(root, "client/src-tauri/gen/android/app/build.gradle.kts");
+    writeFileSync(file, "android {\n}\n");
+    patch(root);
+    patch(root);
+    assert.equal(readFileSync(file, "utf8"), `android {\n}\n${NATIVE_COMPRESSED}`);
   } finally {
     done();
   }

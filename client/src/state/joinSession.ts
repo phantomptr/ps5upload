@@ -22,6 +22,11 @@ import { deviceId, dropPass, friendKeys, passFor } from "../lib/room/played";
 import { APP_VERSION } from "../lib/room/version";
 import { getEngineUrl } from "./engine";
 import { useJoinPresence } from "./joinPresence";
+import { setDeviceVideo } from "../pad/watchPlayer";
+import { deviceVideoForGuests } from "../lib/androidVideo";
+
+// The Android app's WebView may have no H.264 (the PlayStation Portal's): the device shows the picture.
+setDeviceVideo(deviceVideoForGuests);
 
 /** The app reaches the friend's engine through its own (an app page may not open a plain ws://
  *  to another machine: Android blocks cleartext, iOS ATS; its own loopback it may), the way the

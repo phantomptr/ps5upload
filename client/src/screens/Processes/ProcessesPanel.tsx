@@ -427,6 +427,7 @@ export function ProcessesPanel({ onCount }: { onCount?: (n: number | undefined) 
                 </Button>
               </>
             }
+            bodyClassName=""
           >
             <p className="p-5 text-xs text-[var(--color-muted)]">
               {confirmKill.kind === "app"

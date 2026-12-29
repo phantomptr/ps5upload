@@ -2886,7 +2886,8 @@ function GameDetailsModal({
     const controller = new AbortController();
     setLoading(true);
     setFetchError(null);
-    fetchTitleInfo(entry.titleId, controller.signal)
+    // Opened by hand: worth asking for again even if the internet was gone a moment ago.
+    fetchTitleInfo(entry.titleId, controller.signal, { rank: () => 0, retry: true })
       .then((result) => {
         if (controller.signal.aborted) return;
         setInfo(result);

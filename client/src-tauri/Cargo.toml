@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "14.0.14"
+version = "14.0.15"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -187,6 +187,8 @@ gtk = "0.19"
 # This Windows' build number: a window has to be shown before its webview on some (pip_window.rs).
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.101"
+# Esc before the web view sees it (commands/capture_guard.rs). Already in the tree through Tauri.
+webview2-com = "0.39"
 
 [dev-dependencies]
 # Matches the asset protocol's scope patterns the way Tauri does (asset_scope_tests in lib.rs).

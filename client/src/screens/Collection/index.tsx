@@ -35,6 +35,7 @@ import {
   SectionErrorBoundary,
 } from "../../components";
 import { pickPath } from "../../lib/pickPath";
+import { retryTitleLookups } from "../../lib/titleDetails";
 import {
   COLLECTION_FILTERS,
   COLLECTION_SORTS,
@@ -668,7 +669,10 @@ export default function CollectionScreen({ embedded = false }: { embedded?: bool
             size="sm"
             variant="primary"
             leftIcon={<RefreshCw size={12} />}
-            onClick={() => void startCollectionScan(false)}
+            onClick={() => {
+              retryTitleLookups();
+              void startCollectionScan(false);
+            }}
           >
             {tr("collection.scan", undefined, "Scan")}
           </Button>

@@ -55,6 +55,24 @@ describe("Copy to another user dialog", () => {
     expect(confirm).toContain(">Copy<");
   });
 
+  it("says what is not known about a backup from another PS5 before it is confirmed", () => {
+    const html = renderToStaticMarkup(
+      <CopyToUserView
+        game="Astro Bot"
+        source={{ kind: "backup", when: "today" }}
+        targets={[ben]}
+        state={{ step: "confirm", target: ben }}
+        note="Not tried."
+        onPick={noop}
+        onConfirm={noop}
+        onBack={noop}
+        onClose={noop}
+      />,
+    );
+    expect(html).toContain("Not tried.");
+    expect(view({ step: "confirm", target: ben })).not.toContain("copy-user-note");
+  });
+
   it("says beside a user whose account is not activated what the save may look like, and nothing for the others", () => {
     const html = (t: CopyTarget[], source: CopySource = fromAnn) =>
       renderToStaticMarkup(

@@ -134,9 +134,9 @@ fn zip_reports(files: &[PathBuf], dest: &Path) -> Result<usize, String> {
             .map_err(|e| format!("zip write: {e}"))?;
         n += 1;
     }
-    zw.finish().map_err(|e| format!("zip finish: {e}"))?;
+    let f = zw.finish().map_err(|e| format!("zip finish: {e}"))?;
     replacing
-        .commit()
+        .commit(f)
         .map_err(|e| format!("save {}: {e}", dest.display()))?;
     Ok(n)
 }

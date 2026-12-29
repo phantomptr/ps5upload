@@ -2110,12 +2110,17 @@ async fn release_handler(
 
 /// GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever
 /// started it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are
-/// paused), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the
+/// paused), `backup` (saves being backed up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the
 /// computer down (#1368).
 async fn at_work(State(queue): State<QueueState>) -> Json<serde_json::Value> {
+    // Off the async workers: the record's lock is held while a pass writes its file.
+    let backup = tokio::task::spawn_blocking(crate::save_backup_run::any_running)
+        .await
+        .unwrap_or(true);
     let why: Vec<&str> = [
         ("work", crate::helper_mirror::engine_busy()),
         ("queue", queue.unfinished()),
+        ("backup", backup),
         ("stream", crate::rp_stream_api::live_host().is_some()),
         ("room", crate::join::together_open()),
     ]

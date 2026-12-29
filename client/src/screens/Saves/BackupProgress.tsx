@@ -4,7 +4,6 @@ import { Activity, Play, RotateCcw, Square } from "lucide-react";
 import { Button, Modal, ProgressBar, SegmentedControl } from "../../components";
 import {
   saveBackupRunsApi,
-  type BackupPlace,
   type BackupRunSummary,
   type BackupRunsView,
   type BackupStep,
@@ -14,17 +13,20 @@ import { formatBytes } from "../../lib/format";
 import { formatDate, formatDuration } from "../../lib/formatDate";
 import {
   overall,
+  placeLabel,
   pressOnce,
   retryable,
   rows,
   shouldPoll,
   SpeedMeter,
   stoppedNote,
+  stoppedText,
+  whyLabel,
   type Row,
   type RowFilter,
-  type StoppedNote,
 } from "../../lib/backupProgress";
 import { useTr } from "../../state/lang";
+import { saveBackupChanged } from "../../state/saveBackupRuns";
 import { useSaveGameName } from "./gameNames";
 import { userHex } from "./saveUsers";
 
@@ -96,6 +98,7 @@ export function useBackupRuns(
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+    saveBackupChanged();
     await refresh();
   }, [which, refresh]);
   // One press at a time, until the run it started shows (a second press got "a backup is running").
@@ -109,6 +112,7 @@ export function useBackupRuns(
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e));
         }
+        saveBackupChanged();
         // The run starts in the background: ask again shortly to show it running.
         await new Promise((r) => window.setTimeout(r, 700));
         await refresh();
@@ -116,13 +120,6 @@ export function useBackupRuns(
     [which, refresh],
   );
   return { view, supported, error, refresh, cancel, again };
-}
-
-export function placeLabel(p: BackupPlace, tr: Tr): string {
-  if (p === "share")
-    return tr("backup_place_share", undefined, "Network share");
-  if (p === "drive") return tr("backup_place_drive", undefined, "PS5 drive");
-  return tr("backup_place_local", undefined, "This computer");
 }
 
 export function stepLabel(
@@ -147,27 +144,6 @@ export function stepLabel(
       return tr("backup_step_skipped", undefined, "Skipped");
     default:
       return tr("backup_step_waiting", undefined, "Waiting");
-  }
-}
-
-function whyLabel(code: string, tr: Tr): string {
-  switch (code) {
-    case "console_gone":
-      return tr(
-        "backup_why_console_gone",
-        undefined,
-        "the PS5 stopped answering",
-      );
-    case "interrupted":
-      return tr(
-        "backup_why_interrupted",
-        undefined,
-        "the app's engine stopped (closed or restarted)",
-      );
-    case "cancelled":
-      return tr("backup_why_cancelled", undefined, "it was cancelled");
-    default:
-      return tr("backup_why_other", undefined, "it did not finish");
   }
 }
 
@@ -204,20 +180,6 @@ function stateLabel(s: BackupRunSummary["state"], tr: Tr): string {
     default:
       return tr("backup_state_interrupted", undefined, "interrupted");
   }
-}
-
-/** "The last backup stopped after 7 of 66 saves: the PS5 stopped answering at 03:12." */
-export function stoppedText(note: StoppedNote, tr: Tr): string {
-  return tr(
-    "backup_stopped_note",
-    {
-      done: note.done,
-      total: note.total,
-      why: whyLabel(note.code, tr),
-      time: formatDate(note.at, "time-short"),
-    },
-    "The last backup stopped after {done} of {total} saves: {why} at {time}.",
-  );
 }
 
 /** On a backup card: what happened to a run that did not go through, with Continue, and the way

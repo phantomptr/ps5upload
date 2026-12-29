@@ -11302,6 +11302,10 @@ async fn cheats_engine_set_handler(Json(req): Json<CheatsEngineSetReq>) -> impl 
 struct CheatsRepoSearchQuery {
     #[serde(default)]
     query: String,
+    /// `1`: the user asked for this search, so a site that gave no answer a moment ago is asked
+    /// again now.
+    #[serde(default)]
+    retry: Option<String>,
 }
 
 async fn cheats_repos_list_handler(State(_state): State<AppState>) -> impl IntoResponse {
@@ -11313,11 +11317,13 @@ async fn cheats_repos_search_handler(
     State(_state): State<AppState>,
     Query(q): Query<CheatsRepoSearchQuery>,
 ) -> impl IntoResponse {
-    let r =
-        tokio::task::spawn_blocking(move || ps5upload_core::cheats::cheats_repo_search(&q.query))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r);
+    let retry = matches!(q.retry.as_deref(), Some("1") | Some("true"));
+    let r = tokio::task::spawn_blocking(move || {
+        ps5upload_core::cheats::cheats_repo_search(&q.query, retry)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
     match r {
         Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
@@ -14039,7 +14045,7 @@ async fn engine_version() -> impl IntoResponse {
     (StatusCode::OK, Json(api_types::EngineVersion::current()))
 }
 
-/// GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's
+/// GET /api/activity?since=<seq> — running jobs (a save backup too) and the endings after `since`, for the app's
 /// background watcher (see `activity`).
 async fn activity_handler(
     State(state): State<AppState>,
@@ -14068,6 +14074,12 @@ async fn activity_handler(
     active.extend(installs.jobs.running().iter().map(activity::install_active));
     active.extend(share::activity());
     active.extend(join::self_play::activity());
+    // Off the async workers: the record's lock is held while a pass writes its file.
+    active.extend(
+        tokio::task::spawn_blocking(save_backup_run::activity)
+            .await
+            .unwrap_or_default(),
+    );
     Json(activity::snapshot(q.since, active))
 }
 
@@ -15229,6 +15241,10 @@ fn build_app_and_mcp(
         // What a backup run is doing and did, kept as it goes (#895).
         .route("/api/save-backup/runs", get(save_backup_pass::get_runs))
         .route(
+            "/api/save-backup/runs/now",
+            get(save_backup_pass::get_runs_now),
+        )
+        .route(
             "/api/save-backup/runs/cancel",
             post(save_backup_pass::post_cancel),
         )
@@ -15301,6 +15317,12 @@ fn build_app_and_mcp(
             "/api/save-backup/restore-to-user",
             post(save_copy::post_restore_to_user),
         )
+        // A backup made on another PS5, which can be off (#1101).
+        .route(
+            "/api/save-backup/restore-to-console",
+            post(save_copy::post_restore_to_console),
+        )
+        .route("/api/save-backup/consoles", get(save_backup::get_consoles))
         .route(
             "/api/save-backup/copy-console",
             post(save_copy::post_copy_console),
