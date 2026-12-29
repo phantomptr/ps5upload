@@ -647,5 +647,8 @@
   "tour.ask.t2": "重新啟動和關機會詢問兩次",
   "alt.ask": "輸入了「wake the living room」的輸入列，以及只有一個喚醒按鈕的卡片。",
   "play.phones.t5": "只想給別人看？<b>分享你的畫面</b>會給你一個連結：朋友在瀏覽器裡觀看，不需要安裝任何東西",
-  "rooms.s1.text2": "在 <b>暢玩</b> 中開啟 <b>房間清單</b>，按 <b>開啟房間</b>。它會開始串流並開啟你的房間，附帶可分享的房間連結、QR 碼和房間代碼。"
+  "rooms.s1.text2": "在 <b>暢玩</b> 中開啟 <b>房間清單</b>，按 <b>開啟房間</b>。它會開始串流並開啟你的房間，附帶可分享的房間連結、QR 碼和房間代碼。",
+  "download.mirror.button": "從 SourceForge 下載",
+  "download.mirror.text": "最新版本也可以在 SourceForge 下載。打開版本號最大的資料夾即可，檔案完全相同。",
+  "download.mirror.title": "GitHub 下載慢或打不開？"
 }

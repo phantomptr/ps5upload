@@ -647,5 +647,8 @@
   "tour.ask.t2": "Vor Neustart und Ausschalten wird zweimal gefragt",
   "alt.ask": "Die Eingabezeile mit „wake the living room“ und einer Karte mit einem Knopf zum Aufwecken.",
   "play.phones.t5": "Willst du es nur zeigen? <b>Bildschirm teilen</b> gibt dir einen Link: Freunde schauen im Browser zu, ohne etwas zu installieren",
-  "rooms.s1.text2": "Öffne in <b>Spielen</b> den Tab <b>Räume</b> und drück <b>Raum öffnen</b>. Das startet den Stream und öffnet deinen Raum, mit einem Raumlink, einem QR-Code und einem Raumcode zum Teilen."
+  "rooms.s1.text2": "Öffne in <b>Spielen</b> den Tab <b>Räume</b> und drück <b>Raum öffnen</b>. Das startet den Stream und öffnet deinen Raum, mit einem Raumlink, einem QR-Code und einem Raumcode zum Teilen.",
+  "download.mirror.button": "Von SourceForge herunterladen",
+  "download.mirror.text": "Die neueste Version gibt es auch auf SourceForge. Öffne den Ordner mit der höchsten Versionsnummer; die Dateien sind dieselben.",
+  "download.mirror.title": "GitHub langsam oder gesperrt?"
 }

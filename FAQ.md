@@ -1689,6 +1689,14 @@ With a free Apple ID an app runs for 7 days at a time. AltStore re-signs it auto
 your computer runs AltServer on the same Wi-Fi (or tap **Refresh All** in AltStore). If you let it
 lapse, the app will not open until you refresh it; your settings stay.
 
+**Q: GitHub is slow or blocked where I am. Where else can I download PS5Upload?**
+From SourceForge: https://sourceforge.net/projects/phantomptr/files/PS5Upload/. Open the folder with the highest version number and take the
+file for your computer or phone. They are the same files as on GitHub, copied there shortly after each
+release.
+
+GitHub 下载慢或打不开时，可以从上面的 SourceForge 链接下载：打开版本号最大的文件夹，选择适合你的电脑或手机的文件。
+文件与 GitHub 上的完全相同。
+
 **Q: Can AltStore, SideStore or Feather update the app for me?**
 Yes. Add this source once, and the app shows up there with its updates:
 

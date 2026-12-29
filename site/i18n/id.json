@@ -647,5 +647,8 @@
   "tour.ask.t2": "Mulai ulang dan matikan ditanyakan dua kali",
   "alt.ask": "Bilah dengan tulisan “wake the living room” dan kartu dengan satu tombol untuk membangunkan.",
   "play.phones.t5": "Hanya ingin memperlihatkan? <b>Bagikan layar Anda</b> memberi Anda tautan: teman menonton di browser mereka, tanpa memasang apa pun",
-  "rooms.s1.text2": "Di <b>Main</b>, buka <b>Ruang</b> dan tekan <b>Buka ruang</b>. Ini memulai stream dan membuka ruang Anda, dengan tautan ruang, kode QR, dan kode ruang untuk dibagikan."
+  "rooms.s1.text2": "Di <b>Main</b>, buka <b>Ruang</b> dan tekan <b>Buka ruang</b>. Ini memulai stream dan membuka ruang Anda, dengan tautan ruang, kode QR, dan kode ruang untuk dibagikan.",
+  "download.mirror.button": "Unduh dari SourceForge",
+  "download.mirror.text": "Versi terbaru juga ada di SourceForge. Buka folder dengan nomor versi tertinggi; filenya sama.",
+  "download.mirror.title": "GitHub lambat atau diblokir?"
 }
