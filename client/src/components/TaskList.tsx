@@ -10,6 +10,7 @@
  * long-running operation across the app into one live list.
  */
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import {
   Upload,
   Download,
@@ -60,6 +61,7 @@ import {
 import { formatBytes } from "../lib/format";
 import { useRosterStore } from "../state/roster";
 import { consoleAddr } from "../lib/addr";
+import { routeForTask } from "../state/activitySummary";
 import { commandTask, taskCapabilities } from "../state/taskControls";
 import { formatDuration } from "../lib/formatDate";
 
@@ -342,6 +344,15 @@ export function TaskRow({ task }: { task: Task }) {
         <span className="font-medium">
           {statusLabel(task.status, tr)}
         </span>
+        {task.control?.owner === "save-backup-run" && (
+          <Link
+            to={routeForTask(task)}
+            className="ms-auto text-[var(--color-accent)] hover:underline"
+            data-testid="task-backup-progress"
+          >
+            {tr("backup_progress_open", undefined, "Backup progress")}
+          </Link>
+        )}
       </div>
 
       {/* Error message */}

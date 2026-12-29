@@ -85,6 +85,7 @@ import { ensureOsNotificationPermission } from "../lib/osNotify";
 import { powerTick } from "../api/ps5";
 import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
+import { startSaveBackupWatch } from "../state/saveBackupRuns";
 import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
@@ -1871,6 +1872,8 @@ export default function AppShell() {
     );
     // Automatic save backups are run by the engine; it backs up the consoles in this list.
     const stopSaveBackupSync = startSaveBackupSync();
+    // The save backups the engine runs, whoever started them, in the activity indicator (#1412).
+    const stopSaveBackupWatch = startSaveBackupWatch();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).
     const stopPayloadUpdateNotices = startPayloadUpdateNotices();
     // Subscribe-once: cross-store accumulator that credits running
@@ -1896,6 +1899,7 @@ export default function AppShell() {
       stopSharedPrefs();
       stopMeshShare();
       stopSaveBackupSync();
+      stopSaveBackupWatch();
       stopPayloadUpdateNotices();
     };
   }, []);

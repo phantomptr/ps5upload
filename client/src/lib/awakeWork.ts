@@ -1,3 +1,4 @@
+import { engineIsOnThisDevice } from "../state/engine";
 import type { Task, TaskKind, TaskStatus } from "../state/tasks";
 
 /** Work that must not be cut short by the computer or the PS5 going to sleep: anything that
@@ -29,7 +30,10 @@ const LIVE: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
 ]);
 
 function keepsAwake(t: Task): boolean {
-  return AWAKE_KINDS.has(t.kind) && LIVE.has(t.status);
+  if (!AWAKE_KINDS.has(t.kind) || !LIVE.has(t.status)) return false;
+  // A save backup the engine runs goes on without this app when the engine is somewhere else: a
+  // phone that only looks on need not keep its screen lit for it.
+  return t.control?.owner !== "save-backup-run" || engineIsOnThisDevice();
 }
 
 /** Whether this computer should stay awake: any upload, install, copy or build is live. */

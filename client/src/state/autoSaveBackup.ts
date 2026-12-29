@@ -5,6 +5,7 @@ import { hostOf } from "../lib/addr";
 import { safeGetItem, safeRemoveItem } from "../lib/safeStorage";
 import { log } from "./logs";
 import { useRosterStore } from "./roster";
+import { saveBackupChanged } from "./saveBackupRuns";
 import { NOOP_RELOAD, registerSettingReload } from "../lib/liveSettings";
 
 /**
@@ -171,6 +172,7 @@ export const useAutoSaveBackupStore = create<AutoSaveBackupState>((set, get) => 
     try {
       const v = await saveBackupApi.runNow();
       set({ settings: v.settings, status: { ...v.status, running: true }, error: null });
+      saveBackupChanged();
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
     }

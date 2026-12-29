@@ -14039,7 +14039,7 @@ async fn engine_version() -> impl IntoResponse {
     (StatusCode::OK, Json(api_types::EngineVersion::current()))
 }
 
-/// GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's
+/// GET /api/activity?since=<seq> — running jobs (a save backup too) and the endings after `since`, for the app's
 /// background watcher (see `activity`).
 async fn activity_handler(
     State(state): State<AppState>,
@@ -14068,6 +14068,12 @@ async fn activity_handler(
     active.extend(installs.jobs.running().iter().map(activity::install_active));
     active.extend(share::activity());
     active.extend(join::self_play::activity());
+    // Off the async workers: the record's lock is held while a pass writes its file.
+    active.extend(
+        tokio::task::spawn_blocking(save_backup_run::activity)
+            .await
+            .unwrap_or_default(),
+    );
     Json(activity::snapshot(q.since, active))
 }
 
@@ -15228,6 +15234,10 @@ fn build_app_and_mcp(
         )
         // What a backup run is doing and did, kept as it goes (#895).
         .route("/api/save-backup/runs", get(save_backup_pass::get_runs))
+        .route(
+            "/api/save-backup/runs/now",
+            get(save_backup_pass::get_runs_now),
+        )
         .route(
             "/api/save-backup/runs/cancel",
             post(save_backup_pass::post_cancel),

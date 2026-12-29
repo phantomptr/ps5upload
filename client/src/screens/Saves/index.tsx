@@ -4,7 +4,7 @@ import { isAndroid } from "../../lib/platform";
 import { backupStamp, inBackupFolder } from "./backupStamp";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 // useEffect is consumed inside SaveThumbnail below.
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { gamePath, hasTitleId } from "../../lib/gamePage";
 import {
   ArrowLeftRight,
@@ -28,7 +28,7 @@ import {
   MoreHorizontal,
   Search,
 } from "lucide-react";
-import { saveBackupApi, type NowStep } from "../../api/saveBackup";
+import { saveBackupApi, type BackupWhich, type NowStep } from "../../api/saveBackup";
 import { SaveBackupsList } from "../GameHub/SaveBackupsList";
 import { agoText, backupKey, nowStepText } from "./backupStatus";
 import { newestBackup, noteUsbBackup, readUsbDates, usbDateOf } from "./usbBackupDates";
@@ -145,6 +145,7 @@ import { exportDests, type ExportDest } from "./BackupLayoutChoice";
 import ExportDestDialog from "./ExportDestDialog";
 import { engineIsOnThisDevice } from "../../state/engine";
 import AutoBackupCard, { consoleDriveLabel } from "./AutoBackupCard";
+import { BackupProgressModal } from "./BackupProgress";
 import OfflineBackups, { BackupRows, type LatestBackup } from "./OfflineBackups";
 import { hasNoSaveHere } from "./missingBackups";
 import ServerBackupCard from "./ServerBackupCard";
@@ -198,6 +199,24 @@ export default function SavesScreen() {
   const autoSettings = useAutoSaveBackupStore((st) => st.settings);
   const serverSettings = useServerBackupStore((st) => st.settings);
   const shareDests = exportDests(autoSettings, serverSettings);
+  // `?backup=share|local`, from a running backup's row in Activity (#1412): its progress opens,
+  // whatever is folded and with the PS5 off too. The parameter is then dropped, or the app would
+  // open on it at the next start.
+  const [params, setParams] = useSearchParams();
+  const [progressOf, setProgressOf] = useState<BackupWhich | null>(null);
+  const askedProgress = params.get("backup");
+  useEffect(() => {
+    if (askedProgress !== "share" && askedProgress !== "local") return;
+    setProgressOf(askedProgress);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("backup");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [askedProgress, setParams]);
   const hasOtherConsole = useRosterStore((r) => r.profiles.length > 1);
   // Restore…: the save whose backups are shown.
   const [restoreOf, setRestoreOf] = useState<SaveEntry | null>(null);
@@ -1336,6 +1355,9 @@ export default function SavesScreen() {
     <div className="app-page">
       {confirmDialogNode}
       {folderDialog}
+      {progressOf && (
+        <BackupProgressModal which={progressOf} open onClose={() => setProgressOf(null)} owners={owners} />
+      )}
       <PageHeader
         icon={Save}
         title={tr("saves_title", undefined, "Save Data")}

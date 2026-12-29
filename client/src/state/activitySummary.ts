@@ -147,6 +147,8 @@ export function routeForTask(task: Task): string {
   if (k.startsWith("fs-") || k === "download") return "/files";
   if (k.startsWith("pkg-") || k === "install-batch") return "/send";
   if (k.startsWith("backup-")) return "/files?view=snapshots";
+  // A save backup the engine runs: Save Data with its Backup progress open (#1412).
+  if (task.control?.owner === "save-backup-run") return `/saves?backup=${task.control.which}`;
   if (k.startsWith("save-")) return "/saves";
   if (k === "fpkg-convert" || k === "ffpfsc-compress") return "/workshop";
   if (k === "backport-patch" || k.startsWith("fakelib-")) return "/games";

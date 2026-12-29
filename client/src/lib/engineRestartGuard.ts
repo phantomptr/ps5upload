@@ -11,7 +11,7 @@ import { engineRunningWork, type EngineRunningWork, type EngineWorkItem } from "
 type Tr = (key: string, vars?: Record<string, string | number>, fallback?: string) => string;
 
 /** What one running job is, in the words the question uses. */
-export type RunningWorkKind = "conversion" | "upload" | "download" | "install" | "job";
+export type RunningWorkKind = "conversion" | "upload" | "download" | "install" | "backup" | "job";
 
 /** The kind of a running engine job. The app's own task for it knows best (the engine calls a
  *  conversion just a "job"); without one, what the engine calls it. */
@@ -21,6 +21,7 @@ export function runningWorkKind(item: EngineWorkItem, tasks: readonly Task[]): R
   if (task?.kind === "download" || item.kind === "download") return "download";
   if (task?.kind.startsWith("upload-") || item.kind === "upload") return "upload";
   if (task?.kind.startsWith("pkg-") || item.kind === "install") return "install";
+  if (item.kind === "save-backup") return "backup";
   return "job";
 }
 
@@ -43,6 +44,12 @@ export function restartWarning(tr: Tr, active: readonly EngineWorkItem[], tasks:
       return tr("engine_restart_busy_download", undefined, "A download is running. Restarting the engine stops it.");
     case "install":
       return tr("engine_restart_busy_install", undefined, "An install is running. Restarting the engine ends it.");
+    case "backup":
+      return tr(
+        "engine_restart_busy_backup",
+        undefined,
+        "A save backup is running. Restarting the engine stops it; you can continue it in Save Data.",
+      );
     case "job":
       return tr("engine_restart_busy_job", undefined, "A job is running. Restarting the engine ends it.");
   }

@@ -23139,7 +23139,7 @@
     },
     "/api/activity": {
       "get": {
-        "description": "GET /api/activity?since=<seq> — running jobs and the endings after `since`, for the app's\nbackground watcher (see `activity`).",
+        "description": "GET /api/activity?since=<seq> — running jobs (a save backup too) and the endings after `since`, for the app's\nbackground watcher (see `activity`).",
         "parameters": [
           {
             "in": "query",
@@ -23169,7 +23169,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Running jobs and the endings after `since`, for the app's background watcher (see `activity`)",
+        "summary": "Running jobs (a save backup too) and the endings after `since`, for the app's background watcher (see `activity`)",
         "tags": [
           "jobs"
         ],
@@ -23990,7 +23990,7 @@
     },
     "/api/at-work": {
       "get": {
-        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the\ncomputer down (#1368).",
+        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `backup` (saves being backed up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the\ncomputer down (#1368).",
         "responses": {
           "200": {
             "content": {
@@ -64147,6 +64147,41 @@
           }
         },
         "summary": "Continue the last save backup run, or retry some of its saves",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/save-backup/runs/now": {
+      "get": {
+        "description": "`GET /api/save-backup/runs/now` — the last run of each kind in short, running or not, without\nits saves: `{share, local, now}` (null: none yet). Small enough to ask for every few seconds.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The last run of each kind in short, running or not, without its saves: `{share, local, now}` (null: none yet)",
         "tags": [
           "saves"
         ],

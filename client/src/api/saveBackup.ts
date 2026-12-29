@@ -323,7 +323,17 @@ export interface BackupRunsView {
   now: number;
 }
 
+/** `GET /api/save-backup/runs/now`: the last run of each kind in short, running or not. An engine
+ *  before 14.0.17 has no such route (the call throws). */
+export interface BackupRunsNow {
+  share: BackupRunSummary | null;
+  local: BackupRunSummary | null;
+  /** The engine's clock (Unix ms) when it answered. */
+  now: number;
+}
+
 export const saveBackupRunsApi = {
+  now: () => call<BackupRunsNow>("/runs/now"),
   view: (which: BackupWhich) => call<BackupRunsView>(`/runs?which=${which}`),
   cancel: (which: BackupWhich) =>
     call<{ cancelled: boolean }>("/runs/cancel", { method: "POST", body: JSON.stringify({ which }) }),

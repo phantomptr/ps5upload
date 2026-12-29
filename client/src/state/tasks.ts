@@ -149,7 +149,9 @@ export type TaskControlRef =
   // A file going from this browser to the engine (lib/browserStaging): Cancel stops the upload.
   | { owner: "browser-staging"; stagingId: string }
   // A task started on the console's own page: Cancel asks the console to stop it.
-  | { owner: "console-task"; host: string; taskId: string; cancellable: boolean };
+  | { owner: "console-task"; host: string; taskId: string; cancellable: boolean }
+  // A save backup the engine runs, whoever started it (state/saveBackupRuns): Cancel stops the run.
+  | { owner: "save-backup-run"; which: "share" | "local" };
 
 /** Per-kind specifics. Kept loose (record of string→unknown) so each
  *  feature can store what it needs without forcing a union. The typed
@@ -240,7 +242,10 @@ function loadInitial(): Task[] {
     // Mark as "interrupted" so the user sees what happened + can retry.
     // A console page's task is not this app's to interrupt: it keeps running on the console, and
     // the next read lists it again if it does (state/consoleTasks).
-    const tasks = parsed.tasks.filter((t) => t.kind !== "console-task" || isTerminal(t.status));
+    // The same for a save backup the engine runs (state/saveBackupRuns).
+    const tasks = parsed.tasks.filter(
+      (t) => (t.kind !== "console-task" && t.control?.owner !== "save-backup-run") || isTerminal(t.status),
+    );
     return tasks.map((t) => {
       if (isTerminal(t.status)) return t;
       interruptedAtLoad.add(t.id);
