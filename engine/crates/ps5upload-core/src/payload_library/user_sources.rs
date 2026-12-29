@@ -947,6 +947,9 @@ impl Library {
     /// rate limit or cannot be reached, the other sources on it are not asked in this pass.
     pub fn user_sources(&self, check: bool, force: bool) -> Result<Vec<UserSource>, SourceError> {
         let repos = self.read_repo_file()?.repos;
+        if check {
+            crate::internet::ask_again();
+        }
         let mut host_errors: HashMap<String, SourceError> = HashMap::new();
         let mut out = Vec::with_capacity(repos.len());
         for repo in &repos {
@@ -982,6 +985,7 @@ impl Library {
     /// already added uses its list from the last ten minutes.
     pub fn preview_user_source(&self, url: &str) -> Result<SourcePreview, SourceError> {
         let p = parse_project_url(url)?;
+        crate::internet::ask_again();
         let id = p.id();
         let existing = self
             .read_repo_file()?
@@ -1110,6 +1114,7 @@ impl Library {
                 "Pick the file this source downloads first.",
             ));
         }
+        crate::internet::ask_again();
         let p = ProjectRef::of_repo(&repo);
         let list = match self.source_release_list(&repo, false, None) {
             (Some((list, _)), _) => list,

@@ -11302,6 +11302,10 @@ async fn cheats_engine_set_handler(Json(req): Json<CheatsEngineSetReq>) -> impl 
 struct CheatsRepoSearchQuery {
     #[serde(default)]
     query: String,
+    /// `1`: the user asked for this search, so a site that gave no answer a moment ago is asked
+    /// again now.
+    #[serde(default)]
+    retry: Option<String>,
 }
 
 async fn cheats_repos_list_handler(State(_state): State<AppState>) -> impl IntoResponse {
@@ -11313,11 +11317,13 @@ async fn cheats_repos_search_handler(
     State(_state): State<AppState>,
     Query(q): Query<CheatsRepoSearchQuery>,
 ) -> impl IntoResponse {
-    let r =
-        tokio::task::spawn_blocking(move || ps5upload_core::cheats::cheats_repo_search(&q.query))
-            .await
-            .map_err(anyhow::Error::from)
-            .and_then(|r| r);
+    let retry = matches!(q.retry.as_deref(), Some("1") | Some("true"));
+    let r = tokio::task::spawn_blocking(move || {
+        ps5upload_core::cheats::cheats_repo_search(&q.query, retry)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
     match r {
         Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),

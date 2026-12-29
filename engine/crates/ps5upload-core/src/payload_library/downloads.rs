@@ -68,6 +68,7 @@ impl Library {
                 "Only a payload of the catalogue is downloaded here.",
             ));
         }
+        crate::internet::ask_again();
         match self.download_from(&entry, tag, file, false) {
             // The release list is kept an hour, and a project can replace a release's file under
             // the same tag: ask for the list again, once.

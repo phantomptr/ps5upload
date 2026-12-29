@@ -392,10 +392,10 @@ impl Library {
             return Ok(list_release(&entry, None));
         }
         let cache_path = self.cache_path(&entry.id, "release.json");
-        if !force_refresh {
-            if let Some((release, age)) = read_cached::<GithubRelease>(&cache_path, true) {
-                return Ok(release_to_info(&entry, &release, age, None));
-            }
+        if force_refresh {
+            crate::internet::ask_again();
+        } else if let Some((release, age)) = read_cached::<GithubRelease>(&cache_path, true) {
+            return Ok(release_to_info(&entry, &release, age, None));
         }
         check_catalogue_host(&entry)?;
 
@@ -491,10 +491,10 @@ impl Library {
                 .map(|r| release_to_info(&entry, r, age, why.map(str::to_string)))
                 .collect()
         };
-        if !force_refresh {
-            if let Some((list, age)) = read_cached::<Vec<GithubRelease>>(&cache_path, true) {
-                return Ok(infos(&list, age, None));
-            }
+        if force_refresh {
+            crate::internet::ask_again();
+        } else if let Some((list, age)) = read_cached::<Vec<GithubRelease>>(&cache_path, true) {
+            return Ok(infos(&list, age, None));
         }
         check_catalogue_host(&entry)?;
 

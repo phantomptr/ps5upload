@@ -19,10 +19,15 @@
 //! unknown ones, and serves images off `cdn.prosperopatches.com`
 //! (whitelisted in the renderer's `img-src`).
 //!
+//! Without internet the sites are left alone for a while, as the engine does
+//! ([`ps5upload_core::internet`]).
+//!
 //! Body size is capped to keep a hostile origin (or a misbehaving
 //! redirect chain landing somewhere unexpected) from filling memory.
 
 use std::time::Duration;
+
+use ps5upload_core::internet::{self, NoAnswer};
 
 /// Public title-info hosts we will fetch on behalf of the renderer.
 /// PROSPEROPatches covers PS5 (PPSA#####); ORBISPatches covers PS4
@@ -48,7 +53,7 @@ const USER_AGENT: &str = concat!(
 );
 
 #[tauri::command]
-pub async fn title_meta_fetch(url: String) -> Result<String, String> {
+pub async fn title_meta_fetch(url: String, retry: Option<bool>) -> Result<String, String> {
     let parsed = reqwest::Url::parse(&url).map_err(|e| format!("invalid url: {e}"))?;
 
     if parsed.scheme() != "https" {
@@ -60,6 +65,13 @@ pub async fn title_meta_fetch(url: String) -> Result<String, String> {
     if !ALLOWED_HOSTS.contains(&host) {
         return Err(format!("host not in allowlist: {host}"));
     }
+
+    // Worded as the engine's route words it: the page reads the wait from it.
+    let offline = |no: NoAnswer| format!("title-meta offline for {} s: {no}", no.wait_secs());
+    if retry == Some(true) {
+        internet::ask_again();
+    }
+    let ask = internet::sites().ask(host).map_err(offline)?;
 
     let client = reqwest::Client::builder()
         .timeout(REQUEST_TIMEOUT)
@@ -75,12 +87,22 @@ pub async fn title_meta_fetch(url: String) -> Result<String, String> {
         .build()
         .map_err(|e| format!("title-meta client init: {e}"))?;
 
-    let resp = client
-        .get(parsed)
+    let sent = client
+        .get(parsed.clone())
         .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml")
         .send()
-        .await
-        .map_err(|e| format!("title-meta fetch: {e}"))?;
+        .await;
+    let resp = match sent {
+        Ok(resp) => {
+            ask.answered();
+            resp
+        }
+        Err(e) if e.is_connect() || e.is_timeout() => return Err(offline(ask.unanswered(e))),
+        Err(e) => {
+            ask.answered();
+            return Err(format!("title-meta fetch: {e}"));
+        }
+    };
 
     let status = resp.status();
     if !status.is_success() {

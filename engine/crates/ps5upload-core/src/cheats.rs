@@ -576,10 +576,15 @@ const REPO_FETCH_MAX: u64 = 64 * 1024 * 1024;
 
 fn repo_fetch(url: &str) -> Result<Vec<u8>> {
     let config = ureq::Agent::config_builder()
+        .timeout_connect(Some(std::time::Duration::from_secs(8)))
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         .build();
     let agent = ureq::Agent::new_with_config(config);
-    let resp = agent.get(url).header("User-Agent", "ps5upload").call()?;
+    // Offline, the first list waits and the others of its site fail at once: a search used to wait
+    // for each of them, 40 s and more (#1406).
+    let resp = crate::internet::call(url, || {
+        agent.get(url).header("User-Agent", "ps5upload").call()
+    })?;
     // The largest thing fetched is the game-patch archive (a few MiB); a server that keeps
     // sending is refused at the cap instead of filling memory.
     Ok(crate::net::read_to_end_capped(
@@ -711,7 +716,13 @@ fn search_failed(read: usize, failures: &[String]) -> Option<anyhow::Error> {
 /// Search all community repos for cheat entries matching `query`.
 /// `query` may match either the filename (e.g. a CUSA ID) or the game
 /// title. Matching is case-insensitive substring.
-pub fn cheats_repo_search(query: &str) -> Result<CheatRepoSearchResponse> {
+///
+/// `retry`: the user asked for this search, so a site that gave no answer a moment ago is asked
+/// again ([`crate::internet`]).
+pub fn cheats_repo_search(query: &str, retry: bool) -> Result<CheatRepoSearchResponse> {
+    if retry {
+        crate::internet::ask_again();
+    }
     let mut entries: Vec<CheatRepoEntry> = Vec::new();
     // De-duplicate by filename across every repo. `Vec::dedup_by` only
     // collapses *adjacent* duplicates, so it never caught the case it
@@ -835,6 +846,7 @@ pub fn cheats_repo_download(
         .find(|r| r.id == repo_id)
         .ok_or_else(|| anyhow::anyhow!("unknown repo: {repo_id}"))?;
 
+    crate::internet::ask_again();
     if repo.id == PS_GAME_PATCH_REPO {
         let files = patch_archive()?;
         let Some((name, _, bytes)) = files

@@ -4,12 +4,16 @@
 //!
 //! Only a title page on the two title sites is fetched (`https://<site>/<Game ID>`), never a
 //! redirect, and at most 1 MiB, so the route cannot be turned into a way to reach other hosts.
+//!
+//! Without internet, only one request in a while waits for a site ([`ps5upload_core::internet`]):
+//! the others are answered 503 at once, with the seconds until it is worth asking again.
 
 use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use ps5upload_core::internet::{self, CallError, NoAnswer, Sites};
 use serde::Deserialize;
 
 use crate::json_err;
@@ -21,6 +25,18 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 #[derive(Deserialize)]
 pub(crate) struct FetchReq {
     url: String,
+    /// The user asked for it: ask the site even if it gave no answer a moment ago.
+    #[serde(default)]
+    retry: bool,
+}
+
+/// What the web UI reads the wait from (client/src/lib/titleDetails.ts); the desktop command
+/// (src-tauri commands/title_meta.rs) words it the same.
+fn offline(no: &NoAnswer) -> (StatusCode, String) {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("title-meta offline for {} s: {no}", no.wait_secs()),
+    )
 }
 
 /// A Game ID as the title sites name their pages: four capital letters and five digits.
@@ -46,26 +62,32 @@ fn allowed(url: &str) -> Result<String, &'static str> {
 
 /// The page's HTML, or `Err((status, why))`. A page the site does not have is an error, as the
 /// desktop command answers it (the caller then remembers that the game has no page).
-fn fetch_page(url: &str) -> Result<String, (StatusCode, String)> {
+fn fetch_page(sites: &Sites, url: &str) -> Result<String, (StatusCode, String)> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .http_status_as_error(false)
         .max_redirects(0)
         .build()
         .into();
-    let mut resp = agent
-        .get(url)
-        .header(
-            "User-Agent",
-            concat!(
-                "ps5upload/",
-                env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/phantomptr/ps5upload)"
-            ),
-        )
-        .header("Accept", "text/html,application/xhtml+xml")
-        .call()
-        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("title-meta fetch: {e}")))?;
+    let mut resp = sites
+        .call(url, || {
+            agent
+                .get(url)
+                .header(
+                    "User-Agent",
+                    concat!(
+                        "ps5upload/",
+                        env!("CARGO_PKG_VERSION"),
+                        " (+https://github.com/phantomptr/ps5upload)"
+                    ),
+                )
+                .header("Accept", "text/html,application/xhtml+xml")
+                .call()
+        })
+        .map_err(|e| match e {
+            CallError::NoAnswer(no) => offline(&no),
+            CallError::Other(e) => (StatusCode::BAD_GATEWAY, format!("title-meta fetch: {e}")),
+        })?;
     let status = resp.status();
     if !status.is_success() {
         return Err((
@@ -85,16 +107,20 @@ fn fetch_page(url: &str) -> Result<String, (StatusCode, String)> {
         })
 }
 
-/// `POST /api/title-meta/fetch {url}`: a game's page on a title site, answered as `{html}`. The
-/// web UI's Game details read the game's name and cover from it. Only
+/// `POST /api/title-meta/fetch {url, retry?}`: a game's page on a title site, answered as
+/// `{html}`. The web UI's Game details read the game's name and cover from it. Only
 /// `https://prosperopatches.com/<Game ID>` and `https://orbispatches.com/<Game ID>`; no
-/// redirects; 1 MiB at most.
+/// redirects; 1 MiB at most. A site that gave no answer is not asked for a few minutes: 503 at
+/// once, unless `retry`.
 pub(crate) async fn fetch_handler(Json(req): Json<FetchReq>) -> Response {
     let url = match allowed(req.url.trim()) {
         Ok(url) => url,
         Err(why) => return json_err(StatusCode::BAD_REQUEST, why).into_response(),
     };
-    match tokio::task::spawn_blocking(move || fetch_page(&url)).await {
+    if req.retry {
+        internet::ask_again();
+    }
+    match tokio::task::spawn_blocking(move || fetch_page(internet::sites(), &url)).await {
         Ok(Ok(html)) => Json(serde_json::json!({ "html": html })).into_response(),
         Ok(Err((status, why))) => json_err(status, why).into_response(),
         Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -141,5 +167,23 @@ mod tests {
         // Multi-byte input of the right length must not panic on a slice boundary.
         assert!(!is_game_id("ééééa"));
         assert!(!is_game_id("aéééé"));
+    }
+
+    /// A site that gave no answer: the next page is refused at once, with the wait, in the words
+    /// the web UI reads.
+    #[test]
+    fn a_site_that_gave_no_answer_is_not_waited_for_again() {
+        let sites = Sites::default();
+        let Ok(ask) = sites.ask("orbispatches.com") else {
+            panic!("a new list pauses nothing")
+        };
+        ask.unanswered("no name");
+        // Nothing here reaches the site: `call` refuses before the request is made.
+        let (status, why) = fetch_page(&sites, "https://orbispatches.com/CUSA57609").unwrap_err();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(
+            why.starts_with("title-meta offline for 60 s: orbispatches.com"),
+            "{why}"
+        );
     }
 }

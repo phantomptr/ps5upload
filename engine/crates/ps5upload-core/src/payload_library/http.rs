@@ -80,7 +80,9 @@ pub trait HttpClient: Send + Sync {
         -> Result<HttpResponse, String>;
 }
 
-/// The real client. ureq reads `HTTPS_PROXY` and friends from the environment, as before.
+/// The real client. ureq reads `HTTPS_PROXY` and friends from the environment, as before. A host
+/// that gave no answer to a metadata request is left alone for a while ([`crate::internet`]); what
+/// the user asks for by hand calls [`crate::internet::ask_again`] first.
 pub struct UreqClient {
     metadata: ureq::Agent,
     download: ureq::Agent,
@@ -130,7 +132,12 @@ impl HttpClient for UreqClient {
         if let Some(a) = accept {
             req = req.header("Accept", a);
         }
-        let resp = req.call().map_err(|e| e.to_string())?;
+        let resp = match kind {
+            FetchKind::Metadata => {
+                crate::internet::call(url, || req.call()).map_err(|e| e.to_string())
+            }
+            FetchKind::Download => req.call().map_err(|e| e.to_string()),
+        }?;
         let header = |name: &str| {
             resp.headers()
                 .get(name)
