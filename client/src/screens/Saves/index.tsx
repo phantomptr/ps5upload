@@ -131,7 +131,7 @@ import {
   type SyncLink,
 } from "./saveList";
 import { FoldSection } from "../../components/FoldSection";
-import { fetchTitleInfo } from "../../lib/titleDetails";
+import { fetchTitleInfo, retryTitleLookups } from "../../lib/titleDetails";
 import { mgmtAddr } from "../../lib/addr";
 import { useStaleHostGuard } from "../../lib/staleHostGuard";
 import { pickSaveDest as saveDialog } from "../../lib/pickSaveDest";
@@ -1446,7 +1446,10 @@ export default function SavesScreen() {
               variant="secondary"
               size="sm"
               leftIcon={<RefreshCw size={12} />}
-              onClick={refresh}
+              onClick={() => {
+                retryTitleLookups();
+                void refresh();
+              }}
               disabled={loading || !host?.trim() || payloadStatus !== "up"}
             >
               {tr("refresh", undefined, "Refresh")}
@@ -2253,9 +2256,10 @@ function SaveTitle({ host, titleId }: { host: string; titleId: string }) {
 /** A save row's game: its name leads, the folder's title ID after it (what the folder on the
  *  PS5 is called); a link to the game's page when the folder names a game. */
 function SaveName({ titleId }: { titleId: string }) {
-  const { name, gameId } = useSaveGameName(titleId);
+  const ref = useRef<HTMLDivElement>(null);
+  const { name, gameId } = useSaveGameName(titleId, ref);
   return (
-    <div className="flex min-w-0 items-baseline gap-1.5 text-sm" title={titleId}>
+    <div ref={ref} className="flex min-w-0 items-baseline gap-1.5 text-sm" title={titleId}>
       {/* plaintext: a long Latin name is cut at its end in Arabic and Persian too */}
       <span className="min-w-0 truncate font-medium [unicode-bidi:plaintext]">
         {hasTitleId(gameId) ? (

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { useNavigate } from "react-router";
 import {
   Check,
@@ -336,8 +336,13 @@ function ActivityBadge({ activity }: { activity: CopyActivity }) {
 
 /** The cover from the online title database: with the console off there is no icon to read. */
 function OnlineCover({ game }: { game: CollectionGame }) {
-  const cover = useTitleInfo(game.game_id)?.coverImageUrl;
-  return <CollectionCover game={{ ...game, cover_url: cover ?? undefined }} size={COVER_THUMB_PX} className="h-full" />;
+  const ref = useRef<HTMLDivElement>(null);
+  const cover = useTitleInfo(game.game_id, ref)?.coverImageUrl;
+  return (
+    <div ref={ref} className="h-full">
+      <CollectionCover game={{ ...game, cover_url: cover ?? undefined }} size={COVER_THUMB_PX} className="h-full" />
+    </div>
+  );
 }
 
 // Memoised: a big collection is hundreds of cards, and the screen re-renders on

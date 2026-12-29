@@ -22,6 +22,11 @@
 // sends it to the engine (POST /api/title-meta/fetch), which allows
 // only a title page on the same two sites.
 //
+// **Two at a time, what is on the screen first** (#1406): a list asks for every game it shows,
+// and over HTTP/1.1 a browser has about six connections to the engine. Without internet each
+// request held one for 5 s, and nothing else got through. A site that can't be reached is not
+// asked again until the time the engine names; lists that miss a name then ask once more.
+//
 // Persisted cache: localStorage `ps5upload.titleinfo.cache` keyed
 // by titleId, value is `{ ts, info | null }` where ts is the fetch
 // timestamp. Cache lifetime is 7 days — long enough to skip the
@@ -29,6 +34,7 @@
 // shows up within a week.
 
 import { invoke } from "./invokeLogged";
+import { onScreen } from "./onScreen";
 import { safeGetItem, safeSetItem } from "./safeStorage";
 
 const CACHE_KEY = "ps5upload.titleinfo.cache";
@@ -147,38 +153,6 @@ export function writeTitleCache(titleId: string, info: TitleInfo | null): void {
   saveCache(map);
 }
 
-/** Fetch a URL through the Rust-side `title_meta_fetch` command,
- *  which enforces a hostname allowlist and bypasses renderer
- *  CSP/CORS. The AbortSignal short-circuits the await; the in-flight
- *  Rust request cannot be cancelled, but the caller never observes
- *  the result. */
-async function titleMetaFetchText(
-  url: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (signal?.aborted) {
-    throw new DOMException("aborted", "AbortError");
-  }
-  const fetchPromise = invoke<string>("title_meta_fetch", { url });
-  if (!signal) return fetchPromise;
-  return await new Promise<string>((resolve, reject) => {
-    const onAbort = () => {
-      reject(new DOMException("aborted", "AbortError"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    fetchPromise.then(
-      (v) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(v);
-      },
-      (e) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(e);
-      },
-    );
-  });
-}
-
 /** Parse a {prospero,orbis}patches title page. The two pieces we
  *  care about are stable in the static HTML (no JS execution
  *  required):
@@ -253,42 +227,152 @@ function stripTitleIdPrefix(raw: string): string | undefined {
   return m ? m[1] : noSuffix;
 }
 
-/** In-flight fetches keyed by title id, so concurrent identical lookups
- *  (e.g. a queue or process list with the same game on several rows, on a
- *  cold cache) share ONE network round-trip instead of each scraping. The
- *  shared fetch runs to completion (no single caller's abort cancels it) +
- *  caches; each caller's own abort is honored at the await bridge below. */
-const inFlightTitleFetches = new Map<string, Promise<TitleInfo | null>>();
+/** How soon a caller needs a title: 0 is on the screen now, 1 may be, 2 is not (a list's whole
+ *  length, for its search and its order). Asked when a place is free, as the user scrolls. */
+export type TitleRank = () => 0 | 1 | 2;
 
-/** The actual scrape — no signal, so it runs to completion and populates
- *  the cache even if every caller has since aborted (the result is then
- *  free for the next opener). */
-async function scrapeTitleInfo(
-  trimmed: string,
-  source: MetaSource,
-): Promise<TitleInfo | null> {
+const SOMEWHERE: TitleRank = () => 1;
+
+/** The rank of what `el` shows. */
+export function rankOnScreen(el: Element | null | undefined): 0 | 1 | 2 {
+  if (!el) return 1;
+  return onScreen(el) ? 0 : 2;
+}
+
+/** One title being looked up, for everyone who wants it: rows of the same game share it. */
+interface Lookup {
+  titleId: string;
+  source: MetaSource;
+  wantedBy: Map<symbol, TitleRank>;
+  /** Asked for by hand: goes out even while its site is left alone. */
+  retry: boolean;
+  result: Promise<TitleInfo | null>;
+  settle: (info: TitleInfo | null) => void;
+}
+
+/** Connections are left for everything else a page asks of the engine. */
+const LOOKUPS_AT_ONCE = 2;
+
+const lookups = new Map<string, Lookup>();
+const waiting: Lookup[] = [];
+let running = 0;
+
+/** Site → until when it is not asked: the engine could not reach it. */
+const offlineUntil = new Map<string, number>();
+/** Sites to ask for by hand: their next request goes out whatever the engine remembers. */
+const askAnyway = new Set<string>();
+
+/** Goes up when titles that could not be fetched are worth asking for again. */
+let round = 0;
+const roundListeners = new Set<() => void>();
+let roundTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function titleLookupRound(): number {
+  return round;
+}
+export function onTitleLookupRound(listener: () => void): () => void {
+  roundListeners.add(listener);
+  return () => roundListeners.delete(listener);
+}
+function nextRound(): void {
+  if (roundTimer) clearTimeout(roundTimer);
+  roundTimer = null;
+  round += 1;
+  for (const l of [...roundListeners]) l();
+}
+
+/** The user pressed Refresh: ask for the missing names and covers now, internet or not. */
+export function retryTitleLookups(): void {
+  offlineUntil.clear();
+  for (const id of ["PPSA", "CUSA"]) askAnyway.add(siteOf(metaSourceForTitleId(id)!));
+  nextRound();
+}
+
+function siteOf(source: MetaSource): string {
+  return source.siteName;
+}
+
+function isOffline(source: MetaSource): boolean {
+  return Date.now() < (offlineUntil.get(siteOf(source)) ?? 0);
+}
+
+/** What was known of a title before it got too old to trust: better than its bare ID while the
+ *  sites can't be asked. */
+function lastKnown(titleId: string): TitleInfo | null {
+  return loadCache()[titleId]?.info ?? null;
+}
+
+function finish(l: Lookup, info: TitleInfo | null): void {
+  lookups.delete(l.titleId);
+  l.settle(info);
+}
+
+function startLookups(): void {
+  while (running < LOOKUPS_AT_ONCE && waiting.length > 0) {
+    let best = 0;
+    let bestRank = 3;
+    waiting.forEach((l, i) => {
+      const rank = Math.min(...[...l.wantedBy.values()].map((r) => r()));
+      if (rank < bestRank) [best, bestRank] = [i, rank];
+    });
+    const [l] = waiting.splice(best, 1);
+    running += 1;
+    void lookUp(l).finally(() => {
+      running -= 1;
+      startLookups();
+    });
+  }
+}
+
+/** Ask for one title. Runs to its end, and fills the cache, even if nobody waits any more. */
+async function lookUp(l: Lookup): Promise<void> {
+  const site = siteOf(l.source);
+  const retry = askAnyway.delete(site) || l.retry;
   try {
-    const html = await titleMetaFetchText(source.url);
-    const parsed = parsePatchesHtml(html, source.coverHostRe);
-    writeTitleCache(trimmed, parsed);
-    return parsed;
+    const html = await invoke<string>("title_meta_fetch", { url: l.source.url, ...(retry ? { retry } : {}) });
+    // The site is back: whoever was told to wait for it need not.
+    if (offlineUntil.delete(site)) nextRound();
+    const parsed = parsePatchesHtml(html, l.source.coverHostRe);
+    writeTitleCache(l.titleId, parsed);
+    finish(l, parsed);
   } catch (e) {
     // Cache only *definitive* misses — a real HTTP 404 means the title
     // genuinely isn't there; transient errors (DNS/TLS hiccup, allowlist
     // violation) must NOT poison the 7-day cache.
     const msg = e instanceof Error ? e.message : String(e);
-    if (/title-meta http 404/i.test(msg)) writeTitleCache(trimmed, null);
-    return null;
+    if (/title-meta http 404/i.test(msg)) {
+      writeTitleCache(l.titleId, null);
+      finish(l, null);
+      return;
+    }
+    finish(l, lastKnown(l.titleId));
+    // The engine's word for "no answer from the site, and I won't ask again for so long".
+    const wait = /title-meta offline for (\d+) s/i.exec(msg);
+    if (!wait || askAnyway.has(site)) return;
+    offlineUntil.set(site, Date.now() + Number(wait[1]) * 1000);
+    for (const w of waiting.filter((w) => siteOf(w.source) === site && !w.retry)) {
+      waiting.splice(waiting.indexOf(w), 1);
+      finish(w, lastKnown(w.titleId));
+    }
+    // A moment past it, so that the engine's own pause is over too.
+    if (roundTimer) clearTimeout(roundTimer);
+    roundTimer = setTimeout(nextRound, Math.max(...offlineUntil.values()) - Date.now() + 500);
   }
 }
 
 /** Fetch title metadata for a title id. Hits the cache first, then
  *  scrapes the platform-appropriate upstream. Returns null on miss
  *  (and the result is cached so subsequent calls don't re-fetch).
- *  Concurrent identical lookups are coalesced into one fetch. */
+ *  Concurrent identical lookups are coalesced into one fetch. While the
+ *  site can't be reached, what was last known of the title, or null.
+ *
+ *  `rank`: how soon it is needed, see {@link TitleRank}. `retry`: the user
+ *  asked for this title, so the site is asked even if it gave no answer a
+ *  moment ago. */
 export async function fetchTitleInfo(
   titleId: string,
   signal?: AbortSignal,
+  { rank = SOMEWHERE, retry = false }: { rank?: TitleRank; retry?: boolean } = {},
 ): Promise<TitleInfo | null> {
   if (!titleId || typeof titleId !== "string") return null;
   const trimmed = titleId.trim();
@@ -303,34 +387,42 @@ export async function fetchTitleInfo(
 
   const cached = readTitleCache(trimmed);
   if (cached !== undefined) return cached;
+  if (signal?.aborted) return null;
 
-  // Coalesce: reuse an in-flight fetch for this id, or start one.
-  let shared = inFlightTitleFetches.get(trimmed);
+  if (!retry && isOffline(source)) return lastKnown(trimmed);
+
+  let shared = lookups.get(trimmed);
   if (!shared) {
-    shared = scrapeTitleInfo(trimmed, source).finally(() =>
-      inFlightTitleFetches.delete(trimmed),
-    );
-    inFlightTitleFetches.set(trimmed, shared);
+    let settle!: Lookup["settle"];
+    const result = new Promise<TitleInfo | null>((r) => (settle = r));
+    shared = { titleId: trimmed, source, wantedBy: new Map(), retry: false, result, settle };
+    lookups.set(trimmed, shared);
+    waiting.push(shared);
   }
+  const lookup = shared;
+  const me = Symbol(trimmed);
+  lookup.wantedBy.set(me, rank);
+  lookup.retry ||= retry;
+  // After this turn: a list's rows all ask in the same one, and the first of them asks first.
+  queueMicrotask(startLookups);
 
-  // No caller signal → just await the shared fetch.
-  if (!signal) return shared;
-  // Honor THIS caller's abort without cancelling the shared fetch (which
-  // other callers may still want, and which we want to finish + cache).
-  if (signal.aborted) return null;
+  if (!signal) return lookup.result;
+  // This caller's abort ends its own wait. The lookup goes on for the others, and is dropped
+  // when nobody else wants it and it has not been sent yet.
   return new Promise<TitleInfo | null>((resolve) => {
-    const onAbort = () => resolve(null);
+    const onAbort = () => {
+      resolve(null);
+      lookup.wantedBy.delete(me);
+      const at = waiting.indexOf(lookup);
+      if (lookup.wantedBy.size > 0 || at < 0) return;
+      waiting.splice(at, 1);
+      finish(lookup, null);
+    };
     signal.addEventListener("abort", onAbort, { once: true });
-    void shared.then(
-      (r) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(r);
-      },
-      () => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(null);
-      },
-    );
+    void lookup.result.then((r) => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(r);
+    });
   });
 }
 

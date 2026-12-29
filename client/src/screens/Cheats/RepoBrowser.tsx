@@ -161,7 +161,7 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
     setError(null);
     setDownloadError(null);
     try {
-      const r = await cheatsReposSearch(q);
+      const r = await cheatsReposSearch(q, true);
       if (mine !== searchSeq.current) return;
       setEntries(r.entries ?? []);
       // A filter from the previous search almost never applies to the next
@@ -183,7 +183,7 @@ export function RepoBrowser({ addr, onDownloaded, onClose }: RepoBrowserProps) {
     setError(null);
     setDownloadError(null);
     try {
-      const r = await cheatsReposSearch(query);
+      const r = await cheatsReposSearch(query, true);
       if (mine !== searchSeq.current) return;
       setEntries(r.entries ?? []);
       // A filter from the previous search almost never applies to the next

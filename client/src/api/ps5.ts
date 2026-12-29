@@ -6899,10 +6899,13 @@ export async function cheatsReposList(): Promise<CheatRepo[]> {
   return invoke("cheats_repos_list", {});
 }
 
+/** `retry`: the user asked for this search, so a site the engine could not reach a moment ago is
+ *  asked again now. */
 export async function cheatsReposSearch(
   query: string,
+  retry = false,
 ): Promise<CheatRepoSearchResponse> {
-  return invoke("cheats_repos_search", { req: { query } });
+  return invoke("cheats_repos_search", { req: { query, ...(retry ? { retry } : {}) } });
 }
 
 /** ok-checked-by-caller: Cheats screen shows per-repo outcome. */

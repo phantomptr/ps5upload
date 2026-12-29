@@ -184,13 +184,14 @@ function Row({
 }) {
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
-  const { name, coverUrl, gameId } = useSaveGameName(b.title_id);
+  const ref = useRef<HTMLLIElement>(null);
+  const { name, coverUrl, gameId } = useSaveGameName(b.title_id, ref);
   const whose = useWhose(into?.users);
   const host = useConnectionStore((s) => s.host);
   const from = useMadeOn(into?.host ?? host)(b);
   const ago = backupAgo(b.stamp, now, lang);
   return (
-    <li className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)]">
+    <li ref={ref} className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)]">
       <button
         type="button"
         onClick={onToggle}
