@@ -649,6 +649,6 @@
   "play.phones.t5": "只想给别人看？<b>分享你的屏幕</b>会给你一个链接：朋友在浏览器里观看，无需安装任何东西",
   "rooms.s1.text2": "在 <b>畅玩</b> 中打开 <b>房间列表</b>，按 <b>打开房间</b>。它会开始串流并打开你的房间，附带可分享的房间链接、二维码和房间代码。",
   "download.mirror.button": "从 SourceForge 下载",
-  "download.mirror.text": "每个版本也可以在 SourceForge 下载。打开版本号最大的文件夹即可，文件完全相同。",
+  "download.mirror.text": "最新版本也可以在 SourceForge 下载。打开版本号最大的文件夹即可，文件完全相同。",
   "download.mirror.title": "GitHub 下载慢或打不开？"
 }

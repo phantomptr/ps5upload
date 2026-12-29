@@ -649,6 +649,6 @@
   "play.phones.t5": "Yalnızca göstermek mi istiyorsunuz? <b>Ekranınızı paylaşın</b> size bir bağlantı verir: arkadaşlarınız hiçbir şey kurmadan tarayıcılarında izler",
   "rooms.s1.text2": "<b>Oyna</b>'da <b>Odalar</b>'nı açın ve <b>Odayı aç</b>'a basın. Yayını başlatır ve odanızı paylaşmanız için bir oda bağlantısı, QR kod ve oda koduyla açar.",
   "download.mirror.button": "SourceForge'dan indir",
-  "download.mirror.text": "Her sürüm SourceForge'da da var. En yüksek sürüm numaralı klasörü açın; dosyalar aynıdır.",
+  "download.mirror.text": "En yeni sürüm SourceForge'da da var. En yüksek sürüm numaralı klasörü açın; dosyalar aynıdır.",
   "download.mirror.title": "GitHub yavaş mı veya engelli mi?"
 }

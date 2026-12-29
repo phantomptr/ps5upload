@@ -649,6 +649,6 @@
   "play.phones.t5": "Vuoi solo mostrarlo? <b>Condividi il tuo schermo</b> ti dà un link: gli amici guardano nel loro browser, senza installare nulla",
   "rooms.s1.text2": "In <b>Gioca</b>, apri <b>Stanze</b> e premi <b>Apri la stanza</b>. Avvia lo stream e apre la tua stanza, con un link della stanza, un codice QR e un codice stanza da condividere.",
   "download.mirror.button": "Scarica da SourceForge",
-  "download.mirror.text": "Ogni versione è anche su SourceForge. Apri la cartella con il numero di versione più alto; i file sono gli stessi.",
+  "download.mirror.text": "L'ultima versione è anche su SourceForge. Apri la cartella con il numero di versione più alto; i file sono gli stessi.",
   "download.mirror.title": "GitHub è lento o bloccato?"
 }

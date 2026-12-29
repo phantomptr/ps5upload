@@ -293,9 +293,9 @@ More about each step is in [Quick start](#quick-start). Stuck? The [help](https:
 Pre-built downloads land on the
 [Releases page](https://github.com/phantomptr/ps5upload/releases).
 
-**Can't reach GitHub well?** Every release is also on **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)**: open the folder with the
+**Can't reach GitHub well?** The newest version is also on **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)**: open the folder with the
 highest version number. The files are the same.<br>
-**GitHub 下载慢或打不开？** 每个版本也可以在 **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)** 下载：打开版本号最大的文件夹即可，文件完全相同。
+**GitHub 下载慢或打不开？** 最新版本也可以在 **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)** 下载：打开版本号最大的文件夹即可，文件完全相同。
 
 
 | Platform | File | How to install |

@@ -649,6 +649,6 @@
   "play.phones.t5": "Csak megmutatnád? A <b>Képernyő megosztása</b> egy linket ad: a barátaid a böngészőjükben nézik, telepítés nélkül",
   "rooms.s1.text2": "A <b>Játék</b> lapon nyisd meg a <b>Szobák</b> fület, és nyomd meg a <b>Szoba megnyitása</b> gombot. Ez elindítja a streamet és megnyitja a szobádat egy megosztható szobalinkkel, QR-kóddal és szobakóddal.",
   "download.mirror.button": "Letöltés a SourceForge-ról",
-  "download.mirror.text": "Minden kiadás a SourceForge-on is megvan. Nyisd meg a legmagasabb verziószámú mappát; a fájlok ugyanazok.",
+  "download.mirror.text": "A legújabb verzió a SourceForge-on is megvan. Nyisd meg a legmagasabb verziószámú mappát; a fájlok ugyanazok.",
   "download.mirror.title": "Lassú vagy nem érhető el a GitHub?"
 }

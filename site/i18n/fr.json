@@ -649,6 +649,6 @@
   "play.phones.t5": "Vous voulez seulement montrer ? <b>Partager votre écran</b> vous donne un lien : vos amis regardent dans leur navigateur, sans rien installer",
   "rooms.s1.text2": "Dans <b>Jouer</b>, ouvrez <b>Salles</b> et appuyez sur <b>Ouvrir la salle</b>. Ça lance le flux et ouvre votre salle, avec un lien de la salle, un QR code et un code de salle à partager.",
   "download.mirror.button": "Télécharger depuis SourceForge",
-  "download.mirror.text": "Chaque version est aussi sur SourceForge. Ouvrez le dossier dont le numéro de version est le plus élevé ; les fichiers sont les mêmes.",
+  "download.mirror.text": "La dernière version est aussi sur SourceForge. Ouvrez le dossier dont le numéro de version est le plus élevé ; les fichiers sont les mêmes.",
   "download.mirror.title": "GitHub lent ou bloqué ?"
 }
