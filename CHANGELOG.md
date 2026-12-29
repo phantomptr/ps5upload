@@ -24,6 +24,7 @@ What's new in ps5upload, written for humans.
 - **Without internet the app stops waiting for it (#1406).** Each missing game name, cover and cheat list took 5 seconds to fail, one after the other. Now the app asks once and leaves the site alone for a few minutes, and names and covers come by themselves when the internet is back. **Refresh** asks right away.
 - **Names and covers of the games you see come first (#1406).** In a long list they came in any order. Names that were looked up long ago also stay while there is no internet.
 - **FAQ: the web UI behind a reverse proxy, and what works without internet (#1406).** Turn on HTTP/2 in the proxy; in nginx that is `http2 on;`.
+- **A finished download no longer fails at the very end when the computer is short of open files.** Everything had arrived, but the last step gave up at once, with "console refused the transfer: Too many open files", though the PS5 had refused nothing. Now it waits up to 20 seconds and tries again. Not tried on a real PS5.
 
 ## 14.0.15
 
