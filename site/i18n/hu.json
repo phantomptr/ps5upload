@@ -647,5 +647,8 @@
   "tour.ask.t2": "Az újraindításra és a kikapcsolásra kétszer kérdez rá",
   "alt.ask": "A sáv a beírt „wake the living room” szöveggel, és egy kártya egyetlen ébresztő gombbal.",
   "play.phones.t5": "Csak megmutatnád? A <b>Képernyő megosztása</b> egy linket ad: a barátaid a böngészőjükben nézik, telepítés nélkül",
-  "rooms.s1.text2": "A <b>Játék</b> lapon nyisd meg a <b>Szobák</b> fület, és nyomd meg a <b>Szoba megnyitása</b> gombot. Ez elindítja a streamet és megnyitja a szobádat egy megosztható szobalinkkel, QR-kóddal és szobakóddal."
+  "rooms.s1.text2": "A <b>Játék</b> lapon nyisd meg a <b>Szobák</b> fület, és nyomd meg a <b>Szoba megnyitása</b> gombot. Ez elindítja a streamet és megnyitja a szobádat egy megosztható szobalinkkel, QR-kóddal és szobakóddal.",
+  "download.mirror.button": "Letöltés a SourceForge-ról",
+  "download.mirror.text": "Minden kiadás a SourceForge-on is megvan. Nyisd meg a legmagasabb verziószámú mappát; a fájlok ugyanazok.",
+  "download.mirror.title": "Lassú vagy nem érhető el a GitHub?"
 }

@@ -647,5 +647,8 @@
   "tour.ask.t2": "다시 시작과 종료는 두 번 확인합니다",
   "alt.ask": "“wake the living room”이라고 입력한 막대와 깨우기 버튼 하나가 있는 카드.",
   "play.phones.t5": "보여 주기만 하고 싶으신가요? <b>화면 공유</b>로 링크를 받으세요. 친구들은 아무것도 설치하지 않고 브라우저에서 볼 수 있습니다",
-  "rooms.s1.text2": "<b>플레이</b>에서 <b>룸</b>을 열고 <b>룸 열기</b>를 누르세요. 스트림이 시작되고 룸이 열리며, 공유할 룸 링크, QR 코드, 룸 코드가 나옵니다."
+  "rooms.s1.text2": "<b>플레이</b>에서 <b>룸</b>을 열고 <b>룸 열기</b>를 누르세요. 스트림이 시작되고 룸이 열리며, 공유할 룸 링크, QR 코드, 룸 코드가 나옵니다.",
+  "download.mirror.button": "SourceForge에서 다운로드",
+  "download.mirror.text": "모든 릴리스는 SourceForge에도 있습니다. 버전 번호가 가장 높은 폴더를 여세요. 파일은 같습니다.",
+  "download.mirror.title": "GitHub가 느리거나 막혀 있나요?"
 }

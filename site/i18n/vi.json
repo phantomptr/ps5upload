@@ -647,5 +647,8 @@
   "tour.ask.t2": "Khởi động lại và tắt máy được hỏi hai lần",
   "alt.ask": "Thanh lệnh với dòng “wake the living room” và một thẻ có đúng một nút đánh thức.",
   "play.phones.t5": "Chỉ muốn cho xem? <b>Chia sẻ màn hình</b> cho bạn một liên kết: bạn bè xem trong trình duyệt, không cần cài gì",
-  "rooms.s1.text2": "Trong <b>Chơi</b>, mở <b>Phòng</b> và nhấn <b>Mở phòng</b>. Nó bắt đầu luồng và mở phòng của bạn, kèm liên kết phòng, mã QR và mã phòng để chia sẻ."
+  "rooms.s1.text2": "Trong <b>Chơi</b>, mở <b>Phòng</b> và nhấn <b>Mở phòng</b>. Nó bắt đầu luồng và mở phòng của bạn, kèm liên kết phòng, mã QR và mã phòng để chia sẻ.",
+  "download.mirror.button": "Tải từ SourceForge",
+  "download.mirror.text": "Mọi bản phát hành cũng có trên SourceForge. Mở thư mục có số phiên bản cao nhất; các tệp giống hệt nhau.",
+  "download.mirror.title": "GitHub chậm hoặc bị chặn?"
 }

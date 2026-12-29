@@ -647,5 +647,8 @@
   "tour.ask.t2": "O ponowne uruchomienie i wyłączenie pyta dwa razy",
   "alt.ask": "Pasek z wpisanym „wake the living room” i karta z jednym przyciskiem wybudzania.",
   "play.phones.t5": "Chcesz tylko pokazać? <b>Udostępnij ekran</b> daje Ci link: znajomi oglądają w przeglądarce, bez instalowania czegokolwiek",
-  "rooms.s1.text2": "W <b>Graj</b> otwórz <b>Pokoje</b> i naciśnij <b>Otwórz pokój</b>. To uruchamia transmisję i otwiera twój pokój z linkiem do pokoju, kodem QR i kodem pokoju do udostępnienia."
+  "rooms.s1.text2": "W <b>Graj</b> otwórz <b>Pokoje</b> i naciśnij <b>Otwórz pokój</b>. To uruchamia transmisję i otwiera twój pokój z linkiem do pokoju, kodem QR i kodem pokoju do udostępnienia.",
+  "download.mirror.button": "Pobierz z SourceForge",
+  "download.mirror.text": "Każda wersja jest też na SourceForge. Otwórz folder z najwyższym numerem wersji; pliki są takie same.",
+  "download.mirror.title": "GitHub działa wolno lub jest zablokowany?"
 }

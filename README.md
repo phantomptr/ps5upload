@@ -282,7 +282,7 @@
 ## Start in three steps
 
 1. **Jailbreak your PS5** and keep an ELF loader running on port **9021**.
-2. **[Download PS5Upload](https://github.com/phantomptr/ps5upload/releases/latest)**, open **Connection** and press **Add a PS5**.
+2. **[Download PS5Upload](https://github.com/phantomptr/ps5upload/releases/latest)** (GitHub slow or blocked? [SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)), open **Connection** and press **Add a PS5**.
 3. Press **Check**, then **Send helper**. That's it: play, upload and manage.
 
 More about each step is in [Quick start](#quick-start). Stuck? The [help](https://ps5upload.phantomptr.com/faq/) has hundreds of answers, and on
@@ -291,7 +291,12 @@ More about each step is in [Quick start](#quick-start). Stuck? The [help](https:
 ## Install
 
 Pre-built downloads land on the
-[Releases page](https://github.com/phantomptr/ps5upload/releases):
+[Releases page](https://github.com/phantomptr/ps5upload/releases).
+
+**Can't reach GitHub well?** Every release is also on **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)**: open the folder with the
+highest version number. The files are the same.<br>
+**GitHub 下载慢或打不开？** 每个版本也可以在 **[SourceForge](https://sourceforge.net/projects/phantomptr/files/PS5Upload/)** 下载：打开版本号最大的文件夹即可，文件完全相同。
+
 
 | Platform | File | How to install |
 |---|---|---|
