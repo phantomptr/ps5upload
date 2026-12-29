@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { colour, GREEN, seen, split, videoBridge } from "./fixtures/android-video";
 import { routeEngine } from "./fixtures/engine";
 
 // A guest in a room on a PlayStation Portal (#1358): its own controls play, so the on-screen
@@ -12,7 +13,7 @@ const PORTAL = agent("Bengal for arm64 Build/7.3.0-20261002.r1-rel");
 const PHONE = agent("Pixel 9 Build/BP2A.250605.031");
 
 /** In a friend's game, full screen as a touch screen held sideways opens it. */
-async function join(page: Page, { pad = false, always = false } = {}) {
+async function join(page: Page, { pad = false, always = false, picture = false } = {}) {
   await page.addInitScript(
     ({ pad, always }) => {
       window.localStorage.setItem("ps5upload.join.name", "Ben");
@@ -44,6 +45,11 @@ async function join(page: Page, { pad = false, always = false } = {}) {
       if (!v.hello) return;
       ws.send(JSON.stringify({ stage: "joined", player: 2, token: "APP", hevc: false }));
       ws.send(JSON.stringify({ status: { player: 2, state: "playing", rtt_ms: 12, host: "Ann" } }));
+      if (!picture) return;
+      const { header, au } = split();
+      ws.send(Buffer.concat([Buffer.from([0]), header]));
+      const timer = setInterval(() => ws.send(Buffer.concat([Buffer.from([1]), au])), 50);
+      ws.onClose(() => clearInterval(timer));
     });
   });
   await page.goto(`/play?join=${encodeURIComponent(LINK)}`, { waitUntil: "domcontentloaded" });
@@ -56,6 +62,28 @@ const offer = (page: Page) => page.getByRole("button", { name: "Show the on-scre
 
 test.describe("a PlayStation Portal", () => {
   test.use({ userAgent: PORTAL, viewport: { width: 960, height: 540 }, hasTouch: true, isMobile: true });
+
+  // Its web view has no H.264: the device shows the picture itself, behind the page, as it does the
+  // app's own Remote Play (remote-play-android-video.spec.ts).
+  for (const webCodecs of [true, false]) {
+    test(`a friend's game shows its picture, ${webCodecs ? "WebCodecs without H.264" : "no WebCodecs at all"}`, async ({ page }) => {
+      await videoBridge(page);
+      await page.addInitScript((webCodecs) => {
+        const w = window as unknown as Record<string, unknown>;
+        if (webCodecs) MediaSource.isTypeSupported = () => false;
+        else for (const k of ["VideoDecoder", "EncodedVideoChunk", "MediaSource", "ManagedMediaSource"]) delete w[k];
+      }, webCodecs);
+      await join(page, { pad: true, picture: true });
+      await expect.poll(async () => (await seen(page)).fed.length, { timeout: 15_000 }).toBeGreaterThan(5);
+      const s = await seen(page);
+      const { header, au } = split();
+      expect(s.opened).toEqual(["1280x720@60"]);
+      expect(s.fed[0]).toMatchObject({ key: true, bytes: header.length + au.length });
+      const box = (await page.getByTestId("watch-canvas").boundingBox())!;
+      await expect.poll(() => colour(page, box.x + box.width / 2, box.y + box.height / 2)).toBe(GREEN);
+      await expect(page.getByText("The picture could not be played here.")).toHaveCount(0);
+    });
+  }
 
   test("its controls are reported: no on-screen controller, and none offered", async ({ page }) => {
     await join(page, { pad: true });
