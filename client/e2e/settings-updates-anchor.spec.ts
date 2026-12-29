@@ -34,4 +34,14 @@ test("Update from, in the search, brings the Updates section into view each time
   await expect(choice).not.toBeInViewport();
   await viaSearch("镜像");
   await expect(choice).toBeInViewport({ timeout: 10_000 });
+
+  // A card further up that gets its content only now doesn't push it out of sight.
+  await page.getByRole("heading", { name: "Automation", exact: true }).scrollIntoViewIfNeeded();
+  await viaSearch("sourceforge");
+  await expect(choice).toBeInViewport({ timeout: 10_000 });
+  await page.getByTestId("settings-app").evaluate((el) => {
+    (el.firstElementChild as HTMLElement).style.paddingBottom = "3000px";
+  });
+  await page.waitForTimeout(500);
+  await expect(choice).toBeInViewport();
 });

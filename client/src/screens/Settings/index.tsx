@@ -113,6 +113,7 @@ import { SettingsBackups } from "./SettingsBackups";
 import { AlertsSettings } from "./AlertsSettings";
 import { AutomationsSettings } from "./AutomationsSettings";
 import { HOME_ASSISTANT, HomeAssistantSettings } from "./HomeAssistantSettings";
+import { scrollToAndStay } from "../../lib/scrollToAndStay";
 import { UpdateSourceLine, UpdateSourceSetting, useUpdateMirrors } from "./UpdateSource";
 import { TraySettings } from "./TraySettings";
 import { PlayTogetherSettings } from "./PlayTogetherSettings";
@@ -1842,7 +1843,8 @@ function UpdatesAnchor() {
   const { hash, key } = useLocation();
   const here = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (hash === "#updates") here.current?.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const section = here.current?.parentElement;
+    if (hash === "#updates" && section) return scrollToAndStay(section);
   }, [hash, key]);
   return <div ref={here} hidden />;
 }
