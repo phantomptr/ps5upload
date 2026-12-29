@@ -65,6 +65,11 @@ updates:
       # 1.27.0 does not compile with MSVC ("C atomics require C11 or later").
       - dependency-name: "libdeflate*"
         versions: ["1.27.0"]
+      # str0m and our crypto provider for it (join_net/crypto.rs) share dimpl's types, so dimpl is the
+      # version str0m uses: 0.9 up to str0m 0.26. When a new str0m uses another one, its update
+      # doesn't compile: move both by hand and raise this.
+      - dependency-name: "dimpl"
+        versions: [">=0.10.0"]
     groups:
       engine:
         patterns: ["*"]
