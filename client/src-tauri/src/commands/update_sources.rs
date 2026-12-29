@@ -1365,7 +1365,8 @@ mod tests {
     /// key (its own test has the same line).
     #[test]
     fn a_signature_made_by_the_release_script_is_good() {
-        let key = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+        // The public half of a made-up key.
+        let key = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="; // gitleaks:allow
         let signature = b"1Awn4QuhItePOVmIqend4AbbCu/anQ+KWSYRHBGdR7JciqwJrORuO+SY6nt5/Tbidm15xutDczx2lZQHc0LqBQ==\n";
         assert!(signed(&[key], LATEST, signature));
         assert!(!signed(&[key], br#"{"version":"9.9.9"} "#, signature));

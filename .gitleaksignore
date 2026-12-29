@@ -81,3 +81,6 @@ d7a73d502a620802386feef6a9479ed5337ba264:client/e2e/remote-play-refused.spec.ts:
 92669a7982f3a425fd87899b27879f9a19f7b14b:client/src/screens/Play/setup/PairedUsers.test.tsx:generic-api-key:9
 # A made-up token in a test (13.1.54); the test now builds it instead of spelling it out
 d4e2339917805a0513a5aba660a5d2b44510f15b:client/src/lib/aiHelp.test.ts:generic-api-key:42
+# The public half of the made-up test key of the update signatures (14.0.18); the line now says gitleaks:allow
+15d4885f63c36b97f15352edc69aa3c3de8e5c3c:client/src-tauri/src/commands/update_sources.rs:generic-api-key:1309
+a733d913bc776662a4dd76d0308251cf1781325a:client/src-tauri/src/commands/update_sources.rs:generic-api-key:1309
