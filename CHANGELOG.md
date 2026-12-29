@@ -36,6 +36,7 @@ What's new in ps5upload, written for humans.
 - **USB network adapter: the app says when the adapter missed many packets.** That slows transfers down. The card in **Settings › This PS5** then names what to try first: **Large packets**. It goes by the adapter's last run, so it shows once the adapter was stopped or restarted. Not tried on a real PS5.
 - **API: `/api/console-backup/status` has a `failed` count.** A backup that ends as `done` can have left some folders or saves behind.
 - **FAQ: what to do when your virus scanner warns about PS5Upload (#1404).** How to check that your file is the one we published, and how to report a false alarm. **We never ask you to paste a command into PowerShell or a terminal to fix the app.**
+- **Windows: the app no longer starts PowerShell to read how much memory the computer has.** It asks Windows directly, which is faster.
 
 ## 14.0.14
 
