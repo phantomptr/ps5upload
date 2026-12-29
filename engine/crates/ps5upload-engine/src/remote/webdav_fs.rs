@@ -1223,7 +1223,7 @@ mod tests {
     }
 
     /// A server that answers with the last byte: the request is over before the writer says the
-    /// file ended. That was an error although the file had arrived (found by Console-TestBed).
+    /// file ended. That was an error although the file had arrived (found by Emutron).
     #[tokio::test]
     async fn an_answer_before_the_writer_is_finished_is_the_answer() {
         use super::super::RemoteWriter;

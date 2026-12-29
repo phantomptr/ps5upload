@@ -1307,7 +1307,7 @@ mod tests {
     }
 
     /// A game built anew under the same version, its files as large as before: not one old file may
-    /// stay (found by Console-TestBed).
+    /// stay (found by Emutron).
     #[test]
     fn a_dump_does_not_go_on_with_another_build_of_the_game() {
         use to_computer::{work_dir, Going, Source};
