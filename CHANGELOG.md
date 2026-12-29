@@ -7,7 +7,7 @@ What's new in ps5upload, written for humans.
 ## 14.0.17
 
 - **Updates also work where github.com can't be reached.** In some networks, for example in many places in China, github.com doesn't answer, so the app couldn't look for an update or download one. Now it gets the same release from GitHub's other address when github.com stays silent for 8 seconds, on computers and on Android. A download that breaks off goes on from there too. With github.com answering, nothing changes. This helps from the next update on.
-- **Updates can come from SourceForge too.** Every release is now also at https://sourceforge.net/projects/phantomptr/files/PS5Upload/, for everyone who can't reach GitHub well. When GitHub doesn't answer, the app gets the update from there by itself, and a download that breaks off goes on from there. Under **Settings**, **Update from** lets you choose: Automatic, GitHub or SourceForge. From there the app only takes updates with our own signature, and it checks every file before it installs it. This helps from the next update on. 中文：现在也可以从 SourceForge 获取更新。如果 GitHub 无法访问，应用会自动切换；也可以在**设置**中选择更新来源。
+- **Updates can come from SourceForge too.** The newest version is now also at https://sourceforge.net/projects/phantomptr/files/PS5Upload/, for everyone who can't reach GitHub well. When GitHub doesn't answer, the app gets the update from there by itself, and a download that breaks off goes on from there. Under **Settings**, **Update from** lets you choose: Automatic, GitHub or SourceForge. From there the app only takes updates with our own signature, and it checks every file before it installs it. This helps from the next update on. 中文：现在也可以从 SourceForge 获取更新。如果 GitHub 无法访问，应用会自动切换；也可以在**设置**中选择更新来源。
 
 ## 14.0.17
 
