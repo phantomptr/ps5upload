@@ -28,6 +28,9 @@ export function updateWaiting(phase: UpdatePhase): string | null {
     : null;
 }
 
+/** Settings, at its Updates section. */
+export const SETTINGS_UPDATES = "/settings#updates";
+
 /** Checks now and says the result; with an update already waiting, opens Settings → Updates. */
 export async function checkForUpdatesNow(tr: Translator, openSettings: () => void): Promise<void> {
   const store = useUpdateStore.getState();
@@ -86,7 +89,7 @@ export function UpdateCheckButton({ variant }: { variant: "orb" | "chip" }) {
     : version
       ? tr("update_check_button_title", { version }, "Check for updates (you have v{version})")
       : tr("update_check_button", undefined, "Check for updates");
-  const onClick = () => void checkForUpdatesNow(tr, () => navigate("/settings"));
+  const onClick = () => void checkForUpdatesNow(tr, () => navigate(SETTINGS_UPDATES));
   // Not the circular arrows: those read as "reload the page", which is the button next to it.
   const Icon = waiting ? ArrowUpCircle : CloudDownload;
   const icon = (

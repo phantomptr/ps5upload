@@ -3,7 +3,7 @@ import { MinionDefaults } from "./MinionSettings";
 import { GroupHeading, Section } from "./SettingsLayout";
 import { Ps5SettingsTab } from "./Ps5Settings";
 import { settingsTabOf } from "./settingsTabs";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { Tabs } from "../../components/Tabs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { writeClipboard } from "../../lib/clipboard";
@@ -1009,6 +1009,7 @@ function AppSettingsTab() {
             page has nothing to download: it updates with the engine
             that serves it. */}
         <Section title={tr("updates", undefined, "Updates")} full>
+          <UpdatesAnchor />
           {show.appUpdates ? (
             <UpdatesPanel />
           ) : (
@@ -1834,6 +1835,16 @@ function ResetPanel() {
       {dialog}
     </div>
   );
+}
+
+/** `/settings#updates` lands here, each time it is asked for, also from further down the page. */
+function UpdatesAnchor() {
+  const { hash, key } = useLocation();
+  const here = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (hash === "#updates") here.current?.parentElement?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [hash, key]);
+  return <div ref={here} hidden />;
 }
 
 /** Renders the update state + controls. Pulls straight from
