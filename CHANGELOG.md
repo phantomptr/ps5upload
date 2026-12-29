@@ -20,6 +20,10 @@ What's new in ps5upload, written for humans.
 - **Restore a save backup to another PS5, also while the first PS5 is off (#1101).** In **Save Data**, a backup from another PS5 now says which one it's from and has **Restore to this PS5…**. Every PS5 save in your backup folder or on your network share has **Restore to another PS5…**. You pick the user, and the save becomes theirs. The PS5 tries to open the backup first: if it can't, your saves are not touched. The save there now is backed up, and put back if a step fails. **If the two PS5s have different firmware, the game may still not accept the save; we don't know yet.** PS4 saves can't do this. Not tried on a real PS5.
 - **API and AI apps: `POST /api/save-backup/restore-to-console`, `GET /api/save-backup/consoles` and the tool `saves_restore_to_console` (#1101).** They restore a backup from another PS5, and tell which PS5 a backup's `made_on` is.
 - **The Android app is about half as big to download.** Its main part wasn't compressed: 140 MB, now about 73 MB. Android unpacks it when it installs the app, so the installed app takes more room on the phone than before.
+- **The web UI no longer says that it can't reach its engine when the engine is fine (#1406).** Without internet, or with a slow PS5, the page kept every connection of the browser busy, and the check for the engine had to wait behind them. This happened behind a reverse proxy without HTTP/2. Now the check gets through, and an engine that is really gone is still reported within seconds.
+- **Without internet the app stops waiting for it (#1406).** Each missing game name, cover and cheat list took 5 seconds to fail, one after the other. Now the app asks once and leaves the site alone for a few minutes, and names and covers come by themselves when the internet is back. **Refresh** asks right away.
+- **Names and covers of the games you see come first (#1406).** In a long list they came in any order. Names that were looked up long ago also stay while there is no internet.
+- **FAQ: the web UI behind a reverse proxy, and what works without internet (#1406).** Turn on HTTP/2 in the proxy; in nginx that is `http2 on;`.
 
 ## 14.0.15
 

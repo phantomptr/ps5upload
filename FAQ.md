@@ -1123,6 +1123,32 @@ phone or another computer?" below walks through it from start to finish.
 - `PS5UPLOAD_BASE_URL` hosts the app below a path (`/ps5/`) with the published image: see
   [REVERSE_PROXY.md](REVERSE_PROXY.md).
 
+**Q: The web UI runs behind my reverse proxy. What should I set?**
+Turn on **HTTP/2**. In nginx that is one line in the `server` block, next to `listen 443 ssl;`:
+
+```nginx
+http2 on;
+```
+
+(nginx 1.25.1 and newer; older ones take `listen 443 ssl http2;`.) Without it a browser opens only
+about six connections to the server at once, and slow answers, such as those about a PS5 that is
+switched off, make the rest of the page wait. Until 14.0.17 that could even look like a dead
+engine: the page said that it can't reach it while it was fine. Play, the phone controller and
+Play Together also need the WebSocket lines: [REVERSE_PROXY.md](REVERSE_PROXY.md) has a whole
+example.
+
+**Q: Does the engine need the internet?**
+No. Uploads, installs, saves, files and everything else between PS5Upload and your PS5 work without
+it, so you can keep a Docker container off the internet. What comes from the internet is missing
+then: names and covers of games that neither your PS5 nor the app knows yet, the cheat lists,
+payload downloads, and the check for a new version. Names and covers that are already known still
+show.
+
+When a site can't be reached, the engine leaves it alone for one minute, then two, then five, so
+nothing waits for it. Once the internet is back, missing names and covers come by themselves within
+about five minutes. To ask right away, press **Refresh** in **Save Data**, **Scan** in the
+**Collection**, or search again in **Cheats**.
+
 **Q: How do I use PS5Upload from my phone or another computer?**
 Run PS5Upload on one machine, for example a Mac tucked away next to the router, and use the whole
 app from a browser anywhere on your home network, including Safari on an iPhone or iPad. This
