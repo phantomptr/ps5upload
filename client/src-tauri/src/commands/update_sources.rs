@@ -32,7 +32,7 @@ const PATIENCE: Duration = Duration::from_secs(8);
 /// The keys that sign `latest.json` for the mirrors: Ed25519 public keys, 32 bytes as base64
 /// (`scripts/release/sign-manifest.mjs public-key`). A list, so that the next key can be in the
 /// installed apps before publish.yml starts to sign with it.
-const PUBLIC_KEYS: &[&str] = &[];
+const PUBLIC_KEYS: &[&str] = &["FKVfG+5KHpTXzFR4ggFOOotS8pY1j46ORP0NV0WkBic="];
 
 /// The mirrors, in the order they are asked. A new one is one entry here and its name in the
 /// page's list (client/src/lib/updateSource.ts).

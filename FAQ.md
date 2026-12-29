@@ -5473,6 +5473,11 @@ how you installed it:
 In some networks github.com doesn't answer. After 8 seconds the app then gets the same release from
 GitHub's other address, api.github.com, and a download that breaks off goes on from there.
 
+If that address doesn't answer either, the app goes on to SourceForge. You can also choose it yourself:
+**Settings**, then **Update from**: Automatic, GitHub or SourceForge. From SourceForge the app only takes
+updates that carry our signature, and it checks every file before it installs it. To download by hand:
+https://sourceforge.net/projects/phantomptr/files/PS5Upload/ (the same files as on GitHub).
+
 **Settings → Updates** has the switches: **Check for updates automatically**, **Install updates when
 I quit**, **Install updates automatically** (the app restarts by itself once nothing is transferring)
 and **Get pre-release versions** (new builds still being checked on real hardware; off by default).
