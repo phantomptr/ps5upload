@@ -160,6 +160,26 @@ fn a_password_outside_ascii_opens_the_archive() {
     }
 }
 
+/// RAR 4 keeps nothing to check a password with: a wrong one for encrypted names came out as a
+/// damaged header, for the list and for the upload.
+#[test]
+fn a_wrong_password_for_the_names_of_a_rar_4_archive_is_named() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../payload/extractor/tests/fixtures/pw-rar4-headers.rar")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(read_all(path.clone(), "wrong"), Err("BadPassword".into()));
+    let mut child = start(serde_json::json!({ "op": "list", "path": path, "password": "wrong" }));
+    let mut out = child.stdout.take().unwrap();
+    assert_eq!(frame(&mut out).0, b'O');
+    let (tag, body) = frame(&mut out);
+    assert_eq!(
+        (tag, json(&body)["code"].as_str()),
+        (b'X', Some("BadPassword"))
+    );
+    assert!(child.wait().unwrap().success());
+}
+
 /// UnRAR answers a RAR 7 dictionary over 4 GB with a code the crate did not know, and the program
 /// ended in a panic. It says so now, already when the archive is only listed.
 #[test]
