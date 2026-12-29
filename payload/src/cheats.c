@@ -875,6 +875,7 @@ static int parse_json_file(const char *json, size_t json_len,
         cj_str(mod_buf, "type", m->type, sizeof(m->type));
         cj_str(mod_buf, "module_name", m->module_name,
                  sizeof(m->module_name));
+        if (cj_module_is_exe(m->module_name)) m->module_name[0] = '\0';
 
         int bval = 0;
         if (json_bool(mod_buf, "_sonic_enabled", &bval) == 0) {
