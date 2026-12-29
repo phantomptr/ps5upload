@@ -3170,7 +3170,9 @@ fi
 # --- (20) Gradle and its packages by SHA-256 ------------------------------
 # After every step above: it looks at the Gradle files as they are built.
 if [ -f "$root/scripts/release/android-gradle-checksums.mjs" ]; then
-  node "$root/scripts/release/android-gradle-checksums.mjs" apply
+  # A project it can't read is built without the checks, with a warning: never no APK.
+  node "$root/scripts/release/android-gradle-checksums.mjs" apply ||
+    echo "::warning::Gradle's packages are not checked by SHA-256: android-gradle-checksums.mjs failed (above)"
 fi
 
 echo "android post-init patches applied"

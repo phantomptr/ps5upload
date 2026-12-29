@@ -1095,6 +1095,10 @@ jobs:
             if npx tauri android build --apk --split-per-abi --target aarch64 --target armv7; then exit 0; fi
             [ "$try" = 3 ] && break
             echo "::warning::Android build failed (try $try of 3), trying again"
+            # A package without a stored SHA-256 must not cost the release its APK: the next try lets
+            # those through. One with a wrong SHA-256 stops every try. (An older tag has no such script.)
+            checksums="$GITHUB_WORKSPACE/scripts/release/android-gradle-checksums.mjs"
+            if [ -f "$checksums" ]; then node "$checksums" relax || true; fi
             sleep $((try * 20))
           done
           exit 1

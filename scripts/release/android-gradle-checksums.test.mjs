@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { apply, changes, madeFor } from "./android-gradle-checksums.mjs";
+import { apply, changes, madeFor, relax, trustUnlisted } from "./android-gradle-checksums.mjs";
 
 const HASH = "ab".repeat(32);
 const lock = (tauri) =>
@@ -72,6 +72,68 @@ test("a Mac builds without them", () => {
     apply(root, "linux-x64");
     assert.match(apply(root, "darwin-arm64"), /not checked/);
     assert.equal(applied(), false);
+  });
+});
+
+const METADATA = `<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata>
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+   </configuration>
+   <components>
+      <component group="a.b" name="one" version="1.0">
+         <artifact name="one-1.0.jar"><sha256 value="00"/></artifact>
+         <artifact name="one-1.0.pom"><sha256 value="01"/></artifact>
+      </component>
+      <component group="a.b" name="one" version="1.0+x">
+         <artifact name="one-1.0+x.jar"><sha256 value="02"/></artifact>
+      </component>
+      <component group="c" name="two" version="3">
+         <artifact name="two-3.aar"><sha256 value="03"/></artifact>
+      </component>
+   </components>
+</verification-metadata>
+`;
+
+test("only a file without a stored checksum is let through", () => {
+  const rules = trustUnlisted(METADATA);
+  // As Gradle reads them: a rule holds when every expression in it matches the whole value.
+  const trusted = (group, name, version, file) =>
+    rules.some((r) => Object.entries(r).every(([k, re]) => new RegExp(re).test({ group, name, version, file }[k])));
+  for (const listed of [
+    ["a.b", "one", "1.0", "one-1.0.jar"],
+    ["a.b", "one", "1.0", "one-1.0.pom"],
+    ["a.b", "one", "1.0+x", "one-1.0+x.jar"],
+    ["c", "two", "3", "two-3.aar"],
+  ]) {
+    assert.equal(trusted(...listed), false, listed.join(":"));
+  }
+  for (const other of [
+    ["axb", "one", "1.0", "one-1.0.jar"], // the dot in a group's name is a dot
+    ["c", "one", "1.0", "one-1.0.jar"],
+    ["a.b", "one", "3", "one-3.jar"],
+    ["a.b", "one", "1.0", "one-1.0.module"],
+    ["a.b", "one", "1.0+x", "one-1.0+x.pom"],
+  ]) {
+    assert.equal(trusted(...other), true, other.join(":"));
+  }
+  assert.throws(() => trustUnlisted("<verification-metadata/>"), /no checksums/);
+});
+
+test("relax goes into the generated project, once, and the next apply takes it out", () => {
+  withProject(({ root, put, gen }) => {
+    const applied = () => fs.readFileSync(path.join(root, gen, "gradle/verification-metadata.xml"), "utf8");
+    assert.match(relax(root), /nothing to relax/);
+    put("client/src-tauri/android-gradle/verification-metadata.xml", METADATA);
+    apply(root, "linux-x64");
+    assert.match(relax(root), /^::warning::/);
+    assert.match(applied(), /<trusted-artifacts>[\s\S]*<\/trusted-artifacts>\s*<\/configuration>/);
+    assert.ok(applied().includes('<sha256 value="03"/>'));
+    const once = applied();
+    assert.doesNotMatch(relax(root), /^::warning::/);
+    assert.equal(applied(), once);
+    apply(root, "linux-x64");
+    assert.equal(applied(), METADATA);
   });
 });
 

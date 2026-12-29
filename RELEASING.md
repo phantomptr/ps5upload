@@ -386,7 +386,11 @@ with the pin here; its own repository tests its minimum Rust.
 downloads. `scripts/release/android-postinit-patch.sh` puts them into the generated project, and a
 file that changed under the same version stops the build. They belong to one version of Tauri and
 its plugins (`made-for.json`): after an update of those, the APK is built without the checks and the
-job shows a warning that names what changed. Then, on Linux x64 with the Android SDK and a JDK 25:
+job shows a warning that names what changed. In a release, a package that has no stored checksum
+doesn't cost the APK either: after a failed try, `publish.yml` lets such packages through, with a
+warning (`relax`). A package whose checksum is wrong stops every try.
+
+To make them again, on Linux x64 with the Android SDK and a JDK 25:
 
 ```sh
 make android-init android-build

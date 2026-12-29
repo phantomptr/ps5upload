@@ -105,6 +105,23 @@ test("stops when the FileProvider that Captures shares through is not there", ()
   }
 });
 
+test("a project the Gradle checksums can't be used for is still built, with a warning", () => {
+  const [root, , cleanup] = project();
+  try {
+    // No Gradle files at all in the stand-in, so the script fails.
+    cpSync(join(here, "android-gradle-checksums.mjs"), join(root, "scripts/release/android-gradle-checksums.mjs"));
+    const out = execFileSync("bash", ["scripts/release/android-postinit-patch.sh"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: "pipe",
+    });
+    assert.match(out, /::warning::Gradle's packages are not checked by SHA-256/);
+    assert.match(out, /android post-init patches applied/);
+  } finally {
+    cleanup();
+  }
+});
+
 test("a PlayStation controller's touchpad goes to the page as the touchpad (#1095)", () => {
   const [root, activity, done] = project();
   try {

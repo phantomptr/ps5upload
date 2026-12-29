@@ -5,6 +5,9 @@
 //
 //   node scripts/release/android-gradle-checksums.mjs apply
 //       Puts the stored checksums into the generated project. android-postinit-patch.sh runs it.
+//   node scripts/release/android-gradle-checksums.mjs relax
+//       publish.yml, after a failed build: a file that has no stored checksum is let through from
+//       now on, one whose checksum is wrong still stops the build.
 //   node scripts/release/android-gradle-checksums.mjs write
 //       Makes them again, on Linux x64, after `make android-init` and one `make android-build`
 //       (JAVA_HOME, ANDROID_HOME and NDK_HOME set). Look at the change, then commit it.
@@ -89,6 +92,64 @@ export function apply(root, host = `${process.platform}-${process.arch}`) {
   return "gradle: Gradle and its packages are checked by SHA-256";
 }
 
+const xmlText = (s) =>
+  s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
+const xmlAttr = (s) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const literal = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+const only = (s) => `^${literal(s)}$`;
+const noneOf = (names) => `^(?!(?:${[...names].map(literal).join("|")})$).*$`;
+
+/**
+ * Trust rules for every file that `metadata` has no checksum for, and for none that it has one for:
+ * a group it doesn't list, a package it doesn't list in a group it does, and so on down to the file.
+ * [{group, name?, version?, file?}], each a regular expression for the whole value.
+ */
+export function trustUnlisted(metadata) {
+  const groups = new Map();
+  const child = (map, key) => map.get(key) ?? map.set(key, new Map()).get(key);
+  for (const [, group, name, version, body] of metadata.matchAll(
+    /<component group="([^"]*)" name="([^"]*)" version="([^"]*)">([\s\S]*?)<\/component>/g,
+  )) {
+    const files = child(child(child(groups, xmlText(group)), xmlText(name)), xmlText(version));
+    for (const [, file] of body.matchAll(/<artifact name="([^"]*)"/g)) files.set(xmlText(file), true);
+  }
+  if (groups.size === 0) throw new Error("no checksums in the verification metadata");
+  const rules = [{ group: noneOf(groups.keys()) }];
+  for (const [g, names] of groups) {
+    const group = only(g);
+    rules.push({ group, name: noneOf(names.keys()) });
+    for (const [n, versions] of names) {
+      const name = only(n);
+      rules.push({ group, name, version: noneOf(versions.keys()) });
+      for (const [v, files] of versions) rules.push({ group, name, version: only(v), file: noneOf(files.keys()) });
+    }
+  }
+  return rules;
+}
+
+/**
+ * Lets files without a stored checksum through, in the generated project only. The stored checksums
+ * stay in force, so whatever made the build fail, this never lets a changed file in.
+ */
+export function relax(root) {
+  const p = places(root);
+  if (!fs.existsSync(p.applied)) return "gradle: packages were not checked by SHA-256; nothing to relax";
+  const text = fs.readFileSync(p.applied, "utf8");
+  if (text.includes("<trusted-artifacts>")) return "gradle: only packages with a stored SHA-256 are checked";
+  const end = "</configuration>";
+  if (text.split(end).length !== 2) throw new Error("no <configuration> in the verification metadata");
+  const rules = trustUnlisted(text).map(
+    (r) => `<trust ${Object.entries(r).map(([k, v]) => `${k}="${xmlAttr(v)}"`).join(" ")} regex="true"/>`,
+  );
+  fs.writeFileSync(p.applied, text.replace(end, () => `<trusted-artifacts>\n${rules.join("\n")}\n</trusted-artifacts>\n${end}`));
+  return (
+    "::warning::The Android build goes on without checking packages that have no stored SHA-256 (the ones that have one " +
+    'are still checked). If the build before said "Dependency verification failed", run ' +
+    "node scripts/release/android-gradle-checksums.mjs write"
+  );
+}
+
 async function write(root) {
   if (`${process.platform}-${process.arch}` !== "linux-x64") throw new Error("run this on Linux x64, where CI builds");
   const p = places(root);
@@ -121,9 +182,9 @@ async function write(root) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const cmd = process.argv[2];
-  if (cmd !== "apply" && cmd !== "write") {
-    console.error("usage: android-gradle-checksums.mjs apply | write");
+  if (!["apply", "relax", "write"].includes(cmd)) {
+    console.error("usage: android-gradle-checksums.mjs apply | relax | write");
     process.exit(2);
   }
-  console.log(cmd === "apply" ? apply(root) : await write(root));
+  console.log(cmd === "apply" ? apply(root) : cmd === "relax" ? relax(root) : await write(root));
 }
