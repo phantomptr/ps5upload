@@ -802,6 +802,21 @@ version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b2c7b707106416bb46237cf25b702975015079fc5fa8791232b639bc4619c2de"
 dependencies = [
+ "arrayvec",
+ "log",
+ "nom 8.0.0",
+ "once_cell",
+ "rand 0.10.5",
+ "subtle",
+ "time",
+]
+
+[[package]]
+name = "dimpl"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1027ee936bc3cef3c853e7f3301b9bde90cfa243786758866d2271fbb647c8c"
+dependencies = [
  "aes",
  "aes-gcm",
  "arrayvec",
@@ -813,6 +828,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "log",
+ "ml-kem",
  "nom 8.0.0",
  "once_cell",
  "p256",
@@ -827,6 +843,7 @@ dependencies = [
  "time",
  "x25519-dalek",
  "x509-cert",
+ "zeroize",
 ]
 
 [[package]]
@@ -1671,6 +1688,17 @@ checksum = "28996985e93b439ec41d932c04b414f8cdfacc0d6b7e98814eee1fe68f1eceb8"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.2",
+ "hybrid-array",
+]
+
+[[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -1921,6 +1949,24 @@ dependencies = [
  "pkcs8",
  "shake",
  "signature",
+ "zeroize",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.3.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9925a4d0a6f32ee14147ecbc92a268e7caf4d763225c7c71241d2bae0ac61d4c"
+dependencies = [
+ "cpufeatures 0.3.2",
+ "hybrid-array",
+ "keccak",
+ "kem",
+ "module-lattice",
+ "pkcs8",
+ "rand_core 0.10.1",
+ "sha3",
+ "shake",
  "zeroize",
 ]
 
@@ -2582,7 +2628,7 @@ dependencies = [
  "blake3",
  "crab_nat",
  "ctr",
- "dimpl",
+ "dimpl 0.10.0",
  "flate2",
  "futures-util",
  "getrandom 0.4.4",
@@ -3532,7 +3578,7 @@ dependencies = [
  "arrayvec",
  "base64ct",
  "combine",
- "dimpl",
+ "dimpl 0.9.0",
  "fastrand",
  "is",
  "sctp-proto",
@@ -3550,7 +3596,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6a9a46a0f013add7a1d0d53d9bc92c85c1ac95243140fe0d073fb6e57c99b63"
 dependencies = [
  "base64ct",
- "dimpl",
+ "dimpl 0.9.0",
  "fastrand",
  "serde",
  "subtle",
