@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.15
 
 - **Cheats no longer stop with "module 6 is not loaded" (#1401).** Newer cheat files describe a place in the game in a new way, and the helper took a part of it for something else. That hit 72 of the files the app offers, such as LEGO Batman. Needs the new helper; not tried on a real PS5.
 - **iPhone and iPad: the app keeps asking for the controller while you play (#1400).** It asked only once when Play opened, which can be too early after the app was started again. The log now also says which controllers the app sees. Not tried on a real iPad.
