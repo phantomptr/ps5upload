@@ -41,6 +41,7 @@ What's new in ps5upload, written for humans.
 - **Every file of a release is compared with its signed build record before it becomes the latest.** Each download has to be exactly the file that our build made, or the release isn't promoted.
 - **RAR archives whose password has letters like ä, é or ñ open now.** On Windows and Linux such a password was always called wrong. Tried with real archives on Linux only.
 - **A RAR 7 archive with a dictionary over 4 GB is refused with the reason when you pick it.** The upload used to stop with a message that the archive is damaged. When the part that reads RAR archives stops by itself, the app no longer blames the archive either.
+- **Windows: the app notices when Windows Firewall blocks PS5Upload by a rule of its own.** Windows adds one when you press Cancel at its question whether to allow the app, and the app's button to allow it then changed nothing. The app now says where to change it. Not tried on a real Windows PC.
 
 ## 14.0.14
 

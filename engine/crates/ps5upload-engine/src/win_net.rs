@@ -79,6 +79,11 @@ pub struct NetDiag {
     /// Whether an enabled inbound Allow rule for this engine (by program, or by its port) covers
     /// that category's profile (`None` = not read).
     pub allowed_by_rule: Option<bool>,
+    /// Whether an enabled inbound Block rule for this program's TCP covers that category's profile
+    /// (`None` = not read). Windows writes one when its "allow this app?" question is cancelled,
+    /// and it wins over any Allow rule.
+    #[serde(default)]
+    pub blocked_by_rule: Option<bool>,
 }
 
 impl NetDiag {
@@ -86,7 +91,7 @@ impl NetDiag {
     pub fn blocked_by_category(&self) -> bool {
         self.category == NetCategory::Public
             && self.firewall_enabled != Some(false)
-            && self.allowed_by_rule != Some(true)
+            && (self.allowed_by_rule != Some(true) || self.blocked_by_rule == Some(true))
     }
 
     /// The sentences that name the adapter and its category and say what Windows is doing about
@@ -101,6 +106,16 @@ impl NetDiag {
         Some(if self.firewall_enabled == Some(false) {
             format!(
                 "{net} is on a {cat} network and Windows Firewall is off for {p} networks, so Windows is not what blocks the connection: look for a third-party firewall or antivirus, or a VPN."
+            )
+        } else if self.blocked_by_rule == Some(true) {
+            // Another Allow rule would change nothing here, so it is not offered.
+            let or_private = if self.category == NetCategory::Public {
+                " Or make this network Private."
+            } else {
+                ""
+            };
+            format!(
+                "{net} is on a {cat} network, and a rule in Windows Firewall blocks ps5upload on {p} networks (Windows adds it when its question whether to allow the app is cancelled). In Windows Security \u{203a} Firewall & network protection \u{203a} Allow an app through firewall, tick ps5upload-engine for {p} networks.{or_private}"
             )
         } else if self.allowed_by_rule == Some(true) {
             format!(
@@ -155,6 +170,9 @@ struct Probe {
     /// The `Profile` of every enabled inbound Allow rule for this engine, as Windows prints it
     /// ("Any", "Public", "Private, Public", ...).
     rules: Option<OneOrMany<String>>,
+    /// The same of every enabled inbound Block rule for this engine's program and TCP.
+    #[serde(default)]
+    blocks: Option<OneOrMany<String>>,
     #[serde(default)]
     firewall: BTreeMap<String, bool>,
 }
@@ -193,12 +211,14 @@ pub(crate) fn parse_probe(json: &str, console: Ipv4Addr) -> Option<NetDiag> {
     let category = NetCategory::from_windows(&row.category);
     let profile = category.profile();
     let rules = flat(probe.rules);
+    let blocks = flat(probe.blocks);
     Some(NetDiag {
         adapter: row.alias.clone(),
         local_ip: row.ip.clone(),
         category,
         firewall_enabled: profile.and_then(|p| probe.firewall.get(p).copied()),
         allowed_by_rule: profile.map(|p| rules.iter().any(|r| rule_covers(r, p))),
+        blocked_by_rule: profile.map(|p| blocks.iter().any(|r| rule_covers(r, p))),
     })
 }
 
@@ -210,8 +230,8 @@ pub(crate) fn ps_quote(s: &str) -> String {
 }
 
 /// The probe script: one JSON object with every local IPv4 address (adapter, prefix, category),
-/// the profiles of the enabled inbound Allow rules for `exe` or for TCP `port`, and whether the
-/// firewall is on per profile.
+/// the profiles of the enabled inbound Allow rules for `exe` or for TCP `port` and of the Block
+/// rules for `exe`'s TCP, and whether the firewall is on per profile.
 pub(crate) fn probe_script(exe: &str, port: u16) -> String {
     format!(
         r#"$ErrorActionPreference = 'SilentlyContinue'
@@ -224,9 +244,10 @@ $adapters = @(Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object {{
 $allow = {{ $_.Direction -eq 'Inbound' -and [string]$_.Enabled -eq 'True' -and $_.Action -eq 'Allow' }}
 $byProgram = @(Get-NetFirewallApplicationFilter -Program $exe | Get-NetFirewallRule | Where-Object $allow | ForEach-Object {{ [string]$_.Profile }})
 $byPort = @(Get-NetFirewallPortFilter -Protocol TCP | Where-Object {{ $_.LocalPort -contains $port }} | Get-NetFirewallRule | Where-Object $allow | ForEach-Object {{ [string]$_.Profile }})
+$blocks = @(Get-NetFirewallApplicationFilter -Program $exe | Get-NetFirewallRule | Where-Object {{ $_.Direction -eq 'Inbound' -and [string]$_.Enabled -eq 'True' -and $_.Action -eq 'Block' -and [string]($_ | Get-NetFirewallPortFilter).Protocol -in 'TCP', '6', 'Any' }} | ForEach-Object {{ [string]$_.Profile }})
 $fw = @{{}}
 foreach ($n in 'Domain', 'Private', 'Public') {{ $fw[$n] = ([string](Get-NetFirewallProfile -Name $n).Enabled -eq 'True') }}
-[pscustomobject]@{{ adapters = $adapters; rules = @($byProgram + $byPort); firewall = $fw }} | ConvertTo-Json -Depth 4 -Compress"#,
+[pscustomobject]@{{ adapters = $adapters; rules = @($byProgram + $byPort); blocks = $blocks; firewall = $fw }} | ConvertTo-Json -Depth 4 -Compress"#,
         exe = ps_quote(exe),
     )
 }
@@ -592,6 +613,33 @@ mod tests {
         );
         let e = parse_probe(&j, CONSOLE).unwrap().explain().unwrap();
         assert!(e.contains("allows ps5upload on it"), "{e}");
+    }
+
+    /// Who presses Cancel at Windows' "allow this app?" gets a Block rule, against which one more
+    /// Allow rule does nothing.
+    #[test]
+    fn a_block_rule_wins_over_an_allow_and_is_named_as_the_thing_to_change() {
+        let private =
+            r#"{"alias":"Ethernet","ip":"192.168.88.1","prefix":24,"category":"Private"}"#;
+        let with = |adapter: &str, rules: &str, blocks: &str| {
+            let j = format!(
+                r#"{{"adapters":{adapter},"rules":{rules},"blocks":{blocks},"firewall":{FW_ON}}}"#
+            );
+            parse_probe(&j, CONSOLE).unwrap()
+        };
+        let d = with(private, r#"["Private"]"#, r#""Private""#);
+        assert_eq!(d.blocked_by_rule, Some(true));
+        let e = d.explain().unwrap();
+        assert!(e.contains("blocks ps5upload on Private networks"), "{e}");
+        assert!(e.contains("Allow an app through firewall"), "{e}");
+        assert!(!e.contains("third-party"), "{e}");
+        let d = with(CABLE_PUBLIC, "null", r#"["Public"]"#);
+        assert!(d.blocked_by_category());
+        assert!(d.explain().unwrap().contains("make this network Private"));
+        // A Block rule for another kind of network says nothing about this one.
+        let d = with(private, r#"["Private"]"#, r#"["Public"]"#);
+        assert_eq!(d.blocked_by_rule, Some(false));
+        assert!(d.explain().unwrap().contains("allows ps5upload on it"));
     }
 
     #[test]

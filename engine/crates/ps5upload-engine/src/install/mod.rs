@@ -5423,6 +5423,7 @@ mod tests {
             category: crate::win_net::NetCategory::Public,
             firewall_enabled: Some(true),
             allowed_by_rule: Some(false),
+            blocked_by_rule: Some(false),
         };
         let w = reach_block_message_for("http://192.168.1.3:19113", &dropped, false, Some(&d));
         assert!(
@@ -5617,6 +5618,7 @@ mod tests {
             category: NetCategory::Public,
             firewall_enabled: Some(true),
             allowed_by_rule: Some(false),
+            blocked_by_rule: Some(false),
         };
         let origin = "http://192.168.88.1:19113";
         // the stream the console never fetched (a Sony code, or none)

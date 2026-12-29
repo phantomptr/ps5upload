@@ -15,8 +15,11 @@ export function networkFixOffers(diag: NetDiag | null | undefined): NetworkFixOf
   if (!diag) return none;
   // Windows Firewall is off for this profile, or a rule already allows ps5upload: the cause is
   // somewhere else, and a fix that cannot help is not offered.
-  const windowsBlocks = diag.firewall_enabled !== false && diag.allowed_by_rule !== true;
+  const blockRule = diag.blocked_by_rule === true;
+  const windowsBlocks = diag.firewall_enabled !== false && (diag.allowed_by_rule !== true || blockRule);
   if (!windowsBlocks) return none;
+  // One more Allow rule can't undo a Block rule; the engine's words say where to change that one.
+  if (blockRule) return { makePrivate: diag.category === "public", allowProfile: null };
   if (diag.category === "public") return { makePrivate: true, allowProfile: "public" };
   if (diag.category === "private") return { makePrivate: false, allowProfile: "private" };
   return none;

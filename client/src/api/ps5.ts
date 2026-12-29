@@ -7070,6 +7070,8 @@ export interface NetDiag {
   category: "public" | "private" | "domain" | "unknown";
   firewall_enabled?: boolean | null;
   allowed_by_rule?: boolean | null;
+  /** A Block rule for the engine, which wins over any Allow rule: adding one changes nothing. */
+  blocked_by_rule?: boolean | null;
 }
 
 /** Open Windows Settings at the network page for `adapter`. Nothing is changed by this call. */

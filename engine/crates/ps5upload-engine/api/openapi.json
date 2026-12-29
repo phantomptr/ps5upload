@@ -11840,6 +11840,13 @@
               "null"
             ]
           },
+          "blocked_by_rule": {
+            "description": "Whether an enabled inbound Block rule for this program's TCP covers that category's profile\n(`None` = not read). Windows writes one when its \"allow this app?\" question is cancelled,\nand it wins over any Allow rule.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "category": {
             "$ref": "#/components/schemas/NetCategory"
           },
@@ -11860,7 +11867,8 @@
           "local_ip",
           "category",
           "firewall_enabled",
-          "allowed_by_rule"
+          "allowed_by_rule",
+          "blocked_by_rule"
         ],
         "type": "object"
       },
