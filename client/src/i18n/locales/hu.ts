@@ -2783,6 +2783,8 @@ err_rar_unsafe_entry:
   "Ez a RAR olyan fájlútvonalat tartalmaz, ami a célmappán kívülre mutat, ezért biztonsági okból elutasítottuk. Az archívum lehet, hogy hibás.",
 err_rar_missing_volume:
   "Ez a több részes RAR nem teljes — {file} hiányzik a mappából. Töltsd le vagy másold be azt a részt, és próbáld újra.",
+err_rar_large_dict: "Ezt a RAR-archívumot a RAR 7 4 GB-nál nagyobb szótárral tömörítette, és ezt a PS5Upload nem tudja kicsomagolni. Csomagold ki a számítógépeden, és töltsd fel inkább a mappát.",
+err_rar_reader: "A PS5Upload RAR-archívumokat olvasó része leállt vagy nem indult el. Ez nem jelenti azt, hogy az archívum sérült. Próbáld újra; ha megint előfordul, csomagold ki az archívumot a számítógépeden, és töltsd fel inkább a mappát.",
 err_rar_open_failed:
   "Nem sikerült olvasni ezt a RAR archívumot. Minden kötet jelen van, így maga az archívum sérült lehet, vagy olyan RAR-funkciót használ, amit ez a build nem támogat. Töltsd le újra, vagy csomagold ki a számítógépeden, és a mappát töltsd fel. Ha jelszóval védett, add meg alább a jelszót.",
 err_npxs_mgmt_disconnect:

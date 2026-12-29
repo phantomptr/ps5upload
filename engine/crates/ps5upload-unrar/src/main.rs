@@ -47,8 +47,11 @@
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 
 use serde::{Deserialize, Serialize};
-use unrar::error::UnrarError;
+use unrar::error::{Code, UnrarError, When};
 use unrar::{Archive, FileHeader};
+
+/// The largest dictionary UnRAR unpacks unless it is told otherwise, KiB (4 GiB).
+const MAX_DICT_KIB: u32 = 4 << 20;
 
 /// Largest `D` frame payload.
 const MAX_DATA_FRAME: usize = 1 << 20;
@@ -209,6 +212,10 @@ fn list<W: Write>(req: &Request, out: &mut Out<W>) {
     );
     for entry in open {
         match entry {
+            // Said while the archive is only being looked at, not after an upload has begun.
+            Ok(h) if h.dict_size_kib > MAX_DICT_KIB => {
+                return out.fail(&UnrarError::from(Code::LargeDict, When::Read));
+            }
             Ok(h) => {
                 if !out.header(&h) {
                     return;

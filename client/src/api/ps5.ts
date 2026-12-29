@@ -5574,6 +5574,16 @@ export function humanizeJobErrorReason(
         "joberr.rar_password",
         "This .rar needs a password, or the password given was wrong. Enter the correct password and retry.",
       );
+    case "ava1_rar_large_dictionary":
+      return trStatic(
+        "err_rar_large_dict",
+        "This RAR archive was packed by RAR 7 with a dictionary of more than 4 GB, which PS5Upload can't unpack. Unpack it on your computer and upload the folder instead.",
+      );
+    case "ava1_rar_reader":
+      return trStatic(
+        "err_rar_reader",
+        "The part of PS5Upload that reads RAR archives stopped or didn't start. That doesn't mean the archive is damaged. Try again; if it happens again, unpack the archive on your computer and upload the folder instead.",
+      );
     case "ava1_rar_corrupt":
     case "ava1_rar_missing_volume":
     case "ava1_rar_reordered":

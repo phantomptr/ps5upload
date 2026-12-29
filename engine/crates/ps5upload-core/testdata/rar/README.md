@@ -9,6 +9,8 @@ ps5upload content.
   password is `unrar`. First entry `.gitignore` = `target\nCargo.lock\n`.
 - `comment-hpw-password.rar` — header-encrypted (names need the password);
   password is `password`. First entry `.gitignore` = same content.
+- `large-dictionary.rar` — made by hand: one RAR5 file header that asks for an 8 GB dictionary
+  (RAR 7), with nothing real packed behind it. Its listing is refused.
 - `archive.part1.rar` — first volume of a multi-volume set (parts 2+ are not
   shipped, so only listing/first-volume entries are exercised here; full
   multi-volume extraction is verified on hardware).

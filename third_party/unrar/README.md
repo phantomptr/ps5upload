@@ -67,6 +67,17 @@ it so a cancel, or a failing upload lane, ends a decode (including the
 decode-and-discard of a solid archive's already-uploaded entries) within one
 callback piece.
 
+### Fourth change: passwords, and codes the crate does not know
+
+The password reaches UnRAR through the `UCM_NEEDPASSWORDW` callback, as wide characters
+(`Handle`, `Internal::callback`). Upstream's `RARSetPassword` takes it in the system's own
+character set (the "C" locale on Linux, the ANSI code page on Windows), so a password with
+other characters than ASCII was always "wrong".
+
+`Code::LargeDict` (25) and `FileHeader::dict_size_kib` are local additions, and a code the crate
+does not know is `Code::Unknown`: `Code::from(..).unwrap()` ended the program for a RAR 7 archive
+with a dictionary over 4 GB.
+
 ## Why vendored rather than upgraded
 
 `0.5.8` is the latest release; there is no upstream fix to take. The

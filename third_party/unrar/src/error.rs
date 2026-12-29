@@ -32,6 +32,9 @@ pub enum Code {
     // record without its source file.
     EReference = native::ERAR_EREFERENCE,
     BadPassword = native::ERAR_BAD_PASSWORD,
+    /// ps5upload local addition (dll.hpp's ERAR_LARGE_DICT, which `unrar_sys` does not name): the
+    /// file was packed with a dictionary over 4 GB.
+    LargeDict = 25,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -61,6 +64,7 @@ impl Code {
             native::ERAR_MISSING_PASSWORD => Some(MissingPassword),
             native::ERAR_EREFERENCE => Some(EReference),
             native::ERAR_BAD_PASSWORD => Some(BadPassword),
+            25 => Some(LargeDict),
             _ => None,
         }
     }
@@ -103,6 +107,7 @@ impl fmt::Display for UnrarError {
             (MissingPassword, _) => write!(f, "Password for encrypted archive not specified"),
             (EReference, _) => write!(f, "Cannot open file source for reference record"),
             (BadPassword, _) => write!(f, "Wrong password was specified"),
+            (LargeDict, _) => write!(f, "The file was packed with a dictionary over 4 GB"),
             (Unknown, _) => write!(f, "Unknown error"),
             (EndArchive, _) => write!(f, "Archive end"),
             (Success, _) => write!(f, "Success"),

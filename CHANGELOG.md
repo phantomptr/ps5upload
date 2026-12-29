@@ -39,6 +39,8 @@ What's new in ps5upload, written for humans.
 - **Windows: the app no longer starts PowerShell to read how much memory the computer has.** It asks Windows directly, which is faster.
 - **Unpacking on the PS5: large RAR files made with a 4 GB dictionary.** When a file repeats something from more than 2 GB earlier in it, unpacking ended with an error about a damaged archive. It now unpacks. Not tried on a real PS5.
 - **Every file of a release is compared with its signed build record before it becomes the latest.** Each download has to be exactly the file that our build made, or the release isn't promoted.
+- **RAR archives whose password has letters like ä, é or ñ open now.** On Windows and Linux such a password was always called wrong. Tried with real archives on Linux only.
+- **A RAR 7 archive with a dictionary over 4 GB is refused with the reason when you pick it.** The upload used to stop with a message that the archive is damaged. When the part that reads RAR archives stops by itself, the app no longer blames the archive either.
 
 ## 14.0.14
 

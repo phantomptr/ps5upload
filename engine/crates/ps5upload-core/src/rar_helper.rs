@@ -98,6 +98,8 @@ pub enum Code {
     UnknownFormat,
     ERead,
     EReference,
+    /// Packed with a dictionary over 4 GB (RAR 7), which UnRAR does not unpack here.
+    LargeDict,
     /// Any other UnRAR code.
     Other,
     /// The helper program is missing, could not start, died, or broke protocol.
@@ -114,6 +116,7 @@ impl Code {
             "UnknownFormat" => Self::UnknownFormat,
             "ERead" => Self::ERead,
             "EReference" => Self::EReference,
+            "LargeDict" => Self::LargeDict,
             _ => Self::Other,
         }
     }
@@ -551,6 +554,28 @@ mod tests {
         assert!(!blocked_by_windows(Some(5), true));
         assert!(!blocked_by_windows(None, true));
         assert!(!blocked_by_windows(Some(4551), false));
+    }
+
+    /// A helper that dies in the middle of an archive is the helper's trouble, whatever it was
+    /// doing: nothing here may call the archive damaged for it.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_dies_is_not_a_damaged_archive() {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = crate::test_tmp::temp_path("ps5upload-unrar-dies");
+        // Opened (15 bytes of JSON), then gone.
+        let script = r#"#!/bin/sh
+read -r request
+printf 'O\017\000\000\000{"solid":false}'
+exit 101
+"#;
+        std::fs::write(&bin, script).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut walk = walk_with(&bin, "/x/game.rar", None).unwrap();
+        let e = walk.next_header().unwrap_err();
+        let _ = std::fs::remove_file(&bin);
+        assert_eq!(e.code, Code::Helper);
+        assert!(e.to_string().contains("stopped unexpectedly"), "{e}");
     }
 
     #[test]

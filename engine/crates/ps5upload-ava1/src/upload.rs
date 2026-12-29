@@ -350,7 +350,7 @@ fn rar_upload_failure(reason: crate::rar_source::RarReason, message: String) -> 
         }
         PasswordWrong => "the RAR password is wrong".to_string(),
         Corrupt => format!("the RAR archive is corrupt: {message}"),
-        MissingVolume | Reordered | Other => message,
+        MissingVolume | Reordered | LargeDict | Reader | Other => message,
     };
     UploadFailure {
         reason: reason.as_str().into(),

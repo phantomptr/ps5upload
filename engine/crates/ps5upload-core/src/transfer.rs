@@ -831,13 +831,16 @@ pub(crate) use rar_support::{rar_dirs, rar_plan_entries, spawn_rar_worker};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use rar_support::{
     rar_layout, rar_layout_watched, rar_walk, RarFailKind, RarLayout, RarLayoutWatch, RarWalkError,
-    RarWalkSink, RAR_LAYOUT_CANCELLED,
+    RarWalkSink, RAR_LARGE_DICT, RAR_LAYOUT_CANCELLED,
 };
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod rar_support {
     use super::*;
     use crate::rar_helper::{self, Code as RarCode, Piece, RarError};
+
+    /// The archive was packed with a dictionary over 4 GB (RAR 7).
+    pub const RAR_LARGE_DICT: &str = "rar_large_dictionary";
 
     /// Map UnRAR errors to stable, UI-detectable strings for the two cases the
     /// UI must react to (prompt for / re-prompt the password); everything else
@@ -846,6 +849,7 @@ mod rar_support {
         match e.code {
             RarCode::MissingPassword => anyhow::anyhow!("rar_password_required"),
             RarCode::BadPassword => anyhow::anyhow!("rar_password_wrong"),
+            RarCode::LargeDict => anyhow::anyhow!(RAR_LARGE_DICT),
             // The helper program's own trouble (missing, crashed) says so itself.
             RarCode::Helper => anyhow::anyhow!("{e}"),
             _ => anyhow::anyhow!("{ctx}: {e}"),
@@ -861,7 +865,7 @@ mod rar_support {
     fn map_rar_open_err(path: &str, ctx: &str, e: RarError) -> anyhow::Error {
         if !matches!(
             e.code,
-            RarCode::MissingPassword | RarCode::BadPassword | RarCode::Helper
+            RarCode::MissingPassword | RarCode::BadPassword | RarCode::LargeDict | RarCode::Helper
         ) {
             let on_disk = |p: &str| std::path::Path::new(p).exists();
             if let Some(missing) = missing_volume(path, &on_disk) {
@@ -1584,6 +1588,10 @@ mod rar_support {
         /// Damaged data: a bad CRC, a truncated stream, a broken header.
         Corrupt,
         MissingVolume,
+        /// Packed with a dictionary over 4 GB.
+        LargeDict,
+        /// The program that reads RAR did not start or stopped; says nothing about the archive.
+        Reader,
         Other,
     }
 
@@ -1619,6 +1627,8 @@ mod rar_support {
         match e.code {
             RarCode::MissingPassword => RarFailKind::PasswordRequired,
             RarCode::BadPassword => RarFailKind::PasswordWrong,
+            RarCode::LargeDict => RarFailKind::LargeDict,
+            RarCode::Helper => RarFailKind::Reader,
             // UnRAR reports a wrong password on a content-encrypted entry as a CRC
             // error (BadData) when the archive carries no password-check value;
             // with one it answers BadPassword instead, which is matched above and
@@ -1656,6 +1666,7 @@ mod rar_support {
             match kind {
                 RarFailKind::PasswordRequired => "rar_password_required".to_string(),
                 RarFailKind::PasswordWrong => "rar_password_wrong".to_string(),
+                RarFailKind::LargeDict => RAR_LARGE_DICT.to_string(),
                 _ => format!("{ctx}: {e}"),
             }
         };
@@ -1850,6 +1861,29 @@ mod rar_support {
                 (1 << 63) - 2
             );
             assert_eq!(add_rar_entry_size(u64::MAX - 1, 5), u64::MAX);
+        }
+
+        #[test]
+        fn a_dictionary_over_4_gb_is_refused_when_the_archive_is_picked() {
+            let f = fixture("large-dictionary.rar");
+            let e = inspect_rar(&f, None).err().unwrap();
+            assert_eq!(e.to_string(), RAR_LARGE_DICT);
+            let e = rar_plan_preview(&f, None, &[]).unwrap_err();
+            assert_eq!(e.to_string(), RAR_LARGE_DICT);
+        }
+
+        #[test]
+        fn the_readers_own_trouble_is_not_the_archives() {
+            let e = RarError {
+                code: RarCode::Helper,
+                message: "ps5upload-unrar stopped unexpectedly (exit status: 101)".into(),
+            };
+            let RarWalkError::Failed { kind, message } = walk_fail("x.rar", "open rar", e, true)
+            else {
+                panic!("a failure");
+            };
+            assert_eq!(kind, RarFailKind::Reader);
+            assert!(message.contains("stopped unexpectedly"), "{message}");
         }
 
         // crypted.rar: content-encrypted (names listable without a password),

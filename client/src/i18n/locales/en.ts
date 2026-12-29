@@ -3233,6 +3233,10 @@ err_rar_unsafe_entry:
   "This RAR contains a file path that points outside the destination folder, so it was refused for safety. The archive may be malformed.",
 err_rar_missing_volume:
   "This multi-part RAR is incomplete — {file} is missing from the folder. Download or copy that part in and try again.",
+err_rar_large_dict:
+  "This RAR archive was packed by RAR 7 with a dictionary of more than 4 GB, which PS5Upload can't unpack. Unpack it on your computer and upload the folder instead.",
+err_rar_reader:
+  "The part of PS5Upload that reads RAR archives stopped or didn't start. That doesn't mean the archive is damaged. Try again; if it happens again, unpack the archive on your computer and upload the folder instead.",
 err_rar_open_failed:
   "Couldn't read this RAR archive. Every volume appears to be present, so the archive itself may be damaged or use a RAR feature this build doesn't support. Re-download it, or extract it on your computer and upload the folder instead. If it's password-protected, enter the password below.",
 err_npxs_mgmt_disconnect:
