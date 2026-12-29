@@ -4689,6 +4689,7 @@ dependencies = [
  "tokio",
  "webkit2gtk",
  "webkit2gtk-sys",
+ "webview2-com",
  "windows-version 0.101.0",
  "zbus 6.9.0",
  "zip",

@@ -123,8 +123,9 @@ import { rpControls, useGameControlsStore } from "../../state/gameControls";
 import { mouseMoved } from "../../lib/gameControls";
 import { captureDelta, engage, isCaptured, releaseCapture, requestCapture, subscribeCapture } from "../../lib/pointerCapture";
 import { padTouchpadBusy } from "../../lib/padTouchpad";
-import { installCaptureSafety } from "../../lib/captureSafety";
+import { installCaptureSafety, keepEscForPicture } from "../../lib/captureSafety";
 import { kbmBlockText, kbmModeLabel, kbmProblemText, useNativeKbm } from "./useNativeKbm";
+import { ESC_HOLD_MS, FullScreenEsc, escLogLine, quickEscTo, type EscPress } from "../../lib/fullScreenEsc";
 import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput";
 import { shortcutLabel } from "../../lib/kbmShortcuts";
 import { keysFor } from "../../lib/remotePlayStream";
@@ -208,8 +209,6 @@ const PICTURE_SIDE = "min(env(safe-area-inset-left), env(safe-area-inset-right))
 /** Set once the browser advice was dismissed. */
 const BROWSER_ADVICE_KEY = "ps5upload.rp_browser_advice_dismissed";
 
-/** How long Esc is held in full screen to leave it (a shorter press is the game's button). */
-const ESC_HOLD_MS = 700;
 /** How long a quick Esc press holds its button down on the console. */
 const ESC_TAP_MS = 80;
 /** After a switch into or out of full screen, how long the Mac's window animation is given before
@@ -753,6 +752,7 @@ export function StreamPanel({
   // Native keyboard & mouse (useNativeKbm.ts): the running game's mode routes keys and the mouse.
   const controlsTitle = useGameControlsStore((s) => s.title);
   const kbmStatus = useKbmStore((s) => s.status);
+  const fullEsc = useRef<FullScreenEsc | null>(null);
   const kbm = useNativeKbm({
     stream,
     owner: playing,
@@ -769,7 +769,9 @@ export function StreamPanel({
       rpInput.held.clear();
       stream?.sendPad();
       showChrome();
+      fullEsc.current?.forgetGuess();
     },
+    onLockTaken: () => fullEsc.current?.lockTaken(),
   });
   const mouseAim = useGameControlsStore((s) => (s.title ? !!s.byTitle[s.title]?.mouse : false)) && !kbm.mouseNative;
   // Mouse aim: while the pointer is captured on the picture, its movement and buttons are the
@@ -1178,15 +1180,54 @@ export function StreamPanel({
 
   // Esc in full screen: a quick press is its button (Circle), held it leaves full screen. Its
   // button is sent on release, so holding to leave never presses Circle in the game.
-  const escHold = useRef<{ timer: number; left: boolean } | null>(null);
-  const dropEscHold = useCallback(() => {
-    if (escHold.current) window.clearTimeout(escHold.current.timer);
-    escHold.current = null;
-  }, []);
+  const onQuickEsc = (p: EscPress) => {
+    const to = quickEscTo(p, {
+      // Native keyboard: the PS5 keyboard's Esc.
+      nativeKeys: kbm.escTap(),
+      keysToApp: kbm.keysToApp,
+      running,
+      padKey: !!useRemotePlayStore.getState().keymap.Escape,
+    });
+    log.info("remote-play", escLogLine(p, isCaptured(stage.current), to));
+    if (to === "leave") exitFull();
+    if (to !== "controller") return;
+    rpInput.held.add("Escape");
+    stream?.sendPad();
+    window.setTimeout(() => {
+      rpInput.held.delete("Escape");
+      stream?.sendPad();
+    }, ESC_TAP_MS);
+  };
+  const onHeldEsc = (p: EscPress) => {
+    log.info("remote-play", `${escLogLine(p, isCaptured(stage.current), "leave")} (held)`);
+    kbm.release("esc_held_full_screen");
+    exitFull();
+  };
+  // As this render sees them: a hold or a guess ends later than the press.
+  const escActions = useRef({ quick: onQuickEsc, held: onHeldEsc });
   useEffect(() => {
-    if (!full) dropEscHold();
-  }, [full, dropEscHold]);
-  useEffect(() => dropEscHold, [dropEscHold]);
+    escActions.current = { quick: onQuickEsc, held: onHeldEsc };
+  });
+  useEffect(() => {
+    const esc = new FullScreenEsc({
+      quick: (p) => escActions.current.quick(p),
+      held: (p) => escActions.current.held(p),
+    });
+    fullEsc.current = esc;
+    return () => {
+      esc.reset();
+      fullEsc.current = null;
+    };
+  }, []);
+  // The Windows app keeps Esc from the web view meanwhile, which would end the mouse's capture.
+  useEffect(() => {
+    if (!full) return;
+    keepEscForPicture(true);
+    return () => {
+      keepEscForPicture(false);
+      fullEsc.current?.reset();
+    };
+  }, [full]);
   // Esc held while the picture has the mouse (not in full screen, where holding it leaves full
   // screen): the mouse is given back. The browser does this for its own lock; the desktop app's
   // grab has no other way out but switching apps. The key itself still goes to the game.
@@ -1209,36 +1250,8 @@ export function StreamPanel({
       if (e.code === "Escape" && full && !e.ctrlKey && !e.altKey && !e.metaKey) {
         kbm.noteKey(e, down);
         e.preventDefault();
-        if (down) {
-          if (e.repeat || escHold.current) return;
-          const hold = {
-            left: false,
-            timer: window.setTimeout(() => {
-              hold.left = true;
-              kbm.release("esc_held_full_screen");
-              exitFull();
-            }, ESC_HOLD_MS),
-          };
-          escHold.current = hold;
-          return;
-        }
-        const hold = escHold.current;
-        dropEscHold();
-        if (!hold || hold.left) return;
-        // Native keyboard: the PS5 keyboard's Esc.
-        if (kbm.escTap()) return;
-        // Not a key for the game (or the keyboard is this computer's): a press leaves full
-        // screen, as everywhere else.
-        if (!running || kbm.keysToApp || !useRemotePlayStore.getState().keymap.Escape) {
-          exitFull();
-          return;
-        }
-        rpInput.held.add("Escape");
-        stream?.sendPad();
-        window.setTimeout(() => {
-          rpInput.held.delete("Escape");
-          stream?.sendPad();
-        }, ESC_TAP_MS);
+        if (down) fullEsc.current?.down(kbm.captured, e.repeat);
+        else fullEsc.current?.up();
         return;
       }
       // The room voice's push-to-talk key is not a controller button while it is held to talk.
@@ -1258,7 +1271,7 @@ export function StreamPanel({
       else rpInput.held.delete(e.code);
       stream?.sendPad();
     },
-    [full, exitFull, stream, running, dropEscHold, dropEscRelease, kbm, prefs.escHoldRelease],
+    [full, stream, running, dropEscRelease, kbm, prefs.escHoldRelease],
   );
 
   // Shift + drag on the picture is a finger on the touchpad (for games that use it, like

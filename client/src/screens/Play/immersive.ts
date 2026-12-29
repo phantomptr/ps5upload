@@ -179,6 +179,11 @@ function keyboardLock(): { lock(codes: string[]): Promise<void>; unlock(): void 
     : null;
 }
 
+/** Esc reaches the page in the browser's own full screen, where the browser has a keyboard lock. */
+export function lockEscKey(): void {
+  void keyboardLock()?.lock(["Escape"]).catch(() => {});
+}
+
 /** The window (desktop app) or the screen (browser, phone app) given to the picture. In the
  *  Android app this hides the status and navigation bars (a swipe shows them for a moment);
  *  leaving also gives the orientation back. */
@@ -206,7 +211,7 @@ export async function setWindowFullscreen(on: boolean): Promise<void> {
       else el.webkitRequestFullscreen?.();
       // Chrome and Edge: a quick Esc reaches the game, and holding it leaves full screen (the
       // page does the same where the browser lets it). Elsewhere Esc always leaves.
-      void keyboardLock()?.lock(["Escape"]).catch(() => {});
+      lockEscKey();
     } else if (d.fullscreenElement) {
       keyboardLock()?.unlock();
       await document.exitFullscreen();

@@ -12,6 +12,9 @@
 //   - in the desktop app, tells the app's native side (commands/capture_guard.rs), which reads
 //     Ctrl+Alt and Esc from the system on Windows (no page involved), frees the cursor if this
 //     page stops beating, and minimizes the window if this page does not let go after that;
+//   - has the native side take Esc before the web view does while the stream fills the screen
+//     (Windows; keepEscForPicture): the web view ends the pointer lock on every Esc it sees. The
+//     key comes back as an event and goes to the picture like any other;
 //   - logs every start and end with the reason, so a report shows what happened.
 // Ending the capture always goes through releaseCapture, which ends the "engaged" state; the
 // stream lets go of every key and button it holds on the PS5 when that happens (useNativeKbm).
@@ -79,8 +82,10 @@ export class CaptureSafety {
 
 /** The native side's part (the desktop app); replaceable in tests. */
 export interface NativeGuard {
-  set: (id: number, on: boolean, escHold: boolean) => void;
+  set: (id: number, on: boolean, escHold: boolean, keepEsc: boolean) => void;
   onRelease: (fn: (reason: string) => void) => void;
+  /** An Esc the native side took from the web view: down (also its repeats) and up. */
+  onEsc?: (fn: (key: { down: boolean; repeat: boolean }) => void) => void;
 }
 
 function inDesktopApp(): boolean {
@@ -93,9 +98,9 @@ function inDesktopApp(): boolean {
 
 const tauriGuard: NativeGuard = {
   // Straight to the native side, not through the logged invoke: this runs every TICK_MS.
-  set: (id, on, escHold) => {
+  set: (id, on, escHold, keepEsc) => {
     void import("@tauri-apps/api/core")
-      .then(({ invoke }) => invoke("capture_guard_set", { id, on, escHold }))
+      .then(({ invoke }) => invoke("capture_guard_set", { id, on, escHold, keepEsc }))
       .catch(() => {});
   },
   onRelease: (fn) => {
@@ -103,7 +108,21 @@ const tauriGuard: NativeGuard = {
       .then(({ listen }) => listen<string>("capture-guard-release", (e) => fn(String(e.payload))))
       .catch(() => {});
   },
+  onEsc: (fn) => {
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => listen<{ down: boolean; repeat: boolean }>("capture-guard-esc", (e) => fn(e.payload)))
+      .catch(() => {});
+  },
 };
+
+/** The stream fills the screen: Esc is the picture's, not the web view's. */
+let keepEsc = false;
+let keepEscChanged: (() => void) | null = null;
+export function keepEscForPicture(on: boolean): void {
+  if (keepEsc === on) return;
+  keepEsc = on;
+  keepEscChanged?.();
+}
 
 export interface SafetyDeps {
   /** The release shortcut (Settings › Controls). */
@@ -127,6 +146,8 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
   let timer: ReturnType<typeof setInterval> | null = null;
   /** The picture was given the keys back once in this capture. */
   let refocused = false;
+  /** The picture of this capture, or of the last one: where an Esc taken natively goes. */
+  let escTo: Element | null = null;
 
   const end = (reason: string) => {
     deps.log(`capture safety: giving the keyboard and mouse back (${reason})`);
@@ -160,8 +181,9 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     }
     const r = safety.tick(performance.now(), { windowFocused: document.hasFocus(), pictureFocused });
     if (r) return end(r);
-    native?.set(id, true, deps.escHold());
+    beat();
   };
+  const beat = () => native?.set(id, true, deps.escHold(), keepEsc);
 
   const start = () => {
     held = true;
@@ -173,7 +195,8 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", keyup, true);
     timer = setInterval(tick, TICK_MS);
-    native?.set(id, true, deps.escHold());
+    escTo = s.el;
+    beat();
   };
   const stop = () => {
     held = false;
@@ -181,7 +204,7 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     timer = null;
     window.removeEventListener("keydown", keydown, true);
     window.removeEventListener("keyup", keyup, true);
-    native?.set(id, false, deps.escHold());
+    native?.set(id, false, deps.escHold(), false);
     deps.log(`capture end (${captureEndReason()})`);
   };
 
@@ -190,11 +213,21 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
   // go: say so again, so a release that crossed the page's own is not taken as unanswered.
   native?.onRelease((reason) => {
     if (!held) {
-      native.set(id, false, deps.escHold());
+      native.set(id, false, deps.escHold(), false);
       return;
     }
     end(`native_${reason}`);
   });
+  // To the picture that had the capture, also when it ended meanwhile: a key-up that went nowhere
+  // would leave Esc held there.
+  native?.onEsc?.(({ down, repeat }) => {
+    escTo?.dispatchEvent(
+      new KeyboardEvent(down ? "keydown" : "keyup", { key: "Escape", code: "Escape", repeat, bubbles: true, cancelable: true }),
+    );
+  });
+  keepEscChanged = () => {
+    if (held) beat();
+  };
   const unsub = subscribeCapture(() => {
     const now = captureState().kind !== "none";
     if (now && !held) start();
@@ -204,6 +237,7 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
   installed = () => {
     unsub();
     if (held) stop();
+    keepEscChanged = null;
     installed = null;
   };
   return installed;

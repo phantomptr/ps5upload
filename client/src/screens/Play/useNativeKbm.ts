@@ -31,7 +31,15 @@ import { rpControls } from "../../state/gameControls";
 import { fetchKbmCaps, rememberedMode, useKbmStore } from "../../state/kbm";
 import { rpInput } from "../../state/remotePlay";
 import { trStatic } from "../../lib/trStatic";
-import { captureDelta, captureState, releaseCapture, subscribeCapture } from "../../lib/pointerCapture";
+import {
+  captureDelta,
+  captureState,
+  onBrowserUnlock,
+  releaseCapture,
+  requestCapture,
+  subscribeCapture,
+} from "../../lib/pointerCapture";
+import { docFullscreen, lockEscKey } from "./immersive";
 
 /** How long the big "how to get them back" card shows: the first capture, and an attempt. */
 const HINT_FIRST_MS = 3500;
@@ -117,6 +125,9 @@ interface Opts {
   /** The keyboard and mouse were given back (the shortcut, a lost capture): the page lets go of
    *  its pad keys and shows the stream bar. */
   onReleased?: () => void;
+  /** The web view ended the pointer lock itself in full screen (Esc), and the PS5 keeps the
+   *  keyboard. */
+  onLockTaken?: () => void;
 }
 
 /** The big card over the picture: the first capture on this device, or someone trying to get out. */
@@ -133,6 +144,7 @@ export function useNativeKbm({
   capturePointer = true,
   touchpad = false,
   onReleased,
+  onLockTaken,
 }: Opts) {
   const modes = useKbmStore((s) => s.modes);
   const caps = useKbmStore((s) => s.caps);
@@ -149,9 +161,44 @@ export function useNativeKbm({
   // …with the mouse too (captured, or a click where nothing can capture): the hints show.
   const pointerHeld = engaged && (locked || cap.failed);
   const onReleasedRef = useRef(onReleased);
+  const onLockTakenRef = useRef(onLockTaken);
+  const fullRef = useRef(full);
   useEffect(() => {
     onReleasedRef.current = onReleased;
+    onLockTakenRef.current = onLockTaken;
+    fullRef.current = full;
   });
+
+  // The picture fills the screen without the browser's own full screen (the desktop app's window):
+  // there the web view ends the lock on Esc and no keyboard lock can stop it (#1414). The PS5 keeps
+  // the keyboard, and the mouse is taken again with the next key or click (a new lock needs one,
+  // and right after Esc it is refused).
+  const lockTaken = useRef(false);
+  useEffect(
+    () =>
+      onBrowserUnlock((el) => {
+        if (el !== stage.current || !el.isConnected || !fullRef.current || docFullscreen() || !document.hasFocus())
+          return false;
+        lockTaken.current = true;
+        onLockTakenRef.current?.();
+        return true;
+      }),
+    [stage],
+  );
+  useEffect(() => {
+    if (locked || !engaged) {
+      lockTaken.current = false;
+      return;
+    }
+    const again = (e: KeyboardEvent) => {
+      const el = stage.current;
+      if (!lockTaken.current || !el || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.code === "Escape" || typingInApp()) return;
+      requestCapture(el);
+    };
+    document.addEventListener("keydown", again, true);
+    return () => document.removeEventListener("keydown", again, true);
+  }, [locked, engaged, stage]);
 
   // What the console can make, asked once per console the stream shows.
   useEffect(() => {
@@ -320,13 +367,19 @@ export function useNativeKbm({
     onReleasedRef.current?.();
   }, [listener, sender]);
 
+  // Full screen left while the PS5 had the keyboard without a lock (Safari and Firefox leave it on
+  // Esc, some after the lock): the keyboard is this computer's again.
+  useEffect(() => {
+    if (!full && lockTaken.current) release("left_full_screen");
+  }, [full, release]);
+
   // The browser ended the lock itself in a window: Esc does that and no page can stop it there.
   // Said once in a while, with the way round it (full screen, where a quick Esc is the game's).
   useEffect(() => {
     let was = captureState().kind;
     return subscribeCapture(() => {
       const now = captureState().kind;
-      if (was === "lock" && now === "none" && !releasing.current && typeof document !== "undefined" && !document.fullscreenElement) {
+      if (was === "lock" && now === "none" && !releasing.current && !fullRef.current && typeof document !== "undefined" && !document.fullscreenElement) {
         showHint("esc_window");
       }
       was = now;
@@ -397,6 +450,8 @@ export function useNativeKbm({
     const onBlur = () => {
       listener.reset();
       sender.releaseAll();
+      // No lock to end with the window's focus: the keyboard goes back here.
+      if (lockTaken.current) release("window_lost_focus");
     };
     const onVis = () => document.visibilityState === "hidden" && sender.releaseAll();
     document.addEventListener("focusin", onFocus);
@@ -407,7 +462,7 @@ export function useNativeKbm({
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [sender, listener]);
+  }, [sender, listener, release]);
 
   // The mouse: only while it is locked to the picture, and only in a mode that sends it natively.
   const mouseNative = owner && mode !== "controller";
@@ -450,7 +505,11 @@ export function useNativeKbm({
     const kb = (navigator as Navigator & { keyboard?: { lock?: () => Promise<void>; unlock?: () => void } }).keyboard;
     if (!full || !keysNative || !engaged || !kb?.lock) return;
     void kb.lock().catch(() => {});
-    return () => kb.unlock?.();
+    return () => {
+      kb.unlock?.();
+      // Esc stays the page's in the browser's full screen (a quick press is the controller's).
+      if (docFullscreen()) lockEscKey();
+    };
   }, [full, keysNative, engaged]);
 
   // The mode switch's toast: the new mode, and the release key while captured.

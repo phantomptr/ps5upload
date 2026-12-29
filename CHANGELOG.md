@@ -4,6 +4,10 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+- **Play in full screen with keyboard and mouse: a quick Esc goes to the game (#1414).** In the desktop app Esc took the mouse away instead of opening the game's menu, and the next Esc left full screen. Now a quick Esc reaches the PS5 and full screen stays; holding Esc leaves it, and Ctrl+Alt still gives the keyboard and mouse back. If the pointer ever shows after Esc, the next key or click captures the mouse again. The log now says for each Esc in full screen who had the keyboard and what was done. Not tried on Windows or on a real PS5.
+
 ## 14.0.15
 
 - **Cheats no longer stop with "module 6 is not loaded" (#1401).** Newer cheat files describe a place in the game in a new way, and the helper took a part of it for something else. That hit 72 of the files the app offers, such as LEGO Batman. Needs the new helper; not tried on a real PS5.

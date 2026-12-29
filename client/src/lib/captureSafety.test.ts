@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CaptureSafety, ESC_SAFETY_MS, TICK_MS, installCaptureSafety, type NativeGuard } from "./captureSafety";
+import {
+  CaptureSafety,
+  ESC_SAFETY_MS,
+  TICK_MS,
+  installCaptureSafety,
+  keepEscForPicture,
+  type NativeGuard,
+} from "./captureSafety";
 import { DEFAULT_SHORTCUTS, type Shortcut } from "./kbmShortcuts";
 import { _resetCaptureForTest, captureEndReason, captureState, requestCapture } from "./pointerCapture";
 
@@ -133,7 +140,12 @@ function key(type: "keydown" | "keyup", target: unknown, e: ReturnType<typeof ev
 
 let undo: () => void = () => {};
 let logs: string[];
-let native: { calls: [number, boolean, boolean][]; release: ((r: string) => void) | null };
+let native: {
+  calls: [number, boolean, boolean][];
+  keepEsc: boolean[];
+  release: ((r: string) => void) | null;
+  esc: ((k: { down: boolean; repeat: boolean }) => void) | null;
+};
 
 async function captured() {
   const el = stage();
@@ -161,9 +173,15 @@ beforeEach(() => {
   vi.stubGlobal("window", win);
   _resetCaptureForTest({ desktop: false, grab: async () => {} });
   logs = [];
-  native = { calls: [], release: null };
+  native = { calls: [], keepEsc: [], release: null, esc: null };
   const guard: NativeGuard = {
-    set: (id, on, esc) => native.calls.push([id, on, esc]),
+    set: (id, on, esc, keepEsc) => {
+      native.calls.push([id, on, esc]);
+      native.keepEsc.push(keepEsc);
+    },
+    onEsc: (fn) => {
+      native.esc = fn;
+    },
     onRelease: (fn) => {
       native.release = fn;
     },
@@ -177,6 +195,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  keepEscForPicture(false);
   undo();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -267,6 +286,30 @@ describe("installCaptureSafety", () => {
     native.release?.("esc_held");
     expect(native.calls).toEqual([[1, false, true]]);
     expect(captureEndReason()).toBe("esc_held");
+  });
+
+  it("in full screen the native side keeps Esc, and the picture gets it, key-up included (#1414)", async () => {
+    class Key {
+      constructor(
+        public type: string,
+        public init: { code: string; repeat: boolean; bubbles: boolean },
+      ) {}
+    }
+    vi.stubGlobal("KeyboardEvent", Key);
+    const el = Object.assign(await captured(), { dispatchEvent: vi.fn((_e: Key) => true) });
+    expect(native.keepEsc).toEqual([false]);
+    // At once, not with the next beat.
+    keepEscForPicture(true);
+    expect(native.keepEsc).toEqual([false, true]);
+    native.esc?.({ down: true, repeat: false });
+    // The capture ends during the press: the key-up still reaches the picture.
+    native.release?.("esc_held");
+    native.esc?.({ down: false, repeat: false });
+    expect(el.dispatchEvent.mock.calls.map(([e]) => [e.type, e.init.code, e.init.bubbles])).toEqual([
+      ["keydown", "Escape", true],
+      ["keyup", "Escape", true],
+    ]);
+    expect(native.keepEsc[native.keepEsc.length - 1]).toBe(false);
   });
 
   it("a browser-ended lock is logged as such", async () => {

@@ -4231,8 +4231,10 @@ start, every device gets a short note when someone starts, and **Connection › 
 as that device's activity. Starting on a second device ends the first one's session.
 
 On the keyboard, **Esc** is Circle. In full screen a quick press is still Circle, and holding Esc
-leaves full screen (so backing out of a game menu never drops you out of full screen). In Safari
-and Firefox the browser itself leaves full screen on any Esc; use Backspace for Circle there.
+leaves full screen (so backing out of a game menu never drops you out of full screen). With
+**Keyboard & mouse** on, a quick Esc in full screen is the PS5 keyboard's Esc, and the PS5 keeps your
+keyboard and mouse. If the mouse pointer shows after Esc, press any key or click the picture once.
+In Safari and Firefox the browser itself leaves full screen on any Esc; use Backspace for Circle there.
 
 On a phone or tablet the Play page is view only: the picture shows, but taps never reach
 the console. **Full screen** is where the on-screen controller is (and the Controller / Touchpad

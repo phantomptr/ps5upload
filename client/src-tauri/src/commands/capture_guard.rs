@@ -26,6 +26,15 @@
 //! it) gets its window minimized: a web view whose window loses the front ends its pointer lock
 //! itself, without the page.
 //!
+//! Esc: the web view ends its pointer lock on every Esc it sees, before the page. In the browser a
+//! page can keep Esc with its own full screen and the keyboard lock; the app fills the screen with
+//! its window, so a quick Esc meant for the game took the mouse away and the next one left full
+//! screen (#1414). WebView2 asks its host about Esc first (`AcceleratorKeyPressed`, always raised
+//! for Esc, before the web view's own handling, which a key marked handled never reaches). So while
+//! the page says the picture fills the screen, Esc is taken there and handed to the page as
+//! [`ESC_EVENT`]; the page sends it to the game, or leaves full screen when it is held. Only while
+//! a capture is armed: a page that stopped beating gets no key kept from the web view.
+//!
 //! A key stuck down in the system's key state (a key-up the system never saw) must not take the
 //! way out with it: a key already down when Ctrl+Alt starts does not spoil the chord, only one
 //! pressed during it does; Shift or the Windows key spoil it unless they were already down for
@@ -37,6 +46,9 @@ use std::time::{Duration, Instant};
 
 /// The event the page gets when the mouse was given back from here.
 pub const RELEASE_EVENT: &str = "capture-guard-release";
+/// The event the page gets for an Esc taken from the web view.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const ESC_EVENT: &str = "capture-guard-esc";
 /// How often the keys and the front window are read.
 const POLL: Duration = Duration::from_millis(20);
 /// Esc held this long gives the mouse back.
@@ -196,7 +208,6 @@ impl Guard {
         false
     }
 
-    #[cfg(test)]
     pub fn is_armed(&self) -> bool {
         self.armed.is_some()
     }
@@ -304,6 +315,33 @@ impl Guard {
     }
 }
 
+/// Which Esc is taken from the web view: decided when the key goes down, and followed to its
+/// key-up, so the page never gets half a press.
+#[derive(Debug, Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct EscKeeper {
+    taken: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl EscKeeper {
+    /// An Esc on its way to the web view; true when it is taken. `keep`: the picture fills the
+    /// screen and has the capture; `repeat`: the key was already down.
+    pub fn key(&mut self, down: bool, repeat: bool, keep: bool) -> bool {
+        if down && !repeat {
+            self.taken = keep;
+        }
+        let take = self.taken;
+        if !down {
+            self.taken = false;
+        }
+        take
+    }
+}
+
+/// Esc is kept from the web view while a capture is armed.
+static KEEP_ESC: AtomicBool = AtomicBool::new(false);
+
 static GUARD: Mutex<Option<Watch>> = Mutex::new(None);
 /// A capture is armed (read without a lock: the panic hook may not take one).
 static ARMED: AtomicBool = AtomicBool::new(false);
@@ -316,6 +354,9 @@ struct Watch {
     /// Its native handle, for "is it in front" (Windows).
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
+    /// The windows whose Esc is watched already.
+    #[cfg(windows)]
+    esc_watched: Vec<isize>,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, Option<Watch>> {
@@ -327,8 +368,15 @@ fn note(text: &str) {
 }
 
 /// The page holds capture `id` (`on`, sent again every 200 ms as its beat) or gave it back.
+/// `keep_esc`: the picture fills the screen, so Esc is the game's (Windows).
 #[tauri::command]
-pub fn capture_guard_set(window: tauri::WebviewWindow, id: u64, on: bool, esc_hold: bool) {
+pub fn capture_guard_set(
+    window: tauri::WebviewWindow,
+    id: u64,
+    on: bool,
+    esc_hold: bool,
+    keep_esc: Option<bool>,
+) {
     let now = Instant::now();
     let mut slot = lock();
     if !on {
@@ -345,6 +393,8 @@ pub fn capture_guard_set(window: tauri::WebviewWindow, id: u64, on: bool, esc_ho
         guard: Guard::default(),
         label: label.clone(),
         hwnd: 0,
+        #[cfg(windows)]
+        esc_watched: Vec::new(),
     });
     if w.guard.arm(id, esc_hold, now) {
         w.label = label;
@@ -354,9 +404,88 @@ pub fn capture_guard_set(window: tauri::WebviewWindow, id: u64, on: bool, esc_ho
             "capture {id} started (Esc hold {})",
             if esc_hold { "on" } else { "off" }
         ));
+        #[cfg(windows)]
+        if !w.esc_watched.contains(&w.hwnd) {
+            w.esc_watched.push(w.hwnd);
+            esc::watch(&window);
+        }
+        KEEP_ESC.store(keep_esc == Some(true), Ordering::SeqCst);
         drop(slot);
         use tauri::Manager;
         start_thread(window.app_handle().clone());
+    } else if w.guard.is_armed() {
+        KEEP_ESC.store(keep_esc == Some(true), Ordering::SeqCst);
+    }
+}
+
+/// Esc before the web view sees it.
+#[cfg(windows)]
+mod esc {
+    use super::{note, EscKeeper, ARMED, ESC_EVENT, KEEP_ESC};
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+    use tauri::Emitter;
+    use webview2_com::AcceleratorKeyPressedEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
+        COREWEBVIEW2_PHYSICAL_KEY_STATUS,
+    };
+
+    const VK_ESCAPE: u32 = 0x1B;
+
+    /// Asks this window's web view for its Esc, for as long as the window lives.
+    pub(super) fn watch(window: &tauri::WebviewWindow) {
+        let to = window.clone();
+        let asked = window.with_webview(move |wv| {
+            let keeper = Mutex::new(EscKeeper::default());
+            let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut vk = 0u32;
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                // SAFETY: plain reads into locals, on the web view's own thread.
+                unsafe {
+                    args.VirtualKey(&mut vk)?;
+                    if vk != VK_ESCAPE {
+                        return Ok(());
+                    }
+                    args.KeyEventKind(&mut kind)?;
+                    args.PhysicalKeyStatus(&mut status)?;
+                }
+                // Alt+Esc is the system's.
+                let system = kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN;
+                let down = system || kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                let repeat = down && status.WasKeyDown.as_bool();
+                let keep =
+                    !system && ARMED.load(Ordering::SeqCst) && KEEP_ESC.load(Ordering::SeqCst);
+                let taken = keeper
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .key(down, repeat, keep);
+                if taken {
+                    // SAFETY: as above.
+                    unsafe { args.SetHandled(true)? };
+                    let _ = to.emit(
+                        ESC_EVENT,
+                        serde_json::json!({ "down": down, "repeat": repeat }),
+                    );
+                }
+                Ok(())
+            }));
+            // SAFETY: the controller is live for this call; the handler is kept by the web view.
+            let added = unsafe {
+                let mut token = Default::default();
+                wv.controller()
+                    .add_AcceleratorKeyPressed(&handler, &mut token)
+            };
+            note(&match added {
+                Ok(()) => "watching Esc before the web view".to_string(),
+                Err(e) => format!("could not watch Esc before the web view: {e}"),
+            });
+        });
+        if let Err(e) = asked {
+            note(&format!("could not reach the web view to watch Esc: {e}"));
+        }
     }
 }
 
@@ -585,6 +714,26 @@ mod tests {
     fn ms(base: Instant, n: u64) -> Instant {
         base + Duration::from_millis(n)
     }
+
+    #[test]
+    fn esc_is_taken_whole_or_not_at_all() {
+        let mut e = EscKeeper::default();
+        // The picture fills the screen: the press, its repeats and the key-up.
+        assert!(e.key(true, false, true));
+        assert!(e.key(true, true, true));
+        // Holding it left full screen meanwhile: the rest of that press still is.
+        assert!(e.key(true, true, false));
+        assert!(e.key(false, false, false));
+        // Nothing captured: the web view's, also when a capture starts during the press.
+        assert!(!e.key(true, false, false));
+        assert!(!e.key(true, true, true));
+        assert!(!e.key(false, false, true));
+        // A key-up that never came (the window lost the focus) does not take the next press.
+        assert!(e.key(true, false, true));
+        assert!(!e.key(true, false, false));
+        assert!(!e.key(false, false, false));
+    }
+
     const NONE: Keys = Keys {
         ctrl: false,
         alt: false,
