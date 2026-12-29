@@ -453,8 +453,22 @@ pub(crate) fn manifest_client(
         .map_err(|e| super::updates::network_error(&e))
 }
 
+/// Whether the second `latest.json` is for a newer version than the first.
+fn newer_manifest(first: &[u8], second: &[u8]) -> bool {
+    let version = |bytes: &[u8]| -> Option<String> {
+        let manifest: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        Some(manifest.get("version")?.as_str()?.to_string())
+    };
+    match (version(first), version(second)) {
+        (Some(first), Some(second)) => super::updates::is_newer(&first, &second),
+        _ => false,
+    }
+}
+
 /// The newest `latest.json`: GitHub's; from a mirror when GitHub gives no answer at either address,
-/// or first when `choice` names one. When all fail the reason is GitHub's.
+/// or when `choice` names one: then both are asked at once and the newer version counts, the
+/// mirror's when they are the same. A mirror that is behind must not hide a release for good.
+/// When all fail the reason is GitHub's.
 ///
 /// The mirrors hold full releases only. For the pre-release channel that is still the right thing
 /// to be offered while GitHub is out of reach, and the page says where it comes from.
@@ -467,17 +481,33 @@ pub(crate) async fn newest_manifest(
 ) -> Result<Found, String> {
     let github = &sources.github;
     let chosen = sources.chosen(choice);
-    if let Some(mirror) = chosen {
-        if let Some(found) = mirror_manifest(sources, mirror, max, log).await {
-            return Ok(found);
-        }
-    }
     let client = manifest_client(Default::default())?;
-    let got = if prerelease {
-        prerelease_manifest(&client, github, max, log).await
-    } else {
-        stable_manifest(&client, github, max, log).await
+    let ask_github = async {
+        if prerelease {
+            prerelease_manifest(&client, github, max, log).await
+        } else {
+            stable_manifest(&client, github, max, log).await
+        }
     };
+    let ask_chosen = async {
+        match chosen {
+            Some(mirror) => mirror_manifest(sources, mirror, max, log).await,
+            None => None,
+        }
+    };
+    let (got, mirrored) = tokio::join!(ask_github, ask_chosen);
+    if let Some(found) = mirrored {
+        return Ok(match got {
+            Ok(manifest) if newer_manifest(&found.manifest, &manifest) => {
+                log(&format!("GitHub has a newer version than {}", found.source));
+                Found {
+                    manifest,
+                    source: GITHUB,
+                }
+            }
+            _ => found,
+        });
+    }
     let why = match got {
         Ok(manifest) => {
             return Ok(Found {
@@ -1145,7 +1175,11 @@ mod tests {
         assert_eq!(check_from(&sources, chosen).await.unwrap().1, "sourceforge");
         let from = download_from(&sources, chosen, &part).await.unwrap().1;
         assert_eq!(from, "sourceforge");
-        assert!(paths(&web_seen).is_empty());
+        // GitHub was asked for its version, not for the file.
+        assert_eq!(
+            paths(&web_seen),
+            ["/releases/latest/download/latest.json".to_string()]
+        );
         // A page can only name a mirror of ours, not bring one.
         paths(&mirror_seen);
         for said in [
@@ -1164,6 +1198,31 @@ mod tests {
         assert_eq!(check_from(&sources, chosen).await.unwrap().1, GITHUB);
         let from = download_from(&sources, chosen, &part).await.unwrap().1;
         assert_eq!(from, GITHUB);
+    }
+
+    #[tokio::test]
+    async fn a_chosen_mirror_that_is_behind_does_not_hide_a_release() {
+        const NEXT: &[u8] = br#"{"version":"9.10.0"}"#;
+        const OLD: &[u8] = br#"{"version":"9.8.0"}"#;
+        let (mirror, _) = good_mirror();
+        let chosen = Some("sourceforge");
+        for (github_has, source, manifest) in [
+            (NEXT, GITHUB, NEXT),
+            (OLD, "sourceforge", LATEST),
+            (b"no manifest at all".as_slice(), "sourceforge", LATEST),
+        ] {
+            let (web, _) = serve(Box::new(move |_, start, _| Some(file(github_has, start))));
+            let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
+            let found = check_from(&sources, chosen).await.unwrap();
+            assert_eq!(found, (manifest.to_vec(), source));
+        }
+        // GitHub answers with an error, or not at all: what the mirror has.
+        let (gone, _) = serve(Box::new(|_, _, _| Some(reply("404 Not Found", "", b""))));
+        for web in [gone, nobody()] {
+            let sources = with_mirror(impatient(&web, &nobody()), &mirror);
+            let found = check_from(&sources, chosen).await.unwrap();
+            assert_eq!(found, (LATEST.to_vec(), "sourceforge"));
+        }
     }
 
     #[tokio::test]
