@@ -9,6 +9,10 @@
 //! `If-Range` gets the whole file when it was replaced in between, never an old beginning with a
 //! new end; the same is checked inside one answer before its last piece goes out. Folders are
 //! refused: the browser copies a folder with "Copy to the server…".
+//!
+//! `inline=1` is for a page that shows a screenshot or plays a clip in place (the phone apps and
+//! the web UI): a file of the console's Capture Gallery then goes out under its own media type
+//! instead of as a download. Any other file stays a download.
 
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
@@ -35,6 +39,10 @@ pub(crate) struct GetQuery {
     addr: Option<String>,
     /// The file on the console, an absolute path.
     path: String,
+    /// `1`: a screenshot or clip of the Capture Gallery under its own media type, to show in a
+    /// page. Changes nothing for any other file.
+    #[serde(default)]
+    inline: u8,
 }
 
 /// A path the helper would refuse, or one that climbs out with `..`: refused with a 400.
@@ -52,6 +60,23 @@ fn leaf(path: &str) -> &str {
         .next()
         .filter(|n| !n.is_empty())
         .unwrap_or("download")
+}
+
+/// The media type of a screenshot or clip in the console's Capture Gallery; None for any other
+/// file, which a browser must never open as a page of the engine's own.
+fn capture_type(path: &str) -> Option<&'static str> {
+    if !path.starts_with("/user/av_contents/") {
+        return None;
+    }
+    let (_, ext) = leaf(path).rsplit_once('.')?;
+    Some(match ext.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "jxr" => "image/jxr",
+        "webm" => "video/webm",
+        "mp4" => "video/mp4",
+        _ => return None,
+    })
 }
 
 /// `attachment` with the name twice: plain ASCII for old browsers (anything else becomes `_`),
@@ -253,7 +278,8 @@ fn pump(mut src: impl Read, mut len: u64, tx: tokio::sync::mpsc::Sender<io::Resu
 
 /// `GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file
 /// (`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as
-/// it was. Read-only; a folder is refused.
+/// it was. `inline=1` answers a screenshot or clip of the Capture Gallery under its own media type,
+/// to show in a page. Read-only; a folder is refused.
 pub(crate) async fn handler(
     State(state): State<AppState>,
     Query(q): Query<GetQuery>,
@@ -264,6 +290,7 @@ pub(crate) async fn handler(
     }
     let addr = console_addr_or_default(q.addr, &state.default_ps5_addr);
     let path = q.path;
+    let shown = (q.inline == 1).then(|| capture_type(&path)).flatten();
     let stat = {
         let (addr, path) = (addr.clone(), path.clone());
         tokio::task::spawn_blocking(move || {
@@ -307,7 +334,7 @@ pub(crate) async fn handler(
     let mut h = HeaderMap::new();
     h.insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
+        HeaderValue::from_static(shown.unwrap_or("application/octet-stream")),
     );
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -319,8 +346,10 @@ pub(crate) async fn handler(
     if let Some(v) = mark.and_then(|m| HeaderValue::from_str(&m).ok()) {
         h.insert(header::ETAG, v);
     }
-    if let Ok(v) = HeaderValue::from_str(&content_disposition(leaf(&path))) {
-        h.insert(header::CONTENT_DISPOSITION, v);
+    if shown.is_none() {
+        if let Ok(v) = HeaderValue::from_str(&content_disposition(leaf(&path))) {
+            h.insert(header::CONTENT_DISPOSITION, v);
+        }
     }
     if status == StatusCode::PARTIAL_CONTENT {
         if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{}/{size}", start + len - 1)) {
@@ -373,6 +402,25 @@ mod tests {
         assert!(bad_path(&format!("/{}", "a".repeat(1100))));
         assert!(!bad_path("/data/games/My Game..v2/eboot.bin"));
         assert!(!bad_path("/mnt/usb0/a.pkg"));
+    }
+
+    #[test]
+    fn only_captures_have_a_type_a_page_can_show() {
+        let dir = "/user/av_contents";
+        for (path, want) in [
+            ("photo/NPXS40087/a.jxr", Some("image/jxr")),
+            ("photo/a.JPG", Some("image/jpeg")),
+            ("photo/a.png", Some("image/png")),
+            ("video/x/clip.webm", Some("video/webm")),
+            ("video/x/clip.mp4", Some("video/mp4")),
+            ("photo/a.html", None),
+            ("photo/a.svg", None),
+            ("photo/noext", None),
+        ] {
+            assert_eq!(capture_type(&format!("{dir}/{path}")), want, "{path}");
+        }
+        assert_eq!(capture_type("/data/pictures/a.jpg"), None);
+        assert_eq!(capture_type("/user/av_contents_x/a.jpg"), None);
     }
 
     #[test]

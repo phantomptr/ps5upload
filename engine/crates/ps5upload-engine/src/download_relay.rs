@@ -190,11 +190,21 @@ struct Ava1Console<'a> {
     src: &'a str,
     kind: DownloadKind,
     unsafe_read: bool,
+    /// Told while the console's folder is listed; `None` for a file.
+    live: Option<Arc<ps5upload_core::transfer::LiveNotes>>,
 }
 
 impl ConsoleSide for Ava1Console<'_> {
     fn files(&self) -> Result<Listing> {
-        console_files(self.addr, self.src, self.kind)
+        let say = |on: bool| {
+            if let Some(live) = &self.live {
+                live.reading_folder.store(on, Ordering::Relaxed);
+            }
+        };
+        say(true);
+        let listed = console_files(self.addr, self.src, self.kind);
+        say(false);
+        listed
     }
 
     fn pull(
@@ -288,6 +298,9 @@ pub fn to_server(
         src,
         kind,
         unsafe_read,
+        live: (kind == DownloadKind::Folder)
+            .then(|| counters.live.clone())
+            .flatten(),
     };
     let again = || {
         rt.block_on(r.pool.fs(&r.store, &rp.connection_id))

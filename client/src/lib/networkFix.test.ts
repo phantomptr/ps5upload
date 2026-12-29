@@ -25,6 +25,15 @@ describe("networkFixOffers", () => {
     expect(networkFixOffers(diag({ firewall_enabled: false }))).toEqual({ makePrivate: false, allowProfile: null });
     expect(networkFixOffers(diag({ allowed_by_rule: true }))).toEqual({ makePrivate: false, allowProfile: null });
   });
+  it("does not offer a rule that a Block rule would win over", () => {
+    const blocked = { allowed_by_rule: true, blocked_by_rule: true };
+    expect(networkFixOffers(diag(blocked))).toEqual({ makePrivate: true, allowProfile: null });
+    expect(networkFixOffers(diag({ ...blocked, category: "private" }))).toEqual({
+      makePrivate: false,
+      allowProfile: null,
+    });
+    expect(networkFixOffers(diag({ blocked_by_rule: false })).allowProfile).toBe("public");
+  });
   it("offers nothing without a diagnosis or for an unidentified or domain network", () => {
     expect(networkFixOffers(null)).toEqual({ makePrivate: false, allowProfile: null });
     expect(networkFixOffers(undefined)).toEqual({ makePrivate: false, allowProfile: null });

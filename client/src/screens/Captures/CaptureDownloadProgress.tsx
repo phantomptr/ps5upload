@@ -32,6 +32,11 @@ export function capturePreviewKey(host: string, path: string): string {
   return `capture-preview:${hostOf(host)}:${path}`;
 }
 
+/** The key of the copy a clip is shared from. */
+export function captureShareKey(host: string, path: string): string {
+  return `capture-share:${hostOf(host)}:${path}`;
+}
+
 /** What a running download says about itself: how much of how much, the share, the speed and the
  *  time left. Only figures the engine and the task actually have: no size yet means no share and
  *  no time left, and no speed until bytes have moved (#1062). `pct` is null while the size is

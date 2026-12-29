@@ -39,6 +39,8 @@ export function payloadSendRefusalText(e: unknown): string {
       return translate(lang, "payload_refused_engine", undefined);
     case "loader_busy":
       return translate(lang, "payload_refused_loader", undefined);
+    case "ftp_port":
+      return translate(lang, "payload_refused_ftp_port", undefined);
     // A file known not to run on a PS5, told by its exact bytes (#990).
     case "payload_ps4_build":
       return translate(lang, "payload_refused_ps4_build", undefined);

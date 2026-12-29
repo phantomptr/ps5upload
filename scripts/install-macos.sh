@@ -24,6 +24,8 @@ set -euo pipefail
 # PS5_SDK_INSTALL_DIR if you want somewhere else.
 SDK_DIR="${PS5_SDK_INSTALL_DIR:-$HOME/ps5-payload-sdk}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BREW_INSTALLER_COMMIT="1df8e3f87f3a84ebc3ec2ebde1e17fcd44909b68"
+BREW_INSTALLER_SHA256="1a3e980f037257256f665a6dd3a67091d6f760e62459ea73c1bbd2e454c6530b"
 
 BREW_DEPS=(
   node
@@ -62,7 +64,14 @@ if require brew; then
   ok "Homebrew already installed: $(brew --version | head -1)"
 else
   log "Installing Homebrew"
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  # Homebrew's installer at one commit, checked before it runs. It installs the current Homebrew.
+  brew_installer="$(mktemp)"
+  curl -fsSL -o "$brew_installer" \
+    "https://raw.githubusercontent.com/Homebrew/install/$BREW_INSTALLER_COMMIT/install.sh"
+  echo "$BREW_INSTALLER_SHA256  $brew_installer" | shasum -a 256 --check --status \
+    || die "Homebrew's installer does not have the expected SHA-256"
+  /bin/bash "$brew_installer"
+  rm -f "$brew_installer"
   # Make brew available in this shell (Apple Silicon vs Intel paths)
   if [ -x /opt/homebrew/bin/brew ]; then
     eval "$(/opt/homebrew/bin/brew shellenv)"
@@ -92,8 +101,7 @@ if require rustc && require cargo; then
   ok "Rust already installed: $(rustc --version)"
 else
   log "Installing Rust via rustup"
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-    sh -s -- -y --default-toolchain stable --profile default
+  bash "$REPO_ROOT/scripts/install-rustup.sh" -y --default-toolchain stable --profile default
   # shellcheck disable=SC1091
   source "$HOME/.cargo/env"
   ok "Rust installed: $($HOME/.cargo/bin/rustc --version)"

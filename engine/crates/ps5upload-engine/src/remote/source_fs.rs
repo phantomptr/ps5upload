@@ -8,6 +8,7 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use ps5upload_core::source_fs::{ReadSeek, SourceFs, SourceMeta};
@@ -22,6 +23,10 @@ const READ_AHEAD: u64 = 8 * 1024 * 1024;
 /// Collection reading a package's identity) then costs this, not 8 MiB; a sequential reader
 /// doubles it on every refill, so an upload is at the full read-ahead within a few reads.
 const FIRST_READ: u64 = 256 * 1024;
+
+/// Files up to this size are opened by their listing's word ([`RemoteFs::open_listed`]). The bigger
+/// ones do not notice one more question.
+const SMALL_FILE: u64 = 1024 * 1024;
 
 /// A listing's word on one path: (size, is_dir, mtime).
 type Known = (u64, bool, Option<i64>);
@@ -38,6 +43,8 @@ pub struct RemoteSourceFs {
     /// What listings already said about each path, so the per-file stats that follow a walk
     /// cost no round trip.
     known: std::sync::Mutex<std::collections::HashMap<String, Known>>,
+    /// Every byte the server has sent for this source ([`SourceFs::arrived`]).
+    arrived: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for RemoteSourceFs {
@@ -66,6 +73,7 @@ impl RemoteSourceFs {
             id: connection_id.to_string(),
             smb,
             known: std::sync::Mutex::new(std::collections::HashMap::new()),
+            arrived: Arc::default(),
         })
     }
 
@@ -101,32 +109,29 @@ fn io_err(e: RemoteError) -> std::io::Error {
 impl SourceFs for RemoteSourceFs {
     fn open(&self, p: &Path) -> std::io::Result<Box<dyn ReadSeek>> {
         let path = server_path(p);
-        let file = self
-            .handle
-            .block_on(self.pool.with_fs(&self.store, &self.id, |fs| {
-                let path = path.clone();
-                async move { fs.open(&path).await }
-            }))
-            .map_err(io_err)?;
-        // The sizes an upload plans with are the listing's (`metadata`, from `known`). A file
-        // that opens at another size is not the file that was planned: a link whose listed
-        // length is the link's own (FTP, and SFTP for a link to something other than a file),
-        // or a file changed since. Sent anyway, it arrived cut to the listed length and the
-        // upload ended as done.
         let listed = self
             .known
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&path)
-            .copied();
-        if let Some((listed, false, _)) = listed {
-            if listed != file.size() {
-                return Err(std::io::Error::other(format!(
-                    "{path} is {} bytes, but its folder listed it as {listed} (a link, or a \
-                     file that changed since): not sent, so it is not left cut short",
-                    file.size()
-                )));
-            }
+            .and_then(|(size, is_dir, _)| (!is_dir).then_some(*size));
+        let small = listed.filter(|n| (1..=SMALL_FILE).contains(n));
+        let file = self
+            .handle
+            .block_on(self.pool.with_fs(&self.store, &self.id, |fs| {
+                let path = path.clone();
+                async move {
+                    match small {
+                        Some(size) => fs.open_listed(&path, size).await,
+                        None => fs.open(&path).await,
+                    }
+                }
+            }))
+            .map_err(io_err)?;
+        // The sizes an upload plans with are the listing's (`metadata`, from `known`): a file that
+        // opens at another size is not the file that was planned (see `not_as_listed`).
+        if let Some(listed) = listed.filter(|n| *n != file.size()) {
+            return Err(io_err(super::not_as_listed(&path, file.size(), listed)));
         }
         // A test's server fails on purpose: its retries do not wait.
         #[cfg(test)]
@@ -149,6 +154,7 @@ impl SourceFs for RemoteSourceFs {
             buf: Vec::new(),
             buf_start: 0,
             ahead: FIRST_READ,
+            arrived: Arc::clone(&self.arrived),
         }))
     }
 
@@ -204,6 +210,10 @@ impl SourceFs for RemoteSourceFs {
             }
         };
         t.filter(|t| *t > 0).map(|t| t as u64)
+    }
+
+    fn arrived(&self) -> Option<Arc<AtomicU64>> {
+        Some(Arc::clone(&self.arrived))
     }
 
     fn read_dir(&self, p: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
@@ -292,6 +302,7 @@ struct Reader {
     buf_start: u64,
     /// The next refill's size: doubles while reads continue where the buffer ended.
     ahead: u64,
+    arrived: Arc<AtomicU64>,
 }
 
 impl Read for Reader {
@@ -309,7 +320,7 @@ impl Read for Reader {
             let len = self.ahead.max(out.len() as u64).min(self.size - self.pos);
             self.buf = self
                 .handle
-                .block_on(self.file.read_at(self.pos, len))
+                .block_on(self.file.read_counted(self.pos, len, &self.arrived))
                 .map_err(io_err)?;
             self.buf_start = self.pos;
             if self.buf.is_empty() {

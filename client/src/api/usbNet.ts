@@ -95,6 +95,9 @@ export interface UsbNetStatus {
   mtu_why?: string;
   /** Where the adapter's last busy stretch spent its time (numbers only; null before one). */
   perf?: UsbNetPerf | null;
+  /** What the adapter's chip counted in its last run that has ended: packets received, and those it
+   *  had no room for. null or absent: not known. */
+  last_run?: { rx: number; missed: number } | null;
   /** The other USB devices' vendor:product IDs (hubs left out). */
   seen: string[];
   /** The engine's own look (absent from the helper's answer, e.g. on the console page). */
@@ -117,6 +120,12 @@ async function call(route: string, init?: RequestInit): Promise<UsbNetStatus> {
     throw new Error(typeof body.error === "string" && body.error ? body.error : `request failed (${res.status})`);
   }
   return body as unknown as UsbNetStatus;
+}
+
+/** Whether the chip missed so many packets that it slows transfers down: 2 in 1000, over enough of
+ *  them to say (a loss makes the sender slow down each time). */
+export function missedMany(run: UsbNetStatus["last_run"]): run is { rx: number; missed: number } {
+  return !!run && run.rx >= 100_000 && run.missed * 500 >= run.rx;
 }
 
 export function usbNetStatus(host: string): Promise<UsbNetStatus> {

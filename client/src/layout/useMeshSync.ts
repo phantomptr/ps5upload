@@ -4,6 +4,7 @@ import { hostOf } from "../lib/addr";
 import { setupKeptOn } from "../lib/consoleSetup";
 import { isTauriEnv } from "../lib/tauriEnv";
 import { syncId } from "../lib/meshShare";
+import { isSetupConsole } from "../lib/setupConsole";
 import { consoleBusy } from "../lib/usePoll";
 import { dailyBackup } from "../lib/settingsBackup";
 import { getEngineUrl } from "../state/engine";
@@ -101,15 +102,16 @@ export function useMeshSync() {
   // The daily settings backup: to the engine, and to the connected console (8.0.1). The first look
   // waits a minute, so a start-up is not slowed and the device knows its id by then.
   useEffect(() => {
-    const run = () => {
+    const run = async () => {
       const conn = useConnectionStore.getState();
       const mesh = useMeshStore.getState();
       const key = hostOf(conn.host);
       const supported = !!key && conn.payloadStatus === "up" && mesh.byHost[key]?.supported === true;
-      void dailyBackup(supported && setupKeptOn(key) ? key : null, syncId(), backupLabel(mesh.me?.name));
+      const keeps = supported && setupKeptOn(key) && (await isSetupConsole(key));
+      await dailyBackup(keeps ? key : null, syncId(), backupLabel(mesh.me?.name));
     };
-    const first = window.setTimeout(run, 60_000);
-    const id = window.setInterval(run, BACKUP_CHECK_MS);
+    const first = window.setTimeout(() => void run(), 60_000);
+    const id = window.setInterval(() => void run(), BACKUP_CHECK_MS);
     return () => {
       window.clearTimeout(first);
       window.clearInterval(id);

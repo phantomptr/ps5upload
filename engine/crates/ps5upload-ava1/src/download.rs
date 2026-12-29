@@ -16,7 +16,7 @@ use crate::gen;
 use anyhow::{anyhow, Result};
 use ava1::journal::{self, State};
 use ava1::manifest::{self, Manifest};
-use ava1::packlog::LoggedGroup;
+use ava1::packlog::{LoggedGroup, PackOpts};
 use ava1::recv::{download_job, is_fd_exhausted, LocalSink, RecvOptions, Sink};
 use ava1::send::{Progress, SendError};
 use ps5upload_core::download::DownloadKind;
@@ -24,6 +24,7 @@ use ps5upload_core::download::DownloadKind;
 use ps5upload_core::transfer::host_unsafe_component;
 use zip::write::SimpleFileOptions;
 
+use crate::arrivals::{Arrivals, Saving};
 use crate::pool::{pool, Pool};
 use crate::upload::{rearm, refusal, wait, SessionGate, UploadFailure, STALL_LIMIT};
 use crate::zip_stored::StoredZipSink;
@@ -47,6 +48,21 @@ pub struct Counters {
     /// read: the copy may mix old and new. Filled when the download is done. A small file is
     /// read again by the console until it holds still, so these are large ones.
     pub changed: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Set for good once the connection to the console was lost, or could not be made: what the
+    /// console says after that may come from one that was off in between.
+    pub dropped: Arc<AtomicBool>,
+    /// Told while this computer still makes files permanent (`LiveNotes::saving_now`).
+    pub live: Option<Arc<ps5upload_core::transfer::LiveNotes>>,
+    pub arrivals: Arc<Arrivals>,
+}
+
+/// Making the files permanent is said once it has taken this long: mostly it is over at once.
+const SAVING_AFTER: Duration = Duration::from_secs(1);
+/// And that the console still goes through the folder: a small one is listed at once.
+const READING_AFTER: Duration = Duration::from_secs(1);
+
+fn shown(s: Saving) -> Option<(u64, u64)> {
+    (s.since >= SAVING_AFTER).then_some((s.left as u64, s.total as u64))
 }
 
 /// Copies AVA1's progress into the counters every 200 ms until dropped, and once more on
@@ -65,6 +81,9 @@ struct TickState {
     c: Counters,
     base_bytes: u64,
     base_files: u64,
+    /// A folder: the console lists all of it before anything else happens.
+    folder: bool,
+    since: Instant,
 }
 
 impl TickState {
@@ -94,16 +113,35 @@ impl TickState {
                 t.store(total, Ordering::Release);
             }
         }
+        if let Some(live) = &self.c.live {
+            let now = self.c.arrivals.saving().and_then(shown);
+            // The shown bytes stay the permanent ones: a connection lost now brings what was not made
+            // permanent again, and a total shown before that would stand still all the while.
+            live.set_saving(now);
+            let reading = self.folder
+                && total_files == 0
+                && total_bytes == 0
+                && self.since.elapsed() >= READING_AFTER;
+            live.reading_folder.store(reading, Ordering::Relaxed);
+        }
     }
 }
 
 impl Ticker {
-    fn start(p: Arc<Progress>, c: &Counters, base_bytes: u64, base_files: u64) -> Ticker {
+    fn start(
+        p: Arc<Progress>,
+        c: &Counters,
+        base_bytes: u64,
+        base_files: u64,
+        folder: bool,
+    ) -> Ticker {
         let state = Arc::new(TickState {
             p,
             c: c.clone(),
             base_bytes,
             base_files,
+            folder,
+            since: Instant::now(),
         });
         let s = state.clone();
         let handle = tokio::spawn(async move {
@@ -121,6 +159,10 @@ impl Drop for Ticker {
     fn drop(&mut self) {
         self.handle.abort();
         self.state.store();
+        if let Some(live) = &self.state.c.live {
+            live.set_saving(None);
+            live.reading_folder.store(false, Ordering::Relaxed);
+        }
     }
 }
 
@@ -238,6 +280,69 @@ struct CheckedSink {
     escape_names: bool,
     /// The manifest as landed (kept names), for the files' times at `finish`.
     landed: Mutex<Option<Manifest>>,
+    /// Small files are made permanent through AVA1's log, not each in its batch.
+    logged: bool,
+    arrivals: Arc<Arrivals>,
+    /// Test seam: runs for the files of each flush, before they count as permanent.
+    #[cfg(test)]
+    on_flush: Option<OnFlush>,
+}
+
+#[cfg(test)]
+type OnFlush = Arc<dyn Fn(&[u32]) + Send + Sync>;
+
+impl CheckedSink {
+    fn new(target: &Path, single: bool, escape_names: bool, logged: bool) -> Self {
+        Self {
+            inner: LocalSink::new(target.to_path_buf(), single)
+                .with_log(logged, PackOpts::default()),
+            root: target.to_path_buf(),
+            single,
+            escape_names,
+            landed: Mutex::new(None),
+            logged,
+            arrivals: Arc::default(),
+            #[cfg(test)]
+            on_flush: None,
+        }
+    }
+
+    fn flushed(&self, _ids: &[u32]) {
+        #[cfg(test)]
+        if let Some(f) = &self.on_flush {
+            f(_ids);
+        }
+    }
+
+    /// `sync` of a whole batch, some files at a time, each time as many as take about a second: a
+    /// batch can hold all files of a download, and until it is over nothing of it can be shown.
+    /// Each part is on the drive when its `sync` returns, so all of it is when this does, as in one
+    /// call; it only empties the drive's cache a few times more.
+    fn sync_in_parts(&self, small: &[u32], large: &[u32]) -> io::Result<()> {
+        let all: Vec<u32> = small.iter().chain(large).copied().collect();
+        let (mut at, mut count) = (0, 64);
+        while at < all.len() {
+            let began = Instant::now();
+            let end = all.len().min(at + count);
+            self.sync(&all[at..end])?;
+            // A large file is permanent once it has its name (`commit`).
+            self.arrivals
+                .saved(&all[at.min(small.len())..end.min(small.len())]);
+            let per_second = (end - at) as f64 / began.elapsed().as_secs_f64().max(1e-6);
+            count = per_second.clamp(16.0, 1e6) as usize;
+            at = end;
+        }
+        Ok(())
+    }
+}
+
+/// Whether AVA1 makes small files permanent through its log here: its own rule (`LocalSink`'s
+/// default), said to it so that this sink knows which way it goes.
+fn small_files_logged() -> bool {
+    match std::env::var("AVA1_LOG_SMALL") {
+        Ok(v) => v != "0",
+        Err(_) => !cfg!(target_vendor = "apple"),
+    }
 }
 
 /// Every file of `m` under `base`, whole: the last look before a download may say it is done. A
@@ -492,6 +597,7 @@ impl Sink for CheckedSink {
             refuse_part_name_clash(m, &self.root)?;
         }
         *self.landed.lock().unwrap() = Some(m.clone());
+        self.arrivals.start(m);
         if self.single && self.root.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -504,29 +610,45 @@ impl Sink for CheckedSink {
         self.inner.prepare(m)
     }
     fn write_at(&self, id: u32, off: u64, data: &[u8]) -> io::Result<()> {
-        self.inner.write_at(id, off, data)
+        self.inner.write_at(id, off, data)?;
+        self.arrivals.wrote(id, off, data.len());
+        Ok(())
     }
     fn write_whole(&self, id: u32, data: &[u8]) -> io::Result<()> {
-        self.inner.write_whole(id, data)
+        self.inner.write_whole(id, data)?;
+        self.arrivals.wrote_whole(id);
+        Ok(())
     }
     fn write_whole_root(&self, id: u32, root: &[u8; 32], data: &[u8]) -> io::Result<()> {
-        self.inner.write_whole_root(id, root, data)
+        self.inner.write_whole_root(id, root, data)?;
+        self.arrivals.wrote_whole(id);
+        Ok(())
+    }
+    fn position(
+        &self,
+        done: &std::collections::BTreeSet<u32>,
+        partial: &std::collections::BTreeMap<u32, ava1::ranges::RangeSet>,
+    ) -> io::Result<()> {
+        self.inner.position(done, partial)?;
+        self.arrivals.had(done, partial);
+        Ok(())
     }
     fn sync(&self, ids: &[u32]) -> io::Result<()> {
-        no_drive_flush(self.inner.sync(ids))
+        no_drive_flush(self.inner.sync(ids))?;
+        self.flushed(ids);
+        Ok(())
     }
-    // The durable-by-log hooks go to the `LocalSink` too (the log is its decision: on by
-    // default off macOS, `AVA1_LOG_SMALL` to override), or a download would never
-    // take that path while the receiver believed it could.
+    // The durable-by-log hooks go to the `LocalSink` too (`small_files_logged`), or a download
+    // would never take that path while the receiver believed it could.
     fn enable_log(&self, dir: &Path) {
         self.inner.enable_log(dir)
     }
     fn sync_batch(&self, small: &[u32], large: &[u32]) -> io::Result<Vec<LoggedGroup>> {
+        if !self.logged {
+            return self.sync_in_parts(small, large).map(|()| Vec::new());
+        }
         match self.inner.sync_batch(small, large) {
-            Err(e) if share_on_a_mac(&e) => {
-                let all: Vec<u32> = small.iter().chain(large).copied().collect();
-                self.sync(&all).map(|()| Vec::new())
-            }
+            Err(e) if share_on_a_mac(&e) => self.sync_in_parts(small, large).map(|()| Vec::new()),
             done => done,
         }
     }
@@ -540,7 +662,10 @@ impl Sink for CheckedSink {
         self.inner.log_pressure()
     }
     fn sweep(&self, force: bool) -> io::Result<Vec<u32>> {
-        self.inner.sweep(force)
+        let ids = self.inner.sweep(force)?;
+        self.flushed(&ids);
+        self.arrivals.saved(&ids);
+        Ok(ids)
     }
     fn sweep_journaled(&self, ids: &[u32]) {
         self.inner.sweep_journaled(ids)
@@ -560,7 +685,9 @@ impl Sink for CheckedSink {
         self.inner.missing(done)
     }
     fn commit(&self, id: u32) -> io::Result<()> {
-        self.inner.commit(id)
+        self.inner.commit(id)?;
+        self.arrivals.saved(&[id]);
+        Ok(())
     }
     // Both to the `LocalSink` as well. Left to the trait's no-ops, a committed file's folder was
     // not synced before the journal called it done, and a retry of a folder download that had
@@ -1055,6 +1182,7 @@ fn run(
             let session = match pool.session(console).await {
                 Ok(s) => s,
                 Err(e) => {
+                    counters.dropped.store(true, Ordering::Relaxed);
                     if let Some(failure) = gate.failed(&e) {
                         return Err(failure.into());
                     }
@@ -1072,7 +1200,14 @@ fn run(
             );
             let _live_attempt = pool.live_job(&id);
             let mut link = session.job(id);
-            let _ticker = Ticker::start(progress.clone(), counters, base_bytes, base_files);
+            counters.arrivals.clear();
+            let _ticker = Ticker::start(
+                progress.clone(),
+                counters,
+                base_bytes,
+                base_files,
+                flags & gen::JF_SINGLE_FILE == 0,
+            );
             let o = RecvOptions {
                 credit: CREDIT,
                 flags,
@@ -1105,7 +1240,10 @@ fn run(
                     let _ = std::fs::remove_dir_all(journal::job_dir(&jobs_dir, &id));
                     return Ok(r.bytes);
                 }
-                Err(SendError::Disconnected(why)) => (why, true),
+                Err(SendError::Disconnected(why)) => {
+                    counters.dropped.store(true, Ordering::Relaxed);
+                    (why, true)
+                }
                 // The console answered BUSY to the JobOpen: not now. Same bounded backoff, same attempt.
                 Err(SendError::Refused { status, message }) if status == gen::ERR_BUSY => {
                     busy += 1;
@@ -1289,7 +1427,7 @@ struct Wanted<'a> {
 }
 
 /// The reasons of a download that the same request can go on with: the console was away.
-fn connection_lost(e: &anyhow::Error) -> bool {
+pub fn connection_lost(e: &anyhow::Error) -> bool {
     e.downcast_ref::<UploadFailure>().is_some_and(|f| {
         matches!(
             f.reason.as_str(),
@@ -1305,9 +1443,26 @@ fn connection_lost(e: &anyhow::Error) -> bool {
 /// A running game's files (a dump) are gone because the console restarted in between: once the game
 /// runs again, the same request goes on. The receiver starts over by itself if they changed.
 fn game_gone(src: &str, e: &anyhow::Error) -> bool {
-    src.starts_with("/mnt/sandbox/pfsmnt/")
-        && e.downcast_ref::<UploadFailure>()
-            .is_some_and(|f| f.detail.contains("No such file or directory"))
+    src.starts_with("/mnt/sandbox/pfsmnt/") && source_gone(e)
+}
+
+/// The console said that what was asked for is not there.
+pub fn source_gone(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>()
+        .is_some_and(|f| !this_computer(f) && f.detail.contains("No such file or directory"))
+}
+
+/// What went wrong is on this computer: its drive is full, or not there any more.
+fn this_computer(f: &UploadFailure) -> bool {
+    matches!(
+        f.reason.as_str(),
+        "ava1_local_io" | "ava1_local_path" | "ava1_bad_manifest"
+    )
+}
+
+/// The download failed on this computer, whatever the console does meanwhile.
+pub fn failed_here(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<UploadFailure>().is_some_and(this_computer)
 }
 
 /// `<target>.ava-part`: the staging folder of a new folder, the part file of a single file.
@@ -1377,13 +1532,11 @@ fn to_local_wanted(
         remove_path(&part);
     }
     let target_dir = target.clone();
+    let arrivals = counters.arrivals.clone();
     let make_sink = move || -> Arc<dyn Sink> {
         Arc::new(CheckedSink {
-            inner: LocalSink::new(target.clone(), single),
-            root: target.clone(),
-            single,
-            escape_names,
-            landed: Mutex::new(None),
+            arrivals: arrivals.clone(),
+            ..CheckedSink::new(&target, single, escape_names, small_files_logged())
         })
     };
     let r = run(
@@ -1723,6 +1876,8 @@ mod tests {
             c: c.clone(),
             base_bytes: 800, // an earlier attempt already spent 800 of them
             base_files: 8,
+            folder: true,
+            since: Instant::now(),
         };
         st.store();
         assert_eq!(c.bytes.load(Ordering::Relaxed), 1000);
@@ -1738,6 +1893,8 @@ mod tests {
             c: c2.clone(),
             base_bytes: 0,
             base_files: 0,
+            folder: true,
+            since: Instant::now(),
         }
         .store();
         assert_eq!(c2.bytes.load(Ordering::Relaxed), 5000);
@@ -2614,13 +2771,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let target = d.join("Game");
-        let sink = CheckedSink {
-            inner: LocalSink::new(target.clone(), false),
-            root: target.clone(),
-            single: false,
-            escape_names: false,
-            landed: Mutex::new(None),
-        };
+        let sink = CheckedSink::new(&target, false, false, small_files_logged());
         let file = |path: &str| manifest::Entry {
             kind: gen::ENTRY_FILE,
             mode: 0o644,
@@ -2728,13 +2879,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let target = d.join("Game");
-        let sink = CheckedSink {
-            inner: LocalSink::new(target.clone(), false),
-            root: target.clone(),
-            single: false,
-            escape_names: false,
-            landed: Mutex::new(None),
-        };
+        let sink = CheckedSink::new(&target, false, false, small_files_logged());
         let m = Manifest {
             entries: vec![manifest::Entry {
                 kind: gen::ENTRY_FILE,
@@ -2769,13 +2914,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let target = d.join("Game");
-        let sink = || CheckedSink {
-            inner: LocalSink::new(target.clone(), false),
-            root: target.clone(),
-            single: false,
-            escape_names: false,
-            landed: Mutex::new(None),
-        };
+        let sink = || CheckedSink::new(&target, false, false, small_files_logged());
         let of = |path: &str| Manifest {
             entries: vec![manifest::Entry {
                 kind: gen::ENTRY_FILE,
@@ -2825,13 +2964,7 @@ mod tests {
             path: path.into(),
             root: None,
         };
-        let sink = |root: &Path| CheckedSink {
-            inner: LocalSink::new(root.to_path_buf(), false),
-            root: root.to_path_buf(),
-            single: false,
-            escape_names: false,
-            landed: Mutex::new(None),
-        };
+        let sink = |root: &Path| CheckedSink::new(root, false, false, small_files_logged());
         for m in [
             Manifest {
                 entries: vec![file("a/X"), file("a/X.ava-part")],
@@ -2971,6 +3104,141 @@ mod tests {
         assert_eq!(std::fs::read(target.join("big.bin")).unwrap(), b"old");
         assert!(target.join("other.ava-part").exists(), "not the job's");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_folder_the_console_still_goes_through_is_said_until_its_listing_is_here() {
+        let live = Arc::new(ps5upload_core::transfer::LiveNotes::default());
+        let said = |folder: bool, waited: Duration, files: u64| {
+            let p = Arc::new(Progress::default());
+            p.files_total.store(files, Ordering::Relaxed);
+            TickState {
+                p,
+                c: Counters {
+                    live: Some(live.clone()),
+                    ..Default::default()
+                },
+                base_bytes: 0,
+                base_files: 0,
+                folder,
+                since: Instant::now().checked_sub(waited).unwrap(),
+            }
+            .store();
+            live.reading_folder.load(Ordering::Relaxed)
+        };
+        let long = Duration::from_secs(5);
+        assert!(said(true, long, 0));
+        assert!(!said(true, long, 2000), "the listing is here");
+        assert!(!said(false, long, 0), "a file");
+        assert!(!said(true, Duration::ZERO, 0), "not at once");
+    }
+
+    /// Many small files on a drive that is slow to flush: all of them have arrived, and what is
+    /// still to be made permanent is said and falls, whichever way AVA1 goes about it.
+    fn slow_flushes(tag: &str, logged: bool, count: u32, each: Duration) {
+        let d = crate::test_tmp::temp_path(format!("p5a-saving-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("share/G")).unwrap();
+        for i in 0..count {
+            std::fs::write(d.join(format!("share/G/f{i:04}")), i.to_le_bytes()).unwrap();
+        }
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let ava = d.join("ava");
+        let key = ava1::keys::Identity::load_or_create(&ava.join("identity"))
+            .unwrap()
+            .public();
+        let addr = rt.block_on(folder_host(&d, key));
+        let pool = Pool::new(ava).with_addr(addr);
+        let live = Arc::new(ps5upload_core::transfer::LiveNotes::default());
+        let c = Counters {
+            live: Some(live.clone()),
+            ..Default::default()
+        };
+        let flushed = Arc::new(Mutex::new(std::collections::BTreeSet::<u32>::new()));
+        let (target, arrivals, seen) = (d.join("out/G"), c.arrivals.clone(), flushed.clone());
+        let make = move || -> Arc<dyn Sink> {
+            let seen = seen.clone();
+            Arc::new(CheckedSink {
+                arrivals: arrivals.clone(),
+                on_flush: Some(Arc::new(move |ids: &[u32]| {
+                    std::thread::sleep(each * ids.len() as u32);
+                    seen.lock().unwrap().extend(ids);
+                })),
+                ..CheckedSink::new(&target, false, false, logged)
+            })
+        };
+        let over = AtomicBool::new(false);
+        let said = std::thread::scope(|s| {
+            let watch = s.spawn(|| {
+                let mut said: Vec<(u64, u64)> = Vec::new();
+                while !over.load(Ordering::Relaxed) {
+                    // Read first: it only grows, and what is left only falls.
+                    let shown = c.bytes.load(Ordering::Relaxed);
+                    if let Some(now) = live.saving_now() {
+                        // Shown as whole before it was permanent, the bar stood still while what
+                        // a lost connection took back came again.
+                        assert!(
+                            logged || shown <= (u64::from(count) - now.0) * 4,
+                            "{shown} bytes shown with {} files left",
+                            now.0
+                        );
+                        if said.last() != Some(&now) {
+                            said.push(now);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                said
+            });
+            let r = run(
+                &pool,
+                "c",
+                "G",
+                0,
+                [12; 16],
+                Restart::Resumes { new_sink: true },
+                &make,
+                &c,
+                None,
+            );
+            over.store(true, Ordering::Relaxed);
+            assert_eq!(r.unwrap(), u64::from(count) * 4);
+            watch.join().unwrap()
+        });
+        assert!(said.len() > 2, "{tag}: it does not move: {said:?}");
+        assert!(said.windows(2).all(|w| w[1].0 < w[0].0), "{tag}: {said:?}");
+        assert!(said.iter().all(|s| s.1 == said[0].1 && s.0 <= s.1));
+        assert_eq!(live.saving_now(), None, "over with the download");
+        assert_eq!(flushed.lock().unwrap().len(), count as usize, "all flushed");
+        assert_eq!(
+            std::fs::read_dir(d.join("out/G")).unwrap().count(),
+            count as usize
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_download_says_how_many_files_it_still_saves() {
+        slow_flushes("batch", false, 600, Duration::from_millis(8));
+    }
+
+    #[test]
+    fn a_download_says_how_many_files_it_still_saves_from_the_log() {
+        slow_flushes("log", true, 1800, Duration::from_millis(3));
+    }
+
+    #[test]
+    fn saving_is_not_said_for_a_flash() {
+        let s = |ms| Saving {
+            since: Duration::from_millis(ms),
+            left: 5,
+            total: 9,
+        };
+        assert_eq!(shown(s(999)), None);
+        assert_eq!(shown(s(1000)), Some((5, 9)));
     }
 
     #[test]

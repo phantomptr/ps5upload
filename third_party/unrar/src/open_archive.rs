@@ -31,8 +31,23 @@ pub enum VolumeInfo {
     Subsequent,
 }
 
-#[derive(Debug)]
-struct Handle(NonNull<native::Handle>);
+/// ps5upload local addition: the password, given to UnRAR when it asks for it. `RARSetPassword`
+/// takes one in the system's own character set: on Linux the "C" locale of a program that sets
+/// none, on Windows the ANSI code page. So one with other characters than ASCII never matched.
+struct Handle(NonNull<native::Handle>, Option<widestring::WideCString>);
+
+/// Without the password.
+impl fmt::Debug for Handle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Handle").field(&self.0).finish_non_exhaustive()
+    }
+}
+
+impl Handle {
+    fn password(&self) -> Option<NonNull<widestring::WideCStr>> {
+        self.1.as_deref().map(NonNull::from)
+    }
+}
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -51,7 +66,13 @@ pub struct OpenArchive<M: OpenMode, C: Cursor> {
     extra: C,
     marker: std::marker::PhantomData<M>,
 }
-type Userdata<T> = (T, Option<widestring::WideCString>);
+/// What a call's callback works with: the mode's output, the next volume's name, and (ps5upload
+/// local addition) the password of the [`Handle`] the call is made on.
+type Userdata<T> = (
+    T,
+    Option<widestring::WideCString>,
+    Option<NonNull<widestring::WideCStr>>,
+);
 
 mod private {
     use super::native;
@@ -239,19 +260,18 @@ impl<Mode: OpenMode> OpenArchive<Mode, CursorBeforeHeader> {
             NonNull::new(unsafe { native::RAROpenArchiveEx(&mut data as *mut _) } as *mut _);
 
         let arc = handle.and_then(|handle| {
-            if let Some(pw) = password {
-                let cpw = std::ffi::CString::new(pw).unwrap();
-                unsafe { native::RARSetPassword(handle.as_ptr(), cpw.as_ptr() as *const _) }
-            }
+            let password = password.map(|pw| {
+                widestring::WideCString::from_str(String::from_utf8_lossy(pw)).unwrap()
+            });
             Some(OpenArchive {
-                handle: Handle(handle),
+                handle: Handle(handle, password),
                 damaged: false,
                 flags: ArchiveFlags::from_bits(data.flags).unwrap(),
                 extra: CursorBeforeHeader,
                 marker: std::marker::PhantomData,
             })
         });
-        let result = Code::from(data.open_result as i32).unwrap();
+        let result = Code::from(data.open_result as i32).unwrap_or(Code::Unknown);
 
         match (arc, result) {
             (Some(arc), Code::Success) => Ok(arc),
@@ -492,7 +512,7 @@ impl OpenArchive<Process, CursorBeforeFile> {
 }
 
 fn read_header(handle: &Handle) -> UnrarResult<Option<FileHeader>> {
-    let mut userdata: Userdata<<Skip as ProcessMode>::Output> = Default::default();
+    let mut userdata: Userdata<<Skip as ProcessMode>::Output> = ((), None, handle.password());
     unsafe {
         native::RARSetCallback(
             handle.0.as_ptr(),
@@ -503,7 +523,7 @@ fn read_header(handle: &Handle) -> UnrarResult<Option<FileHeader>> {
     let mut header = native::HeaderDataEx::default();
     let read_result =
         Code::from(unsafe { native::RARReadHeaderEx(handle.0.as_ptr(), &mut header as *mut _) })
-            .unwrap();
+            .unwrap_or(Code::Unknown);
     match read_result {
         Code::Success => Ok(Some(header.into())),
         Code::EndArchive => Ok(None),
@@ -737,6 +757,26 @@ impl<M: ProcessMode> Internal<M> {
                     _ => 0,
                 }
             }
+            // ps5upload local addition: P1 is a buffer for P2 characters, NUL included.
+            native::UCM_NEEDPASSWORDW => {
+                let Some(password) = user_data.2 else {
+                    return -1;
+                };
+                // SAFETY: the `Handle` that owns the password outlives the call that runs this.
+                let password = unsafe { password.as_ref() }.as_slice();
+                // UnRAR's buffer is longer than any password RAR takes.
+                let n = password.len().min(usize::try_from(p2).unwrap_or(0).saturating_sub(1));
+                if p1 == 0 || n == 0 {
+                    return -1;
+                }
+                let to = p1 as *mut widestring::WideChar;
+                // SAFETY: the buffer holds P2 characters, and `n` is less.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(password.as_ptr(), to, n);
+                    *to.add(n) = 0;
+                }
+                1
+            }
             native::UCM_PROCESSDATA => {
                 let raw_slice = std::ptr::slice_from_raw_parts(p1 as *const u8, p2 as _);
                 M::process_data(&mut user_data.0, unsafe { &*raw_slice as &_ });
@@ -759,8 +799,7 @@ impl<M: ProcessMode> Internal<M> {
         file: Option<&pathed::RarStr>,
         seed: M::Output,
     ) -> UnrarResult<M::Output> {
-        // `Userdata<T>` is a type alias for `(T, Option<WideCString>)`.
-        let mut user_data: Userdata<M::Output> = (seed, None);
+        let mut user_data: Userdata<M::Output> = (seed, None, handle.password());
         unsafe {
             native::RARSetCallback(
                 handle.0.as_ptr(),
@@ -774,7 +813,7 @@ impl<M: ProcessMode> Internal<M> {
             path,
             file,
         ))
-        .unwrap();
+        .unwrap_or(Code::Unknown);
         match process_result {
             Code::Success => Ok(user_data.0),
             _ => Err(UnrarError::from(process_result, When::Process)),
@@ -786,7 +825,8 @@ impl<M: ProcessMode> Internal<M> {
         path: Option<&pathed::RarStr>,
         file: Option<&pathed::RarStr>,
     ) -> UnrarResult<M::Output> {
-        let mut user_data: Userdata<M::Output> = Default::default();
+        let mut user_data: Userdata<M::Output> =
+            (M::Output::default(), None, handle.password());
         unsafe {
             native::RARSetCallback(
                 handle.0.as_ptr(),
@@ -800,7 +840,7 @@ impl<M: ProcessMode> Internal<M> {
             path,
             file,
         ))
-        .unwrap();
+        .unwrap_or(Code::Unknown);
         match process_result {
             Code::Success => Ok(user_data.0),
             _ => Err(UnrarError::from(process_result, When::Process)),
@@ -834,6 +874,8 @@ pub struct FileHeader {
     pub file_time: u32,
     pub method: u32,
     pub file_attr: u32,
+    /// ps5upload local addition: the dictionary it was packed with, KiB.
+    pub dict_size_kib: u32,
 }
 
 impl FileHeader {
@@ -905,7 +947,26 @@ impl From<native::HeaderDataEx> for FileHeader {
             file_time: header.file_time,
             method: header.method,
             file_attr: header.file_attr,
+            dict_size_kib: dict_size(&header),
         }
+    }
+}
+
+/// ps5upload local addition: `DictSize` where UnRAR writes it. dll.hpp packs its structures
+/// (`#pragma pack(1)`) and `unrar_sys` declares this one without that, so on 64-bit systems every
+/// field after `file_attr` is four bytes off in it.
+fn dict_size(header: &native::HeaderDataEx) -> u32 {
+    let at = std::mem::offset_of!(native::HeaderDataEx, file_attr)
+        + std::mem::size_of::<c_uint>() // file_attr
+        + std::mem::size_of::<*mut std::os::raw::c_char>() // CmtBuf
+        + 3 * std::mem::size_of::<c_uint>(); // CmtBufSize, CmtSize, CmtState
+    // SAFETY: well inside the structure, whose last 988 words are reserved.
+    unsafe {
+        (header as *const native::HeaderDataEx)
+            .cast::<u8>()
+            .add(at)
+            .cast::<u32>()
+            .read_unaligned()
     }
 }
 

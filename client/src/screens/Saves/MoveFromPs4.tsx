@@ -22,6 +22,7 @@ import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 import { formatAccountId, parseAccountId } from "../Accounts/accountId";
 import { userSlots } from "../Accounts/userSlots";
+import { notActivatedNote } from "./notActivated";
 import { humanizeCaught } from "../../lib/humanizeError";
 
 const LAST_PS4 = "ps5upload.ps4_move.host";
@@ -396,6 +397,7 @@ function PutOnPs5({
             value={String(uid ?? "")}
             onChange={(e) => setUid(Number(e.target.value))}
             options={info.users.map((u) => ({ value: String(u.uid), label: u.username || u.uid_hex }))}
+            hint={notActivatedNote(info.users.find((u) => u.uid === uid), tr)}
             data-testid="ps4-move-ps5-user"
           />
           <p className="text-xs">

@@ -3753,7 +3753,7 @@
         "description": "What a console said about itself.",
         "properties": {
           "code": {
-            "description": "200 = awake, 620 = standby. Kept raw so an unknown code is reported\nrather than flattened into a guess.",
+            "description": "200 = awake, 620 = standby. Kept raw so an unknown code is reported\nrather than flattened into a guess. 1 is this app's own: the console is on, but seems to\nwait on its power loss screen (it answered 3 bytes that name no code).",
             "minimum": 0,
             "type": "integer"
           },
@@ -11840,6 +11840,13 @@
               "null"
             ]
           },
+          "blocked_by_rule": {
+            "description": "Whether an enabled inbound Block rule for this program's TCP covers that category's profile\n(`None` = not read). Windows writes one when its \"allow this app?\" question is cancelled,\nand it wins over any Allow rule.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "category": {
             "$ref": "#/components/schemas/NetCategory"
           },
@@ -11860,7 +11867,8 @@
           "local_ip",
           "category",
           "firewall_enabled",
-          "allowed_by_rule"
+          "allowed_by_rule",
+          "blocked_by_rule"
         ],
         "type": "object"
       },
@@ -26882,7 +26890,7 @@
     },
     "/api/console-backup/status": {
       "get": {
-        "description": "`GET /api/console-backup/status`.",
+        "description": "`GET /api/console-backup/status`. `failed` says how many of `outcomes` failed; the run's own\n`state` is `done` then too.",
         "responses": {
           "200": {
             "content": {
@@ -47151,7 +47159,7 @@
     },
     "/api/ps5/elfldr/health": {
       "get": {
-        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false\nwhen the loader was not asked because a helper is being sent or was a moment ago (`reason`).\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old\nconnection of a payload with no loader left), `open` (something between here and the PS5 blocks\nit), or null when no helper told.",
+        "description": "GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took\nthe connection and never answered (`stuck`), or isn't there (`absent`).\n\nRead `probed` first. When it is false the loader was NOT asked, and `health` is only assumed\n(`healthy` does not mean that it answered): treat it as \"not checked yet\" and ask again in a few\nminutes. `reason` says why: `helper_send_settling` (a helper is being sent, or was less than a\nminute ago) or `console_booting` (the PS5 started moments ago and may still be loading its own\npayloads).\n\n`not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own\nserver or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5\nitself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process\nlist says), `console_only` (held at 127.0.0.1 only: a loader open to the PS5 itself, or an old\nconnection of a payload with no loader left), `open` (something between here and the PS5 blocks\nit), or null when no helper told.",
         "parameters": [
           {
             "in": "query",
@@ -48444,7 +48452,7 @@
     },
     "/api/ps5/fs/get": {
       "get": {
-        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. Read-only; a folder is refused.",
+        "description": "`GET /api/ps5/fs/get?addr=&path=`: one console file as a download. The answer names the file\n(`Content-Disposition`), marks it (`ETag`) and takes a `Range`, with `If-Range` for the file as\nit was. `inline=1` answers a screenshot or clip of the Capture Gallery under its own media type,\nto show in a page. Read-only; a folder is refused.",
         "parameters": [
           {
             "in": "query",
@@ -48468,6 +48476,16 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "`1`: a screenshot or clip of the Capture Gallery under its own media type, to show in a\npage. Changes nothing for any other file.",
+            "in": "query",
+            "name": "inline",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -48986,6 +49004,11 @@
                     "from": {},
                     "kind": {},
                     "op_id": {},
+                    "save_files_left": {},
+                    "save_files_total": {},
+                    "saving": {
+                      "type": "boolean"
+                    },
                     "silent_ms": {},
                     "to": {},
                     "total_bytes": {}
@@ -54132,7 +54155,7 @@
     },
     "/api/ps5/power/ddp-status": {
       "get": {
-        "description": "GET /api/ps5/power/ddp-status — is the console awake, in standby, or gone?\n\nNeeds no credential and no payload: it answers whether the console is\nreachable at all, which is exactly the question the app cannot otherwise\ntell apart from \"the helper is not running\".",
+        "description": "GET /api/ps5/power/ddp-status — is the console awake, in standby, or gone?\n\nNeeds no credential and no payload: it answers whether the console is\nreachable at all, which is exactly the question the app cannot otherwise\ntell apart from \"the helper is not running\".\n\n`code`: 200 awake, 620 rest mode, 0 no answer, 1 the PS5 is on but seems to wait on its \"The\nPS5 was not turned off properly\" screen.",
         "parameters": [
           {
             "in": "query",

@@ -42,7 +42,7 @@
 #            scripts/release/merge-when-green.sh <pr>   (waits for "PR gate" and merges only on a
 #            pass; scripts/release/wait-pr-gate.sh <pr> only waits. CodeQL is not waited for,
 #            its open alerts still block step 1 below)
-#   after:   scripts/release/verify-release.sh vX.Y.Z            every asset there, none empty
+#   after:   scripts/release/verify-release.sh vX.Y.Z            every asset there, none empty, all attested
 #            scripts/release/verify-release.sh vX.Y.Z --promote  then mark it the latest
 #            (promote only once it has been tried on a console)
 

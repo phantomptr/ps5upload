@@ -262,11 +262,13 @@ export function SaveBackupsList({
               )}
               </span>
             </span>
-            <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            {/* Never wider than the window: the longer label ran past a phone's edge. */}
+            <span className="flex max-w-full shrink-0 flex-wrap justify-end gap-1">
               <Button
                 variant="ghost"
                 size="sm"
-                leftIcon={<RotateCcw size={12} />}
+                className="phone:px-2!"
+                leftIcon={<RotateCcw size={12} className="phone:hidden" />}
                 loading={busy === key(b)}
                 disabled={busy !== null}
                 onClick={() => void restore(b)}
@@ -277,7 +279,8 @@ export function SaveBackupsList({
                 <Button
                   variant="ghost"
                   size="sm"
-                  leftIcon={<Users size={12} />}
+                  className="max-w-full phone:shrink phone:px-2!"
+                  leftIcon={<Users size={12} className="phone:hidden" />}
                   disabled={busy !== null}
                   onClick={() => setToUser(b)}
                   data-testid="save-backup-restore-to-user"

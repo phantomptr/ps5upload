@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { jobCancel } from "../api/ps5";
 import { hostOf } from "../lib/addr";
+import type { SavingHere } from "../lib/savingHere";
 
 /**
  * In-flight FileSystem bulk-operation state, lifted out of
@@ -293,6 +294,8 @@ export interface DownloadOpState {
   destDir: string;
   bytesReceived: number;
   totalBytes: number;
+  /** All of it has arrived; this computer still makes the files permanent. */
+  saving?: SavingHere;
   startedAtMs: number;
   errorBanner: string | null;
   /** Set while the engine's job status can't be read (the download may
@@ -317,7 +320,7 @@ interface DownloadOpStore {
   ) => number;
   setProgress: (
     host: string,
-    params: { bytesReceived: number; totalBytes: number },
+    params: { bytesReceived: number; totalBytes: number; saving?: SavingHere },
   ) => void;
   end: (host: string, errorBanner?: string | null) => void;
   setLostContact: (host: string, error: string | null) => void;
@@ -382,8 +385,8 @@ export const useFsDownloadOpStore = create<DownloadOpStore>((set, get) => {
       });
       return nextRunId;
     },
-    setProgress(host, { bytesReceived, totalBytes }) {
-      put(host, { ...slot(host), bytesReceived, totalBytes });
+    setProgress(host, { bytesReceived, totalBytes, saving }) {
+      put(host, { ...slot(host), bytesReceived, totalBytes, saving });
     },
     setLostContact(host, error) {
       if (slot(host).lostContact === error) return;
@@ -417,7 +420,7 @@ export function fsDownloadOpHandle(host: string) {
       rootSrcPath: string;
       destDir: string;
     }) => useFsDownloadOpStore.getState().begin(host, p),
-    setProgress: (p: { bytesReceived: number; totalBytes: number }) =>
+    setProgress: (p: { bytesReceived: number; totalBytes: number; saving?: SavingHere }) =>
       useFsDownloadOpStore.getState().setProgress(host, p),
     end: (e?: string | null) => useFsDownloadOpStore.getState().end(host, e),
     setLostContact: (e: string | null) =>

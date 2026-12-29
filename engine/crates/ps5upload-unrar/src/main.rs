@@ -47,8 +47,11 @@
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 
 use serde::{Deserialize, Serialize};
-use unrar::error::UnrarError;
+use unrar::error::{Code, UnrarError, When};
 use unrar::{Archive, FileHeader};
+
+/// The largest dictionary UnRAR unpacks unless it is told otherwise, KiB (4 GiB).
+const MAX_DICT_KIB: u32 = 4 << 20;
 
 /// Largest `D` frame payload.
 const MAX_DATA_FRAME: usize = 1 << 20;
@@ -196,6 +199,15 @@ fn archive(req: &Request) -> Archive<'_> {
     }
 }
 
+/// What the first entry's header not being readable means. RAR 4 keeps nothing to check a password
+/// with, so with a wrong one for encrypted names it comes out as a damaged header.
+fn first_header_error(e: UnrarError, names_encrypted: bool, req: &Request) -> UnrarError {
+    if e.code == Code::BadData && names_encrypted && req.password.is_some() {
+        return UnrarError::from(Code::BadPassword, When::Read);
+    }
+    e
+}
+
 fn list<W: Write>(req: &Request, out: &mut Out<W>) {
     let open = match archive(req).open_for_listing() {
         Ok(o) => o,
@@ -207,9 +219,19 @@ fn list<W: Write>(req: &Request, out: &mut Out<W>) {
             solid: open.is_solid(),
         },
     );
+    let names_encrypted = open.has_encrypted_headers();
+    let mut first = true;
     for entry in open {
         match entry {
+            Err(e) if first => {
+                return out.fail(&first_header_error(e, names_encrypted, req));
+            }
+            // Said while the archive is only being looked at, not after an upload has begun.
+            Ok(h) if h.dict_size_kib > MAX_DICT_KIB => {
+                return out.fail(&UnrarError::from(Code::LargeDict, When::Read));
+            }
             Ok(h) => {
+                first = false;
                 if !out.header(&h) {
                     return;
                 }
@@ -231,8 +253,13 @@ fn walk<R: Read, W: Write>(req: &Request, input: &mut R, out: &mut Out<W>) {
             solid: open.is_solid(),
         },
     );
+    let names_encrypted = open.has_encrypted_headers();
+    let mut first = true;
     loop {
         let header = match open.read_header() {
+            Err(e) if first => {
+                return out.fail(&first_header_error(e, names_encrypted, req));
+            }
             Ok(Some(h)) => h,
             Ok(None) => {
                 out.frame(b'Z', &[]);
@@ -240,6 +267,7 @@ fn walk<R: Read, W: Write>(req: &Request, input: &mut R, out: &mut Out<W>) {
             }
             Err(e) => return out.fail(&e),
         };
+        first = false;
         if !out.header(header.entry()) || !out.flush() {
             return;
         }

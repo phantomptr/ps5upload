@@ -319,6 +319,25 @@ describe("Settings › This PS5 › USB Ethernet adapter", () => {
     expect(render({ st: packets({ large_packets: true }), onTune: noop })).not.toContain("usbnet-tuning");
   });
 
+  it("names large packets first when the adapter's chip missed many packets in its last run", () => {
+    const missed = (o: Partial<UsbNetStatus>) =>
+      render({ st: packets({ large_packets: false, last_run: { rx: 2_014_533, missed: 13_146 }, ...o }), onTune: noop });
+    const html = missed({});
+    expect(html).toContain('data-testid="usbnet-missed"');
+    expect(html).toContain("missed 13,146 of 2,014,533 packets");
+    expect(html).toContain("“Large packets”");
+    // Few of them, too short a run to say, already turned on, a helper without the setting.
+    for (const o of [
+      { last_run: { rx: 2_014_533, missed: 900 } },
+      { last_run: { rx: 5_000, missed: 90 } },
+      { last_run: null },
+      { last_run: undefined },
+      { large_packets: true },
+      { large_packets: undefined },
+    ])
+      expect(missed(o)).not.toContain("usbnet-missed");
+  });
+
   it("warns when the computer sends small packets over a large-packet adapter, with the steps", () => {
     const html = render({ st: tuned({ perf: { rx_mb_s: 110, frame_avg: 1514.2, small_frames: 1 } }), onTune: noop });
     expect(html).toContain('data-testid="usbnet-small-frames"');

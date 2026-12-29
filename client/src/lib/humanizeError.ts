@@ -412,6 +412,13 @@ export function humanizePs5Error(
       return te("err_rar_missing_volume", { file: m[1] });
     }
   }
+  if (/rar_large_dictionary/i.test(raw)) {
+    return te("err_rar_large_dict");
+  }
+  // The program that reads RAR ended in the middle of its work. Its own words stay for a report.
+  if (/ps5upload-unrar stopped unexpectedly/i.test(raw)) {
+    return `${te("err_rar_reader")} (${raw})`;
+  }
   if (/RAR is not supported on this build/i.test(raw)) {
     // The phone apps (no build there has the desktop-only unrar helper). The UI should
     // feature-gate before calling, but if a request slips through the engine returns 501

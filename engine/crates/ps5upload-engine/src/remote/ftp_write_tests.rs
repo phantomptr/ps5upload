@@ -315,6 +315,17 @@ fn serve(kind: Kind, sock: TcpStream, held: &Mutex<Held>, tls: Option<Arc<rustls
                     "226 done".into()
                 }
             }
+            "RETR" => match held.lock().unwrap().files.get(arg).cloned() {
+                Some(body) => {
+                    let mut d = open(&mut wire);
+                    let _ = d.write_all(&body);
+                    let _ = d.flush();
+                    d.bye();
+                    drop(d);
+                    "226 done".into()
+                }
+                None => "550 no such file".into(),
+            },
             "SIZE" | "MDTM" if kind.probes == Probes::Refuse => "550 not allowed".into(),
             "SIZE" if kind.probes == Probes::Answer => {
                 let h = held.lock().unwrap();
@@ -603,6 +614,34 @@ fn a_server_that_waits_for_acknowledgements_is_not_waited_for() {
         t0.elapsed()
     );
     all_there(&server, FILES);
+}
+
+/// The same server, read from: its "done" after every file waited for its "go on" to be
+/// acknowledged. Only Linux and Android can ask for that.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn reading_from_a_server_that_waits_for_acknowledgements_is_not_slow_either() {
+    const FILES: usize = 60;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server = Server::start(Kind {
+        nodelay: false,
+        ..PLAIN
+    });
+    let fs = rt.block_on(server.connect());
+    for n in 0..FILES {
+        server.put(&format!("/{n}.dat"), format!("file {n}").as_bytes());
+    }
+    let t0 = Instant::now();
+    rt.block_on(async {
+        for n in 0..FILES {
+            let f = fs.open(&format!("/{n}.dat")).await.unwrap();
+            let got = f.read_at(0, 100).await.unwrap();
+            assert_eq!(got, format!("file {n}").as_bytes());
+        }
+    });
+    // 40 ms a file is 2.4 s.
+    let took = t0.elapsed();
+    assert!(took < Duration::from_millis(1800), "{took:?}");
 }
 
 /// Servers with no SIZE, or one that says the same about every file, are listed as before.

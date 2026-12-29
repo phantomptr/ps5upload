@@ -191,6 +191,8 @@ export interface UsbRestoreTarget {
   uid: number;
   name: string | null;
   save: SaveEntry | null;
+  /** As {@link ProfileUser.activated}: missing when it isn't known. */
+  activated?: boolean;
 }
 
 /** The users a USB backup can be restored to: every local user (and any other owner of a save,
@@ -209,7 +211,7 @@ export function usbRestoreTargets(
     if (hex === "00000000" || seen.has(hex)) return;
     const save =
       saves.find((s) => onConsole(s) && userHex(s.user_id) === hex && s.title_id.toUpperCase() === title) ?? null;
-    seen.set(hex, { uid, name: userName(uid, users), save });
+    seen.set(hex, { uid, name: userName(uid, users), save, activated: users.find((u) => userHex(u.uid) === hex)?.activated });
   };
   for (const u of users) add(u.uid);
   for (const s of saves) if (onConsole(s)) add(s.user_id);

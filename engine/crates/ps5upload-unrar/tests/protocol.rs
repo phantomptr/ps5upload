@@ -110,3 +110,89 @@ fn a_missing_password_is_reported_by_code() {
     assert_eq!(json(&body)["code"], "MissingPassword");
     let _ = child.wait();
 }
+
+/// Every entry's name and bytes, or the code it failed with.
+fn read_all(path: String, password: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut child = start(serde_json::json!({
+        "op": "walk", "path": path, "password": password
+    }));
+    let mut out = child.stdout.take().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    loop {
+        let (tag, body) = frame(&mut out);
+        match tag {
+            b'H' => {
+                let h = json(&body);
+                entries.push((h["name"].as_str().unwrap().to_owned(), Vec::new()));
+                stdin.write_all(b"R").unwrap();
+            }
+            b'D' => entries.last_mut().unwrap().1.extend(body),
+            b'O' | b'E' => {}
+            b'Z' => {
+                assert!(child.wait().unwrap().success());
+                return Ok(entries);
+            }
+            b'X' => {
+                assert!(child.wait().unwrap().success());
+                return Err(json(&body)["code"].as_str().unwrap().to_owned());
+            }
+            other => panic!("unexpected frame {}", other as char),
+        }
+    }
+}
+
+/// A password with other characters than ASCII opens an archive: one with only its data encrypted,
+/// one with its headers too, and a set of volumes.
+#[test]
+fn a_password_outside_ascii_opens_the_archive() {
+    for name in ["pw-rar5-data", "pw-rar5-headers", "pw-rar5-multi.part1"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../payload/extractor/tests/fixtures")
+            .join(format!("{name}.rar"))
+            .to_string_lossy()
+            .into_owned();
+        let entries = read_all(path.clone(), "pässwörd RAR5").unwrap();
+        let deep = entries.iter().find(|(n, _)| n.ends_with("c.txt")).unwrap();
+        assert_eq!(deep.1, b"deep ".repeat(3000), "{name}");
+        // Still told from a wrong one.
+        assert_eq!(read_all(path, "pässword RAR5"), Err("BadPassword".into()));
+    }
+}
+
+/// RAR 4 keeps nothing to check a password with: a wrong one for encrypted names came out as a
+/// damaged header, for the list and for the upload.
+#[test]
+fn a_wrong_password_for_the_names_of_a_rar_4_archive_is_named() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../payload/extractor/tests/fixtures/pw-rar4-headers.rar")
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(read_all(path.clone(), "wrong"), Err("BadPassword".into()));
+    let mut child = start(serde_json::json!({ "op": "list", "path": path, "password": "wrong" }));
+    let mut out = child.stdout.take().unwrap();
+    assert_eq!(frame(&mut out).0, b'O');
+    let (tag, body) = frame(&mut out);
+    assert_eq!(
+        (tag, json(&body)["code"].as_str()),
+        (b'X', Some("BadPassword"))
+    );
+    assert!(child.wait().unwrap().success());
+}
+
+/// UnRAR answers a RAR 7 dictionary over 4 GB with a code the crate did not know, and the program
+/// ended in a panic. It says so now, already when the archive is only listed.
+#[test]
+fn a_dictionary_over_4_gb_is_refused() {
+    let path = fixture("large-dictionary.rar");
+    assert_eq!(read_all(path.clone(), ""), Err("LargeDict".into()));
+    let mut child = start(serde_json::json!({ "op": "list", "path": path, "password": null }));
+    let mut out = child.stdout.take().unwrap();
+    assert_eq!(frame(&mut out).0, b'O');
+    let (tag, body) = frame(&mut out);
+    assert_eq!(
+        (tag, json(&body)["code"].as_str()),
+        (b'X', Some("LargeDict"))
+    );
+    assert!(child.wait().unwrap().success());
+}

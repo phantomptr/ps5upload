@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "O save de {when} voltou. O que ele substituiu ficou guardado como backup na unidade interna.",
   "cw_saves_restoring": "Restaurando o save de {name}…",
   "cw_saves_running": "{name} está rodando. Feche antes de restaurar um save.",
+  "cw_saves_sort_backup": "Último backup",
   "cw_saves_title": "Saves",
   "cw_saves_where": "Guardados neste PS5 em {path}",
   "cw_saves_where_usb": "Guardados na unidade USB em {path}",

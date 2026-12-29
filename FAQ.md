@@ -2070,6 +2070,12 @@ compressed it takes less room on the PS5. It needs free space on this computer f
 while it is built; **Delete the image from this computer once it is on the PS5** cleans that up.
 In **Workshop**, a finished image also has **Upload to PS5**.
 
+**Q: Can the PS5 go into rest mode by itself when my uploads are done?**
+Yes. Turn on **Settings › This PS5 › Put the PS5 in rest mode after uploads finish**. When this PS5's
+upload queue is done, the app asks it to rest, but only if at least one upload went through: not
+after **Stop**, and not when everything failed. It is off by default. The computer can shut down by
+itself too: see "Can my computer shut down when the Workshop's queue is done?".
+
 **Q: Can I wake the PS5 from standby, or turn it off, from the app?**
 Yes. **Home** has **Rest mode**, **Reboot**, and **Shut down** buttons, and when the console is
 asleep its card in **Connection** has a **Wake** button.
@@ -2427,7 +2433,7 @@ direct Edit files action is not offered for compressed containers. A successful 
 does not establish that a firmware permits writable mounting.
 
 **Q: Can I look inside a game image without mounting it on the PS5?**
-Yes: **Workshop → Look Inside** opens any image ps5upload reads (`.exfat`, `.ffpkg`,
+Yes: **Workshop → View or edit an image** opens any image ps5upload reads (`.exfat`, `.ffpkg`,
 `.ffpfs`, `.ffpfsc` and debug `.pkg`) that is on the machine the engine runs on, without a
 mount, wherever the engine runs. Browse its folders with their sizes and save any file or
 folder to the computer (checked against the image). For images (not packages) you can also add,
@@ -5330,21 +5336,39 @@ truth), change only the lines you translate, then run `npm run i18n:hashes` and 
 PRs welcome.
 
 **Q: Why is my anti-virus flagging the app?**
-Tauri apps often trigger false positives because they bundle a
-small web runtime. Release builds are unsigned (no paid certs), so
-Windows SmartScreen and macOS Gatekeeper will warn on first run
-until the binary accumulates reputation. Click "More info → Run
-anyway" (Windows) or right-click → Open (macOS) once. Grab the
-download straight from the
-[Releases page](https://github.com/phantomptr/ps5upload/releases)
-(not a mirror) and report any AV false positive to your vendor.
+If your virus scanner calls PS5Upload a virus (for example "Wacatac" in Microsoft Defender or
+"Trojan-Dropper" in Kaspersky), it is most likely a false alarm. The release files are not signed with
+a paid certificate, and each new version is a file the scanner has never seen. It then usually
+guesses from what a program looks like, rather than recognizing a known virus. Names that end in
+`!ml` or start with `HEUR:` are such guesses. Kaspersky has also put some of our files on its list by
+name, 14.0.14 among them; only Kaspersky can take that back. Windows SmartScreen and macOS warn too
+when you open the app for the first time: "More info → Run anyway" on Windows, right-click → Open on
+a Mac.
 
-Every release file is scanned with ClamAV before it is published, and each one carries a
-GitHub build attestation: proof that it was built by this repository's release workflow from
-the tagged source and not changed since. With the [GitHub CLI](https://cli.github.com) you can
-check a download yourself:
-`gh attestation verify PS5Upload-<ver>-win-x64.zip -R phantomptr/ps5upload`. If that passes, a
-single vendor's flag is a false positive; please report it to that vendor (and tell us which).
+Don't take our word for it. Check that your file is the one we published:
+
+1. Download it only from the
+   [Releases page](https://github.com/phantomptr/ps5upload/releases), never from a mirror, a chat or a
+   comment.
+2. Compare its SHA-256 with the one the release page shows beside the file (under **Assets**).
+   Windows: `certutil -hashfile <file> SHA256` in a Command Prompt. macOS: `shasum -a 256 <file>`. Linux:
+   `sha256sum <file>`. If the two differ, delete the file.
+3. For more certainty, use the [GitHub CLI](https://cli.github.com):
+   `gh attestation verify PS5Upload-<ver>-win-x64.zip -R phantomptr/ps5upload`. It proves that the file
+   was built by this repository's release workflow from the tagged source and not changed since.
+
+Every release file is also scanned with ClamAV before it is published. If your file passes the
+checks above, please report the false alarm, so that it goes away for everyone:
+
+- Microsoft Defender: [submit the file](https://www.microsoft.com/en-us/wdsi/filesubmission) and say
+  that you believe it is clean.
+- Kaspersky: upload it to [opentip.kaspersky.com](https://opentip.kaspersky.com/) and press **Submit to
+  reanalyze** on the result page.
+- Any other scanner: its maker has a page for false positives too. Tell us which one it was.
+
+**We never ask you to paste a command into PowerShell or a terminal to fix the app.** If a comment, a
+message or a video does, it is a scam, also when it uses our name. The commands above only read the file,
+and you can leave them out.
 
 **Q: How do updates work?**
 With **Check for updates automatically** on (it is, unless you turned it off) the app checks GitHub

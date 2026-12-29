@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "عاد الحفظ من {when}. الحفظ الذي استُبدل محفوظ كنسخة احتياطية على وحدة التخزين الداخلية.",
   "cw_saves_restoring": "جارٍ استعادة حفظ {name}…",
   "cw_saves_running": "{name} قيد التشغيل. أغلقها قبل استعادة حفظ.",
+  "cw_saves_sort_backup": "آخر نسخة احتياطية",
   "cw_saves_title": "الحفظ",
   "cw_saves_where": "محفوظة على هذا الـ PS5 في {path}",
   "cw_saves_where_usb": "محفوظة على وحدة USB في {path}",

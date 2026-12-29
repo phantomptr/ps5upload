@@ -8,6 +8,7 @@ import {
   CheckSquare,
   Square,
   Eye,
+  Share2,
   Trash2,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -49,12 +50,38 @@ import {
   joinDir,
   isJxrScreenshot,
 } from "../../lib/screenshotConvert";
+import {
+  canShareCaptures,
+  canSharePicture,
+  loadScreenshot,
+  sharePicture,
+  sheetSpot,
+  viewsThroughEngine,
+  type SheetSpot,
+} from "../../lib/captureView";
 import { batchSummary, runScreenshotBatch } from "../../lib/screenshotBatch";
 import { useToastStore } from "../../state/toasts";
 import { shellErrorText } from "../../lib/shellError";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { formatDate } from "../../lib/formatDate";
+
+/** The screenshot the lightbox shows. */
+interface Preview {
+  item: ScreenshotEntry;
+  url: string | null;
+  /** The picture itself, when the page decoded it (lib/captureView). */
+  file: File | null;
+  tempDir: string | null;
+  loading: boolean;
+  error: string | null;
+}
+
+/** Gives back what a preview that is no longer shown holds. */
+function dropPreview(p: Preview | null) {
+  if (p?.tempDir) void saveArchiveCleanupTemp(p.tempDir).catch(() => {});
+  if (p?.file && p.url) URL.revokeObjectURL(p.url);
+}
 
 /**
  * Screenshot manager.
@@ -63,6 +90,8 @@ import { formatDate } from "../../lib/formatDate";
  * `/user/av_contents/photo` tree, then dedupes the matching
  * `/thumbnails/photo` entries). Shots are HDR JPEG XR (`.jxr`), which
  * normal apps can't open — so each row offers:
+ *   • Preview  — see it here,
+ *   • Share    — hand it to the phone's share sheet (the phone apps only),
  *   • Download — pull the raw `.jxr` (for HDR-aware editors), and
  *   • Convert  — download + decode + HDR→SDR tone-map to a `.png`
  *     (desktop only; the JPEG XR codec isn't bundled on mobile).
@@ -329,25 +358,61 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
   }
 
   // ─── Preview lightbox ───────────────────────────────────────────────
-  // PS5 shots are HDR .jxr the WebView can't render, so a preview means:
-  // download to a scratch dir → tone-map to PNG → load that PNG via
-  // convertFileSrc. Desktop-only (same JPEG-XR codec gate as Convert). The
-  // scratch dir is cleaned when the lightbox closes.
-  const [preview, setPreview] = useState<{
-    item: ScreenshotEntry;
-    url: string | null;
-    tempDir: string | null;
-    loading: boolean;
-    error: string | null;
-  } | null>(null);
+  // PS5 shots are HDR .jxr the WebView can't render. In the desktop app a preview means:
+  // download to a scratch dir → tone-map to PNG → load that PNG via convertFileSrc; the scratch
+  // dir is cleaned when the lightbox closes. On phones and in a browser the page reads and
+  // decodes it itself (lib/captureView), and nothing is written anywhere.
+  const [preview, setPreview] = useState<Preview | null>(null);
+  // The screenshot being read for the preview: ended when it is closed or another is opened.
+  const viewing = useRef<AbortController | null>(null);
+
+  async function openFromEngine(item: ScreenshotEntry) {
+    const h = host?.trim();
+    if (!h) return;
+    viewing.current?.abort();
+    const ctl = new AbortController();
+    viewing.current = ctl;
+    setPreview((prev) => {
+      dropPreview(prev);
+      return { item, url: null, file: null, tempDir: null, loading: true, error: null };
+    });
+    try {
+      const file = await loadScreenshot(h, item.path, ctl.signal);
+      if (ctl.signal.aborted) return;
+      const url = URL.createObjectURL(file);
+      setPreview((p) => p && { ...p, url, file, loading: false });
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      const msg = humanizePs5Error(shellErrorText(e instanceof Error ? e.message : String(e), tr));
+      setPreview((p) => p && { ...p, loading: false, error: msg });
+    }
+  }
+
+  // The screenshot on its way to the phone's share sheet.
+  const [sharing, setSharing] = useState<string | null>(null);
+
+  async function shareOne(item: ScreenshotEntry, at: SheetSpot, loaded: File | null = null) {
+    const h = host?.trim();
+    if (!h || sharing) return;
+    setSharing(item.path);
+    setError(null);
+    try {
+      await sharePicture(loaded ?? (await loadScreenshot(h, item.path)), at);
+    } catch (e) {
+      setError(humanizePs5Error(shellErrorText(e instanceof Error ? e.message : String(e), tr)));
+    } finally {
+      setSharing(null);
+    }
+  }
 
   async function openPreview(item: ScreenshotEntry) {
-    if (!host?.trim() || !canConvert) return;
+    if (!host?.trim()) return;
+    if (viewsThroughEngine()) return openFromEngine(item);
     // Replacing an open preview: clean the outgoing scratch dir so opening
     // several previews in a row doesn't leak one temp dir each.
     setPreview((prev) => {
-      if (prev?.tempDir) void saveArchiveCleanupTemp(prev.tempDir).catch(() => {});
-      return { item, url: null, tempDir: null, loading: true, error: null };
+      dropPreview(prev);
+      return { item, url: null, file: null, tempDir: null, loading: true, error: null };
     });
     let tempDir: string | null = null;
     try {
@@ -395,24 +460,27 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
   }
 
   function closePreview() {
+    viewing.current?.abort();
     setPreview((p) => {
-      if (p?.tempDir) void saveArchiveCleanupTemp(p.tempDir).catch(() => {});
+      dropPreview(p);
       return null;
     });
   }
 
   // Leaving the page closes an open preview, as Close does: its file goes, so the picture could not
-  // be shown on the way back. One still loading stays, and is there when it is done.
-  const previewTempRef = useRef<string | null>(null);
+  // be shown on the way back. One still loading in the desktop app stays, and is there when it is
+  // done.
+  const previewRef = useRef<Preview | null>(null);
   useEffect(() => {
-    previewTempRef.current = preview?.tempDir ?? null;
+    previewRef.current = preview;
   }, [preview]);
   useEffect(
     () => () => {
-      const dir = previewTempRef.current;
-      if (!dir) return;
-      previewTempRef.current = null;
-      void saveArchiveCleanupTemp(dir).catch(() => {});
+      const p = previewRef.current;
+      if (!p || (p.loading && !viewsThroughEngine())) return;
+      previewRef.current = null;
+      viewing.current?.abort();
+      dropPreview(p);
       setPreview(null);
     },
     [],
@@ -622,31 +690,48 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
                     enabled={canConvert}
                     cache={thumbCache}
                   />
-                  <div className="min-w-0 flex-1 basis-[10rem]">
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 basis-[10rem] text-start"
+                    onClick={() => void openPreview(item)}
+                    title={tr("screenshots_preview_hint", undefined, "Preview this screenshot")}
+                  >
                     <code className="block truncate text-xs">
                       {item.path.split("/").pop()}
                     </code>
-                    <div className="text-xs text-[var(--color-muted)]">
+                    <span className="block text-xs text-[var(--color-muted)]">
                       {formatBytes(item.size)} ·{" "}
                       {formatDate(item.mtime * 1000)}
-                    </div>
-                  </div>
-                  {canConvert && (
+                    </span>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<Eye size={11} />}
+                    onClick={() => void openPreview(item)}
+                    disabled={
+                      convertingPaths.has(item.path) || busyPaths.has(item.path)
+                    }
+                    title={tr(
+                      "screenshots_preview_hint",
+                      undefined,
+                      "Preview this screenshot",
+                    )}
+                    data-testid="screenshot-preview"
+                  >
+                    {tr("screenshots_preview", undefined, "Preview")}
+                  </Button>
+                  {canShareCaptures() && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      leftIcon={<Eye size={11} />}
-                      onClick={() => void openPreview(item)}
-                      disabled={
-                        convertingPaths.has(item.path) || busyPaths.has(item.path)
-                      }
-                      title={tr(
-                        "screenshots_preview_hint",
-                        undefined,
-                        "Preview this screenshot",
-                      )}
+                      loading={sharing === item.path}
+                      leftIcon={<Share2 size={11} />}
+                      onClick={(e) => void shareOne(item, sheetSpot(e.currentTarget))}
+                      disabled={!!sharing}
+                      data-testid="screenshot-share"
                     >
-                      {tr("screenshots_preview", undefined, "Preview")}
+                      {tr("share_button", undefined, "Share")}
                     </Button>
                   )}
                   {canConvert && (
@@ -719,16 +804,31 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
             panelClassName="sm:max-w-[min(92vw,80rem)]"
             bodyClassName="p-4"
             footer={
-              isTauriEnv() ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={busyPaths.has(preview.item.path)}
-                  leftIcon={<Download size={12} />}
-                  onClick={() => void downloadOne(preview.item)}
-                >
-                  {tr("screenshots_download", undefined, "Download")}
-                </Button>
+              isTauriEnv() || canSharePicture(preview.file) ? (
+                <>
+                  {isTauriEnv() && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={busyPaths.has(preview.item.path)}
+                      leftIcon={<Download size={12} />}
+                      onClick={() => void downloadOne(preview.item)}
+                    >
+                      {tr("screenshots_download", undefined, "Download")}
+                    </Button>
+                  )}
+                  {canSharePicture(preview.file) && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={!!sharing}
+                      leftIcon={<Share2 size={12} />}
+                      onClick={(e) => void shareOne(preview.item, sheetSpot(e.currentTarget), preview.file)}
+                    >
+                      {tr("share_button", undefined, "Share")}
+                    </Button>
+                  )}
+                </>
               ) : undefined
             }
           >

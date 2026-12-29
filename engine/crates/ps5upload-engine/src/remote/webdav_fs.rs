@@ -217,6 +217,20 @@ impl WebdavFs {
         }
     }
 
+    fn file(&self, path: &str, size: u64, listed: Option<Self>) -> Arc<dyn RemoteFile> {
+        Arc::new(WebdavFile {
+            fs: Arc::new(WebdavInner {
+                agent: self.agent.clone(),
+                base: self.base.clone(),
+                host: self.host.clone(),
+                auth: Arc::clone(&self.auth),
+            }),
+            path: normal(path),
+            size,
+            listed,
+        })
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base, encode_path(path))
     }
@@ -349,6 +363,24 @@ fn challenges<B>(resp: &ureq::http::Response<B>) -> impl Iterator<Item = &str> {
         .filter_map(|v| v.to_str().ok())
 }
 
+/// The path (and query) of `to` when it is on the server `base` names, whatever way the port is
+/// written: Apache leaves the scheme's own one out (`http://nas/x/` for `http://nas:80/x`), which
+/// read as another server. The request goes to `base` in any case, so the sign-in goes nowhere else.
+fn on_same_server<'a>(base: &str, to: &'a str) -> Option<&'a str> {
+    let place = |u: &str| -> Option<(String, String, u16)> {
+        let u: ureq::http::Uri = u.parse().ok()?;
+        let scheme = u.scheme_str()?.to_ascii_lowercase();
+        let own = if scheme == "https" { 443 } else { 80 };
+        let host = u.host()?.to_ascii_lowercase();
+        Some((scheme, host, u.port_u16().unwrap_or(own)))
+    };
+    if place(base)? != place(to)? {
+        return None;
+    }
+    let after = to.find("://")? + 3;
+    Some(to[after..].find('/').map_or("/", |i| &to[after + i..]))
+}
+
 /// Sends `make(url)`, and once more to where a redirect points when that is on the same
 /// server. ureq's own redirects drop the Authorization header, and Apache (behind many NAS
 /// WebDAV shares) redirects a folder's URL without its trailing slash to the one with it.
@@ -374,8 +406,8 @@ fn run_dav<B: ureq::AsSendBody>(
         .unwrap_or("");
     let next = if to.starts_with('/') {
         format!("{base}{to}")
-    } else if to.starts_with(&format!("{base}/")) {
-        to.to_string()
+    } else if let Some(rest) = on_same_server(base, to) {
+        format!("{base}{rest}")
     } else {
         return Err(RemoteError::Io(format!(
             "{host} redirected to another server ({to})"
@@ -746,6 +778,9 @@ struct WebdavFile {
     fs: Arc<WebdavInner>,
     path: String,
     size: u64,
+    /// Set when `size` is the folder listing's. The answer to the first read says how long the file
+    /// is; this asks, for a server whose answer does not.
+    listed: Option<WebdavFs>,
 }
 
 /// What a file handle needs from the session (cloned out so handles outlive the listing).
@@ -792,7 +827,7 @@ impl RemoteFile for WebdavFile {
         let end = offset + len - 1;
         let inner = Arc::clone(&self.fs);
         let url = format!("{}{}", inner.base, encode_path(&self.path));
-        tokio::task::spawn_blocking(move || {
+        let (bytes, whole) = tokio::task::spawn_blocking(move || {
             let send = || {
                 let mut req = inner
                     .agent
@@ -808,16 +843,21 @@ impl RemoteFile for WebdavFile {
             if resp.status().as_u16() == 401 && inner.auth.renew(challenges(&resp)) {
                 resp = send()?;
             }
-            match resp.status().as_u16() {
+            // Of a packed answer they would be the packed file's.
+            let plain = !resp.headers().contains_key("content-encoding");
+            let whole = match resp.status().as_u16() {
                 206 => {
                     let range = resp
                         .headers()
                         .get("content-range")
                         .and_then(|v| v.to_str().ok());
                     partial_answers(range, offset, &inner.host)?;
+                    range
+                        .and_then(crate::remote_pkg::parse_content_range)
+                        .and_then(|(_, total)| total)
                 }
                 // The server ignored the range: usable only from the start, and only up to len.
-                200 if offset == 0 => {}
+                200 if offset == 0 => resp.body().content_length(),
                 200 => {
                     return Err(RemoteError::Io(format!(
                         "{} does not support ranged reads (HTTP 200 for a Range request)",
@@ -832,7 +872,7 @@ impl RemoteFile for WebdavFile {
                         inner.host
                     )))
                 }
-            }
+            };
             // Read exactly the bytes asked for; a 200 body (whole file) is cut at `len`.
             use std::io::Read;
             let mut buf = Vec::with_capacity(len as usize);
@@ -841,10 +881,20 @@ impl RemoteFile for WebdavFile {
                 .take(len)
                 .read_to_end(&mut buf)
                 .map_err(|e| RemoteError::Io(format!("{}: {e}", inner.host)))?;
-            Ok(buf)
+            Ok((buf, whole.filter(|_| plain)))
         })
         .await
-        .map_err(|e| RemoteError::Io(format!("{e}")))?
+        .map_err(|e| RemoteError::Io(format!("{e}")))??;
+        if let Some(fs) = self.listed.as_ref().filter(|_| offset == 0) {
+            let now = match whole {
+                Some(n) => n,
+                None => fs.stat(&self.path).await?.size,
+            };
+            if now != self.size {
+                return Err(super::not_as_listed(&self.path, now, self.size));
+            }
+        }
+        Ok(bytes)
     }
 }
 
@@ -876,16 +926,20 @@ impl RemoteFs for WebdavFs {
         if e.is_dir {
             return Err(RemoteError::NotFound(format!("{path} is a folder")));
         }
-        Ok(Arc::new(WebdavFile {
-            fs: Arc::new(WebdavInner {
-                agent: self.agent.clone(),
-                base: self.base.clone(),
-                host: self.host.clone(),
-                auth: Arc::clone(&self.auth),
-            }),
-            path: normal(path),
-            size: e.size,
-        }))
+        Ok(self.file(path, e.size, None))
+    }
+
+    async fn open_listed(&self, path: &str, size: u64) -> Result<Arc<dyn RemoteFile>, RemoteError> {
+        let ask = Self {
+            agent: self.agent.clone(),
+            dav: self.dav.clone(),
+            put: self.put.clone(),
+            base: self.base.clone(),
+            host: self.host.clone(),
+            auth: Arc::clone(&self.auth),
+            pages: Default::default(),
+        };
+        Ok(self.file(path, size, Some(ask)))
     }
 
     async fn walk_until(
@@ -1133,6 +1187,30 @@ mod tests {
     use super::*;
 
     /// A 206 for another range than the one asked is refused, not copied as if it were it.
+    #[test]
+    fn a_redirect_that_leaves_the_usual_port_out_is_on_the_same_server() {
+        for (base, to, path) in [
+            ("http://nas:80", "http://nas/x/", Some("/x/")),
+            (
+                "https://nas:443",
+                "https://NAS/a%20b/?c=1",
+                Some("/a%20b/?c=1"),
+            ),
+            ("http://nas:8080", "http://nas:8080/x/", Some("/x/")),
+            ("http://[fe80::1]:80", "http://[fe80::1]/x/", Some("/x/")),
+            ("http://nas:80", "http://nas", Some("/")),
+            // Another port, scheme or host is another server, also one that only begins alike.
+            ("http://nas:8080", "http://nas/x/", None),
+            ("http://nas:80", "https://nas/x/", None),
+            ("http://nas:80", "http://nas.evil.example/x/", None),
+            ("http://nas:80", "http://nas@evil.example/x/", None),
+            ("http://nas:80", "ftp://nas/x/", None),
+            ("http://nas:80", "", None),
+        ] {
+            assert_eq!(on_same_server(base, to), path, "{base} {to}");
+        }
+    }
+
     #[test]
     fn a_partial_answer_from_another_offset_is_refused() {
         assert!(partial_answers(Some("bytes 100-199/1000"), 100, "nas").is_ok());
@@ -1467,6 +1545,15 @@ mod tests {
         assert_eq!(f.read_at(10, 5).await.unwrap(), data[10..15]);
         assert_eq!(f.read_at(995, 50).await.unwrap(), data[995..]);
         assert!(f.read_at(1000, 5).await.unwrap().is_empty());
+        // By the size its folder listed: what the answer to the read says decides.
+        let f = fs.open_listed("/d/a b.bin", 1000).await.unwrap();
+        assert_eq!(f.read_at(0, 1000).await.unwrap(), data);
+        for wrong in [999, 1001] {
+            let f = fs.open_listed("/d/a b.bin", wrong).await.unwrap();
+            let e = f.read_at(0, wrong).await.unwrap_err();
+            let says = format!("is 1000 bytes, but its folder listed it as {wrong}");
+            assert!(e.to_string().contains(&says), "{e}");
+        }
         let walked = fs.walk("/d", 10).await.unwrap();
         assert!(walked.iter().any(|(p, _)| p == "a b.bin"));
     }

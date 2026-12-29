@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "{when}의 저장 데이터로 돌아왔습니다. 교체된 저장 데이터는 내장 드라이브에 백업으로 보관됩니다.",
   "cw_saves_restoring": "{name} 세이브를 복원하는 중…",
   "cw_saves_running": "{name}이(가) 실행 중입니다. 세이브를 복원하기 전에 종료하세요.",
+  "cw_saves_sort_backup": "최근 백업순",
   "cw_saves_title": "세이브",
   "cw_saves_where": "이 PS5의 {path}에 보관",
   "cw_saves_where_usb": "USB 드라이브의 {path}에 보관",

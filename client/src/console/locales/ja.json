@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "{when} のセーブに戻しました。置き換えたセーブは本体ストレージにバックアップとして残っています。",
   "cw_saves_restoring": "{name} のセーブデータを復元中…",
   "cw_saves_running": "{name} が起動中です。セーブデータを復元する前に終了してください。",
+  "cw_saves_sort_backup": "バックアップが新しい順",
   "cw_saves_title": "セーブデータ",
   "cw_saves_where": "この PS5 の {path} に保存",
   "cw_saves_where_usb": "USB ドライブの {path} に保存",

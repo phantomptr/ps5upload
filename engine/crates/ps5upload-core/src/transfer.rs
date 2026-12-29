@@ -236,6 +236,12 @@ pub struct LiveNotes {
     /// most it reported: the numerator and denominator of "Finishing on the console: N left".
     pub unswept: std::sync::atomic::AtomicU32,
     pub unswept_peak: std::sync::atomic::AtomicU32,
+    /// A download: every byte is here, and this computer still makes its files permanent. How many
+    /// it has left, and the most it had. Read with [`LiveNotes::saving_now`].
+    saving: std::sync::Mutex<Option<(u64, u64)>>,
+    /// A folder download: the console is still going through the folder, and nothing is known of it
+    /// yet. Its listing comes in one go at the end, so there is no count.
+    pub reading_folder: std::sync::atomic::AtomicBool,
     /// The stretch after the last byte (#873): milliseconds since the console acknowledged
     /// every byte it needed (0 = bytes are still on their way), and milliseconds since it last
     /// confirmed anything new in that stretch (a durable byte, a finished file, a file saved in
@@ -276,6 +282,16 @@ pub const LIVE_LINK_CONSOLE: u8 = 1;
 pub const LIVE_LINK_USB: u8 = 2;
 
 impl LiveNotes {
+    pub fn set_saving(&self, files: Option<(u64, u64)>) {
+        *self.saving.lock().unwrap_or_else(|e| e.into_inner()) = files;
+    }
+
+    /// The files of a download this computer still has to make permanent, and the most it had;
+    /// `None` while bytes are on their way.
+    pub fn saving_now(&self) -> Option<(u64, u64)> {
+        *self.saving.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// The link a session went through (`crate::route::link_of`; None leaves nothing to say).
     pub fn note_link(&self, link: Option<crate::route::Link>) {
         use crate::route::Link;
@@ -815,13 +831,16 @@ pub(crate) use rar_support::{rar_dirs, rar_plan_entries, spawn_rar_worker};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use rar_support::{
     rar_layout, rar_layout_watched, rar_walk, RarFailKind, RarLayout, RarLayoutWatch, RarWalkError,
-    RarWalkSink, RAR_LAYOUT_CANCELLED,
+    RarWalkSink, RAR_LARGE_DICT, RAR_LAYOUT_CANCELLED,
 };
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod rar_support {
     use super::*;
     use crate::rar_helper::{self, Code as RarCode, Piece, RarError};
+
+    /// The archive was packed with a dictionary over 4 GB (RAR 7).
+    pub const RAR_LARGE_DICT: &str = "rar_large_dictionary";
 
     /// Map UnRAR errors to stable, UI-detectable strings for the two cases the
     /// UI must react to (prompt for / re-prompt the password); everything else
@@ -830,6 +849,7 @@ mod rar_support {
         match e.code {
             RarCode::MissingPassword => anyhow::anyhow!("rar_password_required"),
             RarCode::BadPassword => anyhow::anyhow!("rar_password_wrong"),
+            RarCode::LargeDict => anyhow::anyhow!(RAR_LARGE_DICT),
             // The helper program's own trouble (missing, crashed) says so itself.
             RarCode::Helper => anyhow::anyhow!("{e}"),
             _ => anyhow::anyhow!("{ctx}: {e}"),
@@ -845,7 +865,7 @@ mod rar_support {
     fn map_rar_open_err(path: &str, ctx: &str, e: RarError) -> anyhow::Error {
         if !matches!(
             e.code,
-            RarCode::MissingPassword | RarCode::BadPassword | RarCode::Helper
+            RarCode::MissingPassword | RarCode::BadPassword | RarCode::LargeDict | RarCode::Helper
         ) {
             let on_disk = |p: &str| std::path::Path::new(p).exists();
             if let Some(missing) = missing_volume(path, &on_disk) {
@@ -1568,6 +1588,10 @@ mod rar_support {
         /// Damaged data: a bad CRC, a truncated stream, a broken header.
         Corrupt,
         MissingVolume,
+        /// Packed with a dictionary over 4 GB.
+        LargeDict,
+        /// The program that reads RAR did not start or stopped; says nothing about the archive.
+        Reader,
         Other,
     }
 
@@ -1603,6 +1627,8 @@ mod rar_support {
         match e.code {
             RarCode::MissingPassword => RarFailKind::PasswordRequired,
             RarCode::BadPassword => RarFailKind::PasswordWrong,
+            RarCode::LargeDict => RarFailKind::LargeDict,
+            RarCode::Helper => RarFailKind::Reader,
             // UnRAR reports a wrong password on a content-encrypted entry as a CRC
             // error (BadData) when the archive carries no password-check value;
             // with one it answers BadPassword instead, which is matched above and
@@ -1640,6 +1666,7 @@ mod rar_support {
             match kind {
                 RarFailKind::PasswordRequired => "rar_password_required".to_string(),
                 RarFailKind::PasswordWrong => "rar_password_wrong".to_string(),
+                RarFailKind::LargeDict => RAR_LARGE_DICT.to_string(),
                 _ => format!("{ctx}: {e}"),
             }
         };
@@ -1834,6 +1861,29 @@ mod rar_support {
                 (1 << 63) - 2
             );
             assert_eq!(add_rar_entry_size(u64::MAX - 1, 5), u64::MAX);
+        }
+
+        #[test]
+        fn a_dictionary_over_4_gb_is_refused_when_the_archive_is_picked() {
+            let f = fixture("large-dictionary.rar");
+            let e = inspect_rar(&f, None).err().unwrap();
+            assert_eq!(e.to_string(), RAR_LARGE_DICT);
+            let e = rar_plan_preview(&f, None, &[]).unwrap_err();
+            assert_eq!(e.to_string(), RAR_LARGE_DICT);
+        }
+
+        #[test]
+        fn the_readers_own_trouble_is_not_the_archives() {
+            let e = RarError {
+                code: RarCode::Helper,
+                message: "ps5upload-unrar stopped unexpectedly (exit status: 101)".into(),
+            };
+            let RarWalkError::Failed { kind, message } = walk_fail("x.rar", "open rar", e, true)
+            else {
+                panic!("a failure");
+            };
+            assert_eq!(kind, RarFailKind::Reader);
+            assert!(message.contains("stopped unexpectedly"), "{message}");
         }
 
         // crypted.rar: content-encrypted (names listable without a password),

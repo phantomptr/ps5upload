@@ -55,6 +55,23 @@ describe("Copy to another user dialog", () => {
     expect(confirm).toContain(">Copy<");
   });
 
+  it("says beside a user whose account is not activated what the save may look like, and nothing for the others", () => {
+    const html = (t: CopyTarget[], source: CopySource = fromAnn) =>
+      renderToStaticMarkup(
+        <CopyToUserView game="Astro Bot" source={source} targets={t} state={{ step: "pick" }} onPick={noop} onConfirm={noop} onBack={noop} onClose={noop} />,
+      );
+    for (const source of [fromAnn, { kind: "backup", when: "1 Nov" } as const]) {
+      const out = html([{ ...ben, activated: true }, { ...cy, activated: false }], source);
+      expect(out.match(/copy-user-not-activated/g)).toHaveLength(1);
+      expect(out.indexOf("copy-user-not-activated")).toBeGreaterThan(out.indexOf(">Cy<"));
+      expect(out).toContain("may show as damaged on the PS5");
+      // still one press away: a note, not a question
+      expect(out).not.toContain('disabled=""');
+    }
+    // Not known: nothing is said.
+    expect(html([ben, cy])).not.toContain("copy-user-not-activated");
+  });
+
   it("lets a backup go to a user with no save of the game, as theirs (#809)", () => {
     const backup: CopySource = { kind: "backup", when: "1 Nov" };
     const pick: CopyState = { step: "pick" };

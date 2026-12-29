@@ -10,7 +10,7 @@
 import { meshDocGet, meshDocPut } from "../api/mesh";
 import { getEngineUrl } from "../state/engine";
 import { hostOf } from "./addr";
-import { SETUP_KEY, SETUP_LEAVING_KEY } from "./consoleSetup";
+import { SETUP_IDS_KEY, SETUP_KEY, SETUP_LEAVING_KEY } from "./consoleSetup";
 import { MESH_KEYS } from "./sharedPrefs";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
 
@@ -32,6 +32,7 @@ const OWN_KEYS = new Set([
   "ps5upload.mesh_state.v2",
   SETUP_KEY,
   SETUP_LEAVING_KEY,
+  SETUP_IDS_KEY,
   "ps5upload.shared_prefs.meta.v1",
   "ps5upload.mesh_prefs.meta.v1",
   "ps5upload.mesh.client",

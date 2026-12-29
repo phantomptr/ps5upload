@@ -5,6 +5,7 @@
 import { ddpStatus, payloadCheck, portProbe } from "../api/ps5";
 import { localNetworkBlocked } from "./androidLocalNetwork";
 import { PAYLOAD_MANAGER_PORT, PS5_LOADER_PORT } from "./addr";
+import { powerLossText } from "./consoleNext";
 import { checkSaysRest, powerFromCheck } from "./consolePower";
 import { localNetworkHintFor } from "./localNetworkHint";
 import { isIOS } from "./platform";
@@ -24,6 +25,8 @@ export type ConsoleCheck =
   | { kind: "rest" }
   /** The console is on and answers, but nothing there can take the helper. */
   | { kind: "no-loader"; error: string | null }
+  /** On, but it seems to wait on its power loss screen for someone to continue (#1386). */
+  | { kind: "power-loss" }
   /** Nothing answered: off, another network, a blocked app, a wrong address. */
   | { kind: "unreachable"; error: string | null };
 
@@ -57,6 +60,7 @@ export async function checkConsole(
   if (loader.open) return { kind: "loader", helper, helperRunning };
   if (helper && helperRunning) return { kind: "helper", helper };
   if (await checkSaysRest(helper, () => deps.ddpCode(target))) return { kind: "rest" };
+  if (helper?.loader === "power_loss_screen") return { kind: "power-loss" };
   // DDP said awake, or the helper's port refused rather than stayed silent: the console is on.
   const on = powerFromCheck(helper) === "awake" || helper?.reason === "helper_not_ava1";
   if (!on) return { kind: "unreachable", error: loader.error };
@@ -80,9 +84,10 @@ export function systemBlocks(
 export function closedPortText(
   tr: Translator,
   target: string,
-  check: Extract<ConsoleCheck, { kind: "no-loader" | "unreachable" }>,
+  check: Extract<ConsoleCheck, { kind: "no-loader" | "power-loss" | "unreachable" }>,
   userAgent: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): string {
+  if (check.kind === "power-loss") return powerLossText(tr);
   // Append the probe's own reason. Without it a name that simply didn't
   // resolve reads identically to a console that isn't jailbroken yet,
   // and the user has no way to tell the two apart (#272).

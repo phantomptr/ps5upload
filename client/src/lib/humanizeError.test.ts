@@ -225,6 +225,17 @@ describe("humanizePs5Error", () => {
       expect(msg).toMatch(/game\.part2\.rar/);
       expect(msg).toMatch(/incomplete|missing/i);
     });
+    it("says that a RAR 7 dictionary over 4 GB can't be unpacked", () => {
+      const msg = humanizePs5Error("rar_large_dictionary");
+      expect(msg).toMatch(/4 GB/);
+      expect(msg).not.toMatch(/damaged/i);
+    });
+    it("never blames the archive for the reader's crash", () => {
+      const raw = "ps5upload-unrar stopped unexpectedly (exit status: 101)";
+      const msg = humanizePs5Error(raw);
+      expect(msg).toMatch(/doesn't mean the archive is damaged/);
+      expect(msg).toContain(raw);
+    });
     it("does not let the multi-part rule swallow unrelated text", () => {
       // 'rar' as a substring of other words must not trigger the open-failed
       // branch — it keys on the specific "open rar:" etc. prefixes.

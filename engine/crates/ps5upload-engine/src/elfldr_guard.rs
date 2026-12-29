@@ -40,10 +40,12 @@ pub enum Health {
 /// The loader's state, and whether it was asked for it just now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthAnswer {
+    /// Says how the loader is now only with `probed`: otherwise it is what is assumed of one nobody
+    /// asked, and a screen that shows it says "not checked yet".
     pub health: Health,
-    /// False when the loader was not connected to: `health` is what is known without asking.
+    /// False when the loader was not connected to: `health` is then no finding.
     pub probed: bool,
-    /// Why it was not asked (`helper_send_settling`).
+    /// Why it was not asked (`helper_send_settling`, `console_booting`).
     pub reason: Option<&'static str>,
     /// It took the connection and stayed silent, and so does every other port there: a VPN's own
     /// server or the like, not a PS5.
@@ -55,7 +57,9 @@ pub struct HealthAnswer {
 
 /// What `GET /api/ps5/elfldr/health` answers. While a helper is being sent to the console, or
 /// was less than a minute ago, the loader is not asked (#1006: a second connection in the middle
-/// of a send): the answer is what that send learned, with `probed: false` and the reason.
+/// of a send), nor right after the console started (#1265). The answer then has `probed: false`
+/// and the reason, and its `health` is an assumption: `healthy` unless the last send found no
+/// loader.
 pub fn health_answer(host: &str, port: u16) -> HealthAnswer {
     let console = crate::install::console_id(host);
     if let Some(q) = ps5upload_core::loader_gate::quiet(&console) {

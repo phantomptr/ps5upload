@@ -7,6 +7,7 @@ import {
   CheckSquare,
   Square,
   Eye,
+  Share2,
   Trash2,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -41,6 +42,14 @@ import { useTr } from "../../state/lang";
 import { pickPath } from "../../lib/pickPath";
 import { formatBytes } from "../../lib/format";
 import { basename } from "../../lib/uploadDest";
+import {
+  canShareCaptures,
+  captureUrl,
+  shareClip,
+  sheetSpot,
+  viewsThroughEngine,
+  type SheetSpot,
+} from "../../lib/captureView";
 import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { isWebm } from "../../api/videoMp4";
@@ -60,6 +69,7 @@ import {
   CaptureDownloadProgress,
   captureDownloadKey,
   capturePreviewKey,
+  captureShareKey,
 } from "../Captures/CaptureDownloadProgress";
 
 const watchDeps: WatchedJobDeps = {
@@ -114,8 +124,9 @@ function joinDir(dir: string, name: string): string {
  * formats, so they download as they are; "Save as MP4" has the engine convert
  * each `.webm` after its download (#1260). List with checkbox
  * selection, per-row + bulk download to the host, and an inline `<video>`
- * preview (desktop only — the preview streams a downloaded copy via
- * convertFileSrc).
+ * preview: the desktop app plays a downloaded copy via convertFileSrc, phones
+ * and browsers play it from the engine (lib/captureView). The phone apps also
+ * hand a clip to the system's share sheet.
  *
  * NB: the on-console video path/extension the payload walks is the
  * documented Sony layout but hasn't been confirmed against a live console
@@ -164,10 +175,6 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   const isDownloading = (path: string) =>
     isConverting(path) ||
     (!!host && watchedJob({ byKey: watched }, captureDownloadKey(host.trim(), path))?.phase === "running");
-  // Inline <video> preview is desktop-only (streams a downloaded copy from a
-  // scratch dir via convertFileSrc — no mobile file-serving equivalent, and
-  // no browser equivalent either since there's no host temp dir there).
-  const canPreview = !isMobile() && isTauriEnv();
 
   const allSelected = useMemo(
     () => !!items && items.length > 0 && selected.size === items.length,
@@ -317,8 +324,12 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   } | null>(null);
 
   async function openPreview(item: ScreenshotEntry) {
-    if (!host?.trim() || !canPreview) return;
+    if (!host?.trim()) return;
     const h = host.trim();
+    if (viewsThroughEngine()) {
+      setPreview({ item, url: captureUrl(h, item.path), tempDir: null, loading: false, error: null });
+      return;
+    }
     const key = capturePreviewKey(h, item.path);
     setPreview((prev) => {
       if (prev?.tempDir) void saveArchiveCleanupTemp(prev.tempDir).catch(() => {});
@@ -368,20 +379,39 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
 
   // Leaving the page closes an open preview, as Close does: its file goes, so the clip could not be
   // played on the way back. One still downloading stays, and is there when it is done.
-  const previewTempRef = useRef<string | null>(null);
+  const previewRef = useRef(preview);
   useEffect(() => {
-    previewTempRef.current = preview?.tempDir ?? null;
+    previewRef.current = preview;
   }, [preview]);
   useEffect(
     () => () => {
-      const dir = previewTempRef.current;
-      if (!dir) return;
-      previewTempRef.current = null;
-      void saveArchiveCleanupTemp(dir).catch(() => {});
+      const p = previewRef.current;
+      if (!p || p.loading) return;
+      previewRef.current = null;
+      if (p.tempDir) void saveArchiveCleanupTemp(p.tempDir).catch(() => {});
       setPreview(null);
     },
     [],
   );
+
+  /** Hands a clip to the phone's share sheet. Its copy downloads first, into the app's cache, with
+   *  its progress and Stop on the row. */
+  async function shareOne(item: ScreenshotEntry, at: SheetSpot) {
+    if (!host?.trim()) return;
+    const h = host.trim();
+    setError(null);
+    try {
+      await shareClip(at, async (dir) => {
+        const job = await downloadClip(h, item.path, dir, captureShareKey(h, item.path));
+        if (job?.phase === "failed") throw new Error(job.error ?? "");
+        return job?.phase === "done" ? joinDir(dir, basename(item.path)) : null;
+      });
+    } catch (e) {
+      setError(humanizePs5Error(e instanceof Error ? e.message : String(e)));
+    }
+  }
+  const isSharing = (path: string) =>
+    !!host && watchedJob({ byKey: watched }, captureShareKey(host.trim(), path))?.phase === "running";
 
   return (
     <div className="app-page">
@@ -508,7 +538,7 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
               return (
                 <li
                   key={item.path}
-                  className={`flex items-center gap-3 rounded-[var(--radius-card)] border px-3 py-2.5 text-xs shadow-[var(--edge-highlight)] transition-colors ${
+                  className={`flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-[var(--radius-card)] border px-3 py-2.5 text-xs shadow-[var(--edge-highlight)] transition-colors ${
                     isSelected
                       ? "border-[var(--color-accent)] bg-[var(--color-accent-soft)]"
                       : "border-[var(--glass-edge)] bg-[var(--color-surface-raised)]"
@@ -531,20 +561,25 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                     cache={thumbCache}
                     icon={VideoIcon}
                   />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-[var(--color-text)]">
-                      {basename(item.path)}
-                    </div>
-                    <div className="truncate text-[var(--color-muted)]">
-                      {formatBytes(item.size)}
-                      {item.mtime ? ` · ${formatDate(item.mtime * 1000)}` : ""}
-                    </div>
-                    {host?.trim() && (
-                      <CaptureDownloadProgress
-                        jobKey={captureDownloadKey(host.trim(), item.path)}
-                        name={basename(item.path)}
-                      />
-                    )}
+                  <div className="min-w-0 flex-1 basis-[10rem]">
+                    <button
+                      type="button"
+                      className="block w-full min-w-0 text-start"
+                      onClick={() => void openPreview(item)}
+                      title={tr("videos_preview", undefined, "Preview")}
+                    >
+                      <span className="block truncate font-medium text-[var(--color-text)]">
+                        {basename(item.path)}
+                      </span>
+                      <span className="block truncate text-[var(--color-muted)]">
+                        {formatBytes(item.size)}
+                        {item.mtime ? ` · ${formatDate(item.mtime * 1000)}` : ""}
+                      </span>
+                    </button>
+                    {host?.trim() &&
+                      [captureDownloadKey, captureShareKey]
+                        .map((key) => key(host.trim(), item.path))
+                        .map((key) => <CaptureDownloadProgress key={key} jobKey={key} name={basename(item.path)} />)}
                     {isConverting(item.path) && host && (
                       <div className="text-[var(--color-muted)]" role="status">
                         {converting[captureDownloadKey(host.trim(), item.path)] == null
@@ -557,15 +592,27 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                       </div>
                     )}
                   </div>
-                  {canPreview && (
+                  <button
+                    type="button"
+                    onClick={() => void openPreview(item)}
+                    className="icon-orb-button !h-9 !w-9 text-[var(--color-muted)] hover:text-[var(--color-text)]"
+                    aria-label={tr("videos_preview", undefined, "Preview")}
+                    title={tr("videos_preview", undefined, "Preview")}
+                    data-testid="clip-preview"
+                  >
+                    <Eye size={14} />
+                  </button>
+                  {canShareCaptures() && (
                     <button
                       type="button"
-                      onClick={() => openPreview(item)}
-                      className="icon-orb-button !h-9 !w-9 text-[var(--color-muted)] hover:text-[var(--color-text)]"
-                      aria-label={tr("videos_preview", undefined, "Preview")}
-                      title={tr("videos_preview", undefined, "Preview")}
+                      onClick={(e) => void shareOne(item, sheetSpot(e.currentTarget))}
+                      disabled={isSharing(item.path)}
+                      className="icon-orb-button !h-9 !w-9 text-[var(--color-muted)] hover:text-[var(--color-text)] disabled:opacity-50"
+                      aria-label={tr("share_button", undefined, "Share")}
+                      title={tr("share_button", undefined, "Share")}
+                      data-testid="clip-share"
                     >
-                      <Eye size={14} />
+                      {isSharing(item.path) ? <Spinner size={14} tone="inherit" /> : <Share2 size={13} />}
                     </button>
                   )}
                   {/* The browser build downloads too, into a folder on the engine's machine. */}
@@ -618,11 +665,24 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                   {preview.error}
                 </div>
               )}
-              {preview.url && !preview.loading && (
+              {preview.url && !preview.loading && !preview.error && (
                 <video
                   src={preview.url}
                   controls
                   autoPlay
+                  playsInline
+                  // Named as the app's own request: the engine refuses one from another site that
+                  // does not say where it is from, as a phone app's page would otherwise look.
+                  crossOrigin={viewsThroughEngine() ? "anonymous" : undefined}
+                  onError={(e) => {
+                    console.warn("[videos] preview failed:", e.currentTarget.error?.message);
+                    const msg = tr(
+                      "videos_preview_unplayable",
+                      undefined,
+                      "This clip can't be played here. Download it to watch it in another app.",
+                    );
+                    setPreview((p) => p && { ...p, error: msg });
+                  }}
                   className="max-h-[70vh] max-w-full"
                 />
               )}

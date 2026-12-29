@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "Der Spielstand vom {when} ist zurück. Der ersetzte Spielstand liegt als Sicherung auf dem internen Laufwerk.",
   "cw_saves_restoring": "Spielstand von {name} wird wiederhergestellt…",
   "cw_saves_running": "{name} läuft. Schließe es, bevor du einen Spielstand wiederherstellst.",
+  "cw_saves_sort_backup": "Letzte Sicherung",
   "cw_saves_title": "Spielstände",
   "cw_saves_where": "Auf dieser PS5 unter {path}",
   "cw_saves_where_usb": "Auf dem USB-Laufwerk in {path}",

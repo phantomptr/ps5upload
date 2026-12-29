@@ -35,7 +35,8 @@ pub const DDP_VERSION: &str = "00030010";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DdpStatus {
     /// 200 = awake, 620 = standby. Kept raw so an unknown code is reported
-    /// rather than flattened into a guess.
+    /// rather than flattened into a guess. 1 is this app's own: the console is on, but seems to
+    /// wait on its power loss screen (it answered 3 bytes that name no code).
     pub code: u16,
     pub status_text: String,
     /// The console's MAC without separators. A caller with this never needs to
@@ -84,6 +85,24 @@ pub fn parse_reply(text: &str) -> Result<DdpStatus> {
         }
     }
     Ok(out)
+}
+
+/// All a console sent that sat on its "The PS5 was not turned off properly" screen after a power
+/// cut, in place of a status (#1386, seen on one console).
+const POWER_LOSS_REPLY: [u8; 3] = [0x70, 0xd8, 0x13];
+/// The code [`DdpStatus`] carries for [`POWER_LOSS_REPLY`]: ours, the console names none.
+pub const CODE_POWER_LOSS_SCREEN: u16 = 1;
+
+/// One datagram as it came: exactly [`POWER_LOSS_REPLY`], or text for [`parse_reply`].
+fn read_reply(datagram: &[u8]) -> Result<DdpStatus> {
+    if datagram == POWER_LOSS_REPLY {
+        return Ok(DdpStatus {
+            code: CODE_POWER_LOSS_SCREEN,
+            status_text: "Waiting on its power loss screen".into(),
+            ..Default::default()
+        });
+    }
+    parse_reply(&String::from_utf8_lossy(datagram))
 }
 
 fn resolve(host: &str, port: u16) -> Result<SocketAddr> {
@@ -401,7 +420,7 @@ fn first_reply(sockets: &[UdpSocket], addr: SocketAddr, timeout: Duration) -> Op
         for s in sockets {
             while let Ok((n, from)) = s.recv_from(&mut buf) {
                 if from.ip() == addr.ip() {
-                    if let Ok(st) = parse_reply(&String::from_utf8_lossy(&buf[..n])) {
+                    if let Ok(st) = read_reply(&buf[..n]) {
                         return Some(st);
                     }
                 }
@@ -538,8 +557,8 @@ pub const STANDBY_PROBE_BUDGET: Duration = Duration::from_millis(800);
 pub const STANDBY_PROBE_SENDS: u32 = 2;
 
 /// Asks a console for its DDP status with `sends` SRCH datagrams spread over `budget`.
-/// `Some(code)` is the first reply's code (200 awake, 620 rest mode); `None` is no reply at
-/// all, or a host that does not resolve. Never an error: callers use it only to explain a
+/// `Some(code)` is the first reply's code (200 awake, 620 rest mode,
+/// [`CODE_POWER_LOSS_SCREEN`]); `None` is no reply at all, or a host that does not resolve. Never an error: callers use it only to explain a
 /// failure they already have. Blocking.
 pub fn standby_probe(host: &str, budget: Duration, sends: u32) -> Option<u16> {
     let r = standby_probe_inner(host, budget, sends);
@@ -733,6 +752,33 @@ device-discovery-protocol-version:00030010\nsystem-version:09600004\n";
     fn refuses_garbage_instead_of_inventing_a_status() {
         assert!(parse_reply("").is_err());
         assert!(parse_reply("hello there\n").is_err());
+    }
+
+    /// #1386: a PS5 on its "not turned off properly" screen answers three bytes. Only exactly
+    /// those are read as that; every other odd answer stays an error.
+    #[test]
+    fn the_answer_of_the_power_loss_screen_is_its_own_state() {
+        let console = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = console.local_addr().unwrap();
+        let answering = std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            let (_, from) = console.recv_from(&mut buf).unwrap();
+            console.send_to(&[0x70, 0xd8, 0x13], from).unwrap();
+        });
+        let s = probe_at(addr, Duration::from_secs(10)).unwrap();
+        answering.join().unwrap();
+        assert_eq!(s.code, CODE_POWER_LOSS_SCREEN);
+        assert!(s.host_id.is_empty());
+        for odd in [
+            &[0x70, 0xd8][..],
+            &[0x70, 0xd8, 0x13, 0x00],
+            &[0x70, 0xd8, 0x14],
+            &[0x13, 0xd8, 0x70],
+            b"",
+        ] {
+            assert!(read_reply(odd).is_err(), "{odd:02x?}");
+        }
+        assert_eq!(read_reply(AWAKE.as_bytes()).unwrap().code, CODE_AWAKE);
     }
 
     /// #1386: one datagram got lost on the way out of a Windows PC.

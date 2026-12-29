@@ -6,6 +6,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Circle, Moon, Send, XCircle } 
 
 import { Button } from "../../../components";
 import { useTr } from "../../../state/lang";
+import { powerLossText } from "../../../lib/consoleNext";
 import { checkConsole, closedPortText, payloadManagerReadyText, systemBlocks, type ConsoleCheck } from "../../../lib/consoleCheck";
 import { useConnectionStore } from "../../../state/connection";
 import { LookForConsole } from "../../../components/LookForConsole";
@@ -143,6 +144,7 @@ function checkText(
       };
     case "no-loader":
       return { ok: false, rest: false, elfldr: true, text: closedPortText(tr, target, c) };
+    case "power-loss":
     case "unreachable":
       return { ok: false, rest: false, elfldr: false, text: closedPortText(tr, target, c) };
   }
@@ -200,6 +202,8 @@ export function loaderHint(tr: ReturnType<typeof useTr>, s: Pick<CardStatus, "lo
         undefined,
         "It may still be loading its own payloads. If the helper is one of them it comes up by itself. If not, send it in a couple of minutes.",
       );
+    case "power_loss_screen":
+      return powerLossText(tr);
     default:
       return tr(
         "connection_step2_hint_short",

@@ -32,5 +32,15 @@ With the ps5-payload-sdk installed (and `xxd` on the path):
 make elfldr        # from the repo root
 ```
 
-The build stamps its time into elfldr's startup log (`__DATE__`/`__TIME__`), so
-a rebuild differs from the checked-in ELF in those bytes only.
+A rebuild is not byte for byte the checked-in ELF, which is from October 2026
+(PS5 Payload SDK v0.43). Two things differ:
+
+- the build's date and time, in elfldr's startup log (`__DATE__`/`__TIME__`);
+- the machine code: it follows the compiler, the SDK and our build of the SDK's
+  startup code (`payload/third_party/sdk-crt`), which have all moved on since.
+
+`make check-elfldr` (part of `make test-payload`, and of CI) builds the sources in a
+temporary folder and fails unless the result has the same programs inside, strings,
+libraries, symbols and entry points as the checked-in ELF. It does not see a changed
+number in the sources. After changing them: `make elfldr`, try the new ELF on a PS5,
+then commit both.

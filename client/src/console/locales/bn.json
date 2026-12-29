@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "{when}-এর সেভ ফিরে এসেছে। যেটি প্রতিস্থাপিত হয়েছে সেটি অভ্যন্তরীণ ড্রাইভে ব্যাকআপ হিসেবে রাখা আছে।",
   "cw_saves_restoring": "{name}-এর সেভ ফিরিয়ে আনা হচ্ছে…",
   "cw_saves_running": "{name} চলছে। সেভ ফিরিয়ে আনার আগে এটি বন্ধ করুন।",
+  "cw_saves_sort_backup": "সর্বশেষ ব্যাকআপ",
   "cw_saves_title": "সেভ",
   "cw_saves_where": "এই PS5-এ {path}-এ রাখা",
   "cw_saves_where_usb": "USB ড্রাইভে {path}-এ রাখা",

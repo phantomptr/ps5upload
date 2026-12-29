@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "Il salvataggio del {when} è tornato. Quello sostituito è conservato come backup sull’unità interna.",
   "cw_saves_restoring": "Ripristino del salvataggio di {name}…",
   "cw_saves_running": "{name} è in esecuzione. Chiudilo prima di ripristinare un salvataggio.",
+  "cw_saves_sort_backup": "Ultima copia",
   "cw_saves_title": "Salvataggi",
   "cw_saves_where": "Conservate su questa PS5 in {path}",
   "cw_saves_where_usb": "Conservati sull’unità USB in {path}",

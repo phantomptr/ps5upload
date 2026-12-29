@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "{when} tarihli kayıt geri geldi. Yerine geçtiği kayıt dahili sürücüde yedek olarak duruyor.",
   "cw_saves_restoring": "{name} kaydı geri yükleniyor…",
   "cw_saves_running": "{name} çalışıyor. Kayıt geri yüklemeden önce kapatın.",
+  "cw_saves_sort_backup": "Son yedek",
   "cw_saves_title": "Kayıtlar",
   "cw_saves_where": "Bu PS5'te şurada: {path}",
   "cw_saves_where_usb": "USB sürücüde {path} içinde",

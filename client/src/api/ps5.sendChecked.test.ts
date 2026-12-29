@@ -38,3 +38,11 @@ it("a kernel patcher sent by hand is remembered for the auto-run guard", async (
   await loadConsolePayload("10.0.0.5", "/data/payloads/ftpsrv.elf");
   expect(loadKernelSends("10.0.0.5")).toEqual({});
 });
+
+// An FTP server takes the connection and drops the payload: only "Broken pipe" came back.
+it("a payload is not sent to an FTP port", async () => {
+  for (const port of [21, 2121]) {
+    await expect(sendPayloadChecked("10.0.0.6", "/cache/a.elf", port)).rejects.toMatchObject({ code: "ftp_port" });
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});

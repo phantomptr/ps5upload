@@ -27,7 +27,11 @@ export function accountIdConfirmMessage(
         { slot: String(slot), next },
         `Set slot ${slot}'s account ID to ${next}?\n\nThis activates the offline account. Saves made from now on are tied to this ID — if you change it later they will stop being recognised until you set it back.`,
       );
-  return `${body}\n\n${accountInfoLanguageWarning(tr)}`;
+  // A user whose bought videos and games were locked after the ID was replaced (2026-12-28).
+  const bought = current
+    ? tr("profile.accountId.bought", { old: current }, `Games and videos bought with ${current} can stop working too.`)
+    : null;
+  return [body, bought, accountInfoLanguageWarning(tr)].filter(Boolean).join("\n\n");
 }
 
 /** The confirmation before np-fake-signin is sent (from Accounts and from Play › Set up, which

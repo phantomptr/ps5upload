@@ -1760,7 +1760,10 @@ fn attach_live_notes(cfg: &mut TransferConfig, job_id: Uuid) {
 
 /// Adds a running job's live notes to its snapshot JSON: `phase` (`"skipping"` with
 /// `skip_done_bytes` / `skip_total_bytes`), `bottleneck` (AVA1's word), `settling`,
-/// `verifying` (the console reads its last large files back, #783), `link` (`usb` with
+/// `reading_folder` (a folder download: the console still goes through the folder),
+/// `saving` (a download: this computer makes the files that have arrived permanent, with
+/// `save_files_left` of `save_files_total`), `verifying` (the console reads its last large files
+/// back, #783), `link` (`usb` with
 /// `link_mbps`, or `console`: which of the console's links the job's session went through, only
 /// for a console that has reported a USB Ethernet adapter) and, once the console has
 /// every byte, `all_sent_ms` / `console_quiet_ms` (#873). Fields
@@ -1860,6 +1863,14 @@ pub(crate) fn merge_live_notes(
             o.insert("link".into(), "console".into());
         }
         _ => {}
+    }
+    if n.reading_folder.load(Relaxed) {
+        o.insert("reading_folder".into(), true.into());
+    }
+    if let Some((left, total)) = n.saving_now() {
+        o.insert("saving".into(), true.into());
+        o.insert("save_files_left".into(), left.into());
+        o.insert("save_files_total".into(), total.into());
     }
     if n.settling.load(Relaxed) {
         o.insert("settling".into(), true.into());
@@ -4279,7 +4290,9 @@ async fn ps5_fs_chmod(
 /// value the client generated and passed to fs/copy). Used by the
 /// client to drive a per-byte progress bar + speed indicator while
 /// the FS_COPY HTTP call is still blocked. `silent_ms` is how long nothing has come from the
-/// console: a few seconds are normal, more may mean that it is off. Returns 404 if the op
+/// console: a few seconds are normal, more may mean that it is off. `saving` (a dump to this
+/// computer): everything has arrived and this computer still makes the files permanent,
+/// `save_files_left` of `save_files_total`. Returns 404 if the op
 /// isn't currently registered (already finished or never started).
 #[derive(Deserialize)]
 struct FsOpStatusQuery {
@@ -4296,48 +4309,37 @@ async fn ps5_fs_op_status(
     let op_id = q.op_id;
     // An op this engine runs over AVA1 answers from its own registry; any other id falls
     // through to the console.
-    if let Some(snap) = ps5upload_ava1::copy::op_snapshot(op_id) {
-        return (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "op_id": snap.op_id,
-                "kind": snap.kind,
-                "from": snap.from,
-                "to": snap.to,
-                "total_bytes": snap.total_bytes,
-                "bytes_copied": snap.bytes_copied,
-                "cancel_requested": snap.cancel_requested,
-                "silent_ms": snap.silent_ms,
-            })),
-        )
-            .into_response();
-    }
-    match tokio::task::spawn_blocking(move || fs_op_status(&addr, op_id))
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|r| r)
-    {
-        Ok(snap) => {
-            if !snap.found {
+    let snap = match ps5upload_ava1::copy::op_snapshot(op_id) {
+        Some(snap) => snap,
+        None => match tokio::task::spawn_blocking(move || fs_op_status(&addr, op_id))
+            .await
+            .map_err(anyhow::Error::from)
+            .and_then(|r| r)
+        {
+            Ok(snap) if snap.found => snap,
+            Ok(_) => {
                 return json_err(StatusCode::NOT_FOUND, "op_id not in flight").into_response();
             }
-            (
-                StatusCode::OK,
-                Json(serde_json::json!({
-                    "op_id": snap.op_id,
-                    "kind": snap.kind,
-                    "from": snap.from,
-                    "to": snap.to,
-                    "total_bytes": snap.total_bytes,
-                    "bytes_copied": snap.bytes_copied,
-                    "cancel_requested": snap.cancel_requested,
-                    "silent_ms": snap.silent_ms,
-                })),
-            )
-                .into_response()
-        }
-        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
-    }
+            Err(e) => return json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        },
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "op_id": snap.op_id,
+            "kind": snap.kind,
+            "from": snap.from,
+            "to": snap.to,
+            "total_bytes": snap.total_bytes,
+            "bytes_copied": snap.bytes_copied,
+            "cancel_requested": snap.cancel_requested,
+            "silent_ms": snap.silent_ms,
+            "saving": snap.saving.is_some(),
+            "save_files_left": snap.saving.map(|s| s.0),
+            "save_files_total": snap.saving.map(|s| s.1),
+        })),
+    )
+        .into_response()
 }
 
 /// POST /api/ps5/fs/op-cancel — body `{"op_id": N, "addr": "..."}`.
@@ -4836,8 +4838,14 @@ struct ElfldrHealthQuery {
 }
 
 /// GET /api/ps5/elfldr/health?host= — whether the loader on :9021 answers (`healthy`), took
-/// the connection and never answered (`stuck`), or isn't there (`absent`). `probed` is false
-/// when the loader was not asked because a helper is being sent or was a moment ago (`reason`).
+/// the connection and never answered (`stuck`), or isn't there (`absent`).
+///
+/// Read `probed` first. When it is false the loader was NOT asked, and `health` is only assumed
+/// (`healthy` does not mean that it answered): treat it as "not checked yet" and ask again in a few
+/// minutes. `reason` says why: `helper_send_settling` (a helper is being sent, or was less than a
+/// minute ago) or `console_booting` (the PS5 started moments ago and may still be loading its own
+/// payloads).
+///
 /// `not_a_ps5` is true when a `stuck` one's address takes a connection on every port: a VPN's own
 /// server or the like. With `detail=true`, an `absent` one also says how the port looks on the PS5
 /// itself, asked of the helper there (`on_ps5`): `closed` (nothing listens, whatever the process
@@ -6083,6 +6091,9 @@ struct DdpStatusQuery {
 /// Needs no credential and no payload: it answers whether the console is
 /// reachable at all, which is exactly the question the app cannot otherwise
 /// tell apart from "the helper is not running".
+///
+/// `code`: 200 awake, 620 rest mode, 0 no answer, 1 the PS5 is on but seems to wait on its "The
+/// PS5 was not turned off properly" screen.
 async fn ps5_power_ddp_status(Query(q): Query<DdpStatusQuery>) -> impl IntoResponse {
     let host = q.host.clone();
     let r = tokio::task::spawn_blocking(move || {
@@ -8245,8 +8256,9 @@ async fn ps5_link_history(
 /// `unreachable`) when the engine asked it, and absent otherwise. `helper_too_old: true` is
 /// added (with `reason` still `helper_not_ava1`, which older clients key on) when a helper
 /// answered but is too old for this app, rather than nothing listening (#877). `loader` says what
-/// this check already knew of the console's payload loader: `up`, `down`, `helper_starting` or
-/// `console_starting` ([`ps5upload_ava1::console::loader_word`]).
+/// this check already knew of the console's payload loader: `up`, `down`, `helper_starting`,
+/// `console_starting` or `power_loss_screen` (#1386: the PS5 is on, but seems to wait on its "The
+/// PS5 was not turned off properly" screen for someone to continue) ([`ps5upload_ava1::console::loader_word`]).
 fn status_failure_body(
     e: &anyhow::Error,
     power: Option<ps5upload_core::ddp::Power>,
@@ -8549,6 +8561,7 @@ mod status_failure_body_tests {
             (c::HELPER_DOWN_LOADER_DOWN_MESSAGE, "down"),
             (c::HELPER_STARTING_MESSAGE, "helper_starting"),
             (c::CONSOLE_STARTING_MESSAGE, "console_starting"),
+            (c::POWER_LOSS_SCREEN_MESSAGE, "power_loss_screen"),
         ] {
             let e = mgmt::helper_not_ava1_because("NODE_STATUS", message);
             let b = status_failure_body(&e, None);
@@ -13217,7 +13230,8 @@ fn start_ava1_download(
         files_finalized: Arc::clone(&progress_files_finalized),
         bytes_finalized: Arc::clone(&progress_bytes_finalized),
         total: Some(dynamic_total),
-        changed: Arc::default(),
+        live: Some(live_notes_for(job_id)),
+        ..Default::default()
     };
     let changed = Arc::clone(&counters.changed);
     // POST /api/jobs/{id}/cancel flips this; the download stops at its next check and
@@ -14081,8 +14095,8 @@ async fn list_jobs(
     let jobs = state.jobs.lock().unwrap_or_else(|e| e.into_inner());
     let mut rows: Vec<(u64, u64, serde_json::Value)> = jobs
         .iter()
-        .map(|(id, s)| {
-            let id = id.to_string();
+        .map(|(uuid, s)| {
+            let id = uuid.to_string();
             let seq = bus.job_seq(&id);
             let row = serde_json::json!({
                 "job_id": id,
@@ -14093,7 +14107,7 @@ async fn list_jobs(
                     JobState::Failed {..} => "failed",
                 },
                 "seq": seq,
-                "job": s,
+                "job": with_live_notes(*uuid, serde_json::json!(s)),
             });
             (seq, s.started_at_ms(), row)
         })
@@ -17975,6 +17989,23 @@ mod helpers_tests {
             "a console getting on with it: present and small"
         );
         n.all_sent_ms.store(0, Relaxed);
+        // A download whose folder the console still goes through.
+        assert!(v.get("reading_folder").is_none());
+        n.reading_folder.store(true, Relaxed);
+        let v = merge_live_notes(Some(&n), running.clone());
+        assert_eq!(v["reading_folder"], true);
+        n.reading_folder.store(false, Relaxed);
+        // A download whose files this computer still makes permanent.
+        assert!(v.get("saving").is_none());
+        n.set_saving(Some((1200, 2000)));
+        let v = merge_live_notes(Some(&n), running.clone());
+        assert_eq!(v["saving"], true);
+        assert_eq!(
+            (&v["save_files_left"], &v["save_files_total"]),
+            (&1200.into(), &2000.into())
+        );
+        assert!(v.get("settling").is_none(), "that is the console's");
+        n.set_saving(None);
         n.settling.store(true, Relaxed);
         n.unswept.store(12, Relaxed);
         n.unswept_peak.store(50, Relaxed);

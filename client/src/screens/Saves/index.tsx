@@ -1721,7 +1721,7 @@ export default function SavesScreen() {
                   data-testid="saves-search"
                 />
               </label>
-              <div className="w-[11rem]">
+              <div className="w-[11rem] phone:w-auto phone:min-w-0 phone:flex-1 phone:basis-[8rem]">
                 <Select
                   label={tr("saves_sort", undefined, "Order")}
                   value={sort}
@@ -1735,7 +1735,7 @@ export default function SavesScreen() {
                 />
               </div>
               {owners.length > 1 && (
-                <div className="w-[11rem]" data-testid="saves-user-filter">
+                <div className="w-[11rem] phone:w-auto phone:min-w-0 phone:flex-1 phone:basis-[8rem]" data-testid="saves-user-filter">
                   <Select
                     label={tr("saves_user_filter", undefined, "Whose saves")}
                     value={userFilter}
@@ -1843,7 +1843,9 @@ export default function SavesScreen() {
             </p>
           )}
           {rows.length > 0 && (
-          <ul className="divide-y divide-[var(--color-border)] overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)]">
+          // Not overflow-hidden for the round corners: it cut a row's ⋯ menu off at the list's edge,
+          // all but its first line with a single save.
+          <ul className="divide-y divide-[var(--color-border)] rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface)] [&>li:first-child]:rounded-t-[var(--radius-card)] [&>li:last-child]:rounded-b-[var(--radius-card)]">
             {rows.map((e, i) => {
               const link = links.byPath.get(e.path);
               return (
@@ -1853,7 +1855,7 @@ export default function SavesScreen() {
                 // The first row of a game: where a link to this game's saves scrolls to.
                 data-title-id={firstOfGame.has(i) ? e.title_id : undefined}
                 className={
-                  "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-xs" +
+                  "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-xs phone:gap-x-2 phone:gap-y-0.5 phone:px-2.5 phone:py-1.5" +
                   (focusTitle && e.title_id.toUpperCase() === focusTitle
                     ? " bg-[var(--color-accent-soft)]"
                     : "")
@@ -1861,25 +1863,29 @@ export default function SavesScreen() {
               >
                 {/* One line per save: the game, whose save, size and when it changed, whether
                     it is backed up; the everyday actions, the rest under ⋯. flex-wrap with a
-                    basis for the details keeps the buttons from squeezing them (#619). */}
+                    basis for the details keeps the buttons from squeezing them (#619). On a phone the
+                    details and ⋯ stay beside the cover, the buttons on one line under them (#1396):
+                    the details' basis leaves room for no button in that first line. */}
                 <SaveTitle host={host} titleId={e.title_id} />
-                <div className="min-w-0 flex-1 basis-[14rem]">
+                <div className="min-w-0 flex-1 basis-[14rem] phone:basis-[calc(100%-7rem)]">
                   <SaveName titleId={e.title_id} />
-                  <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)]" title={e.path}>
+                  <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)] phone:gap-x-1" title={e.path}>
                     {e.kind !== "ps5" && (
-                      <span className="rounded bg-[var(--color-surface-3)] px-1 uppercase">{e.kind}</span>
+                      // Not on a phone for a PS4 save: its CUSA number is right beside it there.
+                      <span className={`rounded bg-[var(--color-surface-3)] px-1 uppercase${e.kind === "ps4" ? " phone:hidden" : ""}`}>{e.kind}</span>
                     )}
+                    <SaveIdOnPhone titleId={e.title_id} />
                     <span>{whoseName(e)}</span>
                     <span aria-hidden>·</span>
                     <span>{formatBytes(e.size)}</span>
                     {/* No date when the console gave none (0): never "Dec 31, 1969". */}
                     {e.mtime > 0 && (
                       <>
-                        <span aria-hidden>·</span>
-                        <span>{tr("saves_changed", { when: formatDate(e.mtime * 1000, "date") }, "changed {when}")}</span>
+                        <span aria-hidden className="phone:hidden">·</span>
+                        <span className="phone:basis-full">{tr("saves_changed", { when: formatDate(e.mtime * 1000, "date") }, "changed {when}")}</span>
                       </>
                     )}
-                    <span aria-hidden>·</span>
+                    <span aria-hidden className="phone:hidden">·</span>
                     <BackupStatus
                       newest={newestBackup(
                         latest.get(backupKey(e.title_id, e.user_id)) ?? null,
@@ -1903,11 +1909,12 @@ export default function SavesScreen() {
                     <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1 phone:contents">
                   <Button
                     variant="secondary"
                     size="sm"
-                    leftIcon={<Save size={11} />}
+                    className="phone:order-1 phone:px-2.5!"
+                    leftIcon={<Save size={11} className="phone:hidden" />}
                     onClick={() => void handleBackUpNow(e)}
                     loading={backingUp.has(e.path)}
                     disabled={isBusy(e.path) || backingUp.has(e.path)}
@@ -1923,7 +1930,8 @@ export default function SavesScreen() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    leftIcon={<History size={11} />}
+                    className="phone:order-1 phone:-ms-2.5 phone:px-2!"
+                    leftIcon={<History size={11} className="phone:hidden" />}
                     onClick={() => setRestoreOf(e)}
                     disabled={isBusy(e.path)}
                     title={tr(
@@ -1939,7 +1947,8 @@ export default function SavesScreen() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      leftIcon={<Share2 size={11} />}
+                      className="phone:order-1 phone:-ms-2.5 phone:px-2!"
+                      leftIcon={<Share2 size={11} className="phone:hidden" />}
                       onClick={() => setCopyToConsole(e)}
                       disabled={isBusy(e.path) || openBusy}
                       data-testid="save-copy-to-console"
@@ -1947,6 +1956,7 @@ export default function SavesScreen() {
                       {tr("saves_copy_to_console", undefined, "Another console")}
                     </Button>
                   )}
+                  <div className="phone:order-none">
                   <OverflowMenu
                     triggerIcon={<MoreHorizontal size={14} />}
                     triggerVariant="ghost"
@@ -2101,8 +2111,9 @@ export default function SavesScreen() {
                         : []),
                     ]}
                   />
+                  </div>
                 </div>
-                {link && syncOpen(e.path, link) && <div className="basis-full">{link.sync.details(link.row)}</div>}
+                {link && syncOpen(e.path, link) && <div className="basis-full phone:order-2">{link.sync.details(link.row)}</div>}
               </li>
               );
             })}
@@ -2128,6 +2139,7 @@ export default function SavesScreen() {
                       <div className="min-w-0 flex-1 basis-[14rem]">
                         <SaveName titleId={l.row.title_id} />
                         <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--color-muted)]">
+                          <SaveIdOnPhone titleId={l.row.title_id} />
                           {there && <span>{formatBytes(there.size)}</span>}
                           {there && <span aria-hidden>·</span>}
                           <SyncChip sync={l.sync} row={l.row} open={syncOpen(id, l)} onToggle={() => toggleSync(id, l)} />
@@ -2222,7 +2234,8 @@ function SaveName({ titleId }: { titleId: string }) {
   const { name, gameId } = useSaveGameName(titleId);
   return (
     <div className="flex min-w-0 items-baseline gap-1.5 text-sm" title={titleId}>
-      <span className="min-w-0 truncate font-medium">
+      {/* plaintext: a long Latin name is cut at its end in Arabic and Persian too */}
+      <span className="min-w-0 truncate font-medium [unicode-bidi:plaintext]">
         {hasTitleId(gameId) ? (
           <Link to={gamePath(gameId)} className="hover:underline">
             {name ?? titleId}
@@ -2231,9 +2244,19 @@ function SaveName({ titleId }: { titleId: string }) {
           (name ?? titleId)
         )}
       </span>
-      {name && <span className="shrink-0 text-xs text-[var(--color-muted)]">{titleId}</span>}
+      {name && <span className="shrink-0 text-xs text-[var(--color-muted)] phone:hidden">{titleId}</span>}
     </div>
   );
+}
+
+/** A named save's title ID, on a phone in the line under the name, which needs the whole width. */
+function SaveIdOnPhone({ titleId }: { titleId: string }) {
+  return useSaveGameName(titleId).name ? (
+    <>
+      <span className="hidden phone:inline">{titleId}</span>
+      <span aria-hidden className="hidden phone:inline">·</span>
+    </>
+  ) : null;
 }
 
 // formatBytes moved to lib/format.ts (and corrected to IEC binary).

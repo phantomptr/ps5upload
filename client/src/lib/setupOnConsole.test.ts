@@ -5,6 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Doc = Record<string, unknown>;
 const box = vi.hoisted(() => ({
   docs: new Map<string, { rev: number; doc: Record<string, unknown> | null }>(),
+  /** Each console's own key; none: it can't be read. */
+  keys: new Map<string, string>(),
+  /** An engine from before the route that reads the key. */
+  oldEngine: false,
   /** The console that doesn't answer. */
   silent: "",
   beforePut: null as null | ((name: string) => Promise<void>),
@@ -24,6 +28,14 @@ vi.mock("../api/mesh", () => ({
     if (cur.rev !== base) return { supported: true, saved: false, rev: cur.rev, doc: structuredClone(cur.doc) };
     box.docs.set(k, { rev: base + 1, doc: structuredClone(doc) });
     return { supported: true, saved: true, rev: base + 1 };
+  },
+}));
+
+vi.mock("../api/ava1", () => ({
+  askConsoleIdentity: async (host: string) => {
+    if (box.oldEngine) return "no-route";
+    const key = host === box.silent ? undefined : box.keys.get(host);
+    return key ? { key, name: "PS5" } : null;
   },
 }));
 
@@ -53,6 +65,7 @@ if (typeof window === "undefined")
 
 const { consoleKey, fieldKey, forHost, leaveConsole, mayKeep, startMeshShare, syncId, syncWith, withdraw } = await import("./meshShare");
 const { useConsoleSetupStore } = await import("./consoleSetup");
+const { askWhoAgain, isSetupConsole } = await import("./setupConsole");
 const { buildBackupBundle, buildBundle, listConsoleBackups, removeConsoleBackup, saveConsoleBackup } = await import("./settingsBackup");
 const { useRosterStore } = await import("../state/roster");
 type P = ReturnType<typeof useRosterStore.getState>["profiles"][number];
@@ -113,6 +126,8 @@ const state = (host: string) => (box.docs.get(`${host}/state`)?.doc as { m: Reco
 
 beforeEach(() => {
   box.docs.clear();
+  box.keys.clear();
+  box.oldEngine = false;
   box.silent = "";
   box.beforePut = null;
 });
@@ -140,6 +155,38 @@ describe("a console the set-up is not kept on", () => {
       useConsoleSetupStore.setState({ on: [], leaving: [MINE] });
       useConsoleSetupStore.getState().another(MINE);
       expect(useConsoleSetupStore.getState().leaving).toEqual([]);
+    });
+  });
+
+  it("is noticed by its own key, also when it was confirmed on another device", async () => {
+    const me = device([{ id: "m1", name: "Mine", host: MINE }, family]);
+    await me.as(async () => {
+      const setup = useConsoleSetupStore;
+      setup.setState({ on: [], leaving: [], ids: {} });
+      setup.getState().set(MINE, true);
+      box.keys.set(MINE, "aa");
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(true);
+      expect(setup.getState().ids).toEqual({ [MINE]: "aa" });
+      // It can't be asked: nothing for now, and the choice stays.
+      box.keys.clear();
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState().on).toEqual([MINE]);
+      // Another one is there.
+      box.keys.set(MINE, "bb");
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState()).toMatchObject({ on: [], leaving: [], ids: {} });
+      // Switched on for that one as well: it is the one from now on.
+      setup.getState().set(MINE, true);
+      expect(await isSetupConsole(MINE)).toBe(true);
+      expect(setup.getState().ids).toEqual({ [MINE]: "bb" });
+      // What is to be taken out of it is not taken out of the next one.
+      setup.getState().set(MINE, false);
+      box.keys.set(MINE, "cc");
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(setup.getState().leaving).toEqual([]);
     });
   });
 
@@ -193,6 +240,8 @@ describe("a console the set-up is not kept on", () => {
     me.keepOn(MINE, FAMILY);
     await me.sync(MINE);
     await me.sync(FAMILY);
+    box.keys.set(MINE, "aa");
+    box.keys.set(FAMILY, "bb");
     const stayed: string[] = [];
     await me.as(async () => {
       const stop = startMeshShare(() => {}, (name) => stayed.push(name));
@@ -208,6 +257,42 @@ describe("a console the set-up is not kept on", () => {
     });
     expect(state(MINE)).toEqual({});
     expect(state(FAMILY)).toEqual({});
+  });
+
+  it("leaves another PS5's set-up alone when its address is removed from the list", async () => {
+    const theirs = device([{ id: "f1", name: "PS5", host: MINE }], { [OVERWRITE]: "false" });
+    theirs.keepOn(MINE);
+    await theirs.sync(MINE);
+    const before = onConsoles();
+    const me = device([{ id: "a", name: "Mine", host: MINE }]);
+    const stayed: string[] = [];
+    await me.as(async () => {
+      box.keys.set(MINE, "theirs");
+      askWhoAgain();
+      useConsoleSetupStore.setState({ on: [MINE], leaving: [], ids: { [MINE]: "mine" } });
+      const stop = startMeshShare(() => {}, (name) => stayed.push(name));
+      useRosterStore.setState({ profiles: [] });
+      await vi.waitFor(() => expect(useConsoleSetupStore.getState().ids).toEqual({}));
+      // Time for a write that must not come.
+      await new Promise((r) => setTimeout(r, 50));
+      stop();
+      expect(useConsoleSetupStore.getState()).toMatchObject({ on: [], leaving: [] });
+    });
+    expect(onConsoles()).toBe(before);
+    expect(stayed).toEqual([]);
+  });
+
+  it("is not written by its address alone when its key can't be read the first time", async () => {
+    const me = device([{ id: "a", name: "Mine", host: MINE }]);
+    await me.as(async () => {
+      useConsoleSetupStore.setState({ on: [MINE], leaving: [], ids: {} });
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(useConsoleSetupStore.getState().on).toEqual([MINE]);
+      // An engine that has no way to ask: as before.
+      box.oldEngine = true;
+      expect(await isSetupConsole(MINE)).toBe(true);
+    });
   });
 
   it("loses what an earlier version wrote there, and the friend's own part stays", async () => {

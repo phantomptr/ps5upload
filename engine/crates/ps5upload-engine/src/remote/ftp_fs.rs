@@ -1504,6 +1504,15 @@ impl RemoteFile for FtpFile {
     }
 
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
+        self.read_counted(offset, len, &Default::default()).await
+    }
+
+    async fn read_counted(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
         if offset >= self.size || len == 0 {
             return Ok(Vec::new());
         }
@@ -1530,7 +1539,13 @@ impl RemoteFile for FtpFile {
                     ftp.resume_transfer(at)
                         .await
                         .map_err(|e| map_err(host, e))?;
-                    ftp.retr_as_stream(path).await.map_err(|e| map_err(host, e))
+                    let stream = ftp
+                        .retr_as_stream(path)
+                        .await
+                        .map_err(|e| map_err(host, e))?;
+                    // Or the server's "done" waits for this one's acknowledgement.
+                    acknowledge(ftp).await;
+                    Ok(stream)
                 })
                 .await?
             }
@@ -1546,6 +1561,7 @@ impl RemoteFile for FtpFile {
                 break;
             }
             got += n;
+            arrived.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
             self.turns
                 .moved
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3207,11 +3223,20 @@ mod tests {
         let big = fs.open("/big.bin").await.unwrap();
         let next = fs.open("/next.bin").await.unwrap();
         let since = std::time::Instant::now();
-        let (big, next) = tokio::join!(big.read_at(0, 8 << 20), async {
+        let arrived = std::sync::atomic::AtomicU64::new(0);
+        let so_far = || arrived.load(std::sync::atomic::Ordering::Relaxed);
+        let (big, (midway, next)) = tokio::join!(big.read_counted(0, 8 << 20, &arrived), async {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            next.read_at(0, 1000).await
+            // Nine seconds in all: seen on its way however busy the computer is.
+            while so_far() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            let midway = so_far();
+            (midway, next.read_at(0, 1000).await)
         });
         assert_eq!(big.unwrap().len(), 8 << 20);
+        assert!(midway < 8 << 20, "{midway}: counted while it comes in");
+        assert_eq!(so_far(), 8 << 20);
         assert_eq!(next.unwrap().len(), 1000);
         assert!(since.elapsed() > SESSION_WAIT, "the big one was too fast");
         let refused = refused.load(std::sync::atomic::Ordering::SeqCst);

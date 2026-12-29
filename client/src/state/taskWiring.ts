@@ -31,6 +31,7 @@ import { useTransferStore, IDLE_PHASE } from "./transfer";
 import { isUploadItem, queueFailureText, useUploadQueueStore } from "./uploadQueue";
 import { useTaskStore, type TaskKind } from "./tasks";
 import { hostOf } from "../lib/addr";
+import { savingHereText } from "../lib/savingHere";
 import { trStatic } from "../lib/trStatic";
 
 /** The speed and time left a transfer row shows, for its task too: the Tasks view had the bar
@@ -427,9 +428,11 @@ export function installTaskWiring() {
       if (cur.active && existingId !== null) {
         if (
           cur.bytesReceived !== old.bytesReceived ||
-          cur.totalBytes !== old.totalBytes
+          cur.totalBytes !== old.totalBytes ||
+          cur.saving?.left !== old.saving?.left
         ) {
           useTaskStore.getState().updateTask(existingId, {
+            stage: cur.saving && savingHereText(cur.saving),
             progress: {
               current: cur.bytesReceived,
               total: cur.totalBytes,

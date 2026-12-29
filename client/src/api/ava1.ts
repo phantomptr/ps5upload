@@ -97,11 +97,21 @@ export async function pairingCancel(host: string): Promise<void> {
 export async function consoleIdentity(
   host: string,
 ): Promise<{ key: string; name: string } | null> {
+  const id = await askConsoleIdentity(host);
+  return id === "no-route" ? null : id;
+}
+
+/** [`consoleIdentity`], which also says when the engine is too old to ask ("no-route"): nobody can
+ *  tell then, while null means that it wasn't read this time. */
+export async function askConsoleIdentity(
+  host: string,
+): Promise<{ key: string; name: string } | "no-route" | null> {
   try {
     const q = new URLSearchParams({ addr: consoleAddr(host) });
     const res = await fetch(`${getEngineUrl()}/api/ava1/console?${q}`, {
       signal: AbortSignal.timeout(6_000),
     });
+    if (res.status === 404) return "no-route";
     if (!res.ok) return null;
     const body = (await res.json().catch(() => ({}))) as { key?: unknown; name?: unknown };
     return typeof body.key === "string" && /^[0-9a-f]{64}$/i.test(body.key)

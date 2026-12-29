@@ -27,6 +27,8 @@ One file is changed, `archive_read_support_format_rar5.c` (#801), each change ma
 - `copy_string` copies a match in blocks (memmove, or doubling memcpy runs for a repeat shorter
   than the match) when neither run wraps around the window, instead of byte by byte (#826).
   Checked against the byte loop on 3 million random cases.
+- Match distances are 64-bit. As `int` they wrapped at 2 GiB, so a file packed with a 4 GiB
+  dictionary that repeats something further back than that ended in a checksum error.
 - `rar5_read_data` ends a file at its last compressed block, with up to 15 bytes of its data left,
   and passes over them (#958): the extractor's decrypted stream keeps the padding that
   encryption adds to whole 16-byte AES blocks.

@@ -338,6 +338,10 @@ pub fn run() {
             #[cfg(mobile)]
             mobile_log::start(app.handle());
 
+            // Copies of screenshots and clips shared in an earlier run.
+            #[cfg(mobile)]
+            commands::share_sheet::sweep_at_start(app.handle());
+
             // Spawn the Rust engine binary as a sidecar. On failure we log and
             // keep the window open so the user can see diagnostic info — the
             // UI's passive status polling will flag the unreachable engine
@@ -658,6 +662,11 @@ pub fn run() {
             // Remote Play screenshots and clips (raw bytes, not text).
             commands::save_binary_file,
             commands::save_to_photos,
+            // Captures: a screenshot or clip to the phone's share sheet.
+            commands::share_sheet_dir,
+            commands::share_sheet_put,
+            commands::share_sheet_open,
+            commands::share_sheet_discard,
             commands::dragout_stage_dir,
             commands::read_text_file,
             // ── Automatic crash/error report collection ─────────────

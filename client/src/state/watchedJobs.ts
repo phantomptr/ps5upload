@@ -5,6 +5,8 @@ import { hostOf } from "../lib/addr";
 import { beginTask } from "./trackTask";
 import type { TaskKind } from "./tasks";
 import { readWithRetries } from "../lib/pollRead";
+import { downloadFailure } from "../lib/downloadFailure";
+import { savingHere, savingHereText, type SavingHere } from "../lib/savingHere";
 
 /**
  * One engine job started from a screen and watched to its end, kept outside the screen.
@@ -23,6 +25,8 @@ export interface WatchedJob {
   jobId: string;
   sent: number;
   total: number;
+  /** A download: all of it has arrived, and this computer still makes the files permanent. */
+  saving?: SavingHere;
   /** Where the engine says the result landed, once done. */
   dest: string | null;
   /** The engine's error, raw, when failed. */
@@ -80,13 +84,15 @@ export interface WatchedJobInit {
   detail?: string;
   /** Where the result lands when the engine's final answer does not say. */
   fallbackDest?: string;
+  /** A download that goes on where it broke off when it is asked for again (lib/downloadFailure). */
+  goesOn?: boolean;
   /** false: no task of its own (the caller already shows the run somewhere). */
   track?: boolean;
 }
 
 /** For a caller that mirrors the run elsewhere. Called whichever screen is open. */
 export interface WatchedJobHooks {
-  onProgress?: (sent: number, total: number) => void;
+  onProgress?: (sent: number, total: number, saving?: SavingHere) => void;
   onEnd?: (job: WatchedJob) => void;
 }
 
@@ -152,11 +158,17 @@ export async function watchJob(
         // Stopped here, or elsewhere (another window, the API, MCP): the engine says so with
         // `error_reason: "cancelled"`.
         if (stopRequested() || snap.error_reason === "cancelled") break;
+        if (init.kind === "download") {
+          const got = watchedJob(useWatchedJobStore.getState(), key);
+          throw new Error(downloadFailure(snap, { got: got?.sent ?? 0, total: got?.total ?? 0 }, init.goesOn));
+        }
         throw new Error(snap.error ?? "The job failed.");
       }
-      store.put(key, { sent, total });
-      hooks.onProgress?.(sent, total);
+      const saving = savingHere(snap);
+      store.put(key, { sent, total, saving });
+      hooks.onProgress?.(sent, total, saving);
       task?.report({
+        stage: saving && savingHereText(saving),
         progress:
           total > 0 ? { current: sent, total, unit: "bytes" } : undefined,
       });

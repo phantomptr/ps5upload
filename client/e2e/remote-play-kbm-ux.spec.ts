@@ -382,6 +382,28 @@ test.describe("phone, nothing attached", () => {
     await expect(pad).toHaveCount(0);
   });
 
+  test("another key layout is one tap away over the picture, and nothing of it reaches the PS5 (#1199)", async ({ page }) => {
+    const engine = await mockConsole(page);
+    await page.addInitScript(() => {
+      const one = (id: string, label: string, code: string) => ({ id, name: label, up: [], side: [{ label, press: [code], x: 0, y: 50, w: 20, h: 40 }] });
+      window.localStorage.setItem("ps5upload.keyLayouts", JSON.stringify({ mine: [one("a", "Walk", "KeyW"), one("b", "Menus", "KeyC")], chosen: "a" }));
+    });
+    await start(page);
+    await page.getByTestId("rp-touch-mode-touchpad").tap();
+    const key = page.getByTestId("key-layer").getByRole("button");
+    await expect(key).toHaveText(["Walk"]);
+    // The tips would stand on the keys.
+    await expect(page.getByTestId("rp-touchpad-tips")).toHaveCount(0);
+    engine.reports.length = 0;
+    await page.getByTestId("key-layout-switch").tap();
+    await page.getByTestId("key-layout-list").getByRole("menuitemradio", { name: "Menus" }).tap();
+    await expect(page.getByTestId("key-layout-list")).toHaveCount(0);
+    await expect(key).toHaveText(["Menus"]);
+    await key.tap();
+    await expect.poll(() => engine.reports.some((r) => keysOf(r).includes(0x06))).toBe(true);
+    expect(engine.reports.filter((r) => r.slice(0, 8).some(Boolean) || keysOf(r).some((k) => k !== 0x06))).toEqual([]);
+  });
+
   test("without a native mouse the touchpad is off, with the reason", async ({ page }) => {
     await mockConsole(page, { mouse: false, keyboard: false });
     await start(page);

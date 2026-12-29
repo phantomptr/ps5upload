@@ -334,6 +334,12 @@ describe("humanizeJobErrorReason i18n", () => {
     }
   });
 
+  it("does not call a RAR damaged for its dictionary or for the reader's crash", () => {
+    expect(humanizeJobErrorReason("ava1_rar_corrupt")).toMatch(/is damaged/);
+    expect(humanizeJobErrorReason("ava1_rar_large_dictionary")).toMatch(/4 GB/);
+    expect(humanizeJobErrorReason("ava1_rar_reader")).toMatch(/doesn't mean the archive is damaged/);
+  });
+
   it("tells the user what to do about an archive the uploader cannot stream", () => {
     for (const [reason, mustMention] of [
       ["zip_unsupported", /\.zip/],

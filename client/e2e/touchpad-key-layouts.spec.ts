@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { routeEngine, seedConsole } from "./fixtures/engine";
 
@@ -11,7 +11,8 @@ const W = 0x1a;
 const C = 0x06;
 const CTRL = 1;
 
-async function open(page: Page) {
+async function open(page: Page, stored?: object) {
+  await page.addInitScript((v) => v && window.localStorage.setItem("ps5upload.keyLayouts", JSON.stringify(v)), stored);
   await page.addInitScript(() => {
     const t = window as unknown as Record<string, unknown>;
     let n = 0;
@@ -40,7 +41,8 @@ async function open(page: Page) {
     });
   });
   await page.goto("/play/keyboard", { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Drag to move.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("keyboard-mouse-status")).toHaveCount(0, { timeout: 30_000 });
+  await expect(stored ? page.getByTestId("key-layer") : page.getByText("Drag to move.")).toBeVisible({ timeout: 30_000 });
   return reports;
 }
 
@@ -193,4 +195,66 @@ test("the phone's keyboard, once put away, stays away while the on-screen keys a
   await expect.poll(focused).toBe(false);
   for (const k of ["A", "S"]) await key(k).tap();
   expect(await focused()).toBe(false);
+});
+
+// #1199: another layout with one tap, without the settings.
+const one = (id: string, name: string, code: string) => {
+  const keys = [{ label: name, press: [code], x: 0, y: 40, w: 40, h: 60 }];
+  return { id, name, up: keys, side: keys };
+};
+const A = one("my-a", "Walk", "KeyW");
+const B = one("my-b", "Menus", "KeyC");
+
+test("one layout of their own: it stays as it was, and there is no button to switch", async ({ page }) => {
+  await open(page, { mine: [A], chosen: "my-a" });
+  await expect(page.getByTestId("key-layer").getByRole("button")).toHaveText(["Walk"]);
+  await expect(page.getByTestId("key-layout-switch")).toHaveCount(0);
+});
+
+test("the button switches layouts with one tap, lets go of a held key, and sends the PS5 nothing else", async ({ page }) => {
+  const reports = await open(page, { mine: [A, B], chosen: "my-a" });
+  const layer = page.getByTestId("key-layer").getByRole("button");
+  const list = page.getByTestId("key-layout-list");
+  // Real fingers: a second one on the button while the first still holds the key.
+  const cdp = await page.context().newCDPSession(page);
+  const mid = async (l: Locator) => {
+    const b = (await l.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const touch = (type: "touchStart" | "touchEnd", ...touchPoints: Array<{ x: number; y: number; id: number }>) =>
+    cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const held = { ...(await mid(layer)), id: 0 };
+  await touch("touchStart", held);
+  await expect.poll(() => last(reports)).toEqual([0, 0, W]);
+  for (const target of [page.getByTestId("key-layout-switch"), list.getByRole("menuitemradio", { name: "Menus" })]) {
+    await expect(target).toBeVisible();
+    const second = { ...(await mid(target)), id: 1 };
+    await touch("touchStart", held, second);
+    await touch("touchEnd", second);
+  }
+  await expect(list).toHaveCount(0);
+  await expect(layer).toHaveText(["Menus"]);
+  await expect.poll(() => last(reports)).toEqual([0, 0]);
+  await touch("touchEnd", held);
+  // The new keys work, and all that was sent is the two keys: no click, no movement.
+  await layer.tap();
+  await expect.poll(() => reports.some((r) => r[8] === C)).toBe(true);
+  await expect.poll(() => last(reports)).toEqual([0, 0]);
+  expect(reports.filter((r) => r.slice(0, 8).some(Boolean))).toEqual([]);
+
+  // A tap beside the list closes it and goes nowhere.
+  const sent = reports.length;
+  await page.getByTestId("key-layout-switch").tap();
+  await expect(list.getByRole("menuitemradio", { checked: true })).toHaveText("Menus");
+  await page.touchscreen.tap(200, 60);
+  await expect(list).toHaveCount(0);
+  await page.getByTestId("key-layout-switch").tap();
+  await expect(list).toBeVisible();
+  // The phone's Back closes the list, not the page.
+  expect(await page.evaluate(() => (window as unknown as { __ps5uBack: () => boolean }).__ps5uBack())).toBe(true);
+  await expect(list).toHaveCount(0);
+  await expect(layer).toHaveText(["Menus"]);
+  expect(reports.length).toBe(sent);
+  // Kept for next time.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("ps5upload.keyLayouts")!).chosen)).toBe("my-b");
 });

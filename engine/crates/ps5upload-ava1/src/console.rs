@@ -15,7 +15,7 @@ use crate::pool::{pool, Pool};
 use crate::upload::{terminal_connection_reason, UploadFailure};
 
 pub use ps5upload_core::ddp::Power;
-use ps5upload_core::ddp::{CODE_AWAKE, CODE_STANDBY};
+use ps5upload_core::ddp::{CODE_AWAKE, CODE_POWER_LOSS_SCREEN, CODE_STANDBY};
 pub use ps5upload_core::mgmt::{
     AVA1_UNREACHABLE, CONSOLE_NOT_ANSWERING_MESSAGE, CONSOLE_REST_MODE, CONSOLE_REST_MODE_MESSAGE,
     HELPER_NOT_AVA1, HELPER_NOT_AVA1_MESSAGE, HELPER_TOO_OLD_MESSAGE, NOT_PAIRED,
@@ -72,10 +72,16 @@ pub const CONSOLE_STARTING_MESSAGE: &str = "This PS5 started moments ago and may
     loading the payloads it starts at boot, so its payload loader (port 9021) is left alone for a \
     couple of minutes. If the ps5upload helper is in that list it comes up on its own; if not, \
     press Send helper or let the app send it.";
+/// The console answered discovery the way one did on its "The PS5 was not turned off properly"
+/// screen after a power cut (#1386): it is on, and nothing runs until someone continues there.
+pub const POWER_LOSS_SCREEN_MESSAGE: &str = "The PS5 is on, but it seems to wait on its \"The PS5 \
+    was not turned off properly\" screen. Press the PS button on the controller and continue \
+    there, then run the jailbreak again.";
 /// What a failed status check found out about the console's payload loader, for the client: told
 /// from the failure's own message (`detail`, without the reason token), so nothing is probed for it.
 /// `up`: it takes a helper now. `down`: nothing does. `helper_starting`: a helper was sent moments
 /// ago, `console_starting`: the console started moments ago; the loader is left alone in both.
+/// `power_loss_screen`: the console waits for someone ([`POWER_LOSS_SCREEN_MESSAGE`]).
 /// `None`: the check says nothing about it (asleep, silent, a helper that answered).
 pub fn loader_word(detail: &str) -> Option<&'static str> {
     match detail {
@@ -83,6 +89,7 @@ pub fn loader_word(detail: &str) -> Option<&'static str> {
         HELPER_DOWN_LOADER_DOWN_MESSAGE => Some("down"),
         HELPER_STARTING_MESSAGE => Some("helper_starting"),
         CONSOLE_STARTING_MESSAGE => Some("console_starting"),
+        POWER_LOSS_SCREEN_MESSAGE => Some("power_loss_screen"),
         _ => None,
     }
 }
@@ -355,6 +362,7 @@ pub fn require_in_traced(
                 // an awake console with no loader up.
                 match pool.ddp_code(console) {
                     Some(CODE_STANDBY) => (console_rest_mode(), Some(Power::Rest)),
+                    Some(CODE_POWER_LOSS_SCREEN) => power_loss_screen(),
                     Some(CODE_AWAKE) => {
                         // #1265: awake, but no loader yet: it may be starting, and the check
                         // that would see its loader come up could land on its boot list. Left
@@ -416,6 +424,7 @@ fn silent(pool: &Pool, console: &str, detail: &str) -> (UploadFailure, Option<Po
     }
     match power {
         Some(CODE_STANDBY) => (console_rest_mode(), Some(Power::Rest)),
+        Some(CODE_POWER_LOSS_SCREEN) => power_loss_screen(),
         Some(CODE_AWAKE) => (
             UploadFailure {
                 reason: AVA1_UNREACHABLE.into(),
@@ -448,6 +457,15 @@ pub fn console_rest_mode() -> UploadFailure {
     }
 }
 
+/// The console is on and waits on its power loss screen: no helper there, and nothing to send one
+/// to, whether its ports refused or stayed silent.
+fn power_loss_screen() -> (UploadFailure, Option<Power>) {
+    (
+        helper_not_ava1_because(POWER_LOSS_SCREEN_MESSAGE),
+        Some(Power::Awake),
+    )
+}
+
 /// What DDP said about `console`'s power when its last session attempt on the process's pool
 /// failed, while that failure is remembered (`None`: not asked, or no fresh failure).
 pub fn recent_power(console: &str) -> Option<Power> {
@@ -474,6 +492,7 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_helper_not_ava1_with_the_exact_message() {
+        let _gate = alone_with_the_gate();
         let d = crate::test_tmp::temp_path(format!("p5a-console-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         // Port 1 is never a listener: the attempt is refused at once.
@@ -616,6 +635,17 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
+    /// Every test here whose console refuses is the loader gate's `127.0.0.1` (and mostly `c`),
+    /// and the gate is the process's own: one at a time, each from a console it has not seen.
+    fn alone_with_the_gate() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let g = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        for host in ["c", "127.0.0.1"] {
+            ps5upload_core::loader_gate::tests_forget_boot(host);
+        }
+        g
+    }
+
     /// A pool whose every console refuses at once (port 1) and whose DDP answers `code`;
     /// the counter is how many times DDP was asked.
     fn refusing(tag: &str, code: Option<u16>) -> (Pool, Arc<AtomicUsize>, std::path::PathBuf) {
@@ -642,6 +672,7 @@ mod tests {
 
     #[test]
     fn refused_everywhere_and_ddp_620_is_rest_mode() {
+        let _gate = alone_with_the_gate();
         let (p, asked, d) = refusing("620", Some(620));
         // A loader on this machine's 9021 would make it the "send the helper" answer instead.
         if loader_listening("127.0.0.1:1", 9021) {
@@ -660,6 +691,7 @@ mod tests {
 
     #[test]
     fn ddp_200_or_silence_keeps_the_old_refusal() {
+        let _gate = alone_with_the_gate();
         if loader_listening("127.0.0.1:1", 9021) {
             return;
         }
@@ -675,6 +707,25 @@ mod tests {
             assert_eq!(p.recent_power("c"), power, "{tag}");
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    /// #1386: the 3-byte answer names the screen, whether the ports refused or stayed silent.
+    #[test]
+    fn the_power_loss_screen_is_said_and_not_taken_for_a_missing_loader() {
+        let _gate = alone_with_the_gate();
+        let (p, _, d) = refusing("loss", Some(CODE_POWER_LOSS_SCREEN));
+        let (f, power) = silent(&p, "c", "no answer in time");
+        assert_eq!(f.reason, "helper_not_ava1");
+        assert_eq!(f.detail, POWER_LOSS_SCREEN_MESSAGE);
+        assert_eq!(loader_word(&f.detail), Some("power_loss_screen"));
+        assert_eq!(power, Some(Power::Awake));
+        if !loader_listening("127.0.0.1:1", 9021) {
+            let f = require_in(&p, "c-loss", gen::CAP_DATA_PLANE).unwrap_err();
+            assert_eq!(f.detail, POWER_LOSS_SCREEN_MESSAGE);
+            // The next checks go on asking: it is over as soon as someone continues there.
+            assert!(ps5upload_core::loader_gate::quiet("c-loss").is_none());
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -721,6 +772,7 @@ mod tests {
 
     #[test]
     fn a_rest_verdict_is_remembered_past_the_client_poll() {
+        let _gate = alone_with_the_gate();
         if loader_listening("127.0.0.1:1", 9021) {
             return;
         }

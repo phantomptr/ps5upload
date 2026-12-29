@@ -22,7 +22,7 @@ use ava1::seq::{EntrySink, Keep, Restart, SeqSource};
 use ava1::source::{ReadAt, Source, SourceMeta};
 use ps5upload_core::transfer::{
     rar_layout_watched, rar_walk, RarFailKind, RarLayoutWatch, RarWalkError, RarWalkSink,
-    RAR_LAYOUT_CANCELLED,
+    RAR_LARGE_DICT, RAR_LAYOUT_CANCELLED,
 };
 
 /// Why a RAR could not be uploaded. Terminal for the job: retrying the same bytes
@@ -38,6 +38,10 @@ pub enum RarReason {
     /// The archive lists its entries in a different order than it extracts them; a
     /// resume cannot trust entry positions.
     Reordered,
+    /// Packed with a dictionary over 4 GB (RAR 7).
+    LargeDict,
+    /// The program that reads RAR did not start or stopped: nothing is known about the archive.
+    Reader,
     Other,
 }
 
@@ -50,6 +54,8 @@ impl RarReason {
             Self::Corrupt => "ava1_rar_corrupt",
             Self::MissingVolume => "ava1_rar_missing_volume",
             Self::Reordered => "ava1_rar_reordered",
+            Self::LargeDict => "ava1_rar_large_dictionary",
+            Self::Reader => "ava1_rar_reader",
             Self::Other => "ava1_rar_failed",
         }
     }
@@ -91,6 +97,8 @@ fn reason_of(kind: RarFailKind) -> RarReason {
         RarFailKind::PasswordWrong => RarReason::PasswordWrong,
         RarFailKind::Corrupt => RarReason::Corrupt,
         RarFailKind::MissingVolume => RarReason::MissingVolume,
+        RarFailKind::LargeDict => RarReason::LargeDict,
+        RarFailKind::Reader => RarReason::Reader,
         RarFailKind::Other => RarReason::Other,
     }
 }
@@ -104,6 +112,11 @@ pub(crate) fn plan_error(e: &anyhow::Error) -> RarFailure {
         RarReason::PasswordWrong
     } else if m.contains("rar_missing_volume") {
         RarReason::MissingVolume
+    } else if m.contains(RAR_LARGE_DICT) {
+        RarReason::LargeDict
+    } else if m.contains("ps5upload-unrar") {
+        // Only the reader's own trouble names it (rar_helper.rs).
+        RarReason::Reader
     } else {
         RarReason::Other
     };
@@ -421,5 +434,25 @@ impl Source for RarSource {
 
     fn stat(&self, _rel: &str) -> io::Result<SourceMeta> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn planning_failures_keep_the_reader_apart_from_the_archive() {
+        let reason = |m: &str| plan_error(&anyhow::anyhow!(m.to_owned())).reason.as_str();
+        assert_eq!(reason(RAR_LARGE_DICT), "ava1_rar_large_dictionary");
+        assert_eq!(
+            reason("ps5upload-unrar stopped unexpectedly (exit status: 101)"),
+            "ava1_rar_reader"
+        );
+        assert_eq!(
+            reason(ps5upload_core::rar_helper::MISSING),
+            "ava1_rar_reader"
+        );
+        assert_eq!(reason("open rar: Not a RAR archive"), "ava1_rar_failed");
     }
 }

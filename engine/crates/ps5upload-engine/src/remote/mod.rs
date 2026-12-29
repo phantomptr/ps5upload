@@ -15,6 +15,8 @@ mod ftp_write_tests;
 pub mod hints;
 pub mod host_key;
 mod http_digest;
+#[cfg(test)]
+mod many_files_tests;
 pub(crate) mod name_bytes;
 pub mod nfs_fs;
 pub mod path;
@@ -144,6 +146,18 @@ pub enum RemoteError {
 pub trait RemoteFile: Send + Sync {
     fn size(&self) -> u64;
     async fn read_at(&self, offset: u64, len: u64) -> Result<Vec<u8>, RemoteError>;
+    /// [`read_at`](Self::read_at), adding to `arrived` what comes in while it comes in: a read of
+    /// a few MiB takes a slow server minutes. Added at the end where a protocol can't say.
+    async fn read_counted(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
+        let b = self.read_at(offset, len).await?;
+        arrived.fetch_add(b.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(b)
+    }
 }
 
 #[allow(clippy::double_must_use)] // async_trait expands to a must_use future
@@ -181,6 +195,17 @@ pub trait RemoteFs: Send + Sync {
         Ok((!e.is_dir).then_some(e.size))
     }
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError>;
+    /// [`Self::open`] for a file a listing just gave `size` bytes to, without a question of its
+    /// own about that first where the protocol can tell while it reads: for a small file that
+    /// question is as long as the read. The first read then checks it, and ends with
+    /// [`not_as_listed`] when the file is another size.
+    async fn open_listed(
+        &self,
+        path: &str,
+        _size: u64,
+    ) -> Result<Arc<dyn RemoteFile>, RemoteError> {
+        self.open(path).await
+    }
     /// Every regular file under `path`, as (path relative to `path`, entry), capped at `limit`.
     async fn walk(&self, path: &str, limit: usize) -> Result<Vec<(String, Entry)>, RemoteError> {
         let never = std::sync::atomic::AtomicBool::new(false);
@@ -290,6 +315,16 @@ pub trait RemoteFs: Send + Sync {
             "this server cannot remove {path}"
         )))
     }
+}
+
+/// A file that is not the size its folder listed: a link whose listed length is the link's own, or a
+/// file changed since. Sent anyway it arrived cut to the listed length and the upload ended as done.
+/// Not worth another try, so not an [`RemoteError::Io`].
+pub(crate) fn not_as_listed(path: &str, now: u64, listed: u64) -> RemoteError {
+    RemoteError::Unsupported(format!(
+        "{path} is {now} bytes, but its folder listed it as {listed} (a link, or a file that changed \
+         since): not sent, so it is not left cut short"
+    ))
 }
 
 /// What a walk ends with when told to stop. A job's error reads the same as a cancelled copy's.

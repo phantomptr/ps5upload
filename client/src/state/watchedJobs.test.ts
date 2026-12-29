@@ -9,6 +9,7 @@ const mem = new globalThis.Map<string, string>();
     removeItem: (k: string) => void mem.delete(k),
     clear: () => mem.clear(),
   },
+  location: { origin: "http://127.0.0.1:19113", pathname: "/" },
   addEventListener: () => {},
   removeEventListener: () => {},
 };
@@ -124,6 +125,20 @@ describe("watchJob", () => {
     await watchJob(INIT, async () => "job-9", e.deps);
     expect(state()).toMatchObject({ phase: "failed", error: "no route" });
     expect(useTaskStore.getState().tasks[0].status).toBe("failed");
+  });
+
+  it("promises that a lost download goes on only where the engine keeps it", async () => {
+    const lost = () =>
+      engine([
+        { status: "running", bytes_sent: 4, total_bytes: 9 } as Snap,
+        { status: "failed", error: "raw", error_reason: "ava1_no_progress" } as Snap,
+      ]);
+    await watchJob({ ...INIT, goesOn: true }, async () => "job-9", lost().deps);
+    expect(state()?.error).toMatch(/No data got through.*4 B of 9 B had arrived/);
+    // A download from a link to the PS5.
+    await watchJob(INIT, async () => "job-9", lost().deps);
+    expect(state()?.error).toContain("No data got through");
+    expect(state()?.error).not.toContain("had arrived");
   });
 
   it("ends stopped when the engine says the job was stopped elsewhere", async () => {

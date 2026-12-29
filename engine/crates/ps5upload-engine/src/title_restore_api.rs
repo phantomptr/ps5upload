@@ -8,7 +8,7 @@
 //!   2. this console's install slot is reserved (one install per console), then `prepare`: the
 //!      helper backs up app.db and appinfo.db and moves the package (and its update) aside on the
 //!      same drive.
-//!   3. the copy aside is installed like any package on the console (`install::run_reserved`).
+//!   3. the copy aside is installed like any package on the console (`install::run_reserved_asking_again`).
 //!   4. `finish`: after a verdict of installed, the copy aside is deleted once app.db has the title
 //!      and a package is in place again (the database can lag: it is asked again for a while);
 //!      after a failure the console never took (refused, unreachable, bad request), the package
@@ -923,7 +923,7 @@ async fn run_one(
         mode: None,
         lease_client: None,
     };
-    install::run_reserved(state.clone(), job.clone(), req).await;
+    install::run_reserved_asking_again(state.clone(), job.clone(), req).await;
     let st = state.jobs.get(&job);
     let mut decision = after_install(st.as_ref());
     let stuck = installer_stuck(st.as_ref());

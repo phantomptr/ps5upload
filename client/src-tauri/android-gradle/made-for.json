@@ -1,0 +1,18 @@
+{
+  "for": {
+    "@tauri-apps/cli": "2.13.1",
+    "tauri": "2.13.1",
+    "tauri-plugin-deep-link": "2.6.3",
+    "tauri-plugin-dialog": "2.9.0",
+    "tauri-plugin-drag": "2.2.0",
+    "tauri-plugin-fs": "2.8.0",
+    "tauri-plugin-notification": "2.8.1",
+    "tauri-plugin-opener": "2.7.3",
+    "tauri-plugin-single-instance": "2.5.5",
+    "build.gradle.kts": "0e49d739fbc1f7cf4a0b39915c89e70536c56753d3422cc9ac18b54a5b963219",
+    "buildSrc/build.gradle.kts": "7a081b09cebdc9bb945ad54c835cb426947108bde1060028839a3224e0f9c7c5",
+    "app/build.gradle.kts": "dc74297d2394d2e1aa654943c26aeddfb4554a59fb2ea40522162b53e6756fd4",
+    "gradle": "https://services.gradle.org/distributions/gradle-9.9.2-bin.zip"
+  },
+  "gradleSha256": "971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b"
+}

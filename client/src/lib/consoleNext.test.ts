@@ -35,6 +35,11 @@ describe("what a console needs next", () => {
     expect(consoleStateOf(at({ ...on, loader: "console_starting" }))).toBe("console-starting");
     expect(consoleStateOf(at({ loader: "helper_starting" }))).toBe("helper-starting");
     expect(consoleNext(at({ ...on, loader: "down" }), tr).next).toContain("Start the standard elfldr on the PS5");
+    // #1386: on, but waiting for someone after a power cut: nothing to send, no loader to start.
+    const waits = consoleNext(at({ ...on, loader: "power_loss_screen" }), tr);
+    expect(waits.state).toBe("power-loss");
+    expect(waits.next).toContain("not turned off properly");
+    expect(waits.action).toBeNull();
     // A helper on its way needs no press; asleep and stopped still come first.
     expect(consoleNext(at({ loader: "helper_starting" }), tr).action).toBeNull();
     expect(consoleStateOf(at({ power: "rest", loader: "down" }))).toBe("rest");

@@ -348,21 +348,35 @@ fn cpu_model() -> Option<String> {
     )
 }
 
+/// Asked from Windows itself: a PowerShell started for one number takes a second or more, and
+/// a virus scanner that watches what programs start doesn't like to see it.
 #[cfg(windows)]
 fn memory_bytes() -> Option<u64> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    /// `MEMORYSTATUSEX`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryStatusEx {
+        length: u32,
+        memory_load: u32,
+        total_phys: u64,
+        avail_phys: u64,
+        total_page_file: u64,
+        avail_page_file: u64,
+        total_virtual: u64,
+        avail_virtual: u64,
+        avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut m = MemoryStatusEx {
+        length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `m` is a MEMORYSTATUSEX with its length set, and outlives the call.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
+    (ok && m.total_phys > 0).then_some(m.total_phys)
 }
 
 #[cfg(windows)]
@@ -417,6 +431,9 @@ mod tests {
             assert!(h.os_version.is_some(), "{h:?}");
             assert!(h.memory_bytes.is_some_and(|m| m > 256 << 20), "{h:?}");
             assert!(h.system_uptime_s.is_some(), "{h:?}");
+        }
+        if cfg!(windows) {
+            assert!(h.memory_bytes.is_some_and(|m| m > 256 << 20), "{h:?}");
         }
         if cfg!(target_os = "macos") {
             // Not the user agent's frozen 10.15.7.

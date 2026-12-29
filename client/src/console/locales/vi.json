@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "Bản lưu từ {when} đã được khôi phục. Bản bị thay thế được giữ làm bản sao lưu trên ổ trong.",
   "cw_saves_restoring": "Đang khôi phục bản lưu của {name}…",
   "cw_saves_running": "{name} đang chạy. Hãy đóng game trước khi khôi phục bản lưu.",
+  "cw_saves_sort_backup": "Sao lưu gần nhất",
   "cw_saves_title": "Bản lưu",
   "cw_saves_where": "Lưu trên PS5 này tại {path}",
   "cw_saves_where_usb": "Lưu trên ổ USB tại {path}",

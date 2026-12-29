@@ -10,6 +10,7 @@
 //! fthdgn-gh/Alembic's client (GPL-3.0-or-later), which is written from the same RFCs.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ const NFS: u32 = 100_003;
 const GETPORT: u32 = 3;
 const MNT: u32 = 1;
 const EXPORT: u32 = 5;
+const NULL: u32 = 0;
 const GETATTR: u32 = 1;
 const LOOKUP: u32 = 3;
 const READ: u32 = 6;
@@ -776,13 +778,72 @@ async fn portmap_lookup(
     }
 }
 
+/// How many NFS connections one sign-in opens at most. A call has one to itself until its reply is
+/// here, so over a single one the files of an upload were looked up and read one round trip after
+/// another, however many readers it had.
+const LANES: usize = 4;
+
+/// The NFS connections of one sign-in: opened when a call finds none idle.
+struct Lanes {
+    /// The last used is taken first: calls that follow each other stay on one.
+    idle: std::sync::Mutex<Vec<Lane>>,
+    turns: tokio::sync::Semaphore,
+    /// How many are open, in use or idle.
+    open: Arc<AtomicUsize>,
+}
+
+/// One of them. A call that is dropped half way takes it along: half a reply on it would be read as
+/// the next call's.
+struct Lane {
+    rpc: Rpc,
+    _open: Counted,
+}
+
+struct Counted(Arc<AtomicUsize>);
+
+impl Counted {
+    fn new(n: &Arc<AtomicUsize>) -> Self {
+        n.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(n))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Lanes {
+    fn new(first: Rpc) -> Self {
+        let open = Arc::default();
+        let first = Lane {
+            rpc: first,
+            _open: Counted::new(&open),
+        };
+        Self {
+            idle: std::sync::Mutex::new(vec![first]),
+            turns: tokio::sync::Semaphore::new(LANES),
+            open,
+        }
+    }
+
+    fn idle(&self) -> std::sync::MutexGuard<'_, Vec<Lane>> {
+        self.idle.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 struct State {
-    nfs: Rpc,
     mount_at: Option<MountAt>,
     exports: Option<Vec<String>>,
     roots: HashMap<String, Vec<u8>>,
     /// Handles of paths already looked up, by export and path.
     handles: HashMap<String, Vec<u8>>,
+}
+
+/// A folder moved or deleted on the server since it was looked up.
+fn is_stale<T>(r: &Result<T, RemoteError>) -> bool {
+    matches!(r, Err(RemoteError::Io(m)) if m.contains(&status_text(STALE)))
 }
 
 struct Inner {
@@ -794,17 +855,67 @@ struct Inner {
     gid: u32,
     /// The export of the connection, `/volume1/games`; empty for all of them.
     root: String,
+    lanes: Lanes,
     state: Mutex<State>,
     read_size: Mutex<u32>,
     write_size: Mutex<u32>,
 }
 
 impl Inner {
+    async fn new_lane(&self) -> Result<Lane, RemoteError> {
+        let open = Counted::new(&self.lanes.open);
+        let rpc = Rpc::open(&self.host, self.port, NFS, 3, self.uid, self.gid).await?;
+        Ok(Lane { rpc, _open: open })
+    }
+
+    /// A connection for one call, and the turn to use it. A server that takes no more connections
+    /// than it has is gone on with over those: this call waits for one of them.
+    async fn lane(&self) -> Result<(Lane, tokio::sync::SemaphorePermit<'_>), RemoteError> {
+        loop {
+            let turn = self
+                .lanes
+                .turns
+                .acquire()
+                .await
+                .map_err(|_| RemoteError::Io(format!("NFS: {}: closed", self.host)))?;
+            let idle = self.lanes.idle().pop();
+            if let Some(lane) = idle {
+                return Ok((lane, turn));
+            }
+            // One more than the server takes may be opened and closed at once, so it is tried with a
+            // call that does nothing: the caller's own may be one that must not go out twice.
+            let one_more = self.lanes.open.load(Ordering::SeqCst) > 0;
+            let opened = async {
+                let mut lane = self.new_lane().await?;
+                if one_more {
+                    lane.rpc.call(NULL, &Xdr::default()).await?;
+                }
+                Ok(lane)
+            };
+            match opened.await {
+                Ok(lane) => return Ok((lane, turn)),
+                // None of the others works either: the server is gone.
+                Err(e) if self.lanes.open.load(Ordering::SeqCst) == 0 => return Err(e),
+                Err(e) => {
+                    turn.forget();
+                    crate::log_info!("remote nfs: {} takes no more connections: {e}", self.host);
+                }
+            }
+        }
+    }
+
+    /// A new connection in place of one that broke. Those that are idle broke with it, most likely.
+    async fn lane_again(&self, broken: Lane) -> Result<Lane, RemoteError> {
+        drop(broken);
+        self.lanes.idle().clear();
+        self.new_lane().await
+    }
+
     async fn nfs_call(&self, proc: u32, args: Xdr) -> Result<Vec<u8>, RemoteError> {
-        let mut s = self.state.lock().await;
-        match s.nfs.call(proc, &args).await {
+        let (mut lane, _turn) = self.lane().await?;
+        let done = match lane.rpc.call(proc, &args).await {
             Err(RemoteError::Io(m)) => {
-                s.nfs = Rpc::open(&self.host, self.port, NFS, 3, self.uid, self.gid).await?;
+                lane = self.lane_again(lane).await?;
                 // A server that dropped an idle connection: once more on a new one, for a call
                 // that gives the same answer twice. One that changes something may have been done
                 // already, with only its reply lost, so saying it failed is all that can be said.
@@ -820,13 +931,18 @@ impl Inner {
                         | FSINFO
                         | COMMIT
                 ) {
-                    s.nfs.call(proc, &args).await
+                    lane.rpc.call(proc, &args).await
                 } else {
                     Err(RemoteError::Io(m))
                 }
             }
             other => other,
+        };
+        // After a call that failed on the way there is no telling what still comes on it.
+        if !matches!(done, Err(RemoteError::Io(_))) {
+            self.lanes.idle().push(lane);
         }
+        done
     }
 
     /// Where the mount service is: the portmapper's answer, or the NFS port when it has none.
@@ -1011,37 +1127,61 @@ impl Inner {
         Ok((handle, attr))
     }
 
-    /// The handle of a place inside an export.
-    async fn resolve(&self, export: &str, rel: &str) -> Result<Vec<u8>, RemoteError> {
-        let key = format!("{export}\0{rel}");
-        if let Some(h) = self.state.lock().await.handles.get(&key) {
-            return Ok(h.clone());
+    /// The handle of a place inside an export, and its details when it was looked up just now. From
+    /// the nearest folder above it that is known: every file of a folder took as many lookups as
+    /// it lies deep.
+    async fn resolve(
+        &self,
+        export: &str,
+        rel: &str,
+    ) -> Result<(Vec<u8>, Option<Attr>), RemoteError> {
+        let parts = split(rel);
+        let key = |n: usize| format!("{export}\0{}", joined(&parts[..n]));
+        let known = {
+            let s = self.state.lock().await;
+            (0..=parts.len())
+                .rev()
+                .find_map(|n| s.handles.get(&key(n)).map(|h| (h.clone(), n)))
+        };
+        let (mut handle, from) = match known {
+            Some(k) => k,
+            None => (self.mount(export).await?, 0),
+        };
+        let mut attr = None;
+        for (n, part) in parts.iter().enumerate().skip(from) {
+            (handle, attr) = self.lookup(&handle, part).await?;
+            let mut s = self.state.lock().await;
+            // Enough for a walk through a big library; a stale one clears them all.
+            if s.handles.len() > 4096 {
+                s.handles.clear();
+            }
+            s.handles.insert(key(n + 1), handle.clone());
         }
-        let mut handle = self.mount(export).await?;
-        for part in split(rel) {
-            handle = self.lookup(&handle, part).await?.0;
-        }
-        let mut s = self.state.lock().await;
-        // Enough for a walk through a big library; a stale one clears them all.
-        if s.handles.len() > 4096 {
-            s.handles.clear();
-        }
-        s.handles.insert(key, handle.clone());
-        Ok(handle)
+        Ok((handle, attr))
     }
 
     async fn forget_handles(&self) {
         self.state.lock().await.handles.clear();
     }
 
-    /// The handle of `path`, once more from the top if the first came back stale.
     async fn handle_of(&self, path: &str) -> Result<Vec<u8>, RemoteError> {
+        Ok(self.found(path).await?.0)
+    }
+
+    /// The handle of `path`, once more from the top if a folder above it came back stale, and its
+    /// details when that came with it.
+    async fn found(&self, path: &str) -> Result<(Vec<u8>, Option<Attr>), RemoteError> {
         let Some((export, rel)) = self.place(path).await? else {
             return Err(RemoteError::NotFound(format!(
                 "{path} is above the exports"
             )));
         };
-        self.resolve(&export, &rel).await
+        let found = self.resolve(&export, &rel).await;
+        if is_stale(&found) {
+            self.forget_handles().await;
+            return self.resolve(&export, &rel).await;
+        }
+        found
     }
 
     /// A path's folder and name.
@@ -1245,12 +1385,14 @@ impl Inner {
                 })
                 .collect());
         };
-        let handle = self.resolve(&export, &rel).await?;
-        let listed = self.read_dir(&handle).await;
-        // A folder moved or deleted on the server since it was looked up.
-        if matches!(&listed, Err(RemoteError::Io(m)) if m.contains(&status_text(STALE))) {
+        let listed = async {
+            let (handle, _) = self.resolve(&export, &rel).await?;
+            self.read_dir(&handle).await
+        }
+        .await;
+        if is_stale(&listed) {
             self.forget_handles().await;
-            let handle = self.resolve(&export, &rel).await?;
+            let (handle, _) = self.resolve(&export, &rel).await?;
             return self.read_dir(&handle).await;
         }
         listed
@@ -1259,14 +1401,18 @@ impl Inner {
     /// READ calls pipelined on the NFS connection, with one reconnect when the server dropped
     /// it (a READ gives the same answer twice).
     async fn nfs_reads(&self, args: &[Xdr], window: usize) -> Result<Vec<Vec<u8>>, RemoteError> {
-        let mut s = self.state.lock().await;
-        match s.nfs.call_pipelined(READ, args, window).await {
+        let (mut lane, _turn) = self.lane().await?;
+        let done = match lane.rpc.call_pipelined(READ, args, window).await {
             Err(RemoteError::Io(_)) => {
-                s.nfs = Rpc::open(&self.host, self.port, NFS, 3, self.uid, self.gid).await?;
-                s.nfs.call_pipelined(READ, args, window).await
+                lane = self.lane_again(lane).await?;
+                lane.rpc.call_pipelined(READ, args, window).await
             }
             other => other,
+        };
+        if done.is_ok() {
+            self.lanes.idle().push(lane);
         }
+        done
     }
 
     async fn read_at(&self, handle: &[u8], offset: u64, len: u64) -> Result<Vec<u8>, RemoteError> {
@@ -1372,8 +1518,8 @@ impl NfsFs {
             uid,
             gid,
             root,
+            lanes: Lanes::new(nfs),
             state: Mutex::new(State {
-                nfs,
                 mount_at: None,
                 exports: None,
                 roots: HashMap::new(),
@@ -1471,8 +1617,11 @@ impl RemoteFs for NfsFs {
     }
 
     async fn open(&self, path: &str) -> Result<Arc<dyn RemoteFile>, RemoteError> {
-        let handle = self.inner.handle_of(path).await?;
-        let a = self.inner.getattr(&handle).await?;
+        let (handle, attr) = self.inner.found(path).await?;
+        let a = match attr {
+            Some(a) => a,
+            None => self.inner.getattr(&handle).await?,
+        };
         if a.kind == TYPE_DIR {
             return Err(RemoteError::Io(format!("{path} is a folder")));
         }
@@ -2327,6 +2476,11 @@ mod tests {
         most_waiting: Arc<std::sync::atomic::AtomicUsize>,
         read_sizes: Arc<std::sync::Mutex<BTreeSet<u32>>>,
         short_once: Arc<std::sync::atomic::AtomicBool>,
+        /// Connections it takes at once (one more is closed), how many it has, and how many it
+        /// closed so.
+        limit: Arc<std::sync::atomic::AtomicUsize>,
+        here: Arc<std::sync::atomic::AtomicUsize>,
+        refused: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl SlowFile {
@@ -2390,6 +2544,11 @@ mod tests {
             let port = listener.local_addr().unwrap().port();
             tokio::spawn(async move {
                 while let Ok((s, _)) = listener.accept().await {
+                    if self.here.load(SeqCst) >= self.limit.load(SeqCst) {
+                        self.refused.fetch_add(1, SeqCst);
+                        continue;
+                    }
+                    let one = Counted::new(&self.here);
                     let (mut rx, mut tx) = s.into_split();
                     let (send, mut sent) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
                     tokio::spawn(async move {
@@ -2404,6 +2563,7 @@ mod tests {
                     });
                     let me = self.clone();
                     tokio::spawn(async move {
+                        let _one = one;
                         let mut head = [0u8; 4];
                         while rx.read_exact(&mut head).await.is_ok() {
                             let n = (u32::from_be_bytes(head) & 0x7FFF_FFFF) as usize;
@@ -2462,6 +2622,9 @@ mod tests {
             most_waiting: Arc::default(),
             read_sizes: Arc::default(),
             short_once: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            limit: Arc::new(usize::MAX.into()),
+            here: Arc::default(),
+            refused: Arc::default(),
         };
         let port = server.clone().tcp().await;
         let fs = NfsFs::connect_via(&nfs_conn(port), closed_port().await)
@@ -2486,5 +2649,51 @@ mod tests {
         // A read in the middle still returns exactly what was asked for.
         let middle = f.read_at(300_000, 9).await.unwrap();
         assert_eq!(middle, data[300_000..300_009]);
+    }
+
+    /// The files of an upload were looked up and read one call after another. Now over a few
+    /// connections at once, and over those it gets from a server that takes fewer.
+    #[tokio::test]
+    async fn small_files_are_read_side_by_side_over_the_connections_there_are() {
+        use std::sync::atomic::Ordering::SeqCst;
+        for limit in [usize::MAX, 2, 1] {
+            let data: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+            let server = SlowFile {
+                data: Arc::new(data.clone()),
+                waiting: Arc::default(),
+                most_waiting: Arc::default(),
+                read_sizes: Arc::default(),
+                short_once: Arc::default(),
+                limit: Arc::new(usize::MAX.into()),
+                here: Arc::default(),
+                refused: Arc::default(),
+            };
+            let port = server.clone().tcp().await;
+            let fs = NfsFs::connect_via(&nfs_conn(port), closed_port().await)
+                .await
+                .unwrap();
+            // The one to the mount service is gone again.
+            while server.here.load(SeqCst) > 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            server.limit.store(limit, SeqCst);
+            let one = |n: usize| {
+                let (fs, data) = (&fs, &data);
+                async move {
+                    let f = fs.open(&format!("/a/b/{n}.bin")).await.unwrap();
+                    assert_eq!(&f.read_at(0, 1000).await.unwrap(), data);
+                }
+            };
+            futures_util::future::join_all((0..16).map(one)).await;
+            let most = server.most_waiting.load(SeqCst);
+            let may = limit.min(4);
+            assert!(
+                (may.min(2)..=may).contains(&most),
+                "{most} at once, not {may}"
+            );
+            let refused = server.refused.load(SeqCst);
+            assert!(refused <= 4 - may, "asked {refused} times");
+            assert_eq!(refused > 0, may < 4);
+        }
     }
 }

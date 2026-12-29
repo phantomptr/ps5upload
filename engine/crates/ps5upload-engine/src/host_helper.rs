@@ -60,6 +60,7 @@ pub(crate) enum Plan {
 pub(crate) fn seen_of(r: &Result<Value, anyhow::Error>) -> Seen {
     use ps5upload_ava1::console::{
         HELPER_DOWN_LOADER_DOWN_MESSAGE, HELPER_DOWN_LOADER_UP_MESSAGE, HELPER_NOT_AVA1,
+        POWER_LOSS_SCREEN_MESSAGE,
     };
     let e = match r {
         Ok(_) => return Seen::Up,
@@ -80,7 +81,7 @@ pub(crate) fn seen_of(r: &Result<Value, anyhow::Error>) -> Seen {
     };
     if detail == HELPER_DOWN_LOADER_UP_MESSAGE {
         Seen::DownLoaderUp
-    } else if detail == HELPER_DOWN_LOADER_DOWN_MESSAGE {
+    } else if detail == HELPER_DOWN_LOADER_DOWN_MESSAGE || detail == POWER_LOSS_SCREEN_MESSAGE {
         Seen::DownLoaderDown
     } else {
         Seen::Unknown

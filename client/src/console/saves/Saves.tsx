@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ArchiveRestore, Gamepad2, HardDriveDownload, RefreshCw, Square, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { ArchiveRestore, ArrowDownAZ, Clock, Gamepad2, HardDriveDownload, Pin, RefreshCw, Square, Trash2, X } from "lucide-react";
 import { formatBytes } from "../../lib/format";
 import { ApiError, call } from "../api";
 import { errorText, isWritableUsb, volumeLabel, type Message, type Volume } from "../home/Home";
@@ -33,6 +33,7 @@ import {
   usbBackupRoot,
 } from "./model";
 import { loadSaveSync, SaveSyncCard, type SyncEntry } from "./saveSync";
+import { loadSavesOrder, orderSaves, saveSavesOrder, togglePin, type SavesOrder } from "./view";
 
 /** A place backups can go: the internal drive, or a USB drive (#528). */
 export interface BackupPlace {
@@ -80,6 +81,10 @@ export interface SavesViewProps {
   places: BackupPlace[];
   place: string;
   onPlace: (root: string) => void;
+  /** The cards' order and the pinned games (#1396); `saves` comes in that order. */
+  order: SavesOrder;
+  onSort: () => void;
+  onPin: (titleId: string) => void;
   onUser: (id: string) => void;
   onOpen: (titleId: string | null) => void;
   onRefresh: () => void;
@@ -129,6 +134,8 @@ function Sheet({ s, p }: { s: SaveTitle; p: SavesViewProps }) {
   const busy = p.task !== null;
   const running = p.running?.titleId === s.titleId ? p.running : null;
   const current = p.sizes.get(sizeKey(s.titleId));
+  const pinned = p.order.pins.includes(s.titleId);
+  const place = p.places.find((x) => x.root === p.place);
   const close = useCallback(() => p.onOpen(null), [p]);
   return (
     <Modal label={name} className="cw-sheet cw-game-sheet cw-saves-sheet" onBack={close}>
@@ -138,92 +145,102 @@ function Sheet({ s, p }: { s: SaveTitle; p: SavesViewProps }) {
           <h2 className="cw-sheet-title">{name}</h2>
           <span className="cw-gcard-tags">
             {user ? <span className="cw-tag">{user.name}</span> : null}
+            {place ? (
+              <span className="cw-tag" data-shown-place={place.root}>
+                {t("cw_saves_place")} {place.label}
+              </span>
+            ) : null}
             {running ? <span className="cw-tag is-on">{t("cw_games_running")}</span> : null}
           </span>
         </div>
-      </div>
-      <dl className="cw-info">
-        <div>
-          <dt className="cw-dim">{t("cw_games_info_title_id")}</dt>
-          <dd className="cw-mono">{s.titleId}</dd>
-        </div>
-        <div>
-          <dt className="cw-dim">{t("cw_saves_info_current")}</dt>
-          <dd>{current != null ? formatBytes(current) : "…"}</dd>
-        </div>
-        <div>
-          <dt className="cw-dim">{t("cw_saves_info_kinds")}</dt>
-          <dd>{s.kinds.map(kindText).join(", ")}</dd>
-        </div>
-      </dl>
-      {running ? (
-        <div className="cw-msg is-error" role="status">
-          {t("cw_saves_running", { name })}
-          <button type="button" className="cw-focusable cw-button cw-msg-action is-danger" data-action="save-close-game" onClick={() => p.onAsk({ kind: "close", appId: running.appId })}>
-            <Square aria-hidden />
-            <span>{t("cw_home_close_game")}</span>
-          </button>
-        </div>
-      ) : null}
-      {p.task ? (
-        <p className="cw-msg" role="status">
-          {p.task.text}
-        </p>
-      ) : p.message ? (
-        <div className={`cw-msg ${p.message.tone === "error" ? "is-error" : "is-info"}`} role={p.message.tone === "error" ? "alert" : "status"}>
-          {p.message.text}
-        </div>
-      ) : null}
-      <div className="cw-saves-actions">
-        <button type="button" className="cw-focusable cw-button is-primary" data-action="save-backup" data-nav-default="" disabled={busy} onClick={() => p.onBackUp(s)}>
-          <HardDriveDownload aria-hidden />
-          <span>{t("cw_saves_back_up")}</span>
-        </button>
-      </div>
-      <h3 className="cw-libview-h3">
-        <ArchiveRestore aria-hidden />
-        <span>{list ? backupsText(list) : t("cw_games_loading")}</span>
-      </h3>
-      {list?.length ? (
-        <ul className="cw-libparts cw-saves-list">
-          {list.map((b) => {
-            const size = p.sizes.get(sizeKey(s.titleId, b.name));
-            return (
-              <li key={b.name} className="cw-libpart" data-backup={b.name}>
-                <div className="cw-libpart-text">
-                  <span className="cw-libpart-name">{when(b)}</span>
-                  {b.auto ? <span className="cw-tag">{t("cw_saves_auto")}</span> : null}
-                  <span className="cw-libpart-meta cw-dim">{size != null ? formatBytes(size) : "…"}</span>
-                </div>
-                <span className="cw-libpart-actions">
-                  <button
-                    type="button"
-                    className="cw-focusable cw-button"
-                    data-action="save-restore"
-                    disabled={busy || !!running}
-                    onClick={() => p.onAsk({ kind: "restore", backup: b })}
-                  >
-                    <ArchiveRestore aria-hidden />
-                    <span>{t("cw_saves_restore")}</span>
-                  </button>
-                  <button type="button" className="cw-focusable cw-button is-danger" data-action="save-delete" disabled={busy} onClick={() => p.onAsk({ kind: "delete", backup: b })}>
-                    <Trash2 aria-hidden />
-                    <span>{t("cw_saves_delete")}</span>
-                  </button>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      <p className="cw-dim cw-saves-where">
-        {t(p.place === BACKUP_ROOT ? "cw_saves_where" : "cw_saves_where_usb", { path: backupsDir(p.user ?? "", s.titleId, p.place) })}
-      </p>
-      <div className="cw-dialog-buttons">
-        <button type="button" className="cw-focusable cw-button" onClick={close}>
+        {/* Up here, and the backups scroll under it: with 100 of them a button below was far away (#1396). */}
+        <button type="button" className="cw-focusable cw-button" data-action="save-sheet-close" aria-label={t("cw_files_close")} onClick={close}>
           <X aria-hidden />
           <span>{t("cw_files_close")}</span>
         </button>
+      </div>
+      <div className="cw-saves-body">
+        <dl className="cw-info">
+          <div>
+            <dt className="cw-dim">{t("cw_games_info_title_id")}</dt>
+            <dd className="cw-mono">{s.titleId}</dd>
+          </div>
+          <div>
+            <dt className="cw-dim">{t("cw_saves_info_current")}</dt>
+            <dd>{current != null ? formatBytes(current) : "…"}</dd>
+          </div>
+          <div>
+            <dt className="cw-dim">{t("cw_saves_info_kinds")}</dt>
+            <dd>{s.kinds.map(kindText).join(", ")}</dd>
+          </div>
+        </dl>
+        {running ? (
+          <div className="cw-msg is-error" role="status">
+            {t("cw_saves_running", { name })}
+            <button type="button" className="cw-focusable cw-button cw-msg-action is-danger" data-action="save-close-game" onClick={() => p.onAsk({ kind: "close", appId: running.appId })}>
+              <Square aria-hidden />
+              <span>{t("cw_home_close_game")}</span>
+            </button>
+          </div>
+        ) : null}
+        {p.task ? (
+          <p className="cw-msg" role="status">
+            {p.task.text}
+          </p>
+        ) : p.message ? (
+          <div className={`cw-msg ${p.message.tone === "error" ? "is-error" : "is-info"}`} role={p.message.tone === "error" ? "alert" : "status"}>
+            {p.message.text}
+          </div>
+        ) : null}
+        <div className="cw-saves-actions">
+          <button type="button" className="cw-focusable cw-button is-primary" data-action="save-backup" data-nav-default="" disabled={busy} onClick={() => p.onBackUp(s)}>
+            <HardDriveDownload aria-hidden />
+            <span>{t("cw_saves_back_up")}</span>
+          </button>
+          <button type="button" className="cw-focusable cw-button" data-action="save-pin" aria-pressed={pinned} onClick={() => p.onPin(s.titleId)}>
+            <Pin aria-hidden />
+            <span>{t("cw_files_pin")}</span>
+          </button>
+        </div>
+        <h3 className="cw-libview-h3">
+          <ArchiveRestore aria-hidden />
+          <span>{list ? backupsText(list) : t("cw_games_loading")}</span>
+        </h3>
+        {list?.length ? (
+          <ul className="cw-libparts cw-saves-list">
+            {list.map((b) => {
+              const size = p.sizes.get(sizeKey(s.titleId, b.name));
+              return (
+                <li key={b.name} className="cw-libpart" data-backup={b.name}>
+                  <div className="cw-libpart-text">
+                    <span className="cw-libpart-name">{when(b)}</span>
+                    {b.auto ? <span className="cw-tag">{t("cw_saves_auto")}</span> : null}
+                    <span className="cw-libpart-meta cw-dim">{size != null ? formatBytes(size) : "…"}</span>
+                  </div>
+                  <span className="cw-libpart-actions">
+                    <button
+                      type="button"
+                      className="cw-focusable cw-button"
+                      data-action="save-restore"
+                      disabled={busy || !!running}
+                      onClick={() => p.onAsk({ kind: "restore", backup: b })}
+                    >
+                      <ArchiveRestore aria-hidden />
+                      <span>{t("cw_saves_restore")}</span>
+                    </button>
+                    <button type="button" className="cw-focusable cw-button is-danger" data-action="save-delete" aria-label={t("cw_saves_delete")} disabled={busy} onClick={() => p.onAsk({ kind: "delete", backup: b })}>
+                      <Trash2 aria-hidden />
+                      <span>{t("cw_saves_delete")}</span>
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        <p className="cw-dim cw-saves-where">
+          {t(p.place === BACKUP_ROOT ? "cw_saves_where" : "cw_saves_where_usb", { path: backupsDir(p.user ?? "", s.titleId, p.place) })}
+        </p>
       </div>
       {p.ask ? (
         <ConfirmDialog
@@ -269,6 +286,7 @@ export function SavesView(p: SavesViewProps) {
           <li key={s.titleId} className="cw-gcard-item">
             <button type="button" className="cw-focusable cw-gcard cw-libcard" data-save-key={`${p.user}/${s.titleId}`} onClick={() => p.onOpen(s.titleId)}>
               <Cover titleId={s.titleId} fallback={p.icons.get(s.titleId)} />
+              {p.order.pins.includes(s.titleId) ? <Pin className="cw-saves-pin" role="img" aria-label={t("cw_files_pinned_on")} /> : null}
               <span className="cw-libcard-name">{p.names.get(s.titleId) || s.titleId}</span>
               <span className="cw-libcard-meta cw-dim">{backupsText(p.backups.get(s.titleId)) || s.titleId}</span>
             </button>
@@ -288,14 +306,18 @@ export function SavesView(p: SavesViewProps) {
             </button>
           ))}
         </span>
-        <button type="button" className="cw-focusable cw-button" data-action="saves-refresh" disabled={!!p.task} onClick={p.onRefresh}>
+        <button type="button" className="cw-focusable cw-button" data-action="saves-sort" onClick={p.onSort}>
+          {p.order.sort === "backup" ? <Clock aria-hidden /> : <ArrowDownAZ aria-hidden />}
+          <span>{p.order.sort === "backup" ? t("cw_saves_sort_backup") : t("cw_games_sort_name")}</span>
+        </button>
+        <button type="button" className="cw-focusable cw-button cw-saves-refresh" data-action="saves-refresh" aria-label={t("cw_saves_refresh")} disabled={!!p.task} onClick={p.onRefresh}>
           <RefreshCw aria-hidden />
           <span>{t("cw_saves_refresh")}</span>
         </button>
       </div>
       {p.places.length > 1 ? (
         <div className="cw-toolbar" role="group" aria-label={t("cw_saves_place")}>
-          <span className="cw-dim">{t("cw_saves_place")}</span>
+          <span className="cw-dim cw-saves-place">{t("cw_saves_place")}</span>
           <span className="cw-saves-users">
             {p.places.map((pl) => (
               <button
@@ -374,6 +396,14 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
   const [icons, setIcons] = useState<Map<string, string>>(new Map());
   const [namesRead, setNamesRead] = useState(false);
   const [backups, setBackups] = useState<Map<string, Backup[]>>(new Map());
+  /** Every game's backups have been asked for: the cards can take their order. */
+  const [backupsRead, setBackupsRead] = useState(false);
+  const [order, setOrder] = useState(loadSavesOrder);
+  const changeOrder = (o: SavesOrder) => {
+    saveSavesOrder(o);
+    setOrder(o);
+  };
+  const ordered = useMemo(() => saves && orderSaves(saves, order, names, backupsRead ? backups : null), [saves, order, names, backupsRead, backups]);
   const [sizes, setSizes] = useState<Map<string, number>>(new Map());
   const [open, setOpen] = useState<string | null>(ctx.params?.title ?? null);
   const [ask, setAsk] = useState<SaveAsk | null>(null);
@@ -443,6 +473,7 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
         // unknown: the card says nothing
       }
     }
+    if (live.current && gen === loadGen.current) setBackupsRead(true);
   }, []);
 
   const loadUserSaves = useCallback(
@@ -450,6 +481,7 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
       const gen = ++loadGen.current;
       setSaves(null);
       setBackups(new Map());
+      setBackupsRead(false);
       setLoadError(null);
       try {
         const s = await loadSaves(u);
@@ -640,7 +672,10 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
       <SavesView
         users={users}
         user={user}
-        saves={saves}
+        saves={ordered}
+        order={order}
+        onSort={() => changeOrder({ ...order, sort: order.sort === "backup" ? "name" : "backup" })}
+        onPin={(id) => changeOrder(togglePin(order, id))}
         names={names}
         icons={icons}
         backups={backups}

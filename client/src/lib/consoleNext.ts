@@ -30,6 +30,8 @@ export type ConsoleState =
   | "helper-starting"
   /** The PS5 itself just started; it may be loading its own payloads. */
   | "console-starting"
+  /** On, but it seems to wait on its "The PS5 was not turned off properly" screen (#1386). */
+  | "power-loss"
   /** The helper runs and has not let this app in yet. */
   | "pairing"
   | "ready";
@@ -81,6 +83,8 @@ export function consoleStateOf(i: ConsoleNextInput): ConsoleState {
       return "helper-starting";
     case "console_starting":
       return "console-starting";
+    case "power_loss_screen":
+      return "power-loss";
     default:
       return "no-helper";
   }
@@ -109,6 +113,7 @@ export function consoleStateLabel(state: ConsoleState, tr: Translator): string {
       return tr("console_state_starting", undefined, "PS5 starting…");
     case "no-helper":
     case "no-loader":
+    case "power-loss":
       return tr("cs_card_helper_missing", undefined, "Helper not running");
     case "pairing":
       return tr("status_ps5_needs_pairing", undefined, "Needs pairing");
@@ -150,6 +155,15 @@ function actionFor(state: ConsoleState, canWake: boolean): ConsoleAction {
     default:
       return null;
   }
+}
+
+/** What to do about a PS5 that waits after a power cut. Seen on one console, so "seems to". */
+export function powerLossText(tr: Translator): string {
+  return tr(
+    "console_next_power_loss",
+    undefined,
+    "The PS5 is on, but it seems to wait on its “The PS5 was not turned off properly” screen: press the PS button on the controller, continue there, then run the jailbreak again.",
+  );
 }
 
 export function consoleNext(i: ConsoleNextInput, tr: Translator): ConsoleNext {
@@ -238,6 +252,8 @@ export function consoleNext(i: ConsoleNextInput, tr: Translator): ConsoleNext {
           "Start the standard elfldr on the PS5, for example in Payload Manager, then send the helper. This notices the loader by itself.",
         ),
       );
+    case "power-loss":
+      return say(tr("gate_payload_down_title", undefined, "Helper isn't running on the PS5"), powerLossText(tr));
     case "helper-starting":
       return say(
         tr("console_next_helper_starting_title", undefined, "The helper is starting"),

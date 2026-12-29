@@ -912,7 +912,7 @@ static int parse_json_file(const char *json, size_t json_len,
                     int64_t sv = 0;
                     int bv = 0;
                     split_ctx_t sc = {cf, m, 0, 0};
-                    if (json_num(me_buf, "section", &sv) == 0) sc.section = (int)sv;
+                    if (json_num(me_buf, "section", &sv) == 0) sc.section = cj_loc_module(me_buf, (int)sv);
                     if (json_bool(me_buf, "absolute", &bv) == 0) sc.absolute = bv;
                     char offset[32] = "";
                     cj_str(me_buf, "offset", offset, sizeof offset);

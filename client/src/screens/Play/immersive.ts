@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "../../lib/invokeLogged";
 import { isAndroid, isIOS, isMacOrLinuxDesktop, isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { log } from "../../state/logs";
 
 /**
  * Full screen for Remote Play on phones, tablets and computers.
@@ -110,6 +111,45 @@ export async function focusForControllers(): Promise<string | null> {
  *  already (or nothing was asked), else who had the keyboard and the controllers before. */
 export function focusTakenFrom(was: string | null): string | null {
   return !was || was === "webview" ? null : was;
+}
+
+/** How often the page's focus is looked at during a stream. */
+export const FOCUS_CHECK_MS = 1000;
+/** When the log says which controllers the page sees, after a stream started. */
+export const PADS_SAID_MS = 10_000;
+
+/** Something on the page takes typing: the focus is its own. */
+function typing(): boolean {
+  const el = document.activeElement;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable);
+}
+
+/** While a stream runs (#1400: an iPad's controller did nothing after the app was started again).
+ *  The iPhone and iPad app: a page without the focus gets no controller, and asking once when Play
+ *  opens can come too early, so it is asked again while the page has none. Every app and browser: ten
+ *  seconds in, the log says which controllers the page sees, so a report shows whether one was there.
+ *  Answers the clean-up. */
+export function watchControllers(pads: () => ReadonlyArray<Gamepad | null>): () => void {
+  let asked = 0;
+  const look = () => {
+    if (!inIosApp() || document.visibilityState !== "visible" || document.hasFocus() || typing()) return;
+    asked++;
+    void focusForControllers();
+  };
+  look();
+  const timer = window.setInterval(look, FOCUS_CHECK_MS);
+  const said = window.setTimeout(() => {
+    const names = pads().flatMap((g) => (g?.connected ? [g.id] : []));
+    log.info(
+      "remote-play",
+      `controllers: ${names.length ? names.join(", ") : "the page sees none"}; the page ${document.hasFocus() ? "has" : "does not have"} the focus` +
+        (asked ? `, asked for it ${asked} times` : ""),
+    );
+  }, PADS_SAID_MS);
+  return () => {
+    window.clearInterval(timer);
+    window.clearTimeout(said);
+  };
 }
 
 /** The iOS and Mac apps: ask for the controller's PS button for the page rather than the

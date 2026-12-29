@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "La sauvegarde du {when} est revenue. Celle qu’elle a remplacée est conservée comme sauvegarde sur le stockage interne.",
   "cw_saves_restoring": "Restauration de la partie de {name}…",
   "cw_saves_running": "{name} est en cours. Fermez-le avant de restaurer une sauvegarde.",
+  "cw_saves_sort_backup": "Dernière copie",
   "cw_saves_title": "Sauvegardes",
   "cw_saves_where": "Conservées sur cette PS5 dans {path}",
   "cw_saves_where_usb": "Conservées sur la clé USB dans {path}",

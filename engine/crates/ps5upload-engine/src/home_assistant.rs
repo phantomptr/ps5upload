@@ -711,7 +711,12 @@ fn firmware(v: &str) -> String {
 impl Real {
     fn see(&mut self, host: &str) -> Option<Seen> {
         let name = Some(crate::alerts::console_name(host)).filter(|n| !n.is_empty());
-        let Ok(d) = ps5upload_core::ddp::probe(host, Duration::from_millis(1500)) else {
+        let said = ps5upload_core::ddp::probe(host, Duration::from_millis(1500));
+        // Waiting on its power loss screen (#1386) it says nothing about itself: like no answer.
+        let Some(d) = said
+            .ok()
+            .filter(|d| d.code != ps5upload_core::ddp::CODE_POWER_LOSS_SCREEN)
+        else {
             // Never answered: nothing to call it by. Answered before: off, once it is sure.
             let (misses, last) = self.quiet.get_mut(host)?;
             *misses += 1;

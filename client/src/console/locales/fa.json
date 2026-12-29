@@ -1445,6 +1445,7 @@
   "cw_saves_restored": "ذخیرهٔ {when} برگشت. ذخیره‌ای که جایگزین شد به‌صورت پشتیبان روی درایو داخلی نگه داشته شده است.",
   "cw_saves_restoring": "در حال بازگردانی ذخیرهٔ {name}…",
   "cw_saves_running": "{name} در حال اجراست. پیش از بازگردانی ذخیره آن را ببندید.",
+  "cw_saves_sort_backup": "آخرین پشتیبان",
   "cw_saves_title": "ذخیره‌ها",
   "cw_saves_where": "روی این PS5 در {path}",
   "cw_saves_where_usb": "روی درایو USB در {path} نگه داشته می‌شود",

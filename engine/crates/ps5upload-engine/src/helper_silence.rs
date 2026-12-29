@@ -8,8 +8,8 @@
 //! - after a send that reached the console ([`after_send`]), it watches the status checks the
 //!   engine already runs (`GET /api/ps5/status`, nothing new is sent to the console and the loader
 //!   is never asked). When, within [`WATCH`] of the send's end and before the new helper answered,
-//!   a check finds the console not answering at all (DDP and the helper's port both silent, which
-//!   also means the loader is gone), it records a `helper_send_silence` event: in the engine log,
+//!   the checks begin to find the console not answering at all (DDP and the helper's port both
+//!   silent, which also means the loader is gone) and go on so for [`CONFIRM`], it records a `helper_send_silence` event: in the engine log,
 //!   in the event journal and in the bug report's feature summary ([`diag_summary`]), with the
 //!   helper versions, the console's firmware and model, the bytes sent, the seconds from the send
 //!   to the silence, the other payloads seen running and whether the send was automatic. Never an
@@ -33,6 +33,10 @@ use crate::helper_send::Refusal;
 
 /// How long after a send's end a console that stops answering counts as gone silent by it.
 pub(crate) const WATCH: Duration = Duration::from_secs(90);
+/// How long nothing at all must answer before that counts: a console that hangs never answers again,
+/// and one missed answer while a helper is replaced means nothing (#1403: reported 1 s after a send,
+/// the new helper was up 2 s later, and the person restarted the PS5 for it).
+pub(crate) const CONFIRM: Duration = Duration::from_secs(20);
 /// How long unattended sends stay off for a console that went silent after one (a person's
 /// successful send ends it sooner).
 pub(crate) const HOLD: Duration = Duration::from_secs(30 * 60);
@@ -99,6 +103,8 @@ struct Watch {
     facts: SendFacts,
     old_version: Option<String>,
     old_instance: Option<u64>,
+    /// Since when no check found anything answering.
+    silent_since: Option<Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -110,6 +116,8 @@ struct Console {
     /// Something answered from the console again since that silence.
     answered_since: bool,
     hold_until: Option<Instant>,
+    /// The end of a hold that an earlier run of the app left (Unix ms): news it has told already.
+    reloaded_until: Option<u64>,
 }
 
 struct Book {
@@ -130,6 +138,7 @@ fn book() -> MutexGuard<'static, Book> {
             .map(|(k, until)| {
                 let c = Console {
                     hold_until: Some(Instant::now() + Duration::from_millis(until - now)),
+                    reloaded_until: Some(until),
                     ..Console::default()
                 };
                 (k, c)
@@ -214,6 +223,7 @@ pub(crate) fn after_send(console: &str, facts: SendFacts) {
         ended: Instant::now(),
         old_version: c.known.version.clone(),
         old_instance: facts.instance_before.or(c.known.instance),
+        silent_since: None,
         facts,
     });
 }
@@ -228,7 +238,8 @@ pub(crate) fn after_status_ok(console: &str, status: &Value) {
         .get("version")
         .and_then(Value::as_str)
         .map(str::to_string);
-    if let Some(w) = &c.watch {
+    if let Some(w) = &mut c.watch {
+        w.silent_since = None;
         let new_one = w.old_instance.is_none() || instance != w.old_instance;
         if new_one {
             c.watch = None;
@@ -258,8 +269,15 @@ pub(crate) fn after_status_failed(
         let mut b = book();
         // Only a console a send was watched for: a failed check of any other address adds nothing.
         let c = b.consoles.get_mut(&key(console))?;
-        let w = c.watch.as_ref()?;
-        let after = w.ended.elapsed();
+        let w = c.watch.as_mut()?;
+        let unreachable = power == Some(ps5upload_core::ddp::Power::Unreachable);
+        if !unreachable {
+            w.silent_since = None;
+        }
+        let after = w
+            .silent_since
+            .unwrap_or_else(Instant::now)
+            .duration_since(w.ended);
         if after > WATCH {
             crate::log_info!(
                 "helper send: no new helper had answered when a check failed {} s after the \
@@ -270,7 +288,10 @@ pub(crate) fn after_status_failed(
             c.watch = None;
             return None;
         }
-        if power != Some(ps5upload_core::ddp::Power::Unreachable) {
+        if !unreachable {
+            return None;
+        }
+        if w.silent_since.get_or_insert_with(Instant::now).elapsed() < CONFIRM {
             return None;
         }
         let w = c.watch.take()?;
@@ -422,14 +443,15 @@ pub(crate) fn current(console: &str) -> Value {
         if !held {
             return Value::Null;
         }
-        let left = c
-            .hold_until
-            .and_then(|u| u.checked_duration_since(Instant::now()))
-            .unwrap_or_default();
-        let at = (now_ms() + left.as_millis() as u64).saturating_sub(HOLD.as_millis() as u64);
+        // The same time at every read, and "answered": the person was told when it happened. Worked
+        // out anew each time, it was a new event to the app every 10 s (#1403).
+        let at = c
+            .reloaded_until
+            .unwrap_or_default()
+            .saturating_sub(HOLD.as_millis() as u64);
         return json!({
             "silence": { "at_unix_ms": at, "sent_by": "automatic", "seconds_after_send": 0 },
-            "answered_since": false,
+            "answered_since": true,
             "held": true,
         });
     };
@@ -481,6 +503,19 @@ pub(crate) fn tests_age_send(host: &str, by: Duration) {
         .and_then(|c| c.watch.as_mut())
     {
         w.ended = w.ended.checked_sub(by).unwrap_or(w.ended);
+    }
+}
+
+/// Test seam: as if nothing had answered from `host` for `by` longer than it has.
+#[cfg(test)]
+pub(crate) fn tests_age_silence(host: &str, by: Duration) {
+    if let Some(at) = book()
+        .consoles
+        .get_mut(&key(host))
+        .and_then(|c| c.watch.as_mut())
+        .and_then(|w| w.silent_since.as_mut())
+    {
+        *at = at.checked_sub(by).unwrap_or(*at);
     }
 }
 
@@ -554,6 +589,49 @@ mod tests {
                 "ps5_kernel": "r229358/releases/13.60 Jul 17 2026 02:16:29" })
     }
 
+    /// Nothing answers from `host`, and goes on so for [`CONFIRM`].
+    fn stays_silent(host: &str) -> Option<Silence> {
+        assert!(
+            after_status_failed(host, Some(Power::Unreachable)).is_none(),
+            "one check that nothing answered says nothing yet"
+        );
+        tests_age_silence(host, CONFIRM);
+        after_status_failed(host, Some(Power::Unreachable))
+    }
+
+    /// #1403: one missed answer 1 s after the send, and the new helper up 2 s later. It was told as
+    /// "stopped answering", and the person restarted the PS5.
+    #[test]
+    fn a_console_that_answers_again_did_not_go_silent() {
+        let host = "silence-moment.invalid";
+        tests_forget(host);
+        let sent = || {
+            after_send(
+                host,
+                SendFacts {
+                    complete: true,
+                    via_loader: true,
+                    instance_before: Some(1),
+                    ..Default::default()
+                },
+            )
+        };
+        sent();
+        assert!(after_status_failed(host, Some(Power::Unreachable)).is_none());
+        after_status_ok(host, &helper(2, "14.0.14"));
+        tests_age_silence(host, CONFIRM);
+        assert!(after_status_failed(host, Some(Power::Unreachable)).is_none());
+        assert!(current(host).is_null());
+        assert!(auto_send_refusal(host).is_none());
+        // Something else on it answers in between: counted from the start again.
+        sent();
+        assert!(after_status_failed(host, Some(Power::Unreachable)).is_none());
+        tests_age_silence(host, CONFIRM);
+        assert!(after_status_failed(host, Some(Power::Awake)).is_none());
+        assert!(stays_silent(host).is_some());
+        tests_forget(host);
+    }
+
     /// One test, run in order on one console name, so no other test's send shares its record.
     #[test]
     fn a_console_that_goes_silent_after_a_send_is_recorded_and_held() {
@@ -611,7 +689,7 @@ mod tests {
         assert!(after_status_failed(host, Some(Power::Awake)).is_none());
         // The old helper (same instance) answering is not the new one starting.
         after_status_ok(host, &helper(2, "13.0.7"));
-        let s = after_status_failed(host, Some(Power::Unreachable)).expect("the event");
+        let s = stays_silent(host).expect("the event");
         assert_eq!(s.helper_from.as_deref(), Some("13.0.7"));
         assert_eq!(s.firmware.as_deref(), Some("13.60"));
         assert_eq!(s.model.as_deref(), Some("CFI-7016"));
@@ -675,7 +753,7 @@ mod tests {
                 instance_before: Some(4),
             },
         );
-        let s = after_status_failed(host, Some(Power::Unreachable)).expect("the event");
+        let s = stays_silent(host).expect("the event");
         assert_eq!(s.sent_by, "automatic");
         assert!(auto_send_refusal(host).is_some());
         tests_end_hold(host);
@@ -713,7 +791,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let s = after_status_failed(host, Some(Power::Unreachable)).unwrap();
+        let s = stays_silent(host).unwrap();
         assert!(!s.send_complete);
         assert!(describe(&s).contains("(the stream broke)"));
         assert!(describe(&s).contains("other payloads: not read"));
@@ -738,12 +816,17 @@ mod tests {
             key(host),
             Console {
                 hold_until: Some(Instant::now() + Duration::from_secs(60)),
+                reloaded_until: Some(now_ms() + 60_000),
                 ..Console::default()
             },
         );
         let v = current(host);
         assert_eq!(v["held"], true);
         assert!(v["silence"]["at_unix_ms"].as_u64().is_some());
+        // Old news, and the same at every read: the app told it anew every 10 s (#1403).
+        assert_eq!(v["answered_since"], true);
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(v, current(host));
         tests_forget(host);
         assert!(current(host).is_null());
     }

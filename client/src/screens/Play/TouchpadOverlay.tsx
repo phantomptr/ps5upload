@@ -6,8 +6,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Gamepad2, Keyboard, Menu, Mouse, X } from "lucide-react";
 
+import { findLayout, useKeyLayouts } from "../../state/keyLayouts";
 import { useTr } from "../../state/lang";
 import { KeyLayer } from "./KeyLayer";
+import { KeyLayoutSwitch } from "./KeyLayoutSwitch";
 import { onAway } from "../../lib/away";
 import { PasteTyper, readPaste } from "../../lib/pasteTyper";
 import { takeAndroidMouse } from "../../lib/androidMouse";
@@ -692,64 +694,70 @@ export function TouchpadOverlay({
 }) {
   const tr = useTr();
   const [tips, setTips] = useState(true);
+  // The keys stand where the tips would.
+  const keysOn = useKeyLayouts((s) => findLayout(s.mine, s.chosen) !== null);
   useEffect(() => {
     const id = window.setTimeout(() => setTips(false), 8000);
     return () => window.clearTimeout(id);
   }, []);
   return (
-    <TouchpadSurface
-      sink={input}
-      speed={speed}
-      reverseScroll={reverseScroll}
-      className={`absolute z-10 ${deck ? "inset-x-0 bottom-0 border-t border-white/10 bg-white/[0.03]" : "inset-0"}`}
-      style={deck ? { top: deckTop } : undefined}
-    >
-      {problem ? (
-        <p
-          role="status"
-          className="pointer-events-none absolute left-1/2 top-1/2 w-max max-w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-black/75 px-3 py-2 text-center text-xs leading-5 text-white"
-          data-testid="rp-touchpad-problem"
-        >
-          {problem}
-        </p>
-      ) : (
-        tips && (
-          <TouchpadTips
-            className="left-1/2 w-max max-w-[min(30rem,calc(100%-2rem))] -translate-x-1/2 rounded-xl bg-black/60 px-3 py-2 text-white/85"
-            testId="rp-touchpad-tips"
-          />
-        )
-      )}
-      {/* The person's own keys (#1200), chosen on the Touchpad & keyboard page. */}
-      <KeyLayer sink={problem ? null : input} top="3rem" />
-      <div
-        className="absolute flex items-center gap-2"
-        style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
+    <>
+      <TouchpadSurface
+        sink={input}
+        speed={speed}
+        reverseScroll={reverseScroll}
+        className={`absolute z-10 ${deck ? "inset-x-0 bottom-0 border-t border-white/10 bg-white/[0.03]" : "inset-0"}`}
+        style={deck ? { top: deckTop } : undefined}
       >
-        <PhoneKeyboardButton
-          sink={input}
-          onUntypeable={onUntypeable}
-          remembered={keyboardOpen}
-          onRemember={onKeyboardOpen}
-        />
-      </div>
-      {onMenu && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onMenu();
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-          aria-label={tr("rp_menu", undefined, "Menu")}
-          aria-haspopup="dialog"
-          className="absolute left-1/2 flex h-[26px] w-[44px] -translate-x-1/2 items-center justify-center rounded-full border border-white/40 bg-black/40 text-white"
-          style={{ bottom: "max(12px, env(safe-area-inset-bottom))" }}
-          data-testid="rp-menu-handle"
+        {problem ? (
+          <p
+            role="status"
+            className="pointer-events-none absolute left-1/2 top-1/2 w-max max-w-[min(22rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-black/75 px-3 py-2 text-center text-xs leading-5 text-white"
+            data-testid="rp-touchpad-problem"
+          >
+            {problem}
+          </p>
+        ) : (
+          tips &&
+          !keysOn && (
+            <TouchpadTips
+              className="left-1/2 w-max max-w-[min(30rem,calc(100%-2rem))] -translate-x-1/2 rounded-xl bg-black/60 px-3 py-2 text-white/85"
+              testId="rp-touchpad-tips"
+            />
+          )
+        )}
+        {/* The person's own keys (#1200), chosen on the Touchpad & keyboard page. */}
+        <KeyLayer sink={problem ? null : input} top="3rem" />
+        <div
+          className="absolute flex items-center gap-2"
+          style={{ right: "max(12px, env(safe-area-inset-right))", bottom: "max(12px, env(safe-area-inset-bottom))" }}
         >
-          <Menu size={15} strokeWidth={2} aria-hidden />
-        </button>
-      )}
-    </TouchpadSurface>
+          <PhoneKeyboardButton
+            sink={input}
+            onUntypeable={onUntypeable}
+            remembered={keyboardOpen}
+            onRemember={onKeyboardOpen}
+          />
+        </div>
+        {onMenu && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMenu();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            aria-label={tr("rp_menu", undefined, "Menu")}
+            aria-haspopup="dialog"
+            className="absolute left-1/2 flex h-[26px] w-[44px] -translate-x-1/2 items-center justify-center rounded-full border border-white/40 bg-black/40 text-white"
+            style={{ bottom: "max(12px, env(safe-area-inset-bottom))" }}
+            data-testid="rp-menu-handle"
+          >
+            <Menu size={15} strokeWidth={2} aria-hidden />
+          </button>
+        )}
+      </TouchpadSurface>
+      <KeyLayoutSwitch on={!!input && !problem} side="right" past="3.25rem" />
+    </>
   );
 }

@@ -1,5 +1,6 @@
 import type { NpState, ProfileInfo, ProfileSlot } from "../../api/ps5";
 import { createLatest } from "../../lib/latest";
+import { idIsZero } from "./userSlots";
 
 /** The Payloads catalogue entry for earthonion's np-fake-signin. */
 export const NP_FAKE_SIGNIN_ID = "np-fake-signin";
@@ -25,10 +26,6 @@ export type NpSignInReadiness =
   /** The slot exists but has no account id: offline activation first. */
   | { kind: "not_activated"; username: string; slot: number }
   | { kind: "ready"; username: string; slot: number };
-
-function idIsZero(id: string): boolean {
-  return !/[1-9a-f]/i.test(id.replace(/^0x/i, ""));
-}
 
 export function npSignInReadiness(info: ProfileInfo | null): NpSignInReadiness {
   if (!info) return { kind: "loading" };

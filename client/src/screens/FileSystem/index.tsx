@@ -325,6 +325,8 @@ import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from ".
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 import { jobLiveFromSnapshot } from "../../lib/jobLive";
+import { isRemotePath } from "../../lib/remotePath";
+import { savingHereText } from "../../lib/savingHere";
 
 function parent(p: string): string {
   if (p === "/" || p === "") return "/";
@@ -3337,6 +3339,7 @@ export default function FileSystemScreen() {
       jobId,
       {
         isLive,
+        goesOn: !asZip && !server && !isRemotePath(dest),
         onProgress: (p) => fsDownload.setProgress(p),
         onLostContact: (e) => fsDownload.setLostContact(e),
         onDone: () => {
@@ -6352,6 +6355,7 @@ function DownloadOpBanner({
   const totalBytes = useFsDownloadOpStore(
     (s) => downloadForHost(s, host).totalBytes,
   );
+  const saving = useFsDownloadOpStore((s) => downloadForHost(s, host).saving);
   const lostContact = useFsDownloadOpStore(
     (s) => downloadForHost(s, host).lostContact,
   );
@@ -6405,12 +6409,18 @@ function DownloadOpBanner({
           </span>
         )}
         {/* Speed over the last seconds and the time left (#981), not an average since the start. */}
-        <RateFigures
-          id={`download:${rootName}:${startedAtMs}`}
-          done={bytesReceived}
-          total={totalBytes}
-          className="text-[var(--color-muted)]"
-        />
+        {saving ? (
+          <span className="text-[var(--color-warn)]" role="status" data-testid="fs-download-saving">
+            {savingHereText(saving)}
+          </span>
+        ) : (
+          <RateFigures
+            id={`download:${rootName}:${startedAtMs}`}
+            done={bytesReceived}
+            total={totalBytes}
+            className="text-[var(--color-muted)]"
+          />
+        )}
       </div>
 
       {lostContact && (

@@ -7,6 +7,7 @@
  * an upload; see `autoRedeployGuard.test.ts` for the ones already paid for.
  */
 
+import type { LoaderState } from "../api/ps5";
 import type { HostPower } from "./consolePower";
 import { sessionNeedsAttention, type SessionState } from "./consoleSession";
 import { STATUS_SLOW_REASON } from "./statusSchedule";
@@ -60,6 +61,8 @@ export function autoRedeployDecision(input: {
    *  helper cannot start until someone wakes it: probing it every 15 s all night only
    *  costs the console connects. The normal flow resumes once it reads awake again. */
   power?: HostPower;
+  /** What the last check knew of the payload loader. */
+  loader?: LoaderState | null;
   /** How long ago the last helper was delivered to this console (null: none this run). Past the
    *  brake, a send is allowed again once this reaches REDEPLOY_GAVE_UP_RETRY_MS. */
   lastDeliveredAgoMs?: number | null;
@@ -77,6 +80,8 @@ export function autoRedeployDecision(input: {
   if (input.stopped) return "hold";
   // Asleep: the wake is the user's to make, and the helper is sent after it.
   if (input.power === "rest") return "hold";
+  // Waiting after a power cut for someone to continue on its screen (#1386): nothing there takes it.
+  if (input.loader === "power_loss_screen") return "hold";
   if (input.delivered >= MAX_REDEPLOYS_WITHOUT_RECOVERY) {
     const ago = input.lastDeliveredAgoMs;
     return ago != null && ago >= REDEPLOY_GAVE_UP_RETRY_MS ? "redeploy" : "hold";
