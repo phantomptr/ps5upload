@@ -18,8 +18,15 @@ describe("times in a browser that knows its zone (#928)", () => {
     expect(formatDate(Date.UTC(2026, 9, 21, 1, 30), "pt-BR")).toBe("20/10/2026");
   });
 
-  it("is never moved by the console's zone", () => {
+  it("is never moved by the console's zone on another device", () => {
+    setConsoleZone(9 * 60, false);
+    expect(formatDateTime(MADE, "pt-BR")).toBe("25/11/2026, 07:25:59");
+  });
+
+  it("on the console, Settings › Time zone wins over what its browser says", () => {
     setConsoleZone(9 * 60, true);
+    expect(formatDateTime(MADE, "pt-BR")).toBe("25/11/2026, 19:25:59");
+    setConsoleZone(-180, true);
     expect(formatDateTime(MADE, "pt-BR")).toBe("25/11/2026, 07:25:59");
   });
 

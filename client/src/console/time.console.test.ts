@@ -2,7 +2,7 @@
 // before any Date use.
 (globalThis as unknown as { process: { env: Record<string, string> } }).process.env.TZ = "UTC";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { backupName, parseBackupName } from "./saves/model";
 import { formatDate, formatDateTime, formatZone, setConsoleZone, stepZone, timeInZone, ZONE_OFFSETS } from "./time";
@@ -64,6 +64,38 @@ describe("times on the PS5's own browser (#928)", () => {
     expect(formatDateTime(parseBackupName(name)!.when, "pt-BR")).toBe("27/11/2026, 03:01:53"); // the bug
     setConsoleZone(RECIFE, true);
     expect(formatDateTime(parseBackupName(name)!.when, "pt-BR")).toBe("27/11/2026, 00:01:53");
+  });
+
+  it("is right in a browser that names the right offset and still writes in UTC (a backup of 17:02 in China read 09:02)", () => {
+    const made = Date.UTC(2026, 11, 26, 9, 2, 0);
+    const offset = vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-480);
+    try {
+      expect(new Date(made).toLocaleString("zh-CN")).toBe("2026/12/26 09:02:00"); // what it writes
+      setConsoleZone(480, true);
+      expect(formatDateTime(made, "zh-CN")).toBe("2026/12/26 17:02:00");
+      expect(formatDate(Date.UTC(2026, 11, 26, 20), "zh-CN")).toBe("2026/12/27");
+      // Another zone by hand: that one.
+      setConsoleZone(540, true);
+      expect(formatDateTime(made, "zh-CN")).toBe("2026/12/26 18:02:00");
+    } finally {
+      offset.mockRestore();
+    }
+  });
+
+  it("keeps the summer time of the date shown, where the browser agrees with the console about today", () => {
+    // Berlin in winter: today is +1, a day in July +2.
+    const offset = vi.spyOn(Date.prototype, "getTimezoneOffset").mockImplementation(function (this: Date) {
+      return this.getUTCMonth() === 6 ? -120 : -60;
+    });
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 26) });
+    try {
+      setConsoleZone(60, true);
+      expect(formatDateTime(Date.UTC(2026, 6, 1, 10, 0, 0), "en-GB")).toBe("01/07/2026, 12:00:00");
+      expect(formatDateTime(Date.UTC(2026, 11, 1, 10, 0, 0), "en-GB")).toBe("01/12/2026, 11:00:00");
+    } finally {
+      vi.useRealTimers();
+      offset.mockRestore();
+    }
   });
 
   it("names and steps through the offsets real zones use", () => {

@@ -12,6 +12,7 @@ What's new in ps5upload, written for humans.
 - **"Shut down this computer when everything is done" waits for a running save backup.** It didn't know about backups that the schedule or another window had started. An automatic update of the app waits too, and the question before you restart the engine names the backup.
 - **Text in the "Backup progress" window no longer touches the edge (#1413).** The same is fixed in about twenty other windows, for example when you move, extract or rename a file, or clean up.
 - **FAQ: what to do when the Windows setup says "Failed to install WebView2".** The setup gets it from Microsoft, and that can fail without internet or on an old Windows. The FAQ says where to get it by hand.
+- **PS5 Minion on the TV: save backups show the right time.** On some PS5s they showed the time in UTC, so a backup of 17:02 in China read 09:02, and **Settings › Time zone** changed nothing. The backups themselves were fine, only the time shown was wrong. Not tried on a real PS5.
 
 ## 14.0.15
 
