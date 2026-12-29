@@ -4269,6 +4269,10 @@ from its row. Account slots that hold no user are listed under **Other account s
 the PS5 to see a new avatar or name there. To add a user, do it on the PS5: Switch User, then Add
 User.
 
+**Q: There is a white tick next to my name on the PS5 since I changed the avatar.**
+Older versions of PS5Upload marked the profile as officially verified by mistake. Update the app,
+apply your avatar once more in **Accounts › Users**, and restart the PS5.
+
 **Q: The PS5 won't let me turn on its own Remote Play setting.**
 The PS5 offers Settings › System › Remote Play only to an account signed in to PlayStation
 Network. Open **Accounts** › **Sign in to PlayStation Network (offline)**: it checks that the
