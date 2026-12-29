@@ -134,6 +134,7 @@ export default function UsbAutoloaderModal({
       title={tr("usb_wizard_title_v2", undefined, "USB payload stick")}
       titleIcon={<HardDrive size={16} />}
       size="xl"
+      bodyClassName=""
     >
       <div className="space-y-5 p-5 text-sm">
         {mobile ? (

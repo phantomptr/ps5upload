@@ -191,6 +191,7 @@ export function CreateDriveDialog({
           </Button>
         </div>
       }
+      bodyClassName=""
     >
       <div className="space-y-5 px-5 py-4">
         <section className="space-y-1">
@@ -358,6 +359,7 @@ export function JoinDriveDialog({
           </Button>
         </div>
       }
+      bodyClassName=""
     >
       <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-[var(--color-muted)]">
@@ -480,6 +482,7 @@ export function PasswordDialog({
           </Button>
         </div>
       }
+      bodyClassName=""
     >
       <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-[var(--color-muted)]">

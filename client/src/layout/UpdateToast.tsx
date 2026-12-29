@@ -77,6 +77,7 @@ export function ReleaseNotesDialog({
           </Button>
         </>
       }
+      bodyClassName=""
     >
       <div className="max-h-[60vh] overflow-auto p-4 text-sm">
         <ReleaseNotesBody version={version} notes={notes} />

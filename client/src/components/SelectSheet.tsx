@@ -58,7 +58,7 @@ export function SelectSheet() {
   const name = nameOf(select);
   // In full screen only what is inside that element shows.
   return createPortal(
-    <Modal open onClose={() => setSelect(null)} title={name} ariaLabel={name} size="sm" variant="sheet" onTop>
+    <Modal open onClose={() => setSelect(null)} title={name} ariaLabel={name} size="sm" variant="sheet" onTop bodyClassName="p-3">
       <ul role="listbox" aria-label={name} className="flex flex-col gap-1">
         {Array.from(select.options)
           .filter((o) => !o.hidden)

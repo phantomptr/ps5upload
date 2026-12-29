@@ -196,7 +196,7 @@ export function InviteSheet({
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title={tr("cs_invite_title", { name }, "Invite a device to {name}")} size="md">
+    <Modal open={open} onClose={onClose} title={tr("cs_invite_title", { name }, "Invite a device to {name}")} size="md" bodyClassName="">
       <InviteView
         invite={invite}
         loading={loading}

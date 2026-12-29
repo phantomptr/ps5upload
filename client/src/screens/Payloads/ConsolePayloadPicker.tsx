@@ -87,6 +87,7 @@ export function ConsolePayloadPicker({
           </Button>
         </>
       }
+      bodyClassName=""
     >
       <div className="grid gap-2 p-5">
         <p className="text-xs text-[var(--color-muted)]">

@@ -51,7 +51,7 @@ export function PlayTimeEdit({
   };
 
   return (
-    <Modal open onClose={onClose} title={tr("play_card_title", undefined, "Play time")} size="sm">
+    <Modal open onClose={onClose} title={tr("play_card_title", undefined, "Play time")} size="sm" bodyClassName="">
       <form
         className="space-y-4 px-6 py-4"
         data-testid="play-time-edit"

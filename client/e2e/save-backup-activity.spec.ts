@@ -101,6 +101,11 @@ for (const size of [
     await expect(view).toContainText("31 of 113 saves");
     // The address keeps no trace of it: the next start opens Save Data, not this window.
     await expect(page).toHaveURL(/\/saves$/);
+    // Its text keeps clear of the window's edges (#1413).
+    const panel = (await page.getByRole("dialog").boundingBox())!;
+    const text = (await view.boundingBox())!;
+    expect(text.x - panel.x).toBeGreaterThanOrEqual(16);
+    expect(panel.x + panel.width - (text.x + text.width)).toBeGreaterThanOrEqual(16);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/save-backup-progress-${size.name}.png` });
 
     await page.getByRole("dialog").getByRole("button", { name: "Cancel backup" }).click();

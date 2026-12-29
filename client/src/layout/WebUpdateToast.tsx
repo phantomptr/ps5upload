@@ -100,7 +100,7 @@ export function WebUpdateHowTo({
   const playing = readFriendsNow(update);
   const who = friendsList(playing.friends, lang, tr("room_friends_generic", undefined, "Friends"));
   return (
-    <Modal open onClose={onClose} title={tr("whats_new_in", { version }, `What's new in v${version}`)} size="xl">
+    <Modal open onClose={onClose} title={tr("whats_new_in", { version }, `What's new in v${version}`)} size="xl" bodyClassName="">
       <div className="max-h-[60vh] overflow-auto p-4 text-sm">
         {playing.friends.length > 0 && (
           <p className="mb-3 text-[var(--color-warn)]" data-testid="web-update-friends">

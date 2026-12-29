@@ -719,6 +719,7 @@ function ActivityDetailModal({
       title={entry.label}
       titleIcon={<OutcomeIcon outcome={entry.outcome} />}
       size="md"
+      bodyClassName=""
     >
       <div className="p-4">
         <dl className="space-y-1.5 text-xs">

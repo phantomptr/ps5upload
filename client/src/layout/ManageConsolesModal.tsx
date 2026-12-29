@@ -40,7 +40,7 @@ export function ManageConsolesModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal open onClose={onClose} title={tr("roster_manage_title", undefined, "Manage PS5s")} size="md">
+    <Modal open onClose={onClose} title={tr("roster_manage_title", undefined, "Manage PS5s")} size="md" bodyClassName="">
       <div className="p-4 text-sm" data-testid="roster-manage-modal">
         <ul className="space-y-2" ref={listRef}>
           {profiles.map((p, index) => (

@@ -45,7 +45,7 @@ export function Modal({
   onTop = false,
   ariaLabel,
   panelClassName = "",
-  bodyClassName = "",
+  bodyClassName = "px-4 py-4 sm:px-6",
 }: {
   open: boolean;
   onClose: () => void;
@@ -68,6 +68,9 @@ export function Modal({
   /** aria-label for modals with no visible title. */
   ariaLabel?: string;
   panelClassName?: string;
+  /** The body's inner spacing. By default in line with the header and the footer (narrower on a
+   *  phone), so a dialog that says nothing doesn't have its text against the edge (#1413). Pass ""
+   *  for a body that pads itself or reaches the edges on purpose. */
   bodyClassName?: string;
 }) {
   const tr = useTr();
