@@ -1308,6 +1308,20 @@ Experience, some N/KN editions), install WebView2 once from
 <https://developer.microsoft.com/microsoft-edge/webview2/>.
 One-time; runtime is shared across every WebView2 app you'll ever run.
 
+**If the setup stops with "Failed to install WebView2! The app can't run without it"**, Windows
+doesn't have WebView2 yet, and the setup couldn't download or install it from Microsoft. The usual
+reasons are no internet, a firewall, VPN or proxy that blocks Microsoft's download, or a Windows
+that is too old:
+
+1. Press **Show details** in the setup. It says whether the download or the installation failed.
+2. Open <https://developer.microsoft.com/microsoft-edge/webview2/>, and under **Evergreen Standalone
+   Installer** download the file for your PC (**x64** for most). It holds everything and needs no
+   internet while it installs. You can fetch it on another computer and bring it over on a USB stick.
+3. Run it, restart Windows, then start the PS5Upload setup again.
+
+Windows 7, 8 and 8.1 can't run the current WebView2, so PS5Upload doesn't work there. Use Windows 10
+or 11, or run the engine in Docker on another computer and open its web page in a browser.
+
 **If Windows shows "Windows protected your PC" (SmartScreen)** —
 the app isn't signed with a paid code-signing certificate, so
 SmartScreen treats fresh downloads as low-reputation. Click

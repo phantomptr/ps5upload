@@ -11,6 +11,7 @@ What's new in ps5upload, written for humans.
 - **A running automatic save backup shows in the activity indicator and under Activity & Logs › Tasks (#1412).** Both said that nothing is running. Now you see how far it is, whoever started it: this window, another one, a phone or the schedule. Click it to open **Backup progress**, or cancel it right there. This covers backups to a folder, to a network share and to a drive in the PS5.
 - **"Shut down this computer when everything is done" waits for a running save backup.** It didn't know about backups that the schedule or another window had started. An automatic update of the app waits too, and the question before you restart the engine names the backup.
 - **Text in the "Backup progress" window no longer touches the edge (#1413).** The same is fixed in about twenty other windows, for example when you move, extract or rename a file, or clean up.
+- **FAQ: what to do when the Windows setup says "Failed to install WebView2".** The setup gets it from Microsoft, and that can fail without internet or on an old Windows. The FAQ says where to get it by hand.
 
 ## 14.0.15
 
