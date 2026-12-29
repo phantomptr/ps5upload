@@ -5,14 +5,15 @@
 //! Paths are under the login folder, as with FTP.
 
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
 use russh::client;
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{RawSftpSession, SftpSession};
+use russh_sftp::protocol::SftpHandle;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, ReadBuf};
 
 use super::ftp_fs::under;
@@ -125,6 +126,144 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Counted<S> {
     }
 }
 
+fn sftp_config() -> russh_sftp::client::Config {
+    russh_sftp::client::Config {
+        request_timeout_secs: LONGEST_ANSWER.as_secs(),
+        ..Default::default()
+    }
+}
+
+/// Reads of one file on their way at the same time.
+const READS_AHEAD: usize = 16;
+/// The most asked for in one read, where the server names no limit: russh-sftp's packet less a
+/// data answer's own 13 bytes.
+const LARGEST_READ: u32 = 262_144 - 13;
+
+/// A second SFTP channel on the connection, for reading. russh-sftp's `File` asks up to 4 MiB
+/// ahead and doesn't know where a piece ends, so with files read in pieces of 1 to 8 MiB up to
+/// twice their size came over the line. Here nothing beyond the piece is asked for.
+struct Reads {
+    raw: RawSftpSession,
+    /// The most the server gives in one answer, as far as is known.
+    most: AtomicU32,
+}
+
+impl Reads {
+    async fn start(ssh: &client::Handle<Tofu>, heard: &Arc<Heard>) -> Result<Self, String> {
+        let channel = ssh
+            .channel_open_session()
+            .await
+            .map_err(|e| e.to_string())?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| e.to_string())?;
+        let stream = Counted {
+            inner: channel.into_stream(),
+            heard: Arc::clone(heard),
+        };
+        let raw = RawSftpSession::new_with_config(stream, sftp_config());
+        let version = raw.init().await.map_err(|e| e.to_string())?;
+        let mut most = LARGEST_READ;
+        if version
+            .extensions
+            .get("limits@openssh.com")
+            .is_some_and(|v| v == "1")
+        {
+            let limits = raw.limits().await.map_err(|e| e.to_string())?;
+            if limits.max_read_len > 0 {
+                most = most.min(u32::try_from(limits.max_read_len).unwrap_or(u32::MAX));
+            }
+        }
+        Ok(Self {
+            raw,
+            most: AtomicU32::new(most.max(1)),
+        })
+    }
+
+    /// `[from, to)` of an open file; shorter only where the file ends.
+    async fn range(
+        &self,
+        handle: &SftpHandle,
+        from: u64,
+        to: u64,
+    ) -> Result<Vec<u8>, russh_sftp::client::error::Error> {
+        use russh_sftp::client::error::Error;
+        use russh_sftp::protocol::StatusCode;
+        let mut out = Vec::new();
+        while from + (out.len() as u64) < to {
+            let at = from + out.len() as u64;
+            let ask = (to - at).min(u64::from(self.most.load(Ordering::Relaxed))) as u32;
+            match self.raw.read(handle, at, ask).await {
+                Ok(d) if d.data.is_empty() => break,
+                Ok(d) => {
+                    // A server that gives less than was asked for: ask for that much from now on.
+                    // Every server gives 32 KiB; less is one odd answer.
+                    if d.data.len() < ask as usize {
+                        let gives = (d.data.len() as u32).max(32 << 10);
+                        self.most.fetch_min(gives, Ordering::Relaxed);
+                    }
+                    if out.is_empty() {
+                        out = d.data;
+                    } else {
+                        out.extend_from_slice(&d.data);
+                    }
+                }
+                Err(Error::Status(st)) if st.status_code == StatusCode::Eof => break,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// The reading channel, opened with the first read. `None` inside: the server allows only one
+/// channel, and files are read through russh-sftp's `File`.
+struct Reading {
+    ssh: client::Handle<Tofu>,
+    heard: Arc<Heard>,
+    reads: tokio::sync::OnceCell<Option<Arc<Reads>>>,
+}
+
+impl Reading {
+    async fn channel(&self, host: &str) -> Option<Arc<Reads>> {
+        self.reads
+            .get_or_init(|| async {
+                let started = answered(host, "opening a channel", &self.heard, async {
+                    Reads::start(&self.ssh, &self.heard)
+                        .await
+                        .map_err(RemoteError::Io)
+                });
+                match started.await {
+                    Ok(r) => Some(Arc::new(r)),
+                    Err(e) => {
+                        crate::log_info!(
+                            "remote sftp: {host} has no second channel ({e}); reading with one"
+                        );
+                        None
+                    }
+                }
+            })
+            .await
+            .clone()
+    }
+}
+
+/// A file open for reading; closed when dropped, without waiting for the answer.
+struct OpenRead {
+    reads: Arc<Reads>,
+    handle: SftpHandle,
+}
+
+impl Drop for OpenRead {
+    fn drop(&mut self) {
+        let (reads, handle) = (Arc::clone(&self.reads), std::mem::take(&mut self.handle));
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move { reads.raw.close(handle).await });
+        }
+    }
+}
+
 /// Accepts exactly the host key the user accepted, and records the one it was shown.
 struct Tofu {
     accepted: Option<String>,
@@ -221,8 +360,8 @@ pub struct SftpFs {
     login: String,
     sftp: Arc<SftpSession>,
     heard: Arc<Heard>,
-    /// Keeps the SSH connection open for as long as the session is in use.
-    _ssh: client::Handle<Tofu>,
+    /// Also keeps the SSH connection open for as long as the session is in use.
+    reading: Arc<Reading>,
     pages: super::Pages,
 }
 
@@ -306,11 +445,7 @@ impl SftpFs {
                 inner: channel.into_stream(),
                 heard: Arc::clone(&heard),
             };
-            let config = russh_sftp::client::Config {
-                request_timeout_secs: LONGEST_ANSWER.as_secs(),
-                ..Default::default()
-            };
-            SftpSession::new_with_config(stream, config)
+            SftpSession::new_with_config(stream, sftp_config())
                 .await
                 .map_err(|e| RemoteError::Io(format!("the server has no SFTP: {e}")))
         })
@@ -331,8 +466,12 @@ impl SftpFs {
             home,
             login,
             sftp: Arc::new(sftp),
+            reading: Arc::new(Reading {
+                ssh,
+                heard: Arc::clone(&heard),
+                reads: Default::default(),
+            }),
             heard,
-            _ssh: ssh,
             pages: Default::default(),
         })
     }
@@ -395,6 +534,7 @@ impl SftpFs {
 
 struct SftpFile {
     sftp: Arc<SftpSession>,
+    reading: Arc<Reading>,
     heard: Arc<Heard>,
     host: String,
     path: String,
@@ -443,16 +583,98 @@ impl RemoteFile for SftpFile {
         if offset >= self.size || len == 0 {
             return Ok(Vec::new());
         }
-        if self.listed && offset == 0 {
-            let (same, read) = tokio::join!(self.as_listed(), self.read(offset, len, arrived));
-            return same.and(read);
+        // Told while it waits too, for the file to be opened as well, not only with each answer.
+        let said = async {
+            let mut seen = self.heard.0.load(Ordering::Relaxed);
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                self.heard.since(&mut seen, arrived);
+            }
+        };
+        let read = async {
+            if self.listed && offset == 0 {
+                let (same, read) = tokio::join!(self.as_listed(), self.read(offset, len, arrived));
+                return same.and(read);
+            }
+            self.read(offset, len, arrived).await
+        };
+        tokio::select! {
+            r = read => r,
+            () = said => unreachable!("it never ends"),
         }
-        self.read(offset, len, arrived).await
     }
 }
 
 impl SftpFile {
     async fn read(
+        &self,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
+        match self.reading.channel(&self.host).await {
+            Some(reads) => self.read_exactly(reads, offset, len, arrived).await,
+            None => self.read_ahead(offset, len, arrived).await,
+        }
+    }
+
+    async fn read_exactly(
+        &self,
+        reads: Arc<Reads>,
+        offset: u64,
+        len: u64,
+        arrived: &std::sync::atomic::AtomicU64,
+    ) -> Result<Vec<u8>, RemoteError> {
+        use futures_util::{StreamExt, TryStreamExt};
+        use russh_sftp::protocol::{FileAttributes, OpenFlags};
+        let host = self.host.as_str();
+        let end = offset + len.min(self.size - offset);
+        let file = answered(host, "a read", &self.heard, async {
+            let h = reads
+                .raw
+                .open(self.path.clone(), OpenFlags::READ, FileAttributes::empty())
+                .await
+                .map_err(|e| sftp_err(host, e))?;
+            Ok(OpenRead {
+                reads: Arc::clone(&reads),
+                handle: h.handle,
+            })
+        })
+        .await?;
+        let step = u64::from(reads.most.load(Ordering::Relaxed));
+        let pieces = (offset..end).step_by(step as usize);
+        let mut answers = futures_util::stream::iter(pieces)
+            .map(|at| {
+                let (reads, handle) = (&file.reads, &file.handle);
+                async move {
+                    reads
+                        .range(handle, at, end.min(at + step))
+                        .await
+                        .map(|d| (at, d))
+                }
+            })
+            .buffered(READS_AHEAD);
+        let mut out = Vec::with_capacity((end - offset) as usize);
+        loop {
+            let next = answered(host, "a read", &self.heard, async {
+                answers
+                    .try_next()
+                    .await
+                    .map_err(|e| RemoteError::Io(format!("{host}: {e}")))
+            });
+            let Some((at, d)) = next.await? else { break };
+            // The file is shorter than it was: what comes after a gap doesn't belong here.
+            if at != offset + out.len() as u64 {
+                break;
+            }
+            arrived.fetch_add(d.len() as u64, Ordering::Relaxed);
+            out.extend_from_slice(&d);
+        }
+        Ok(out)
+    }
+
+    /// Through russh-sftp's `File`, on the connection's one channel.
+    async fn read_ahead(
         &self,
         offset: u64,
         len: u64,
@@ -477,23 +699,12 @@ impl SftpFile {
         // The limit is on the server going quiet, not on the 4 to 8 MiB a caller asks for: on a
         // link under about 280 KB/s the whole read took longer, and always failed.
         while got < len {
-            // Told while it waits too, not only with each answer.
-            let said = async {
-                let mut seen = self.heard.0.load(Ordering::Relaxed);
-                loop {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    self.heard.since(&mut seen, arrived);
-                }
-            };
-            let answer = answered(host, "a read", &self.heard, async {
+            let n = answered(host, "a read", &self.heard, async {
                 f.read(&mut out[got..])
                     .await
                     .map_err(|e| RemoteError::Io(format!("{host}: {e}")))
-            });
-            let n = tokio::select! {
-                r = answer => r?,
-                () = said => unreachable!("it never ends"),
-            };
+            })
+            .await?;
             if n == 0 {
                 break;
             }
@@ -547,6 +758,7 @@ impl RemoteFs for SftpFs {
         }
         Ok(Arc::new(SftpFile {
             sftp: Arc::clone(&self.sftp),
+            reading: Arc::clone(&self.reading),
             heard: Arc::clone(&self.heard),
             host: self.host.clone(),
             path: under(&self.home, path),
@@ -558,6 +770,7 @@ impl RemoteFs for SftpFs {
     async fn open_listed(&self, path: &str, size: u64) -> Result<Arc<dyn RemoteFile>, RemoteError> {
         Ok(Arc::new(SftpFile {
             sftp: Arc::clone(&self.sftp),
+            reading: Arc::clone(&self.reading),
             heard: Arc::clone(&self.heard),
             host: self.host.clone(),
             path: under(&self.home, path),
@@ -802,6 +1015,37 @@ mod tests {
         conn.host_key = Some(fingerprint);
         let fs = SftpFs::connect(&conn, &secret).await.unwrap();
         crate::remote::contract::check(&fs, "/data").await;
+        // The same bytes over the reading channel and without it, at odd places too.
+        let one = SftpFs::connect(&conn, &secret).await.unwrap();
+        assert!(one.reading.reads.set(None).is_ok());
+        for e in fs.list("/data", None).await.unwrap().entries {
+            if e.is_dir || e.size == 0 {
+                continue;
+            }
+            let path = format!("/data/{}", e.name);
+            let (a, b) = (
+                fs.open(&path).await.unwrap(),
+                one.open(&path).await.unwrap(),
+            );
+            for (at, len) in [
+                (0, e.size),
+                (1, 300_000),
+                (e.size / 2, 5 << 20),
+                (e.size - 1, 9),
+            ] {
+                let (x, y) = (
+                    a.read_at(at, len).await.unwrap(),
+                    b.read_at(at, len).await.unwrap(),
+                );
+                assert!(
+                    x == y && x.len() as u64 == len.min(e.size - at),
+                    "{path} {at}+{len}"
+                );
+            }
+        }
+        // A server with `MaxSessions 1` allows no second channel: PS5UPLOAD_SFTP_TEST_ONE=1.
+        let own = std::env::var_os("PS5UPLOAD_SFTP_TEST_ONE").is_none();
+        assert_eq!(fs.reading.reads.get().unwrap().is_some(), own);
         // A folder `data/w/` holding files `a` and `b` of different sizes, writable by t.
         if fs.stat("/data/w/a").await.is_ok() {
             crate::remote::contract::check_writes(&fs, "/data/w").await;
@@ -865,6 +1109,9 @@ mod tests {
             () = longest => unreachable!("it never ends"),
         };
         assert_eq!((a.unwrap().len(), b.unwrap().len()), (4 << 20, 4 << 20));
+        // Nothing beyond the two pieces was asked for: 8 MiB and the answers' own headers.
+        let came = fs.heard.0.load(Ordering::Relaxed);
+        assert!(came < (8 << 20) + (64 << 10), "{came} bytes came for 8 MiB");
     }
 
     /// A folder outside the user's home (Discord report, 2026-10-30: the start folder "No such
