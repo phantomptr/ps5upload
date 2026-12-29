@@ -5302,6 +5302,10 @@
       },
       "FetchReq": {
         "properties": {
+          "retry": {
+            "description": "The user asked for it: ask the site even if it gave no answer a moment ago.",
+            "type": "boolean"
+          },
           "url": {
             "type": "string"
           }
@@ -44996,6 +45000,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`1`: the user asked for this search, so a site that gave no answer a moment ago is asked\nagain now.",
+            "in": "query",
+            "name": "retry",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -67996,7 +68012,7 @@
     },
     "/api/title-meta/fetch": {
       "post": {
-        "description": "`POST /api/title-meta/fetch {url}`: a game's page on a title site, answered as `{html}`. The\nweb UI's Game details read the game's name and cover from it. Only\n`https://prosperopatches.com/<Game ID>` and `https://orbispatches.com/<Game ID>`; no\nredirects; 1 MiB at most.",
+        "description": "`POST /api/title-meta/fetch {url, retry?}`: a game's page on a title site, answered as\n`{html}`. The web UI's Game details read the game's name and cover from it. Only\n`https://prosperopatches.com/<Game ID>` and `https://orbispatches.com/<Game ID>`; no\nredirects; 1 MiB at most. A site that gave no answer is not asked for a few minutes: 503 at\nonce, unless `retry`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -68038,6 +68054,10 @@
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
           },
           "default": {
             "$ref": "#/components/responses/Error",
