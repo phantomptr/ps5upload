@@ -446,6 +446,16 @@ int main(void) {
     o.backoff_ms = quick_backoff;
     o.retry_s = 2;
 
+    /* ---- stream window policy: WebDAV follows its configured connections; others keep default ---- */
+    CHECK(serve_window_slots(1, 1, 4) == 4);
+    CHECK(serve_window_slots(1, 1, 6) == 6);
+    CHECK(serve_window_slots(1, 1, 8) == 8);
+    CHECK(serve_window_slots(1, 1, 12) == 12);
+    CHECK(serve_window_slots(1, 1, 14) == 14);
+    CHECK(serve_window_slots(1, 1, 16) == 16);
+    CHECK(serve_window_slots(0, 1, 16) == SERVE_WINDOW);
+    CHECK(serve_window_slots(1, 0, 16) == 0);
+
     /* ---- ranges, tail first, head again ---- */
     CHECK(start(&si, &o) == 0);
     CHECK(si.size == FILE_SIZE && si.port > 0);

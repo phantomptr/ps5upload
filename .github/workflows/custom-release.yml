@@ -239,6 +239,32 @@ jobs:
           CONVERT_REQUIRED: "1"
         run: make payload
 
+      # These host tests cover the two sides of the streamed-install fix: the Minion request
+      # carries the configured WebDAV connection count, and the daemon uses it as the read window.
+      - name: Test WebDAV stream serve settings (host)
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+            -Wall -Wextra -Werror -pthread -Ipayload/smb -Ipayload/include \
+            -o "$RUNNER_TEMP/smbd_serve_selftest" \
+            payload/tests/smbd_serve_selftest.c payload/smb/smbd_serve.c \
+            payload/smb/smbd_localfs.c payload/smb/smbd_path.c payload/smb/smbd_json.c \
+            payload/installer/http_range.c payload/installer/jobs.c
+          "$RUNNER_TEMP/smbd_serve_selftest"
+          clang -O2 -Wall -Wextra -Werror -pthread \
+            -Ipayload/include -Ipayload/smb -Ithird_party/ava1/c -Ithird_party/ava1/c/gen \
+            -Ipayload/gen -Ithird_party/ava1/c/third_party/monocypher \
+            -o "$RUNNER_TEMP/webui_smb_selftest" \
+            payload/tests/webui_smb_selftest.c payload/src/webui_smb.c \
+            payload/src/smb_shares.c payload/smb/smbd_json.c payload/smb/smbd_path.c \
+            third_party/ava1/c/third_party/monocypher/monocypher.c \
+            payload/src/leases.c payload/src/lease_guard.c payload/src/library_manifest.c \
+            payload/src/console_events.c payload/src/webui_codec.c \
+            third_party/ava1/c/gen/ava1_gen.c payload/gen/ava1_app_gen.c \
+            third_party/ava1/c/ava1_wire.c
+          "$RUNNER_TEMP/webui_smb_selftest"
+
       - name: Gzip payload resources for the Windows client
         shell: bash
         run: |

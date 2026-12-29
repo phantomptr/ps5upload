@@ -996,6 +996,10 @@ char *webui_smb_serve_start(const char *smb_path, const char *rename_name, int r
     /* "Faster copy from network shares" reads a streamed package with several reads in flight too
      * (#1017); off, the request is as before (one read at a time) */
     if (webui_smb_read_ahead()) sj_raw(&req, ",\"read_ahead\":true");
+    /* Streamed WebDAV reads follow the same configured connection count as a copy when read-ahead is
+     * on. Sent for every protocol (like a copy) so the daemon has one request shape; other protocols
+     * ignore it. */
+    sj_fmt(&req, ",\"dav_conns\":%d", webui_smb_webdav_conns());
     /* Name on the PS5 (#1140): served renamed. The daemon reads the package's container twice for it
      * (to plan and to check), so the answer may take longer on a slow share. */
     if (rename_name && rename_name[0]) {

@@ -53,6 +53,14 @@
 #define SERVE_NAME_MAX 64
 #define SERVE_TAG_MAX 512
 
+/* The stream's read window follows the same setting as a copy: read-ahead off is one read at a time;
+ * WebDAV uses its validated concurrent-GET count, other protocols keep SERVE_WINDOW. */
+static inline unsigned serve_window_slots(int webdav, int read_ahead, unsigned dav_conns) {
+    if (!read_ahead) return 0;
+    if (webdav && dav_conns >= 2 && dav_conns <= SERVE_WINDOW_MAX) return dav_conns;
+    return SERVE_WINDOW;
+}
+
 typedef struct {
     uint32_t block;      /* 0 = SERVE_BLOCK */
     uint32_t cache_bytes; /* 0 = SERVE_CACHE_BYTES */

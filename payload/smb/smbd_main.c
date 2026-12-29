@@ -850,11 +850,21 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     xstat_t st;
     serve_hdr_t h;
     xfs_t fs;
-    int rc, renaming, rename_all = 0;
+    int rc, renaming, rename_all = 0, webdav;
+    uint64_t dav_conns = DAVFS_CONNS_DEFAULT;
     if (serve_refused(b)) return;
     if ((rc = conn_from(r, n, &c, 1)) != 0 || (rc = rel_from(r, n, "path", path, sizeof path)) != 0 || !path[0]) {
         rconn_clear(&c);
         reply_err(b, rc ? rc : XE_BAD_REQUEST, NULL);
+        return;
+    }
+    webdav = c.proto == RP_WEBDAV || c.proto == RP_WEBDAVS;
+    /* WebDAV reads use the same connection count as copies. Optional JSON integer: absent (an older
+     * helper) keeps DAVFS_CONNS_DEFAULT; invalid values are refused as for a copy. */
+    rc = sj_u64(r, n, "dav_conns", &dav_conns);
+    if (rc < 0 || (rc == 1 && !davfs_conns_valid(dav_conns))) {
+        rconn_clear(&c);
+        reply_err(b, XE_BAD_REQUEST, NULL);
         return;
     }
     /* Name on the PS5 (#1140): the package is served renamed, the file on the share stays as it is */
@@ -864,6 +874,7 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
      * cannot read from the middle (no FTP REST, no HTTP Range) fails serve_start's read of the end,
      * and the page's queue copies the package in instead (cq_stream_falls_back). */
     c.timeout_s = 20; /* reads for Sony: a NAS waking its disks is not a failure */
+    c.dav_conns = (int)dav_conns;
     serve_tag(&c, tag, sizeof tag);
     {
         rfs_cert_t ct;
@@ -914,12 +925,14 @@ static void op_serve(const char *r, size_t n, sj_buf_t *b) {
     snprintf(name, sizeof name, "%s.pkg", lib_title_id_in(info->title_id, tid) ? tid : "package");
     {
         /* Settings' "Faster copy from network shares" (#1017) also reads a streamed package with
-         * several reads in flight, on a share that can (smbd_serve.h); absent (an older helper, or
-         * the setting off) is one read at a time, as before. */
+         * several reads in flight, on a share that can (smbd_serve.h). WebDAV follows the same
+         * configured connection count as a copy; other protocols keep the default window. Absent
+         * (an older helper, or the setting off) is one read at a time, as before. */
         serve_opts_t so;
         int read_ahead = 0;
         memset(&so, 0, sizeof so);
-        if (sj_bool(r, n, "read_ahead", &read_ahead) > 0 && read_ahead) so.window = SERVE_WINDOW;
+        if (sj_bool(r, n, "read_ahead", &read_ahead) > 0 && read_ahead)
+            so.window = serve_window_slots(webdav, read_ahead, (unsigned)dav_conns);
         if (plan) {
             /* the session owns the plan from here, also when it does not start */
             so.overlay = rename_overlay;
