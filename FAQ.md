@@ -5470,6 +5470,9 @@ how you installed it:
 | Android | **Settings → Updates** downloads it and Android asks you to confirm |
 | iPhone | Through a source: see "Can AltStore, SideStore or Feather update the app for me?" |
 
+In some networks github.com doesn't answer. After 8 seconds the app then gets the same release from
+GitHub's other address, api.github.com, and a download that breaks off goes on from there.
+
 **Settings → Updates** has the switches: **Check for updates automatically**, **Install updates when
 I quit**, **Install updates automatically** (the app restarts by itself once nothing is transferring)
 and **Get pre-release versions** (new builds still being checked on real hardware; off by default).

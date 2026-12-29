@@ -182,15 +182,13 @@ pub async fn update_download_apk(
         }
     }
 
-    let client = super::update_fetch::client()?;
     let part = dir.join(part_name(&filename));
     let progress_app = app.clone();
     let mut report = move |received: u64, total: u64| {
         let _ = progress_app.emit(PROGRESS_EVENT, Progress { received, total });
     };
     let done = super::update_fetch::download_verified(
-        &client,
-        &url,
+        super::update_sources::routes_for(&url, super::update_sources::github())?,
         &part,
         APK_MAX_BYTES,
         Some(&expected),
