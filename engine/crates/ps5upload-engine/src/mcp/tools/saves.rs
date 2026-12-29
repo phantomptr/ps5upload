@@ -1,5 +1,5 @@
 //! Game saves: `saves_list`, `saves_backups_list`, `saves_sync_state`, `saves_sync_games`,
-//! `saves_backup_now`, `saves_restore`. Backups are kept by the engine, on its computer.
+//! `saves_backup_now`, `saves_restore`, `saves_restore_to_console`. Backups are kept by the engine, on its computer.
 
 use serde_json::json;
 
@@ -29,8 +29,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "saves_backups_list",
             title: "Save backups of a game",
-            description: "The backups this engine keeps of one game's saves, newest first. \
-                          Nothing here touches a console.",
+            description: "The backups this engine keeps of one game's saves, newest first, with \
+                          the id of the PS5 each was made on (`made_on`, when known). Nothing \
+                          here touches a console.",
             kind: Kind::Read,
             schema: object(
                 json!({ "title_id": text("The title's id, like PPSA01234.") }),
@@ -112,6 +113,37 @@ pub(super) fn tools() -> Vec<ToolDef> {
             run: route!(
                 method: "POST",
                 path: "/api/save-backup/restore",
+                long: true,
+                done: "Restored the save.",
+            ),
+        },
+        ToolDef {
+            name: "saves_restore_to_console",
+            title: "Restore a save backup from another PS5",
+            description: "Puts a backup that was made on another PS5 (which can be off) into a \
+                          user's save of the game on this one, as theirs. PS5 saves only; the \
+                          game must not be running. The PS5 opens the backup first, away from \
+                          the saves: if it can't, which may happen when the two PS5s have \
+                          different firmware, nothing is changed. The save there now is backed \
+                          up first. Even then a game may not accept a save from another \
+                          firmware: say so, and confirm with the user first. It can take a \
+                          while: past `wait_s` this answers with an op_id for files_op_status.",
+            kind: Kind::Destructive { idempotent: false },
+            schema: object(
+                json!({
+                    "console": console_required(),
+                    "title_id": text("The title's id, like PPSA01234."),
+                    "file": text("The backup's file, as saves_backups_list shows it."),
+                    "to_user": whole("The `user_id` on this console who gets the save."),
+                    "server": super::route::flag("The backup is on the network share, not in the backup folder."),
+                    "op_id": op_id_argument(OWN_OP_ID),
+                    "wait_s": wait_argument(),
+                }),
+                &["console", "title_id", "file", "to_user"],
+            ),
+            run: route!(
+                method: "POST",
+                path: "/api/save-backup/restore-to-console",
                 long: true,
                 done: "Restored the save.",
             ),

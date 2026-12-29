@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, History, RotateCcw } from "lucide-react";
+import { ChevronDown, History, MonitorSmartphone, RotateCcw } from "lucide-react";
 
 import type { ProfileUser, SaveEntry } from "../../api/ps5";
 import { saveBackupApi, serverBackupApi, type SaveBackupFile } from "../../api/saveBackup";
 import { Button, GameIcon, Spinner } from "../../components";
 import { hostOf } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
+import { useConnectionStore } from "../../state/connection";
 import { useLangStore, useTr } from "../../state/lang";
+import { fromConsoleText, useMadeOn, useOtherConsoles } from "./backupConsoles";
+import { RestoreToConsoleDialog } from "./RestoreToConsoleDialog";
 import CopyToUserDialog from "./CopyToUserDialog";
 import { stampLabel, UnreadPlaces } from "../GameHub/SaveBackupsList";
 import { readBackups, type BackupsRead, type ListedBackup } from "../GameHub/readBackups";
 import { MomentPicture, MomentWords } from "../GameHub/SaveMoment";
 import { backupAgo, backupKey } from "./backupStatus";
 import { useSaveGameName, useSaveNames } from "./gameNames";
-import { backupRestoreTargets, type RestoreRefusal } from "./missingBackups";
+import { backupRestoreTargets, isConsoleSaveTitle, isPs4, type RestoreRefusal } from "./missingBackups";
 import { matchesQuery } from "./saveList";
 import { newSavePath, userName, type UsbRestoreTarget } from "./saveUsers";
 
@@ -21,6 +24,8 @@ export interface LatestBackup {
   title_id: string;
   user_id: number;
   stamp: string;
+  /** The PS5 it was made on, when the engine can tell. */
+  made_on?: string;
 }
 
 /** A PS5 user as the save folders name it, for telling two users' backups apart with no PS5 to
@@ -53,6 +58,7 @@ export interface RestoreInto {
  *  backup at all. */
 export default function OfflineBackups() {
   const tr = useTr();
+  const others = useOtherConsoles(useConnectionStore((s) => s.host));
   const [latest, setLatest] = useState<LatestBackup[]>([]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -79,11 +85,17 @@ export default function OfflineBackups() {
         {tr("saves_offline_title", { n: latest.length }, "Backed-up saves ({n})")}
       </h2>
       <p className="mt-1 text-xs text-[var(--color-muted)]">
-        {tr(
-          "saves_offline_hint",
-          undefined,
-          "What's in your backup folder and on your network share. Connect the PS5 to restore one.",
-        )}
+        {others.length > 0
+          ? tr(
+              "saves_offline_hint_others",
+              undefined,
+              "What's in your backup folder and on your network share. Connect the PS5 to restore one there, or restore a PS5 save to another PS5.",
+            )
+          : tr(
+              "saves_offline_hint",
+              undefined,
+              "What's in your backup folder and on your network share. Connect the PS5 to restore one.",
+            )}
       </p>
       <BackupRows latest={latest} now={now} />
     </section>
@@ -174,6 +186,8 @@ function Row({
   const lang = useLangStore((s) => s.lang);
   const { name, coverUrl, gameId } = useSaveGameName(b.title_id);
   const whose = useWhose(into?.users);
+  const host = useConnectionStore((s) => s.host);
+  const from = useMadeOn(into?.host ?? host)(b);
   const ago = backupAgo(b.stamp, now, lang);
   return (
     <li className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)]">
@@ -189,7 +203,9 @@ function Row({
           <span className="block truncate text-xs text-[var(--color-muted)]">
             {[
               name ? b.title_id : null,
-              showUser ? whose(b.user_id) : null,
+              // With a PS5 connected, "not on this PS5" says less than which one it is from.
+              showUser && !(into && from.elsewhere) ? whose(b.user_id) : null,
+              from.elsewhere || (!into && from.name) ? fromConsoleText(from, tr) : null,
               ago ? tr("saves_backed_up_ago", { when: ago }, "Backed up {when}") : stampLabel(b.stamp, lang),
             ]
               .filter(Boolean)
@@ -248,6 +264,12 @@ export function GameBackupVersions({
   const tr = useTr();
   const lang = useLangStore((s) => s.lang);
   const whose = useWhose(into?.users);
+  const selected = useConnectionStore((s) => s.host);
+  const host = into?.host ?? selected;
+  const where = useMadeOn(host);
+  const others = useOtherConsoles(host);
+  const ps4 = isPs4(titleId);
+  const [elsewhere, setElsewhere] = useState<{ v: ListedBackup; here: boolean } | null>(null);
   const [read, setRead] = useState<BackupsRead | null>(null);
   const [again, setAgain] = useState(0);
   const [picked, setPicked] = useState<ListedBackup | null>(null);
@@ -282,14 +304,26 @@ export function GameBackupVersions({
             <span className="min-w-0 flex-1 basis-56">
               <MomentWords moment={v.moment} />
               {stampLabel(v.stamp, lang)} · {formatBytes(v.size)}
-              {showUser && ` · ${whose(v.user_id)}`}
+              {showUser && !(into && where(v).elsewhere) && ` · ${whose(v.user_id)}`}
+              {(where(v).elsewhere || (!into && where(v).name)) && ` · ${fromConsoleText(where(v), tr)}`}
               {v.server && (
                 <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
                   {tr("save_backup_on_server", undefined, "On the server")}
                 </span>
               )}
             </span>
-            {targetsOf(v).targets.length > 0 && (
+            {into && !ps4 && where(v).elsewhere && targetsOf(v).targets.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<RotateCcw size={12} />}
+                onClick={() => setElsewhere({ v, here: true })}
+                data-testid="missing-backup-restore-here"
+              >
+                {tr("save_backup_restore_here", undefined, "Restore to this PS5…")}
+              </Button>
+            )}
+            {(ps4 || !where(v).elsewhere) && targetsOf(v).targets.length > 0 && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -300,6 +334,18 @@ export function GameBackupVersions({
                 {tr("saves_usb_restore_to", undefined, "Restore to…")}
               </Button>
             )}
+            {!ps4 && !(into && where(v).elsewhere) && isConsoleSaveTitle(titleId) && others.length > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="max-w-full"
+                leftIcon={<MonitorSmartphone size={12} />}
+                onClick={() => setElsewhere({ v, here: false })}
+                data-testid="backup-restore-to-console"
+              >
+                {tr("save_backup_restore_to_console", undefined, "Restore to another PS5…")}
+              </Button>
+            )}
           </li>
         ))}
       </ul>
@@ -308,12 +354,33 @@ export function GameBackupVersions({
           {tr(REFUSED[r][0], undefined, REFUSED[r][1])}
         </p>
       ))}
+      {ps4 && isConsoleSaveTitle(titleId) && list.length > 0 && others.length > 0 && (
+        <p className="mt-1 text-[var(--color-muted)]" data-testid="backup-ps4-other-ps5">
+          {tr("saves_backup_ps4_other_ps5", undefined, "This is a PS4 save. It can't be restored to another PS5 yet.")}
+        </p>
+      )}
       {read.unread.length > 0 && (
         <UnreadPlaces
           unread={read.unread}
           onRetry={() => {
             setRead(null);
             setAgain((n) => n + 1);
+          }}
+        />
+      )}
+      {elsewhere && (
+        <RestoreToConsoleDialog
+          backup={elsewhere.v}
+          when={stampLabel(elsewhere.v.stamp, lang)}
+          game={game}
+          host={host}
+          here={elsewhere.here}
+          onClose={() => {
+            setElsewhere(null);
+            if (restored.current) into?.onDone();
+          }}
+          onDone={() => {
+            restored.current = elsewhere.here;
           }}
         />
       )}

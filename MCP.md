@@ -295,6 +295,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `install_cancel_on_console` | Cancel an install the PS5 already took, and delete what it installed so far |
 | `convert_ampr_emu_to_console` | Write the AMPR emulator onto the console |
 | `saves_restore` | Replace save data with a backup |
+| `saves_restore_to_console` | Replace save data with a backup made on another PS5 |
 | `games_unregister` | Remove a title from the console, and with `delete_source` the game folder or disk image it plays from |
 | `games_stop`, `processes_kill` | End a game, losing what isn't saved |
 | `power_control` | Rest, reboot or shut down |
@@ -336,7 +337,8 @@ that has its own value.
 
 With a client that speaks the 2026-07-28 protocol and can show you a form (the `elicitation`
 capability), the engine asks you before these run, whatever the agent decided: `files_delete`,
-`files_write`, `cleanup_apply`, `health_fix`, `payloads_delete`, `saves_restore`, `games_stop`,
+`files_write`, `cleanup_apply`, `health_fix`, `payloads_delete`, `saves_restore`,
+`saves_restore_to_console`, `games_stop`,
 `games_unregister`, `processes_kill`, `shell_run`, `power_control`, and `api_request` with anything
 but GET. It also asks when a call would replace or delete something on the way: `files_copy`,
 `files_move` and `files_download_url` with `overwrite`, `files_extract` with `replace` or `free`, and

@@ -1395,7 +1395,7 @@
             "type": "string"
           },
           "made_on": {
-            "description": "The PS5 it was made on (its id), for one kept in that console's own folder. Left out for\none in the shared place: made before 13.0.7, or by a PS5 that did not say which it is.",
+            "description": "The PS5 it was made on (its id): the one whose folder it is kept in, else the one its note\nnames. Left out for one that says neither (made before 10.6.0, or by a PS5 that did not\nsay which it is), and for one from before 13.0.7 where it can't be opened (a server).",
             "type": [
               "string",
               "null"
@@ -62799,6 +62799,74 @@
         }
       }
     },
+    "/api/save-backup/consoles": {
+      "get": {
+        "description": "`GET /api/save-backup/consoles?addr=` — `{here, consoles: [{addr, id}]}`: which PS5 a backup's\n`made_on` is (#1101), also when it is off. `here`: the id of the PS5 at `addr`, null when it\nwas never told (it says so only with Remote Play on).",
+        "parameters": [
+          {
+            "description": "The PS5 to look at now.",
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "consoles": {},
+                    "here": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "`{here, consoles: [{addr, id}]}`: which PS5 a backup's `made_on` is (#1101), also when it is off",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/save-backup/convert": {
       "post": {
         "description": "`POST /api/save-backup/convert` `{addr, user, from_title, to_title}` (see `convert_title`).",
@@ -63408,7 +63476,7 @@
     },
     "/api/save-backup/latest": {
       "get": {
-        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,\nuser_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save\nData's \"Backed up …\" line), and what each open Back up now still does (`now_busy`).",
+        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,\nuser_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save\nData's \"Backed up …\" line), and what each open Back up now still does (`now_busy`).",
         "responses": {
           "200": {
             "content": {
@@ -63897,6 +63965,81 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/restore-to-console": {
+      "post": {
+        "description": "`POST /api/save-backup/restore-to-console` `{addr, title_id, file, to_user, server?, on_console?}` (#1101):\na backup made on another PS5, which can be off, into the save of `to_user` on the PS5 at `addr`,\nas theirs. It is opened there first, away from the saves: one that PS5 can't open (which may\nhappen between two firmwares) is refused with nothing changed. The save there now is backed up,\nand put back if a step fails. PS5 saves only.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreToUserBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "missing": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "(#1101): a backup made on another PS5, which can be off, into the save of `to_user` on the PS5 at `addr`, as theirs",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },

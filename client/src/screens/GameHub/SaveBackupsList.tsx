@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { RotateCcw, Users } from "lucide-react";
+import { MonitorSmartphone, RotateCcw, Users } from "lucide-react";
 
 import { Button, Spinner } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -7,6 +7,8 @@ import { saveBackupApi, serverBackupApi, type SaveBackupFile } from "../../api/s
 import type { ProfileUser, SaveEntry } from "../../api/ps5";
 import { restoreBackupToUser, SaveCopyError } from "../../api/saveShare";
 import CopyToUserDialog, { targetName } from "../Saves/CopyToUserDialog";
+import { fromConsoleText, useMadeOn, useOtherConsoles } from "../Saves/backupConsoles";
+import { RestoreToConsoleDialog } from "../Saves/RestoreToConsoleDialog";
 import { partMissingText } from "../Saves/partMissing";
 import { copyTargets, type CopyTarget } from "../Saves/copyTargets";
 import { formatBytes } from "../../lib/format";
@@ -86,6 +88,10 @@ export function SaveBackupsList({
   const [failed, setFailed] = useState<string | null>(null);
   // Restore to another user: the backup being put in.
   const [toUser, setToUser] = useState<ListedBackup | null>(null);
+  // A backup from another PS5 into this one, or any into another PS5 (#1101).
+  const [toConsole, setToConsole] = useState<{ b: ListedBackup; here: boolean } | null>(null);
+  const where = useMadeOn(host);
+  const others = useOtherConsoles(host);
   const targets: CopyTarget[] =
     save.kind === "ps5" ? copyTargets(users, saves, save.title_id, save.user_id) : [];
 
@@ -146,6 +152,8 @@ export function SaveBackupsList({
   const shown = all ? backups : backups.slice(0, SHOWN);
 
   const key = (b: ListedBackup) => `${backupPlace(b)}:${b.file}`;
+  // An emulator's save is plain files: put back as it is, wherever it was made.
+  const foreign = (b: ListedBackup) => save.kind === "ps5" && where(b).elsewhere;
 
   async function restore(b: ListedBackup) {
     const ok = await confirm({
@@ -250,7 +258,12 @@ export function SaveBackupsList({
                   {tr("save_backup_before_share", undefined, "Before a shared save")}
                 </span>
               )}
-              {b.user_id >>> 0 !== save.user_id >>> 0 && (
+              {where(b).elsewhere && (
+                <span className="ms-2 inline-block max-w-full rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]" data-testid="save-backup-from-console">
+                  {fromConsoleText(where(b), tr)}
+                </span>
+              )}
+              {b.user_id >>> 0 !== save.user_id >>> 0 && !where(b).elsewhere && (
                 <span className="ms-2 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]" data-testid="save-backup-gone-user">
                   {tr("save_backup_gone_user", undefined, "From a user no longer on this PS5")}
                 </span>
@@ -271,11 +284,14 @@ export function SaveBackupsList({
                 leftIcon={<RotateCcw size={12} className="phone:hidden" />}
                 loading={busy === key(b)}
                 disabled={busy !== null}
-                onClick={() => void restore(b)}
+                onClick={() => (foreign(b) ? setToConsole({ b, here: true }) : void restore(b))}
+                data-testid={foreign(b) ? "save-backup-restore-here" : undefined}
               >
-                {tr("save_backup_restore", undefined, "Restore")}
+                {foreign(b)
+                  ? tr("save_backup_restore_here", undefined, "Restore to this PS5…")
+                  : tr("save_backup_restore", undefined, "Restore")}
               </Button>
-              {targets.length > 0 && (
+              {targets.length > 0 && !foreign(b) && (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -286,6 +302,21 @@ export function SaveBackupsList({
                   data-testid="save-backup-restore-to-user"
                 >
                   {tr("save_backup_restore_to_user", undefined, "Restore to another user…")}
+                </Button>
+              )}
+              {/* A copy on this PS5's own drive can't be read by another. One from another PS5 has
+                  its way into this one above: a phone's row has no room for a third. */}
+              {save.kind === "ps5" && !b.console && !foreign(b) && others.length > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="max-w-full phone:shrink phone:px-2!"
+                  leftIcon={<MonitorSmartphone size={12} className="phone:hidden" />}
+                  disabled={busy !== null}
+                  onClick={() => setToConsole({ b, here: false })}
+                  data-testid="save-backup-restore-to-console"
+                >
+                  {tr("save_backup_restore_to_console", undefined, "Restore to another PS5…")}
                 </Button>
               )}
             </span>
@@ -333,6 +364,17 @@ export function SaveBackupsList({
               throw e;
             }
           }}
+        />
+      )}
+      {toConsole && (
+        <RestoreToConsoleDialog
+          backup={toConsole.b}
+          when={stampLabel(toConsole.b.stamp)}
+          game={game ?? save.title_id}
+          host={host}
+          here={toConsole.here}
+          onClose={() => setToConsole(null)}
+          onDone={() => toConsole.here && void load()}
         />
       )}
       {dialog}

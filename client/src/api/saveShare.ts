@@ -132,6 +132,15 @@ export function restoreBackupToUser(
   return postJson("/api/save-backup/restore-to-user", { addr, ...req, to_user: req.to_user >>> 0 });
 }
 
+/** Put a backup made on another PS5 (which can be off) into a user's save of the game on `addr`,
+ *  as theirs (#1101). The PS5 opens it first; one it can't open changes nothing. */
+export function restoreBackupToConsole(
+  addr: string,
+  req: { title_id: string; file: string; to_user: number; server?: boolean; on_console?: boolean },
+): Promise<CopyDone> {
+  return postJson("/api/save-backup/restore-to-console", { addr, ...req, to_user: req.to_user >>> 0 });
+}
+
 /** A save part's name for people: `sdimg_STARBOARD` is "STARBOARD"; `sce_sdmemory`, the part
  *  the console's save API makes for a game's one main save, is `main` (translated by the
  *  caller). */

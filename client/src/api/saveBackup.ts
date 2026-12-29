@@ -121,11 +121,17 @@ export interface SaveBackupFile {
   size: number;
   /** `snap`: taken while the game ran (Play › Game › Snapshot). */
   tag?: string;
-  /** The PS5 it was made on (its id), when it is kept in that console's own folder. Left out for
-   *  one made before backups were kept per PS5, or by a PS5 that did not say which it is. */
+  /** The PS5 it was made on (its id). Left out for one made by a PS5 that did not say which it is
+   *  (Remote Play off), and for an old one on a server. */
   made_on?: string;
   /** Left out for a backup made before 13.1.56, or when the PS5 said nothing about it. */
   moment?: SaveMoment;
+}
+
+/** The PS5s the engine knows by the id backups name them by, and the one asked about. */
+export interface BackupConsoles {
+  here: string | null;
+  consoles: { addr: string; id: string }[];
 }
 
 /** Takes or restores a backup before it answers. */
@@ -476,11 +482,16 @@ export const saveBackupApi = {
   /** Put a backup copy on the PS5 drive back, as `restore` does (the save there now kept first). */
   consoleRestore: (req: { addr: string; title_id: string; file: string; save_path: string; user_id: number }) =>
     call<{ ok: boolean }>("/console/restore", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** Which PS5 is which in `made_on`, also one that is off; `addr` (bare IP) is `here`. */
+  consoles: async (addr: string): Promise<BackupConsoles> => {
+    const r = await call<Partial<BackupConsoles>>(`/consoles?addr=${encodeURIComponent(addr)}`);
+    return { here: r.here ?? null, consoles: r.consoles ?? [] };
+  },
   /** The newest backup of each game and user in the backup folder, and what each Back up now
    *  still open on the engine is doing (none from an older engine). */
   latest: async () => {
     const r = await call<{
-      latest: Array<{ title_id: string; user_id: number; stamp: string }>;
+      latest: Array<{ title_id: string; user_id: number; stamp: string; made_on?: string }>;
       busy?: NowStep[];
     }>("/latest");
     return { latest: r.latest ?? [], busy: r.busy ?? [] };

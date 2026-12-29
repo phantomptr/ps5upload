@@ -3308,6 +3308,8 @@ people do there, most common first:
   for the save to sit still). **Restore…** lists the game's backups; Restore puts one back.
 - **Put a save on another account on this PS5**: **Copy to… › Another user on this PS5** (see
   below).
+- **Go on from another PS5's backup**, also while that PS5 is off: **Restore to another PS5…** on
+  the backup (see below).
 - **Take a save to another PS5, or give it to a friend**: **Copy to… › Save as a file for a
   friend or another PS5**, then on the other PS5 **Copy to… › Load a save file**.
 - **Use a save you downloaded** (a 100% save, say): **Copy to… › Load a save file**, if it was
@@ -3339,8 +3341,8 @@ and the message names the part: play on as that user until the game saves it, th
 To take a save to another PS5 instead, use **Save as a file for a friend or another PS5**.
 
 **Q: Can a friend's save work on my PS5 under my account?**
-Experimental, from 10.0.1, PS5 saves only. A save is encrypted for the PS5 that made it and records
-the account it belongs to, so copying your friend's save files over, or switching to their account
+Experimental, from 10.0.1, PS5 saves only. A save is encrypted and records the account it belongs
+to, so copying your friend's save files over, or switching to their account
 ID, doesn't work. Instead your
 friend picks **Copy to… › Save as a file for a friend or another PS5** on the save in Save Data:
 the app saves every part of the save, decrypted, as one `.zip` without the owner's account
@@ -3364,10 +3366,9 @@ first.
 
 - **To another user on this PS5:** yes. **Copy to…** on the save, or **Restore to another user…** on
   a backup (that account must have a save of the game).
-- **To another PS5:** yes, with **Copy to… › Save as a file for a friend or another PS5**, on the PS5
-  that has it. A plain backup won't do: a PS5 save's encryption key is sealed for the console that
-  made it, so an encrypted backup only opens on that PS5. A backup notes the PS5 it was made on (when
-  Remote Play is on), and restoring one made on another PS5 is refused before anything changes.
+- **To another PS5:** yes. With both on, **Copy to… › Another console**. With the first one off,
+  from a backup of it: see the next question. Or as a file, with **Copy to… › Save as a file for a
+  friend or another PS5**.
 - **To another version of a PS4 game** (another region, or the digital edition of a disc): yes, with
   **Copy to… › Another version of this game** on the save. Start the other version once as the same
   user and save, in every slot the save uses: its save is backed up, then replaced by a copy of this
@@ -3383,6 +3384,36 @@ PS4-format restore has unresolved reliability reports. Closing the game or
 restarting the console may help some cases, but is not a verified fix. If a restore
 still fails, include the title ID, game/app/helper versions, backup origin, whether
 the account and console match, and the exact error or a bug-report bundle.
+
+**Q: Can I restore a backup from one PS5 to another while the first one is off?**
+
+Yes, for PS5 saves, with the backups in your backup folder or on your network share. This is new and
+not tried on a real PS5 yet.
+
+1. In **Save Data**, find the backup. With the PS5 you want to play on selected, press **Restore…**
+   on the game, or open **Backed up, not on this PS5**. Backups from your other PS5s say which one
+   they're from. With the PS5 that is off selected, look under **Backed-up saves**.
+2. Press **Restore to this PS5…**, or **Restore to another PS5…** and pick the PS5.
+3. Pick the user who gets the save, and confirm. The game must be closed on that PS5.
+
+What happens: the PS5 first tries to open the backup. If it can't, it stops there and your saves are
+not touched. Then the save there now is backed up, and the one from the backup becomes that user's.
+If a step fails, the save there before is put back. A user with no save of this game gets one, if
+they have saved any PS5 game on that PS5 before.
+
+Good to know:
+
+- **Different firmware:** we don't know if it works. A backup may not open on a PS5 with another
+  firmware, or it opens and the game still doesn't accept the save. If the game says the save is
+  corrupted, close it and restore the backup made just before (**Restore…**, "Before a shared save"
+  or "Before a copy").
+- **The game** must have the same title ID (PPSA number) on both PS5s.
+- **PS4 saves** can't be restored to another PS5 yet.
+- **Backups that don't say which PS5 they're from:** a PS5 tells its ID only while **Remote Play** is
+  turned on in its settings, so these show no PS5's name. They can be restored too. On the PS5 you
+  want to play on they're listed as from a user who isn't on this PS5. **Restore** makes the save the
+  user's there as well: the save there now is backed up first, and put back if the backup can't be
+  opened.
 
 **Q: Where does an Android save backup go?**
 

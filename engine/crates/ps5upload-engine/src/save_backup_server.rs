@@ -293,7 +293,7 @@ fn note_latest(latest: &mut BTreeMap<String, String>, title_id: &str, user_id: u
 }
 
 /// The newest backup of each game and user on the server, as the backup folder's list gives it
-/// (`save_backup::latest_backups_in`): none while no server is set.
+/// (`save_backup::latest_made_on`): none while no server is set.
 pub fn latest_on_server() -> Vec<(String, u32, String)> {
     let g = lock();
     if g.settings.target.trim().is_empty() {

@@ -15311,6 +15311,12 @@ fn build_app_and_mcp(
             "/api/save-backup/restore-to-user",
             post(save_copy::post_restore_to_user),
         )
+        // A backup made on another PS5, which can be off (#1101).
+        .route(
+            "/api/save-backup/restore-to-console",
+            post(save_copy::post_restore_to_console),
+        )
+        .route("/api/save-backup/consoles", get(save_backup::get_consoles))
         .route(
             "/api/save-backup/copy-console",
             post(save_copy::post_copy_console),

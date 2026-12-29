@@ -17,6 +17,8 @@ What's new in ps5upload, written for humans.
 - **PlayStation Portal: a friend's game shows its picture too (#1358).** Your own Remote Play has used the Portal's video chip since 14.0.9, but in a friend's game the picture stayed empty. Now both do. Tried in a browser that pretends to be a Portal; not tried on a real Portal or PS5.
 - **"Saved" now means it's really on the drive.** After a save zip, a bug report, crash reports, a received share, a clip turned into an MP4, a decrypted save, a payload USB stick or a picture in a phone's gallery, the last part could still be in the computer's memory. A power cut or a USB drive pulled out right then left a broken or empty file. The app now waits for the drive, and says so if that fails. The part for a phone's gallery is not tried on a phone.
 - **A bug report that fails no longer deletes the file it was to replace.**
+- **Restore a save backup to another PS5, also while the first PS5 is off (#1101).** In **Save Data**, a backup from another PS5 now says which one it's from and has **Restore to this PS5…**. Every PS5 save in your backup folder or on your network share has **Restore to another PS5…**. You pick the user, and the save becomes theirs. The PS5 tries to open the backup first: if it can't, your saves are not touched. The save there now is backed up, and put back if a step fails. **If the two PS5s have different firmware, the game may still not accept the save; we don't know yet.** PS4 saves can't do this. Not tried on a real PS5.
+- **API and AI apps: `POST /api/save-backup/restore-to-console`, `GET /api/save-backup/consoles` and the tool `saves_restore_to_console` (#1101).** They restore a backup from another PS5, and tell which PS5 a backup's `made_on` is.
 
 ## 14.0.15
 

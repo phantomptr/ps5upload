@@ -1239,7 +1239,7 @@ pub(crate) fn wants_decrypted(decrypted_copy: bool, arrange: Arrange, entry: &Sa
 // unknown and never refused.
 
 /// The message for a backup made on another PS5.
-pub(crate) const OTHER_CONSOLE_ERROR: &str = "This backup was made on another PS5, so it would not load as this user's. Use Restore to another user in the game's backups instead.";
+pub(crate) const OTHER_CONSOLE_ERROR: &str = "This backup was made on another PS5, so it can't be put back as it is: it would not load as this user's. In Save Data, use Restore to this PS5… beside it, which makes it theirs.";
 
 type Identities = Mutex<BTreeMap<String, (String, std::time::Instant)>>;
 
@@ -1269,7 +1269,92 @@ pub(crate) fn console_identity(host: &str) -> Option<String> {
     if let Ok(mut g) = seen.lock() {
         g.insert(host.to_string(), (id.clone(), std::time::Instant::now()));
     }
+    remember_console(host, &id);
     Some(id)
+}
+
+/// Address → the id of the PS5 last seen there, kept across engine restarts: a backup names its
+/// PS5 by id, and that PS5 may be off when somebody wants to know which one it is (#1101).
+const CONSOLES_FILE: &str = "save-backup-consoles.json";
+
+fn known_consoles() -> &'static Mutex<BTreeMap<String, String>> {
+    static KNOWN: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+    KNOWN.get_or_init(|| Mutex::new(load(CONSOLES_FILE)))
+}
+
+fn remember_console(host: &str, id: &str) {
+    let Ok(mut g) = known_consoles().lock() else {
+        return;
+    };
+    if g.get(host).map(String::as_str) == Some(id) {
+        return;
+    }
+    // A PS5 has one address: the one it had before is not its own any more.
+    g.retain(|_, known| known != id);
+    g.insert(host.to_string(), id.to_string());
+    let _ = save(CONSOLES_FILE, &*g);
+}
+
+/// A console id as a backup's `made_on` has it (the folder's spelling).
+fn made_on_id(id: &str) -> Option<String> {
+    layout::console_dir(id).and_then(|d| layout::console_of_dir(&d).map(String::from))
+}
+
+/// The consoles whose id is known, `(address, id)`: `seen` (as `remember_console` keeps them)
+/// first, then `sent` (what a helper was last sent to), one address per id.
+fn consoles_known(
+    seen: &BTreeMap<String, String>,
+    sent: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (addr, id) in seen.iter().map(|(a, i)| (a.clone(), i.clone())).chain(sent) {
+        let Some(id) = made_on_id(&id) else { continue };
+        if !out.iter().any(|(a, i)| *a == addr || *i == id) {
+            out.push((addr, id));
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+pub struct ConsolesQuery {
+    /// The PS5 to look at now.
+    #[serde(default, alias = "console", alias = "host")]
+    pub addr: Option<String>,
+}
+
+/// `GET /api/save-backup/consoles?addr=` — `{here, consoles: [{addr, id}]}`: which PS5 a backup's
+/// `made_on` is (#1101), also when it is off. `here`: the id of the PS5 at `addr`, null when it
+/// was never told (it says so only with Remote Play on).
+pub async fn get_consoles(Query(q): Query<ConsolesQuery>) -> Response {
+    let r = tokio::task::spawn_blocking(move || {
+        let addr = q.addr.unwrap_or_default().trim().to_string();
+        let live = (!addr.is_empty())
+            .then(|| console_identity(&addr))
+            .flatten()
+            .and_then(|id| made_on_id(&id));
+        let seen = known_consoles()
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let consoles = consoles_known(&seen, crate::helper_send::console_ids());
+        let here = live.or_else(|| {
+            let known = consoles.iter().find(|(a, _)| *a == addr)?;
+            Some(known.1.clone())
+        });
+        json!({
+            "here": here,
+            "consoles": consoles
+                .into_iter()
+                .map(|(addr, id)| json!({ "addr": addr, "id": id }))
+                .collect::<Vec<_>>(),
+        })
+    })
+    .await;
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 /// A backup zip's comment naming the PS5 it was made on and the user whose save it is ("" when
@@ -2194,18 +2279,12 @@ pub fn latest_backups(dir: &str) -> Vec<(String, u32, String)> {
 }
 
 /// `latest_backups` over several folders (the backup folder and the earlier ones).
+#[cfg(test)]
 pub fn latest_backups_in(dirs: &[String]) -> Vec<(String, u32, String)> {
-    let mut best: BTreeMap<(String, u32), String> = BTreeMap::new();
-    for dir in dirs {
-        latest_into(dir, &mut best);
-    }
-    best.into_iter().map(|((t, u), s)| (t, u, s)).collect()
-}
-
-fn latest_into(dir: &str, best: &mut BTreeMap<(String, u32), String>) {
-    if !dir.trim().is_empty() {
-        latest_from(&local_list(dir), best);
-    }
+    latest_made_on(dirs)
+        .into_iter()
+        .map(|((t, u), (s, _))| (t, u, s))
+        .collect()
 }
 
 /// `YYYY-MM-DD_HHMMSS`, as [`stamp`] writes it.
@@ -2221,6 +2300,34 @@ fn is_stamp(s: &str) -> bool {
 /// The newest backup of each game and user in the place `list` looks into, in both layouts: by
 /// game and by user (#886).
 pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32), String>) {
+    each_backup(list, &mut |title, user, stamp, _| {
+        let e = best.entry((title.to_string(), user)).or_default();
+        if stamp > *e {
+            *e = stamp;
+        }
+    });
+}
+
+/// Which PS5 the newest backup of each game and user in the backup folders is from, when its
+/// folder says: `(title, user)` → its stamp and the PS5's id.
+fn latest_made_on(dirs: &[String]) -> BTreeMap<(String, u32), (String, Option<String>)> {
+    let mut best: BTreeMap<(String, u32), (String, Option<String>)> = BTreeMap::new();
+    for dir in dirs.iter().filter(|d| !d.trim().is_empty()) {
+        each_backup(&local_list(dir), &mut |title, user, stamp, made_on| {
+            let e = best.entry((title.to_string(), user)).or_default();
+            if stamp > e.0 {
+                *e = (stamp, made_on.map(String::from));
+            }
+        });
+    }
+    best
+}
+
+/// Told of one backup: its title, user, stamp and the PS5 it is from.
+type OnBackup<'a> = dyn FnMut(&str, u32, String, Option<&str>) + 'a;
+
+/// Every backup in the place `list` looks into.
+fn each_backup(list: &layout::List, found: &mut OnBackup) {
     for (rel, title_id) in layout::all_title_dirs(list) {
         for (name, is_dir, _) in list(&rel).unwrap_or_default() {
             let Some((user, stamp)) = (!is_dir)
@@ -2235,10 +2342,7 @@ pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32)
             if !is_stamp(&stamp) {
                 continue;
             }
-            let e = best.entry((title_id.clone(), user)).or_default();
-            if stamp > *e {
-                *e = stamp;
-            }
+            found(&title_id, user, stamp, layout::console_of_rel(&rel));
         }
     }
 }
@@ -2258,7 +2362,7 @@ pub fn merge_latest(
     best.into_iter().map(|((t, u), s)| (t, u, s)).collect()
 }
 
-/// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp}], busy: [{title_id,
+/// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,
 /// user_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save
 /// Data's "Backed up …" line), and what each open Back up now still does (`now_busy`).
 pub async fn get_latest() -> Response {
@@ -2266,17 +2370,30 @@ pub async fn get_latest() -> Response {
     // The backup folder's and the server's, the newer of the two for a save on both (the server's
     // is what Save Data showed as "Not backed up yet" before).
     let list = tokio::task::spawn_blocking(move || {
-        merge_latest(
-            latest_backups_in(&dirs),
-            crate::save_backup_server::latest_on_server(),
-        )
+        let here = latest_made_on(&dirs);
+        let local = here
+            .iter()
+            .map(|((t, u), (s, _))| (t.clone(), *u, s.clone()))
+            .collect();
+        merge_latest(local, crate::save_backup_server::latest_on_server())
+            .into_iter()
+            .map(|(t, u, s)| {
+                // The PS5 of the backup shown, not of an older one of the same user.
+                let made_on = here
+                    .get(&(t.clone(), u))
+                    .filter(|(stamp, _)| *stamp == s)
+                    .and_then(|(_, id)| id.clone());
+                let mut v = json!({ "title_id": t, "user_id": u, "stamp": s });
+                if let Some(id) = made_on {
+                    v["made_on"] = json!(id);
+                }
+                v
+            })
+            .collect::<Vec<_>>()
     });
     match list.await {
         Ok(list) => Json(json!({
-            "latest": list
-                .into_iter()
-                .map(|(t, u, s)| json!({ "title_id": t, "user_id": u, "stamp": s }))
-                .collect::<Vec<_>>(),
+            "latest": list,
             "busy": now_busy(),
         }))
         .into_response(),
@@ -2323,8 +2440,9 @@ pub struct BackupFile {
     /// `snap`: taken while the game ran. None: an automatic (or before-restore) backup.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    /// The PS5 it was made on (its id), for one kept in that console's own folder. Left out for
-    /// one in the shared place: made before 13.0.7, or by a PS5 that did not say which it is.
+    /// The PS5 it was made on (its id): the one whose folder it is kept in, else the one its note
+    /// names. Left out for one that says neither (made before 10.6.0, or by a PS5 that did not
+    /// say which it is), and for one from before 13.0.7 where it can't be opened (a server).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub made_on: Option<String>,
 }
@@ -2386,7 +2504,10 @@ pub fn list_backups(dir: &str, title_id: &str) -> Vec<BackupFile> {
             let (user_id, stamp) = parse_backup_name(title_id, &f.name)?;
             Some(BackupFile {
                 tag: backup_tag(&f.name).map(String::from),
-                made_on: f.console().map(String::from),
+                // One in the shared place may still say it in its note (10.6.0 to 13.0.6).
+                made_on: f.console().map(String::from).or_else(|| {
+                    backup_console(&local_path(dir, &f.rel())).and_then(|id| made_on_id(&id))
+                }),
                 file: f.name,
                 title_id: title_id.to_string(),
                 user_id,
@@ -4521,6 +4642,25 @@ mod tests {
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 
+    /// A backup's PS5 is named by the address it was last seen at, one address per console, also
+    /// when only a helper send ever heard its id.
+    #[test]
+    fn a_console_is_known_by_its_last_address() {
+        let seen = BTreeMap::from([("10.0.0.1".to_string(), "a0b1c2d3e4f5".to_string())]);
+        let sent = vec![
+            ("10.0.0.9".to_string(), "A0B1C2D3E4F5".to_string()),
+            ("10.0.0.2".to_string(), "F5E4D3C2B1A0".to_string()),
+            ("10.0.0.3".to_string(), "::".to_string()),
+        ];
+        assert_eq!(
+            consoles_known(&seen, sent),
+            [
+                ("10.0.0.1".to_string(), "A0B1C2D3E4F5".to_string()),
+                ("10.0.0.2".to_string(), "F5E4D3C2B1A0".to_string()),
+            ]
+        );
+    }
+
     /// Two PS5s with one backup folder (an emulator's save: the same game and profile on both),
     /// Versions to keep: 2. Each console's keep counts its own backups only; the ones made before
     /// 13.0.7 (in the game's folder itself) go only when their note says they are this PS5's, and
@@ -4604,6 +4744,22 @@ mod tests {
             ]
         );
         let dirs = std::slice::from_ref(&d);
+        // Save Data's list says which PS5 the newest is from.
+        assert_eq!(
+            latest_made_on(dirs)[&(GAME.to_string(), 0)],
+            ("2026-11-15_000000".to_string(), Some(B.to_string()))
+        );
+        // One in the shared place that notes its PS5 (10.6.0 to 13.0.6) names it all the same.
+        let noted = made(GAME, 7, Some(A));
+        assert_eq!(
+            list_backups(&d, GAME)
+                .into_iter()
+                .find(|b| b.file == name(7))
+                .and_then(|b| b.made_on)
+                .as_deref(),
+            Some(A)
+        );
+        std::fs::remove_file(noted).unwrap();
         assert_eq!(find_backup(dirs, GAME, &name(13)).unwrap(), new_b[1]);
         assert_eq!(find_backup(dirs, GAME, &name(5)).unwrap(), unknown[0]);
         assert_eq!(
