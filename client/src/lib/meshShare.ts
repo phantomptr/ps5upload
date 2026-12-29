@@ -475,7 +475,10 @@ export function startMeshShare(
       useConsoleSetupStore.getState().set(p.host, false);
       running = running
         .then(async () => {
-          if (!(await leaveConsole(p.host))) onStayed(p.name || p.host);
+          // Another PS5 at that address: what is kept there is not this device's to take out.
+          const out = (await isSetupConsole(p.host)) && (await leaveConsole(p.host));
+          const left = useConsoleSetupStore.getState().leaving.includes(hostOf(p.host));
+          if (!out && left) onStayed(p.name || p.host);
         })
         .catch(warn);
     }

@@ -7,6 +7,8 @@ const box = vi.hoisted(() => ({
   docs: new Map<string, { rev: number; doc: Record<string, unknown> | null }>(),
   /** Each console's own key; none: it can't be read. */
   keys: new Map<string, string>(),
+  /** An engine from before the route that reads the key. */
+  oldEngine: false,
   /** The console that doesn't answer. */
   silent: "",
   beforePut: null as null | ((name: string) => Promise<void>),
@@ -30,8 +32,9 @@ vi.mock("../api/mesh", () => ({
 }));
 
 vi.mock("../api/ava1", () => ({
-  consoleIdentity: async (host: string) => {
-    const key = box.keys.get(host);
+  askConsoleIdentity: async (host: string) => {
+    if (box.oldEngine) return "no-route";
+    const key = host === box.silent ? undefined : box.keys.get(host);
     return key ? { key, name: "PS5" } : null;
   },
 }));
@@ -124,6 +127,7 @@ const state = (host: string) => (box.docs.get(`${host}/state`)?.doc as { m: Reco
 beforeEach(() => {
   box.docs.clear();
   box.keys.clear();
+  box.oldEngine = false;
   box.silent = "";
   box.beforePut = null;
 });
@@ -236,6 +240,8 @@ describe("a console the set-up is not kept on", () => {
     me.keepOn(MINE, FAMILY);
     await me.sync(MINE);
     await me.sync(FAMILY);
+    box.keys.set(MINE, "aa");
+    box.keys.set(FAMILY, "bb");
     const stayed: string[] = [];
     await me.as(async () => {
       const stop = startMeshShare(() => {}, (name) => stayed.push(name));
@@ -251,6 +257,42 @@ describe("a console the set-up is not kept on", () => {
     });
     expect(state(MINE)).toEqual({});
     expect(state(FAMILY)).toEqual({});
+  });
+
+  it("leaves another PS5's set-up alone when its address is removed from the list", async () => {
+    const theirs = device([{ id: "f1", name: "PS5", host: MINE }], { [OVERWRITE]: "false" });
+    theirs.keepOn(MINE);
+    await theirs.sync(MINE);
+    const before = onConsoles();
+    const me = device([{ id: "a", name: "Mine", host: MINE }]);
+    const stayed: string[] = [];
+    await me.as(async () => {
+      box.keys.set(MINE, "theirs");
+      askWhoAgain();
+      useConsoleSetupStore.setState({ on: [MINE], leaving: [], ids: { [MINE]: "mine" } });
+      const stop = startMeshShare(() => {}, (name) => stayed.push(name));
+      useRosterStore.setState({ profiles: [] });
+      await vi.waitFor(() => expect(useConsoleSetupStore.getState().ids).toEqual({}));
+      // Time for a write that must not come.
+      await new Promise((r) => setTimeout(r, 50));
+      stop();
+      expect(useConsoleSetupStore.getState()).toMatchObject({ on: [], leaving: [] });
+    });
+    expect(onConsoles()).toBe(before);
+    expect(stayed).toEqual([]);
+  });
+
+  it("is not written by its address alone when its key can't be read the first time", async () => {
+    const me = device([{ id: "a", name: "Mine", host: MINE }]);
+    await me.as(async () => {
+      useConsoleSetupStore.setState({ on: [MINE], leaving: [], ids: {} });
+      askWhoAgain();
+      expect(await isSetupConsole(MINE)).toBe(false);
+      expect(useConsoleSetupStore.getState().on).toEqual([MINE]);
+      // An engine that has no way to ask: as before.
+      box.oldEngine = true;
+      expect(await isSetupConsole(MINE)).toBe(true);
+    });
   });
 
   it("loses what an earlier version wrote there, and the friend's own part stays", async () => {

@@ -21,7 +21,14 @@ export function downloadFailure(
 ): string {
   const raw = snap.error ?? "download failed";
   if (!snap.error_reason || !PS5_WAS_AWAY.has(snap.error_reason)) return raw;
-  const why = humanizeJobErrorReason(snap.error_reason) ?? raw;
+  // Not the upload's words, which promise that waking the PS5 is enough.
+  const why =
+    snap.error_reason === "console_rest_mode"
+      ? trStatic(
+          "download_rest_mode",
+          "The PS5 is in rest mode. Wake it before you start the download again.",
+        )
+      : (humanizeJobErrorReason(snap.error_reason) ?? raw);
   if (!goesOn || had.got <= 0 || had.total <= 0) return why;
   const vars = { got: formatBytes(had.got), total: formatBytes(had.total) };
   return `${why} ${trStatic(

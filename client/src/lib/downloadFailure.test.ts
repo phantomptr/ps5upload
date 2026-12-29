@@ -22,6 +22,13 @@ describe("downloadFailure", () => {
     expect(downloadFailure(stalled, { got: 0, total: 0 }, true)).not.toContain("goes on");
   });
 
+  it("does not promise that a download goes on by itself once the PS5 is awake", () => {
+    const rest = { error: "the PS5 is in rest mode", error_reason: "console_rest_mode" };
+    const text = downloadFailure(rest, { got: 3 * GIB, total: 8 * GIB });
+    expect(text).toContain("Wake it before you start the download again.");
+    expect(text).not.toContain("carries on");
+  });
+
   it("leaves every other failure as the engine words it", () => {
     const full = { error: "writing the download failed: no space", error_reason: "ava1_local_io" };
     expect(downloadFailure(full, { got: 5, total: 9 }, true)).toBe(full.error);

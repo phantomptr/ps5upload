@@ -11,6 +11,7 @@ import { reloadWouldInterrupt } from "../../lib/reloadInterrupts";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { hostOf } from "../../lib/addr";
 import { useConsoleSetupStore } from "../../lib/consoleSetup";
+import { isSetupConsole } from "../../lib/setupConsole";
 import { formatBytes } from "../../lib/format";
 import { syncId } from "../../lib/meshShare";
 import {
@@ -91,7 +92,7 @@ export function SettingsBackups() {
     try {
       const b = buildBackupBundle("manual", label);
       await saveEngineBackup(b);
-      if (consoleOk) await saveConsoleBackup(host, me, label, b);
+      if (consoleOk && (await isSetupConsole(host))) await saveConsoleBackup(host, me, label, b);
       useToastStore.getState().push({ tone: "success", message: tr("backup_saved", undefined, "Settings backed up") });
     } catch (e) {
       setError(errText(e));

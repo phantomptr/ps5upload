@@ -6163,6 +6163,7 @@ upload_phase_settling_count: "Осталось {left} из {total} файлов"
 download_saving_here: "Сохранение на этом компьютере…",
 download_reading_folder: "PS5 читает папку…",
 download_goes_on: "Было получено {got} из {total}. Запустите ту же загрузку в ту же папку ещё раз, и она продолжится с этого места.",
+download_rest_mode: "PS5 в режиме покоя. Выведите её из него, прежде чем снова начинать загрузку.",
 upload_phase_settling_eta: "осталось около {time}",
 upload_phase_settling_rate: "файлов/с",
 upload_status_resuming: "Возобновление: {done} из {total} файлов уже на месте ({have}); осталось отправить {send}.",

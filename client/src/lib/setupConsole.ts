@@ -2,7 +2,7 @@
 // in a friend's network, or after the old one's key was forgotten from another device. Before anything
 // is written there, the PS5 says who it is.
 
-import { consoleIdentity } from "../api/ava1";
+import { askConsoleIdentity } from "../api/ava1";
 import { hostOf } from "./addr";
 import { useConsoleSetupStore } from "./consoleSetup";
 
@@ -20,9 +20,11 @@ export async function isSetupConsole(host: string): Promise<boolean> {
   const h = hostOf(host);
   const known = useConsoleSetupStore.getState().ids[h];
   if (known && sure === h) return true;
-  const now = (await consoleIdentity(h))?.key;
+  const id = await askConsoleIdentity(h);
   // An engine that can't tell: as before, by the address.
-  if (!now) return !known;
+  if (id === "no-route") return !known;
+  if (!id) return false;
+  const now = id.key;
   if (known && known !== now) {
     useConsoleSetupStore.getState().another(h);
     return false;

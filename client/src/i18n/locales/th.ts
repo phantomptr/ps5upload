@@ -6215,6 +6215,7 @@ upload_phase_settling_count: "เหลือ {left} จาก {total} ไฟล
 download_saving_here: "กำลังบันทึกลงคอมพิวเตอร์เครื่องนี้…",
 download_reading_folder: "PS5 กำลังอ่านโฟลเดอร์…",
 download_goes_on: "ได้รับแล้ว {got} จาก {total} เริ่มดาวน์โหลดเดิมลงในโฟลเดอร์เดิมอีกครั้ง แล้วจะทำต่อจากตรงนั้น",
+download_rest_mode: "PS5 อยู่ในโหมดพัก ปลุกเครื่องก่อนเริ่มดาวน์โหลดอีกครั้ง",
 upload_phase_settling_eta: "เหลืออีกประมาณ {time}",
 upload_phase_settling_rate: "ไฟล์/วินาที",
 upload_status_resuming: "กำลังทำต่อ: มีไฟล์อยู่แล้ว {done} จาก {total} ไฟล์ ({have}); ต้องส่ง {send}",

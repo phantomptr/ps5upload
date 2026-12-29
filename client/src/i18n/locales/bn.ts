@@ -6209,6 +6209,7 @@ upload_phase_settling_count: "{total}টির মধ্যে {left}টি ফ�
 download_saving_here: "এই কম্পিউটারে সংরক্ষণ করা হচ্ছে…",
 download_reading_folder: "PS5 ফোল্ডারটি পড়ছে…",
 download_goes_on: "{total}-এর মধ্যে {got} এসে গিয়েছিল। একই ডাউনলোড একই ফোল্ডারে আবার শুরু করুন, সেখান থেকেই চলবে।",
+download_rest_mode: "PS5 রেস্ট মোডে আছে। আবার ডাউনলোড শুরু করার আগে এটি জাগান।",
 upload_phase_settling_eta: "প্রায় {time} বাকি",
 upload_phase_settling_rate: "ফাইল/সে",
 upload_status_resuming: "আবার শুরু হচ্ছে: {total}টির মধ্যে {done}টি ফাইল আগে থেকেই আছে ({have}); {send} পাঠানো বাকি।",
