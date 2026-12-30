@@ -23127,6 +23127,39 @@
         ],
         "type": "object"
       },
+      "engine.save_reset_check.CheckBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "folder": {
+            "description": "The folder the app last kept whole-PS5 backups in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usb": {
+            "description": "The app's USB save path on the PS5 (Settings), where Save to USB puts backups.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "utc_offset_min": {
+            "description": "How far the app's clock is ahead of UTC, in minutes: those backups are named in its time.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr"
+        ],
+        "type": "object"
+      },
       "engine.save_sync_auto.GameView": {
         "allOf": [
           {
@@ -65053,6 +65086,73 @@
               "host"
             ],
             "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/reset-check": {
+      "post": {
+        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}]}`, `state` one of `none` (no backup away from the internal drive), `old`\n(changed after it), `sealed` (no copy another PS5 can open) and `ok`. It changes nothing.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.save_reset_check.CheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "saves": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "unread": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Which saves a reset of the PS5 would lose, and which have no copy another PS5 can open",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
             "name": "addr",
             "required": true
           },

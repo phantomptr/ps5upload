@@ -59,6 +59,23 @@ export interface LooseSave {
   user: string | null;
 }
 
+/** What a reset of the PS5 would do to one save: `none`: no backup away from the internal drive;
+ *  `old`: it changed after its last one; `sealed`: no copy that another PS5 can open. */
+export interface ResetSave {
+  title_id: string;
+  user_id: number;
+  state: "none" | "old" | "sealed" | "ok";
+  /** Unix seconds. */
+  changed_at: number;
+  backup_at: number | null;
+}
+
+export interface ResetCheck {
+  saves: ResetSave[];
+  /** Places that could not be looked at: backups there are not counted. */
+  unread: { place: string; why: string }[];
+}
+
 /** What the decrypted copies made with the backups did. */
 export interface DecryptedCopyStatus {
   at: number;
@@ -472,6 +489,10 @@ export const saveBackupApi = {
     openable?: string;
   }) =>
     call<{ ok: boolean }>("/restore-file", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** What a reset of the PS5 would do to each save; changes nothing. `usb`: the save path on the
+   *  PS5, `folder`: where whole-PS5 backups are kept, for the backups the engine doesn't know. */
+  resetCheck: (req: { addr: string; usb?: string; utc_offset_min: number; folder?: string }) =>
+    call<ResetCheck>("/reset-check", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** The folders with PS5 save files (`sdimg_…`) in `path` or below it, on a drive of the PS5
    *  (`on_console`) or on the engine's computer. `cut`: not every folder was looked at. */
   loose: (req: { addr: string; path: string; on_console: boolean }) =>

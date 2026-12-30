@@ -34,6 +34,7 @@ import { useTr } from "../../state/lang";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ResetGuide } from "./Guide";
 import { MatchPane } from "./MatchPane";
+import { ResetCheck } from "./ResetCheck";
 import { useSaveGameName } from "../Saves/gameNames";
 import { restoreAfterConfirm, restoreConfirmOptions } from "./restoreConfirm";
 
@@ -297,6 +298,7 @@ function BackupPane({
 
   return (
     <div className="space-y-4">
+      <ResetCheck key={addr} addr={addr} disabled={busy} game={(id) => <GameName id={id} />} />
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">

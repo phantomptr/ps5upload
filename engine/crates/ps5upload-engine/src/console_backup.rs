@@ -983,6 +983,43 @@ fn find_zip(saves: &Path, s: &SavedGame) -> Option<PathBuf> {
     look(&saves.join(&s.title_id), &s.file, DEPTH).or_else(|| look(saves, &s.file, DEPTH))
 }
 
+/// The zip of `s` in the backup folder `root`.
+pub(crate) fn zip_of(root: &Path, s: &SavedGame) -> Option<PathBuf> {
+    let ok = save_backup::plain(&s.title_id) && save_backup::plain(&s.file);
+    ok.then(|| find_zip(&root.join(SAVES_DIR), s)).flatten()
+}
+
+/// The backups of the PS5 at `host` (its id `here`, when known) in `folder`, which is one itself or
+/// the folder they were made in: each one's folder and the saves its list names.
+pub(crate) fn backups_of(
+    folder: &Path,
+    host: &str,
+    here: Option<&str>,
+) -> Vec<(PathBuf, Vec<SavedGame>)> {
+    // One backup picked last (to restore it) has the others beside it.
+    let is_one = folder
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("ps5-backup-"));
+    let around = folder.parent().filter(|_| is_one).unwrap_or(folder);
+    let inside = std::fs::read_dir(around)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ps5-backup-"))
+        .map(|e| e.path());
+    std::iter::once(folder.to_path_buf())
+        .chain(inside)
+        .filter_map(|dir| {
+            let m = read_manifest(&dir).ok()?;
+            let ours = match (m.console.as_deref(), here) {
+                (Some(made), Some(here)) => crate::save_layout::same_console_id(made, here),
+                _ => m.host == host,
+            };
+            ours.then_some((dir, m.saves))
+        })
+        .collect()
+}
+
 fn restore_save(
     host: &str,
     root: &Path,
@@ -1428,6 +1465,39 @@ mod tests {
         ));
         assert_eq!(m.saves[0].openable, Some(false));
         assert!(m.failed.is_empty());
+    }
+
+    #[test]
+    fn the_backups_of_one_ps5_are_told_from_anothers() {
+        crate::save_openable::in_temp(|tmp| {
+            for (name, console, host) in [
+                ("ps5-backup-1", Some("A0B1"), "10.0.0.9"),
+                ("ps5-backup-2", Some("C2D3"), "10.0.0.1"),
+                ("ps5-backup-3", None, "10.0.0.1"),
+                ("other", Some("A0B1"), "10.0.0.1"),
+            ] {
+                std::fs::create_dir_all(tmp.join(name)).unwrap();
+                let m = Manifest {
+                    format: FORMAT,
+                    console: console.map(String::from),
+                    host: host.into(),
+                    ..Manifest::default()
+                };
+                write_manifest(&tmp.join(name), &m).unwrap();
+            }
+            let names = |folder: &Path| {
+                let mut n: Vec<String> = backups_of(folder, "10.0.0.1", Some("A0B1"))
+                    .iter()
+                    .map(|(d, _)| d.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect();
+                n.sort();
+                n
+            };
+            assert_eq!(names(tmp), ["ps5-backup-1", "ps5-backup-3"]);
+            let beside = names(&tmp.join("ps5-backup-2"));
+            assert_eq!(beside, ["ps5-backup-1", "ps5-backup-3"]);
+            assert_eq!(names(&tmp.join("other")), ["other"]);
+        });
     }
 
     #[test]

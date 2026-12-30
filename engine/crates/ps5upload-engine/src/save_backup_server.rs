@@ -1611,6 +1611,16 @@ fn mark_restored(host: &str, save_path: &str) {
     persist(&g);
 }
 
+/// Runs `f` with the chosen server folder's listings; Err when it can't be read.
+pub(crate) fn look<T>(f: impl Fn(&layout::List) -> T) -> Result<T, String> {
+    let s = settings();
+    rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        entries_in(fs.as_ref(), &folder).await?;
+        Ok(with_listings(fs.as_ref(), &folder, f).await)
+    })
+}
+
 /// Copies the backup `file` of `title_id` off the server into the local file `dest` (restoring
 /// one to another user, `save_copy`).
 pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), String> {

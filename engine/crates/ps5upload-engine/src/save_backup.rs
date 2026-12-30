@@ -2434,10 +2434,10 @@ fn latest_made_on(dirs: &[String]) -> BTreeMap<(String, u32), (String, Option<St
 }
 
 /// Told of one backup: its title, user, stamp and the PS5 it is from.
-type OnBackup<'a> = dyn FnMut(&str, u32, String, Option<&str>) + 'a;
+pub(crate) type OnBackup<'a> = dyn FnMut(&str, u32, String, Option<&str>) + 'a;
 
 /// Every backup in the place `list` looks into.
-fn each_backup(list: &layout::List, found: &mut OnBackup) {
+pub(crate) fn each_backup(list: &layout::List, found: &mut OnBackup) {
     for (rel, title_id) in layout::all_title_dirs(list) {
         for (name, is_dir, _) in list(&rel).unwrap_or_default() {
             let Some((user, stamp)) = (!is_dir)
