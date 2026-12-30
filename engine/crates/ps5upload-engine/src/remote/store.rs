@@ -415,6 +415,12 @@ impl Store {
         })
     }
 
+    /// The folder the two files are in.
+    #[cfg(test)]
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn list(&self) -> Vec<ConnectionView> {
         self.lock().iter().map(|(c, s)| view(c, s)).collect()
     }
