@@ -61,7 +61,7 @@ test("Shared Folders: the Servers description and the PS5 servers title are not 
   await setUp(page);
   await page.goto("/shared-folders", { waitUntil: "domcontentloaded" });
 
-  const desc = main(page).getByText(/^Your NAS and servers \(SMB/);
+  const desc = main(page).getByText(/^Games and files on your NAS/);
   expect(await width(desc)).toBeGreaterThan(200);
 
   // The card title with Refresh and "Add a server to the PS5" beside it: one line, buttons below.

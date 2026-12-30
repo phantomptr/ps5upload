@@ -95,7 +95,7 @@ import {
 } from "./linkInstallPrefs";
 import { useTaskStore, type TaskControlRef } from "./tasks";
 import { useToastStore } from "./toasts";
-import { reachFailText, waitingNote } from "../lib/streamReach";
+import { reachFailText, slowInstallNote, waitingNote } from "../lib/streamReach";
 import { gamePath } from "../lib/gamePage";
 import {
   enqueueInstall,
@@ -528,6 +528,7 @@ export function sampleFromStatus(st: InstallStatus): InstallSample {
   const served = st.metrics.served_bytes;
   const past = st.phase === "install" || st.phase === "verify" || st.phase === "done";
   const waiting = st.phase === "done" || st.phase === "failed" ? null : waitingNote(st.waiting);
+  const slow = st.phase === "deliver" ? slowInstallNote(st.metrics.lately) : null;
   return {
     phase,
     installedBytes: past ? served : 0,
@@ -550,6 +551,8 @@ export function sampleFromStatus(st: InstallStatus): InstallSample {
           }
         : waiting
         ? { note: waiting }
+        : slow
+        ? { note: slow }
         : {}),
   };
 }

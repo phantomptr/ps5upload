@@ -7,6 +7,7 @@
 // without a request (its watchdog), and sends the facts; this turns them into the sentence the
 // row shows. The engine's own English hint stays in the log.
 
+import { inHundredBand, rate } from "./netDoctor";
 import { trStatic } from "./trStatic";
 
 /** The engine's `ReachFail` (install/reach.rs). */
@@ -66,6 +67,32 @@ export function reachFailText(r: ReachFail): string {
     );
   }
   return parts.join(" ");
+}
+
+/** An SSD or a good NAS reads faster than this; below it, reading is worth naming as the reason. */
+const SLOW_READ_BPS = 50_000_000;
+
+/** Why a running install is slow, where that is certain: reading the package here takes the time, or
+ *  it runs at just what a 100 Mbit link carries. A PS5 that takes the data slowly is not explained:
+ *  its drive and the network look the same from here. */
+export function slowInstallNote(lately: { bytes_per_sec: number; reading: boolean } | undefined): string | null {
+  if (!lately) return null;
+  const speed = rate(lately.bytes_per_sec);
+  if (lately.reading)
+    return lately.bytes_per_sec < SLOW_READ_BPS
+      ? trStatic(
+          "pkg.slow_source",
+          "This install runs at {speed}. Reading the package on this computer is what holds it back, not the network. From an internal SSD it goes faster.",
+          { speed },
+        )
+      : null;
+  return inHundredBand(lately.bytes_per_sec)
+    ? trStatic(
+        "pkg.slow_hundred",
+        "This install runs at {speed}, which is all a 100 Mbit connection can carry. Most often it is the cable (use Cat5e or better) or an old port on the router. On Wi-Fi it can be the signal.",
+        { speed },
+      )
+    : null;
 }
 
 /** The running row's line while nothing is moving yet, or null. */

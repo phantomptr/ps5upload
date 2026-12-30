@@ -52,6 +52,50 @@ impl Pace {
     }
 }
 
+/// How often [`PaceWindow`] says how it went.
+pub const LATELY_EVERY: Duration = Duration::from_secs(30);
+
+/// How a session's bytes went out in the last stretch of [`LATELY_EVERY`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Lately {
+    pub bytes_per_sec: u64,
+    /// Reading the package on this computer took most of the time. When it did not, the PS5 was
+    /// waited for, which the network and its drive can both be the reason of.
+    pub reading: bool,
+}
+
+/// Turns a session's running totals into what happened lately.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PaceWindow {
+    from: Option<(Instant, Pace)>,
+}
+
+impl PaceWindow {
+    /// `Some` once a stretch is over. A stretch in which nothing went out says nothing: the PS5
+    /// was preparing or had stopped, which is told elsewhere.
+    pub fn observe(&mut self, now: Instant, pace: Pace) -> Option<Lately> {
+        let Some((at, was)) = self.from else {
+            self.from = Some((now, pace));
+            return None;
+        };
+        let took = now.saturating_duration_since(at);
+        if took < LATELY_EVERY {
+            return None;
+        }
+        self.from = Some((now, pace));
+        let bytes = pace.bytes.saturating_sub(was.bytes);
+        if bytes == 0 {
+            return None;
+        }
+        let read = pace.read.saturating_sub(was.read);
+        let wait = pace.wait.saturating_sub(was.wait);
+        Some(Lately {
+            bytes_per_sec: (bytes as f64 / took.as_secs_f64()) as u64,
+            reading: read > (read + wait).mul_f64(0.7),
+        })
+    }
+}
+
 /// How a range response ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -605,5 +649,24 @@ mod tests {
         // A response that finishes for a session no longer kept changes nothing.
         assert!(!logs.finish("gone", 0, 1, Outcome::ReadError("x".into()), t0));
         assert!(!logs.knows("gone"));
+    }
+
+    #[test]
+    fn a_stretch_says_how_fast_it_went_and_who_was_waited_for() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut w = PaceWindow::default();
+        let mut p = Pace::default();
+        assert_eq!(w.observe(t0, p), None);
+        p.add(300_000_000, s(2), s(20));
+        assert_eq!(w.observe(t0 + s(10), p), None, "not yet over");
+        let l = w.observe(t0 + s(30), p).unwrap();
+        assert_eq!((l.bytes_per_sec, l.reading), (10_000_000, false));
+        // The next stretch counts only what came since: now the drive here is the slow part.
+        p.add(600_000_000, s(27), s(1));
+        let l = w.observe(t0 + s(60), p).unwrap();
+        assert_eq!((l.bytes_per_sec, l.reading), (20_000_000, true));
+        // Nothing went out: nothing to say.
+        assert_eq!(w.observe(t0 + s(90), p), None);
     }
 }

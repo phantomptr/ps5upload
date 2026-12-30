@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(parsed_body.webdav_user_agent(), "LivingRoom/2.0 (PC)");
 
         for blank in ["", "   "] {
-            let mut body = webdav_form("nas", None, "/dav");
+            let body = webdav_form("nas", None, "/dav");
             assert_eq!(parsed(body, Some(blank)).user_agent, None);
         }
         for unsafe_value in [
@@ -732,7 +732,7 @@ mod tests {
         ] {
             let mut body = webdav_form("nas", None, "/dav");
             body.connection.user_agent = Some(unsafe_value.into());
-            let response = parse_body(body).err().expect("must be refused");
+            let response = parse_body(body).expect_err("must be refused");
             assert_eq!(
                 response.status(),
                 StatusCode::BAD_REQUEST,

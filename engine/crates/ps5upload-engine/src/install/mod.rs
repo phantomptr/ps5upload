@@ -3148,6 +3148,8 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut stalled_rereading = false;
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
+    let mut pace_window = serve_log::PaceWindow::default();
+    let mut lately = None;
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
     // The PS5 stopped asking in the middle of the package (#1060): said once, with what it asked
     // for last and the drives' space, while it lasts. Never ends the install by itself.
@@ -3211,8 +3213,17 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 last_grow = std::time::Instant::now();
             }
             last_covered = covered;
+            if let Some((_, pace)) = session_id
+                .as_ref()
+                .and_then(|sid| state.serve_log.pace(sid))
+            {
+                if let Some(l) = pace_window.observe(std::time::Instant::now(), pace) {
+                    lately = Some(l);
+                }
+            }
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
+                s.metrics.lately = lately;
                 if total > 0 {
                     s.metrics.total_bytes = total;
                 }

@@ -2250,7 +2250,7 @@ fn fail_job_unless_console_ready(
     started_at_ms: u64,
     addr: &str,
 ) -> bool {
-    match ps5upload_ava1::console::require_ava1(addr) {
+    match ps5upload_ava1::console::require_for_job(addr) {
         Ok(()) => false,
         Err(failure) => {
             let completed_at_ms = now_ms();
@@ -2519,7 +2519,7 @@ async fn ps5_to_ps5_handler(
         // Like every other AVA1 job: no console that cannot be used (not paired, an old
         // helper, nobody listening) starts a relay, and the failure names which one.
         let result = match relay_preflight(&req.from, &req.to, |c| {
-            ps5upload_ava1::console::require_ava1(c)
+            ps5upload_ava1::console::require_for_job(c)
         }) {
             Err(f) => Err(anyhow::Error::from(f)),
             // #433: straight between the consoles when they reach each other, else through

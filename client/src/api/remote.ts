@@ -228,7 +228,7 @@ export const remoteApi = {
     return call("POST", "/list", { path, cursor: cursor ?? null, ...(refresh ? { refresh } : {}) });
   },
   async cloudServices(): Promise<CloudService[]> {
-    return (await call<{ services: CloudService[] }>("GET", "/cloud")).services;
+    return (await call<{ services?: CloudService[] }>("GET", "/cloud")).services ?? [];
   },
   /** Starts a sign-in on a saved cloud connection, in the place of one under way. `doneText` is what
    *  the browser's tab says at the end. */

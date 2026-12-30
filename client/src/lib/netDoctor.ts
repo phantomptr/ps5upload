@@ -342,7 +342,7 @@ export type SlowCause = Exclude<BottleneckCause, "memory"> | "cap" | "hundred";
  *  full, a little less with small files between. */
 const HUNDRED_MIN_BPS = 9_500_000;
 const HUNDRED_MAX_BPS = 12_200_000;
-const inHundredBand = (bps: number) => bps >= HUNDRED_MIN_BPS && bps <= HUNDRED_MAX_BPS;
+export const inHundredBand = (bps: number) => bps >= HUNDRED_MIN_BPS && bps <= HUNDRED_MAX_BPS;
 
 export function slowTransferHint(input: {
   bytesPerSec: number;

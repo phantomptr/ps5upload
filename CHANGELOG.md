@@ -10,6 +10,9 @@ What's new in ps5upload, written for humans.
 - **Game files in Baidu cloud storage, through OpenList or AList.** Those programs show cloud storage as a WebDAV server, and Baidu gives large files only to an app with a certain name, so downloads failed. PS5Upload now uses that name by itself, on the computer and in Minion. For other servers you can set the name (User-Agent) per connection. Not tried with a real Baidu account. Thanks to jianku789.
 - **Minion: more WebDAV downloads at once, and a longer wait for the installer.** Both are in Minion's settings. The longer wait helps with very large games. Thanks to jianku789.
 - **Remote Play with keyboard and mouse on Windows: Esc no longer brings up the menu bar or holds the mouse back (#1414).** After Esc in full screen, the menu bar came with every movement, and the view could only be turned as far as the Windows cursor could go.
+- **Shared Folders: add a NAS, a server or a cloud drive without knowing its protocol.** Pick where your games are, fill in only what that place needs, and press **Connect**: it is tested, saved and opened in one go. A whole address can be pasted in, the rest is under **More options**, and an error says what to do. Your saved servers stay as they are.
+- **A slow stream install says why, where that is certain.** The package's row tells you when reading it on this computer holds it back, or when it runs at the limit of a 100 Mbit connection, which is most often the cable.
+- **A job no longer fails when the connection drops just as it starts.** If the PS5 answered a moment ago, PS5Upload waits up to 10 seconds for it to come back.
 
 
 ## 14.0.20

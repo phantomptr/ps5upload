@@ -641,7 +641,7 @@ mod tests {
             Ok(Some(longest.clone()))
         );
         assert_eq!(
-            super::normalize_webdav_user_agent(&longest.trim_end()),
+            super::normalize_webdav_user_agent(longest.trim_end()),
             Ok(Some(longest.clone()))
         );
         assert!(super::normalize_webdav_user_agent(&format!("{longest}A")).is_err());

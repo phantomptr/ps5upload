@@ -106,6 +106,8 @@ pub struct Pool {
     /// open a handshake (an unpaired console may show a pairing code per handshake, and the
     /// console caps connections per IP) or block on an unreachable console for every call.
     refusals: Mutex<HashMap<String, Refusal>>,
+    /// When each console was last found ready for a job (by host).
+    ready: Mutex<HashMap<String, Instant>>,
     refusal_ttl: Duration,
     /// How long "this console is not paired" is remembered: longer than any status poll, so a
     /// poll never opens a handshake (and a console pop-up) for a console known to need a code.
@@ -523,6 +525,7 @@ impl Pool {
             connecting: Mutex::default(),
             pending: Default::default(),
             refusals: Mutex::default(),
+            ready: Mutex::default(),
             refusal_ttl: REFUSAL_TTL,
             not_paired_ttl: NOT_PAIRED_TTL,
             busy_tries: DEFAULT_BUSY_TRIES,
@@ -592,6 +595,7 @@ impl Pool {
             connecting: Mutex::default(),
             pending: Default::default(),
             refusals: Mutex::default(),
+            ready: Mutex::default(),
             refusal_ttl: REFUSAL_TTL,
             not_paired_ttl: NOT_PAIRED_TTL,
             busy_tries: DEFAULT_BUSY_TRIES,
@@ -732,6 +736,23 @@ impl Pool {
         }
         r.rechecked = Some(Instant::now());
         true
+    }
+
+    /// `console` was just found ready ([`crate::console::require_in`]).
+    pub(crate) fn note_ready(&self, console: &str) {
+        self.ready
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(host_of(console), Instant::now());
+    }
+
+    /// Whether `console` was found ready within `within`.
+    pub(crate) fn ready_within(&self, console: &str, within: Duration) -> bool {
+        self.ready
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&host_of(console))
+            .is_some_and(|t| t.elapsed() < within)
     }
 
     /// Forgets a remembered failure: a pairing or any successful session just proved the

@@ -7132,6 +7132,9 @@ export interface InstallStatus {
     total_bytes: number;
     served_bytes: number;
     throughput_mbps: number;
+    /** While a package streams from this computer: the last half minute's speed, and whether reading
+     *  it there took most of the time. Absent from an older engine. */
+    lately?: { bytes_per_sec: number; reading: boolean };
     phase_ms: Record<string, number>;
     retries: number;
     sony_rc: number;

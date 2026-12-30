@@ -142,6 +142,10 @@ pub struct Metrics {
     pub served_bytes: u64,
     #[serde(default)]
     pub throughput_mbps: f64,
+    /// While a package streams from this computer: how fast it went lately, and whether reading it
+    /// here was what took the time ([`super::serve_log::Lately`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lately: Option<super::serve_log::Lately>,
     #[serde(default)]
     pub phase_ms: BTreeMap<String, u64>,
     #[serde(default)]
