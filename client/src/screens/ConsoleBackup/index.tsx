@@ -63,7 +63,7 @@ function groupWhy(tr: Tr, id: BackupGroupId): string {
       return tr(
         "cb_why_saves",
         undefined,
-        "Every game's saves, for every user. They only open on this PS5, so they can't move to another console this way.",
+        "Every game's saves, for every user. A copy that other PS5s can open goes with each one, unless that is switched off in Save Data.",
       );
     case "trophies":
       return tr(
@@ -169,6 +169,7 @@ function Results({ status }: { status: BackupStatus }) {
   const waiting = status.outcomes.filter((o) => o.result === "needs_save");
   // Copied, but these files never held still: their names are the detail.
   const changing = status.outcomes.filter((o) => o.result === "done" && o.detail);
+  const sealedOnly = status.outcomes.filter((o) => o.no_openable);
   return (
     <div className="space-y-2" data-testid="cb-results">
       {status.state === "failed" && (
@@ -206,6 +207,20 @@ function Results({ status }: { status: BackupStatus }) {
                 "Start each game once as that user and save, then run this restore again. Doing it again is safe.",
               )}
             </>
+          }
+        />
+      )}
+      {sealedOnly.length > 0 && (
+        <WarningCard
+          title={tr("saves_openable_missing", undefined, "Backed up, but without a copy that other PS5s can open")}
+          detail={
+            <ul className="space-y-1" data-testid="cb-no-openable">
+              {sealedOnly.map((o, i) => (
+                <li key={`${i}-${o.item}`} className="break-words">
+                  <OutcomeName outcome={o} />: {humanizePs5Error(o.no_openable ?? "")}
+                </li>
+              ))}
+            </ul>
           }
         />
       )}

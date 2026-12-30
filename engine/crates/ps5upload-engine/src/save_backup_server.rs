@@ -981,12 +981,13 @@ fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<
 }
 
 /// A decrypted copy of the PS5 save `entry` on `host` in the user's Decrypted folder on the
-/// server (#886); `auto_keep`: made with an automatic backup (that many kept), else one the person
-/// asked for. Read back and checked like a backup. The file's path on the server.
+/// server (#886); `with`: the openable copy of that backup, laid out as the backups are, this many
+/// kept. Else one the person asked for. Read back and checked like a backup. The file's path on
+/// the server.
 pub(crate) fn export_decrypted(
     host: &str,
     entry: &SaveEntry,
-    auto_keep: Option<u32>,
+    with: Option<(&str, u32)>,
 ) -> Result<String, String> {
     let s = settings();
     if s.target.trim().is_empty() {
@@ -997,20 +998,20 @@ pub(crate) fn export_decrypted(
     }
     let shared = crate::save_copy::share_file(&crate::save_copy::Live::new(host), &entry.path)?;
     let arrange = Arrange {
-        layout: Layout::ByUser,
+        layout: with.map_or(Layout::ByUser, |_| s.layout),
         game_names: s.game_names,
     };
     let mut owner = local::owner_of(host, entry, arrange);
-    if auto_keep.is_none() {
+    if with.is_none() {
         // A file the person asked for is never deleted by the app: it goes where it always did.
         owner.console = None;
     }
-    let name = local::decrypted_name(entry, auto_keep.is_some(), &shared.name);
+    let name = local::decrypted_name(with.map(|(b, _)| b), &shared.name)?;
     let scratch = shared.zip.with_file_name("readback.zip");
     let result = rt().block_on(async {
         let (fs, folder) = open_target(&s.target).await?;
         let fs = fs.as_ref();
-        let rel = remote_place(fs, &folder, Layout::ByUser, Kind::Decrypted, &owner).await?;
+        let rel = remote_place(fs, &folder, arrange.layout, Kind::Decrypted, &owner).await?;
         let dir = layout::join(&folder, &rel);
         crate::download_relay::make_dirs(fs, &dir)
             .await
@@ -1024,7 +1025,7 @@ pub(crate) fn export_decrypted(
             let _ = fs.remove_file(&target).await;
             return Err(format!("verification failed: {e}"));
         }
-        if let Some(keep) = auto_keep {
+        if let Some((_, keep)) = with {
             let files = with_listings(fs, &folder, |list| {
                 layout::decrypted_files(list, &entry.title_id)
             })
@@ -1161,7 +1162,7 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
     let forget = || drop_session(&target);
     // The server may be changed part-way through a long pass.
     let keep_going = || settings().target == target;
-    let after_share = |host: &str, entry: &SaveEntry| {
+    let after_share = |host: &str, entry: &SaveEntry, file: &str| {
         {
             let mut g = lock();
             note_latest(
@@ -1174,7 +1175,7 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
         }
         // A decrypted copy beside it, when asked for: never a reason the backup failed.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-            let r = export_decrypted(host, entry, Some(s.keep));
+            let r = export_decrypted(host, entry, Some((file, s.keep)));
             if let Err(e) = &r {
                 crate::log_warn!(
                     "save backup to server: decrypted copy of {} on {host}: {e}",

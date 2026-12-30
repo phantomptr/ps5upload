@@ -30,6 +30,9 @@ export interface SaveBackupSettings {
   game_names?: boolean;
   /** By user: each automatic backup of a PS5 save also leaves a decrypted copy. */
   decrypted_copy?: boolean;
+  /** Backups the person starts also keep a copy that another PS5 can open. An engine before
+   *  14.0.21 leaves it out (it makes none). */
+  asked_openable?: boolean;
   /** Folders on the PS5 backed up with the saves (#899). An engine before 12.6.20 leaves it out
    *  (it can't). */
   folders?: string[];
@@ -37,6 +40,12 @@ export interface SaveBackupSettings {
 
 /** `by_game`: `<TITLE>/<file>`; `by_user`: `<name>_<id>/Encrypted/<PS5|PS4>/<TITLE>/<file>`. */
 export type BackupLayout = "by_game" | "by_user";
+
+/** What became of the copy that another PS5 can open, of a backup the person started. */
+export interface OpenableCopy {
+  made: boolean;
+  why?: string;
+}
 
 /** What the decrypted copies made with the backups did. */
 export interface DecryptedCopyStatus {
@@ -462,7 +471,17 @@ export const saveBackupApi = {
     call<{ ok: boolean; files: string[] }>("/snapshot", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** Back up one user's save of a game now, every part of it (a snapshot while it runs). */
   now: (req: { addr: string; title_id: string; user_id: number }) =>
-    call<{ ok: boolean; file: string }>("/now", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+    call<{ ok: boolean; file: string; openable?: OpenableCopy | null }>("/now", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** Beside a backup just made to a drive of the PS5 (`backup`, its path there): the copy of the
+   *  save folder `folder` that another PS5 can open. Null: switched off, or the save needs none. */
+  openableBeside: async (req: { addr: string; folder: string; backup: string }) =>
+    (
+      await call<{ openable: OpenableCopy | null }>("/openable", {
+        ...LONG,
+        method: "POST",
+        body: JSON.stringify(req),
+      })
+    ).openable,
   /** "Save as a file for a friend or another PS5" straight into the user's Decrypted folder of
    *  the backup folder (`local`) or the network share (`server`), #886. */
   exportDecrypted: (req: { addr: string; folder: string; to: "local" | "server" }) =>

@@ -39,6 +39,7 @@ use serde_json::{json, Value};
 
 use crate::save_backup_run::{self as runs, Place, Which};
 use crate::save_layout::{self as layout, Arrange, DecryptedStatus, Kind, Layout, Owner, Platform};
+use crate::save_openable::Openable;
 
 /// How often the consoles are looked at, in minutes, unless the settings say otherwise.
 pub const DEFAULT_INTERVAL_MINUTES: u32 = 10;
@@ -92,6 +93,12 @@ pub struct Settings {
     /// on any PS5) in the user's Decrypted folder, `keep` of them.
     #[serde(default)]
     pub decrypted_copy: bool,
+    /// Backups the person starts (Back up now, to a USB drive, a whole-console backup) also keep
+    /// an openable copy (`save_openable`), in either layout. Its own setting, on for everyone:
+    /// `decrypted_copy` is off in the settings of anyone who never saw it, so it can't say
+    /// whether they meant that for these too.
+    #[serde(default = "yes")]
+    pub asked_openable: bool,
     /// Folders on the PS5 backed up with the saves (#899): a port's or an emulator's saves kept in
     /// a folder of its own. Each is zipped whole into `Folders/<name>/` with the same versions to
     /// keep (`save_folders`); empty: none.
@@ -155,6 +162,10 @@ fn same_dir(a: &str, b: &str) -> bool {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 fn default_keep() -> u32 {
     DEFAULT_KEEP
 }
@@ -173,6 +184,7 @@ impl Default for Settings {
             layout: Layout::ByGame,
             game_names: false,
             decrypted_copy: false,
+            asked_openable: true,
             folders: Vec::new(),
         }
     }
@@ -1208,49 +1220,47 @@ pub(crate) fn ps5_save_entry(folder: &str) -> Result<SaveEntry, String> {
     })
 }
 
-/// The name of a decrypted copy: an automatic one is named and kept like a backup (tagged
-/// `decrypted`); one asked for keeps the name a shared save has (never deleted by the app).
-pub(crate) fn decrypted_name(entry: &SaveEntry, auto: bool, shared_name: &str) -> String {
-    if auto {
-        format!(
-            "{}{}_{}.zip",
-            auto_backup_stem(&entry.title_id, entry.user_id as u32),
-            stamp(now_ms()),
-            layout::DECRYPTED_TAG
-        )
-    } else {
-        shared_name.to_string()
+/// The name of a decrypted copy: the openable copy of the backup file `backup` is named after it
+/// and kept like it (tagged `decrypted`); one asked for on its own keeps the name a shared save
+/// has (never deleted by the app).
+pub(crate) fn decrypted_name(backup: Option<&str>, shared_name: &str) -> Result<String, String> {
+    match backup {
+        Some(b) => crate::save_openable::name_for(b)
+            .filter(|n| plain(n))
+            .ok_or_else(|| "unexpected backup name".into()),
+        None => Ok(shared_name.to_string()),
     }
 }
 
 /// A decrypted copy of the PS5 save `entry` on `host` in the user's Decrypted folder of the local
-/// folder `dir`; `auto_keep`: made with an automatic backup (that many kept), else one the person
-/// asked for. The file's path.
+/// folder `dir`; `with`: the openable copy of that backup, laid out as the backups there are
+/// (`arrange`), this many kept. Else one the person asked for on its own, always by user. The
+/// file's path.
 pub(crate) fn export_decrypted_local(
     host: &str,
     entry: &SaveEntry,
     dir: &str,
-    game_names: bool,
-    auto_keep: Option<u32>,
+    arrange: Arrange,
+    with: Option<(&str, u32)>,
 ) -> Result<String, String> {
     if dir.trim().is_empty() {
         return Err("Choose a folder for save backups first (Saves › Automatic backups).".into());
     }
     let shared = crate::save_copy::share_file(&crate::save_copy::Live::new(host), &entry.path)?;
     let arrange = Arrange {
-        layout: Layout::ByUser,
-        game_names,
+        layout: with.map_or(Layout::ByUser, |_| arrange.layout),
+        ..arrange
     };
     let mut owner = owner_of(host, entry, arrange);
-    if auto_keep.is_none() {
+    if with.is_none() {
         // A file the person asked for is never deleted by the app: it goes where it always did.
         owner.console = None;
     }
     let list = local_list(dir);
-    let rel = layout::place(&list, Layout::ByUser, Kind::Decrypted, &owner)?;
+    let rel = layout::place(&list, arrange.layout, Kind::Decrypted, &owner)?;
     let folder = local_path(dir, &rel);
     std::fs::create_dir_all(&folder).map_err(|e| format!("create {}: {e}", folder.display()))?;
-    let name = decrypted_name(entry, auto_keep.is_some(), &shared.name);
+    let name = decrypted_name(with.map(|(b, _)| b), &shared.name)?;
     let dest = folder.join(&name);
     let part = folder.join(format!("{name}.part"));
     std::fs::copy(&shared.zip, &part)
@@ -1260,7 +1270,7 @@ pub(crate) fn export_decrypted_local(
             let _ = std::fs::remove_file(&part);
             format!("write {}: {e}", dest.display())
         })?;
-    if let Some(keep) = auto_keep {
+    if let Some((_, keep)) = with {
         let files = layout::decrypted_files(&list, &entry.title_id);
         let user = entry.user_id as u32;
         // A decrypted copy carries no note: one in the shared place can't be told to be this
@@ -1925,10 +1935,11 @@ fn local_run(
         if let Some(d) = drive.as_mut() {
             dests.push(d);
         }
-        let mut on_verified = |host: &str, entry: &SaveEntry, place: Place| {
+        let mut on_verified = |host: &str, entry: &SaveEntry, place: Place, file: &str| {
             // And a decrypted copy, when asked for; never a reason the backup failed.
             if place == Place::Local && wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-                let r = export_decrypted_local(host, entry, &s.dir, s.game_names, Some(s.keep));
+                let r =
+                    export_decrypted_local(host, entry, &s.dir, s.arrange(), Some((file, s.keep)));
                 if let Err(e) = &r {
                     crate::log_warn!(
                         "save backup: decrypted copy of {} on {host}: {e}",
@@ -1995,12 +2006,14 @@ fn local_run(
 }
 
 /// Copies the backups `made` of the saves `entries` from `host` (Back up now, a snapshot) to the
-/// PS5 drive, when one is chosen, and notes what happened in the status. `note`: told when a copy
-/// is sent and when it is checked, with the drive.
+/// PS5 drive, when one is chosen, and notes what happened in the status. `openable`: the openable
+/// copy of the one backup made, copied there too. `note`: told when a copy is sent and when it is
+/// checked, with the drive.
 fn copy_made(
     host: &str,
     entries: &[&SaveEntry],
     made: &[PathBuf],
+    openable: Option<&Path>,
     s: &Settings,
     note: &dyn Fn(crate::save_backup_console::CopyStep, &str),
 ) {
@@ -2019,6 +2032,11 @@ fn copy_made(
     for (entry, zip) in entries.iter().zip(made) {
         let owner = owner_of(host, entry, s.arrange());
         copies.copy(&noting, host, &owner, zip);
+        if let Some(zip) = openable {
+            if let Err(e) = copies.copy_openable(&noting, host, &owner, zip) {
+                crate::log_warn!("save backup: no openable copy on {host} {drive}: {e}");
+            }
+        }
     }
     set_status(|st| st.console_copy = Some(copies.status));
 }
@@ -2136,6 +2154,7 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
             host,
             &saves.iter().collect::<Vec<_>>(),
             &made,
+            None,
             &s,
             &|_, _| {},
         );
@@ -2278,8 +2297,13 @@ fn now_busy() -> Vec<Value> {
 
 /// Back up one user's save of `title_id` now (Save Data › Back up now): the whole save folder,
 /// every part of it, as one backup. While the game runs it is a snapshot (taken while the save
-/// sits still); otherwise an ordinary backup, counted with the automatic ones.
-pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, String> {
+/// sits still); otherwise an ordinary backup, counted with the automatic ones, and with it an
+/// openable copy (`save_openable`), whose failure is only said.
+pub fn back_up_now(
+    host: &str,
+    title_id: &str,
+    user_id: u32,
+) -> Result<(PathBuf, Option<Openable>), String> {
     let s = settings();
     let place = place_asked(&s.dir, crate::save_backup_server::configured())?;
     let run = NowRun::begin(title_id, user_id);
@@ -2291,11 +2315,29 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
     let app = crate::emulator_saves::app_of(&entry);
     let snap = running_of(host, &crate::emulator_saves::titles_of(app))?.is_some();
     let made = back_up_asked(host, &entry, &s, snap)?;
+    let file = made
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut openable_at = None;
+    let openable = crate::save_openable::asked(s.asked_openable, &entry, || {
+        if snap {
+            return Err("the game is running".into());
+        }
+        if place == Asked::Share {
+            let keep = crate::save_backup_server::settings().keep;
+            return crate::save_backup_server::export_decrypted(host, &entry, Some((&file, keep)));
+        }
+        let at = export_decrypted_local(host, &entry, &s.dir, s.arrange(), Some((&file, s.keep)))?;
+        openable_at = Some(PathBuf::from(&at));
+        Ok(at)
+    });
     if place == Asked::Folder {
         copy_made(
             host,
             &[&entry],
             std::slice::from_ref(&made),
+            openable_at.as_deref(),
             &s,
             &|step, drive| run.step(step.as_str(), Some(drive)),
         );
@@ -2305,7 +2347,7 @@ pub fn back_up_now(host: &str, title_id: &str, user_id: u32) -> Result<PathBuf, 
         "save backup: {title_id} of user {user_id:08x} backed up now on {host} ({})",
         made.display()
     );
-    Ok(made)
+    Ok((made, openable))
 }
 
 #[derive(Deserialize)]
@@ -2317,6 +2359,8 @@ pub struct BackUpNowBody {
 }
 
 /// `POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.
+/// `{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or
+/// the save needs none.
 pub async fn post_back_up_now(Json(b): Json<BackUpNowBody>) -> Response {
     let title = b.title_id.trim().to_ascii_uppercase();
     if !plain(&title) {
@@ -2324,9 +2368,10 @@ pub async fn post_back_up_now(Json(b): Json<BackUpNowBody>) -> Response {
     }
     let host = b.addr.trim().to_string();
     match tokio::task::spawn_blocking(move || back_up_now(&host, &title, b.user_id)).await {
-        Ok(Ok(file)) => Json(json!({
+        Ok(Ok((file, openable))) => Json(json!({
             "ok": true,
             "file": file.file_name().and_then(|f| f.to_str()).unwrap_or_default(),
+            "openable": openable,
         }))
         .into_response(),
         Ok(Err(e)) => json_error(StatusCode::BAD_GATEWAY, e),
@@ -3534,6 +3579,8 @@ pub struct SettingsPatch {
     pub game_names: Option<bool>,
     /// By user: a decrypted copy with each automatic backup of a PS5 save.
     pub decrypted_copy: Option<bool>,
+    /// An openable copy with each backup the person starts.
+    pub asked_openable: Option<bool>,
     /// Folders on the PS5 backed up with the saves (#899), each checked by `save_folders`.
     pub folders: Option<Vec<String>>,
 }
@@ -3608,7 +3655,7 @@ pub(crate) fn writable(dir: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy}`.
+/// `PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy, asked_openable}`.
 pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     let before = settings();
     let mut next = before.clone();
@@ -3654,6 +3701,9 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     }
     if let Some(d) = patch.decrypted_copy {
         next.decrypted_copy = d;
+    }
+    if let Some(d) = patch.asked_openable {
+        next.asked_openable = d;
     }
     if let Some(f) = patch.folders {
         match crate::save_folders::folders_ok(&f) {
@@ -3902,7 +3952,7 @@ pub async fn post_export(Json(b): Json<ExportBody>) -> Response {
         match b.to {
             ExportTo::Local => {
                 let s = settings();
-                export_decrypted_local(&host, &entry, &s.dir, s.game_names, None)
+                export_decrypted_local(&host, &entry, &s.dir, s.arrange(), None)
             }
             ExportTo::Server => crate::save_backup_server::export_decrypted(&host, &entry, None),
         }
@@ -4679,12 +4729,17 @@ mod tests {
         assert_eq!(layout::platform_of(&e), Some(Platform::Ps5));
         assert!(ps5_save_entry("/user/home/1/savedata/CUSA01234").is_err());
         assert!(ps5_save_entry("/data/x").is_err());
-        // An automatic one is named and kept like a backup; one asked for keeps its own name.
-        let auto = decrypted_name(&e, true, "x.zip");
-        assert!(auto.starts_with("PPSA01234_user9abcdef0_") && auto.ends_with("_decrypted.zip"));
-        assert!(layout::ours("PPSA01234", &auto));
+        // One made with a backup is named after it and kept like it; one asked for keeps its own.
+        let backup = "PPSA01234_user9abcdef0_2026-12-01_101500.zip";
+        let with = decrypted_name(Some(backup), "x.zip").unwrap();
         assert_eq!(
-            decrypted_name(&e, false, "PPSA01234 save shared x.zip"),
+            with,
+            "PPSA01234_user9abcdef0_2026-12-01_101500_decrypted.zip"
+        );
+        assert!(layout::ours("PPSA01234", &with));
+        assert!(decrypted_name(Some("../x.zip"), "x.zip").is_err());
+        assert_eq!(
+            decrypted_name(None, "PPSA01234 save shared x.zip").unwrap(),
             "PPSA01234 save shared x.zip"
         );
         // Only by user, and only for a PS5 game's save.
@@ -4708,6 +4763,12 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"enabled":true,"dir":"/b"}"#).unwrap();
         assert_eq!(s.arrange(), Arrange::default());
         assert!(!s.decrypted_copy);
+        // Backups the person starts keep an openable copy, also for one who set things up before
+        // there was such a thing; their automatic ones go on as they were.
+        assert!(s.asked_openable && Settings::default().asked_openable);
+        let off: Settings =
+            serde_json::from_str(r#"{"decrypted_copy":false,"asked_openable":false}"#).unwrap();
+        assert!(!off.asked_openable);
         let s: Settings =
             serde_json::from_str(r#"{"layout":"by_user","game_names":true,"decrypted_copy":true}"#)
                 .unwrap();

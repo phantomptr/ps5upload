@@ -1514,6 +1514,31 @@
         ],
         "type": "object"
       },
+      "BesideBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "backup": {
+            "description": "The backup, a `.zip` on a USB or M.2 drive of the PS5 or its `/data`.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The PS5 save folder that was backed up.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "addr",
+          "folder",
+          "backup"
+        ],
+        "type": "object"
+      },
       "BrowseEntry": {
         "properties": {
           "files": {
@@ -12325,6 +12350,25 @@
         },
         "type": "object"
       },
+      "Openable": {
+        "description": "What became of the openable copy of a backup the person asked for.",
+        "properties": {
+          "made": {
+            "type": "boolean"
+          },
+          "why": {
+            "description": "Why there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "made"
+        ],
+        "type": "object"
+      },
       "OrganizeApplyReq": {
         "properties": {
           "moves": {
@@ -16589,6 +16633,13 @@
           "file": {
             "description": "The zip's name; it is in one of the folders under `saves/`.",
             "type": "string"
+          },
+          "openable": {
+            "description": "Whether an openable copy of it is in the backup too (`save_openable`). Left out when those\nwere switched off, the save needs none, or the backup is from before there were any.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "path": {
             "description": "The save folder on the console it came from.",
@@ -21627,6 +21678,13 @@
             "description": "The console path, or a game's title id.",
             "type": "string"
           },
+          "no_openable": {
+            "description": "A save that was backed up, but why without an openable copy.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "result": {
             "description": "`done`, `failed`, or `needs_save`: that user has no save of the game to put it in yet.",
             "type": "string"
@@ -22740,6 +22798,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "asked_openable": {
+            "description": "An openable copy with each backup the person starts.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "console_drive": {
             "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none.",
@@ -63394,7 +63459,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy}`.",
+        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy, asked_openable}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64524,7 +64589,7 @@
     },
     "/api/save-backup/now": {
       "post": {
-        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.",
+        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.\n`{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or\nthe save needs none.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64544,7 +64609,8 @@
                     "file": {},
                     "ok": {
                       "type": "boolean"
-                    }
+                    },
+                    "openable": {}
                   },
                   "type": "object"
                 }
@@ -64574,6 +64640,71 @@
           }
         },
         "summary": "One user's save of a game, now",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/openable": {
+      "post": {
+        "description": "`POST /api/save-backup/openable` `{addr, folder, backup}` — the openable copy of a backup just\nmade to a drive of the PS5 (Saves › Back up to USB), beside it: `{openable: {made, why?}}`,\nnull when they are switched off or the save needs none. Never an error for a save that can't\nbe opened: the backup itself is there.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BesideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "openable": {
+                      "$ref": "#/components/schemas/Openable"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive",
         "tags": [
           "saves"
         ],

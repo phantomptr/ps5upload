@@ -50,6 +50,7 @@ import { partMissingText } from "./partMissing";
 import { useBackupFolder } from "./useBackupFolder";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
+import { openableMissing } from "./openableCopy";
 import { saveFile } from "../../lib/rpCapture";
 import { openInFileSystem } from "../../state/fsNavigation";
 import {
@@ -380,14 +381,23 @@ export default function SavesScreen() {
     if (!host?.trim() || !(await ensureFolder())) return;
     setBackingUp((p) => new Set(p).add(entry.path));
     try {
-      await saveBackupApi.now({ addr: consoleAddr(host.trim()), title_id: entry.title_id, user_id: entry.user_id >>> 0 });
+      const { openable } = await saveBackupApi.now({
+        addr: consoleAddr(host.trim()),
+        title_id: entry.title_id,
+        user_id: entry.user_id >>> 0,
+      });
       const game = await gameNameOf(entry.title_id);
       pushNotification("success", tr("saves_backed_up", { game }, "{game} is backed up"), {
-        body: tr(
-          "saves_backed_up_body",
-          undefined,
-          "To put it back later, press Restore… on the save and pick this backup.",
-        ),
+        body: [
+          tr(
+            "saves_backed_up_body",
+            undefined,
+            "To put it back later, press Restore… on the save and pick this backup.",
+          ),
+          openableMissing(openable, tr),
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       void loadLatest();
     } catch (e) {
@@ -973,10 +983,18 @@ export default function SavesScreen() {
       const jobId2 = await startTransferFile(hostZip, remoteZip, addr, null);
       await waitForJob(jobId2);
       usbBackedUp(backupHost, entry);
+      // The backup is there: whatever comes of the copy for other PS5s never fails it.
+      const openable = await saveBackupApi
+        .openableBeside({ addr: hostOf(backupHost), folder: entry.path, backup: remoteZip })
+        .catch((e) => ({ made: false, why: humanizeCaught(e) }));
       pushNotification(
         "success",
         withConsolePrefix(backupHost, tr("saves_notif_backed_up_usb", { id: entry.title_id }, "Backed up {id} to USB")),
-        { body: tr("saves_notif_saved_to", { path: remoteZip }, "Saved to {path}") },
+        {
+          body: [tr("saves_notif_saved_to", { path: remoteZip }, "Saved to {path}"), openableMissing(openable, tr)]
+            .filter(Boolean)
+            .join(". "),
+        },
       );
     } catch (e) {
       task?.fail(e);

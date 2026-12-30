@@ -677,8 +677,9 @@ pub(crate) struct Ctx<'a, 'b> {
     /// Where each place's record of what it holds is kept.
     pub records: &'a dyn Records,
     /// Called once a place has verified a save, after its record is written: anything more to
-    /// do with it there (a decrypted copy).
-    pub on_verified: &'a mut dyn FnMut(&str, &SaveEntry, Place),
+    /// do with it there (a decrypted copy). Told the console, the save, the place and the backup's
+    /// file name.
+    pub on_verified: &'a mut dyn FnMut(&str, &SaveEntry, Place, &str),
 }
 
 /// The name of a backup of `entry` made now: `<title>_user<8 hex>_<stamp>.zip`.
@@ -880,7 +881,8 @@ impl Ctx<'_, '_> {
             {
                 let seen = after.as_ref().unwrap_or(entry);
                 self.records.mark(*place, &key, Seen::of(seen));
-                (self.on_verified)(host, entry, *place);
+                let file = zip.file_name().map(|f| f.to_string_lossy().into_owned());
+                (self.on_verified)(host, entry, *place, &file.unwrap_or_default());
                 verified.push(*place);
             }
         }
@@ -1312,7 +1314,7 @@ pub(crate) struct SharePass<'a> {
     /// False when the run should stop (the server folder was changed part way).
     pub keep_going: &'a dyn Fn() -> bool,
     /// After a save is verified on the share (a decrypted copy beside it).
-    pub after_share: &'a dyn Fn(&str, &SaveEntry),
+    pub after_share: &'a dyn Fn(&str, &SaveEntry, &str),
 }
 
 /// How a network-share pass went.
@@ -1610,9 +1612,9 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         if let Some(d) = drive.as_mut() {
             dests.push(d);
         }
-        let mut on_verified = |host: &str, e: &SaveEntry, place: Place| {
+        let mut on_verified = |host: &str, e: &SaveEntry, place: Place, file: &str| {
             if place == Place::Share {
-                (p.after_share)(host, e);
+                (p.after_share)(host, e, file);
             }
         };
         let mut ctx = Ctx {
@@ -2070,7 +2072,7 @@ mod tests {
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
         let keep_going = || true;
-        let after = |_: &str, _: &SaveEntry| {};
+        let after = |_: &str, _: &SaveEntry, _: &str| {};
         let p = SharePass {
             s,
             console: c,
@@ -2278,7 +2280,7 @@ mod tests {
             let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
             let open = || Ok((Arc::clone(&server), "/b".to_string()));
             let forget = || {};
-            let after = |_: &str, _: &SaveEntry| {};
+            let after = |_: &str, _: &SaveEntry, _: &str| {};
             let p = SharePass {
                 s: &s,
                 console: &c,
@@ -2308,7 +2310,7 @@ mod tests {
                 console: &c,
                 layout: s.layout,
             };
-            let mut on_verified = |_: &str, _: &SaveEntry, _: Place| {};
+            let mut on_verified = |_: &str, _: &SaveEntry, _: Place, _: &str| {};
             let mut ctx = Ctx {
                 console: &c,
                 run: &run,
@@ -2454,7 +2456,7 @@ mod tests {
         let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
-        let after = |_: &str, _: &SaveEntry| {
+        let after = |_: &str, _: &SaveEntry, _: &str| {
             if c.reads.get() == 5 {
                 journal.cancel(Which::Share);
             }
@@ -2785,7 +2787,7 @@ mod tests {
         let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let records = MemRecords::default();
-        let after = |_: &str, _: &SaveEntry| {};
+        let after = |_: &str, _: &SaveEntry, _: &str| {};
         let p = SharePass {
             s: &s,
             console: &c,
@@ -3062,7 +3064,7 @@ mod tests {
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
         let keep_going = || true;
-        let after = |_: &str, e: &SaveEntry| {
+        let after = |_: &str, e: &SaveEntry, _: &str| {
             if touch_after {
                 c.touch(&e.path);
             }

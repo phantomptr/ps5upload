@@ -446,6 +446,30 @@ export default function AutoBackupCard({
           onChange={(patch) => void set(patch)}
         />
       )}
+      {settings.asked_openable !== undefined && (
+        <div className="mt-3 border-t border-[var(--color-border)] pt-3 text-sm">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={settings.asked_openable}
+              onChange={(e) => void set({ asked_openable: e.target.checked })}
+              data-testid="save-backup-openable"
+            />
+            {tr(
+              "saves_openable_setting",
+              undefined,
+              "Backups you start yourself also keep a copy that other PS5s can open",
+            )}
+          </label>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">
+            {tr(
+              "saves_layout_decrypted_warning",
+              undefined,
+              "Decrypted copies are not locked to this PS5: anyone who has the file can load the save on another PS5. PS5 saves only. To make each one, the save is opened on the PS5 for a moment.",
+            )}
+          </p>
+        </div>
+      )}
       {foldersSupported(settings) && settings.dir && (
         <FolderBackupChoice
           testId="auto-save-backup-folders"

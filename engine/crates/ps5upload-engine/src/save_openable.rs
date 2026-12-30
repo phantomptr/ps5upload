@@ -1,0 +1,300 @@
+//! The openable copy of a save backup: the same save's own files, as "Save as a file for a friend
+//! or another PS5" makes them, kept beside the sealed backup.
+//!
+//! A backup holds the save image as the console keeps it, and only a PS5 opens that. Whether one
+//! on another firmware does is not known, so once the PS5 a save is from is reset or gone, a
+//! sealed backup may help nobody. The copy is made while that PS5 can still open the save, and a
+//! restore uses it when the PS5 it goes to can't open the sealed one (`save_copy::put_backup`).
+//!
+//! It has the backup's own name with `_decrypted` before `.zip`, and it is never listed as a
+//! backup, also not by an app from before it was made:
+//!
+//! ```text
+//! By game:       <TITLE>/Decrypted[/PS5-<id>]/<backup>_decrypted.zip
+//! By user:       <name>_<8 hex>/Decrypted/PS5/<TITLE>[ - <game>][/PS5-<id>]/<backup>_decrypted.zip
+//! Back up to USB: beside the backup, <TITLE>_decrypted.zip
+//! ```
+//!
+//! Making one opens the save on the PS5 for a moment, read-only. That can fail (the game runs,
+//! a PS4 save, a save the PS5 won't open): the backup is made all the same, and says what is
+//! missing.
+
+use std::path::{Path, PathBuf};
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+
+use ps5upload_core::saves::SaveEntry;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::save_backup::{self as local, json_error};
+use crate::save_backup_console::Drive;
+use crate::save_layout::{self as layout, Platform};
+
+/// What became of the openable copy of a backup the person asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Openable {
+    pub made: bool,
+    /// Why there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+impl Openable {
+    pub fn of<T>(r: &Result<T, String>) -> Openable {
+        Openable {
+            made: r.is_ok(),
+            why: r.as_ref().err().cloned(),
+        }
+    }
+}
+
+/// The name of the openable copy of the backup file `backup`.
+pub fn name_for(backup: &str) -> Option<String> {
+    let stem = backup.strip_suffix(".zip")?;
+    (!stem.is_empty()).then(|| format!("{stem}_{}.zip", layout::DECRYPTED_TAG))
+}
+
+/// Why no openable copy of `entry` can be made, whatever the console says.
+pub fn cannot(entry: &SaveEntry) -> Result<(), String> {
+    match layout::platform_of(entry) {
+        Some(Platform::Ps5) => Ok(()),
+        Some(Platform::Ps4) => {
+            Err("only a PS5 game's save can be opened, this is a PS4 save".into())
+        }
+        None => Err("an emulator's save needs none".into()),
+    }
+}
+
+/// Makes the openable copy of a backup the person asked for, with `make`, when the setting has
+/// them on. None: switched off, or an emulator's save, whose backup is plain files already.
+/// Whatever goes wrong is in the answer, never a failure of the backup.
+pub fn asked(
+    on: bool,
+    entry: &SaveEntry,
+    make: impl FnOnce() -> Result<String, String>,
+) -> Option<Openable> {
+    if !on || layout::platform_of(entry).is_none() {
+        return None;
+    }
+    let r = cannot(entry).and_then(|()| make());
+    if let Err(e) = &r {
+        crate::log_warn!("save backup: no openable copy of {}: {e}", entry.title_id);
+    }
+    Some(Openable::of(&r))
+}
+
+/// Puts the openable copy of the save folder `entry` beside the backup `backup`, a file on a
+/// drive of the console, and checks it there.
+fn put_beside(host: &str, entry: &SaveEntry, backup: &str) -> Result<String, String> {
+    let shared = crate::save_copy::share_file(&crate::save_copy::Live::new(host), &entry.path)?;
+    send_beside(&crate::save_backup_console::Live(host), &shared.zip, backup)
+}
+
+/// The local file `zip` as the openable copy of the console file `backup`: sent, then hashed there
+/// and compared; one that does not match is deleted.
+pub(crate) fn send_beside(c: &dyn Drive, zip: &Path, backup: &str) -> Result<String, String> {
+    let (dir, file) = backup.rsplit_once('/').ok_or("unexpected backup path")?;
+    let dest = format!("{dir}/{}", name_for(file).ok_or("unexpected backup name")?);
+    crate::save_backup_console::send_checked(c, zip, dir, &dest)?;
+    Ok(dest)
+}
+
+#[derive(Deserialize)]
+pub struct BesideBody {
+    #[serde(alias = "console", alias = "host")]
+    pub addr: String,
+    /// The PS5 save folder that was backed up.
+    pub folder: String,
+    /// The backup, a `.zip` on a USB or M.2 drive of the PS5 or its `/data`.
+    pub backup: String,
+}
+
+/// Whether `backup` can be a backup on a drive of the console: a plain full path of a `.zip`
+/// under `/mnt/` or `/data/`.
+fn backup_path_ok(backup: &str) -> bool {
+    (backup.starts_with("/mnt/") || backup.starts_with("/data/"))
+        && backup.ends_with(".zip")
+        && !backup.contains('\\')
+        && !backup.chars().any(char::is_control)
+        && backup
+            .split('/')
+            .skip(1)
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// `POST /api/save-backup/openable` `{addr, folder, backup}` — the openable copy of a backup just
+/// made to a drive of the PS5 (Saves › Back up to USB), beside it: `{openable: {made, why?}}`,
+/// null when they are switched off or the save needs none. Never an error for a save that can't
+/// be opened: the backup itself is there.
+pub async fn post_beside(Json(b): Json<BesideBody>) -> Response {
+    let backup = b.backup.trim().to_string();
+    if !backup_path_ok(&backup) {
+        return json_error(StatusCode::BAD_REQUEST, "unexpected backup path");
+    }
+    let r = tokio::task::spawn_blocking(move || {
+        let host = b.addr.trim();
+        let folder = b.folder.trim().trim_end_matches('/').to_string();
+        let entry = SaveEntry {
+            title_id: folder.rsplit('/').next().unwrap_or_default().to_string(),
+            user_id: 0,
+            path: folder,
+            size: 0,
+            mtime: 0,
+            kind: String::new(),
+        };
+        asked(local::settings().asked_openable, &entry, || {
+            put_beside(host, &entry, &backup)
+        })
+    })
+    .await;
+    match r {
+        Ok(openable) => Json(json!({ "openable": openable })).into_response(),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+/// The openable copy of the backup `zip` on this computer, wherever the backup is kept: beside it
+/// (a USB backup, one fetched from a server), or in the `Decrypted` folder of its place.
+pub fn beside(zip: &Path, title_id: &str) -> Option<PathBuf> {
+    let name = name_for(zip.file_name()?.to_str()?)?;
+    let dir = zip.parent()?;
+    let next = dir.join(&name);
+    if next.is_file() {
+        return Some(next);
+    }
+    let leaf = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_string);
+    let console = leaf(dir).filter(|n| layout::console_of_dir(n).is_some());
+    let game = if console.is_some() {
+        dir.parent()?
+    } else {
+        dir
+    };
+    // By game: `<TITLE>/`, so the place is the folder above; by user
+    // `<user>/Encrypted/<PS5>/<TITLE>/`, four above.
+    let by_user = game
+        .ancestors()
+        .nth(2)
+        .filter(|e| leaf(e).as_deref() == Some(layout::Kind::Encrypted.dir()))
+        .and_then(|e| e.ancestors().nth(2));
+    let place = by_user.or_else(|| game.parent())?.to_str()?;
+    layout::openable_of(
+        &local::local_list(place),
+        title_id,
+        zip.file_name()?.to_str()?,
+    )
+    .map(|f| local::local_path(place, &f.rel()))
+    .filter(|p| p.is_file())
+}
+
+/// Runs `f` with a temporary folder that is gone afterwards.
+#[cfg(test)]
+pub(crate) fn in_temp<T>(f: impl FnOnce(&Path) -> T) -> T {
+    use ps5upload_core::save_archive::{cleanup_temp_dir, make_temp_dir};
+    let tmp = make_temp_dir("openable-test").unwrap();
+    let r = f(&tmp);
+    let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T: &str = "PPSA01234";
+    const B: &str = "PPSA01234_user1a2b3c4d_2026-12-01_101500.zip";
+
+    fn save(kind: &str, path: &str) -> SaveEntry {
+        SaveEntry {
+            title_id: T.into(),
+            user_id: 1,
+            path: path.into(),
+            size: 1,
+            mtime: 1,
+            kind: kind.into(),
+        }
+    }
+
+    #[test]
+    fn the_copy_carries_the_backups_name_and_no_app_lists_it_as_a_backup() {
+        let n = name_for(B).unwrap();
+        assert_eq!(n, "PPSA01234_user1a2b3c4d_2026-12-01_101500_decrypted.zip");
+        assert!(layout::ours(T, &n));
+        assert_eq!(name_for("notes.txt"), None);
+        in_temp(|tmp| {
+            let dir = tmp.join(T);
+            std::fs::create_dir_all(dir.join("Decrypted/PS5-A1")).unwrap();
+            std::fs::create_dir_all(dir.join("PS5-A1")).unwrap();
+            std::fs::write(dir.join("PS5-A1").join(B), b"z").unwrap();
+            std::fs::write(dir.join("Decrypted/PS5-A1").join(&n), b"z").unwrap();
+            let list = local::list_backups(&tmp.to_string_lossy(), T);
+            assert_eq!(list.iter().map(|b| &b.file).collect::<Vec<_>>(), [B]);
+        });
+    }
+
+    /// Found again from the backup's own path in every place one is kept.
+    #[test]
+    fn the_copy_is_found_from_its_backup_in_every_layout() {
+        let n = name_for(B).unwrap();
+        for (backup, copy) in [
+            (format!("usb/{B}"), format!("usb/{n}")),
+            (format!("{T}/{B}"), format!("{T}/Decrypted/{n}")),
+            (
+                format!("{T}/PS5-A1/{B}"),
+                format!("{T}/Decrypted/PS5-A1/{n}"),
+            ),
+            (
+                format!("Al_1a2b3c4d/Encrypted/PS5/{T} - Game/PS5-A1/{B}"),
+                format!("Al_1a2b3c4d/Decrypted/PS5/{T}/PS5-A1/{n}"),
+            ),
+        ] {
+            in_temp(|tmp| {
+                let (z, o) = (tmp.join(&backup), tmp.join(&copy));
+                std::fs::create_dir_all(z.parent().unwrap()).unwrap();
+                std::fs::write(&z, b"z").unwrap();
+                assert_eq!(beside(&z, T), None, "{backup}");
+                std::fs::create_dir_all(o.parent().unwrap()).unwrap();
+                // Another backup's copy is not this one's.
+                let other =
+                    o.with_file_name("PPSA01234_user1a2b3c4d_2026-11-01_000000_decrypted.zip");
+                std::fs::write(other, b"z").unwrap();
+                assert_eq!(beside(&z, T), None, "{backup}");
+                std::fs::write(&o, b"z").unwrap();
+                assert_eq!(beside(&z, T), Some(o), "{backup}");
+            });
+        }
+    }
+
+    #[test]
+    fn a_save_that_cant_be_opened_says_so_and_fails_nothing() {
+        let ps5 = save("ps5", "/user/home/1/savedata_prospero/PPSA01234");
+        let made = asked(true, &ps5, || Ok("x.zip".into())).unwrap();
+        assert_eq!((made.made, made.why), (true, None));
+        let failed = asked(true, &ps5, || Err("the save image would not open".into())).unwrap();
+        assert!(!failed.made);
+        assert_eq!(failed.why.as_deref(), Some("the save image would not open"));
+        // Switched off: nothing is opened, and nothing is said to be missing.
+        assert_eq!(asked(false, &ps5, || panic!("opened")), None);
+        let ps4 = save("ps4", "/user/home/1/savedata/CUSA01234");
+        let no = asked(true, &ps4, || panic!("opened")).unwrap();
+        assert!(!no.made && no.why.unwrap().contains("PS4 save"));
+    }
+
+    #[test]
+    fn only_a_backup_on_a_drive_of_the_console_gets_a_copy_beside_it() {
+        assert!(backup_path_ok(
+            "/mnt/usb0/saves/PPSA01234/u-1/2026/PPSA01234.zip"
+        ));
+        for bad in [
+            "/user/home/1/savedata_prospero/PPSA01234/x.zip",
+            "/mnt/usb0/../../system/x.zip",
+            "/mnt/usb0/x.bin",
+            "x.zip",
+            "/mnt//x.zip",
+        ] {
+            assert!(!backup_path_ok(bad), "{bad}");
+        }
+    }
+}

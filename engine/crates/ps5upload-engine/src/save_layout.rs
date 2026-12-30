@@ -7,6 +7,7 @@
 //! By user:  <name>_<8 hex>/Encrypted/PS5/<TITLE>[ - <game>]/<TITLE>_user<8 hex>_<stamp>.zip
 //!           <name>_<8 hex>/Encrypted/PS4/<TITLE>[ - <game>]/…     (PS4 saves on the PS5)
 //!           <name>_<8 hex>/Decrypted/PS5/<TITLE>[ - <game>]/…     (decrypted exports)
+//! By game, the openable copies of backups (`save_openable`) go in `<TITLE>/Decrypted/`.
 //! ```
 //!
 //! Backups are kept per PS5: a new one goes in `PS5-<the console's id>/` inside the game's folder
@@ -268,12 +269,14 @@ fn with_console_dirs(list: &List, dir: String) -> Vec<String> {
 }
 
 /// Every folder of a place that may hold `kind` files of `title_id`, relative to the place: the
-/// by-game `<TITLE>` (for `Encrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`;
+/// by-game `<TITLE>` (`<TITLE>/Decrypted` for `Decrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`;
 /// after each, every PS5's own folder in it (`PS5-<id>`).
 pub fn title_dirs(list: &List, kind: Kind, title_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     if kind == Kind::Encrypted {
         out.extend(with_console_dirs(list, title_id.to_string()));
+    } else {
+        out.extend(with_console_dirs(list, join(title_id, kind.dir())));
     }
     for (u, _) in user_dirs(list) {
         for p in [Platform::Ps5, Platform::Ps4] {
@@ -487,11 +490,12 @@ impl Owner {
 /// save): `<TITLE>`. By user: the user's folder already there (found by its account
 /// ID, so a renamed user keeps theirs), else `<name>_<8 hex>`; in it `<kind>/<PS5|PS4>/`, then the
 /// game's folder already there, else `<TITLE>` or `<TITLE> - <game>`. Err for a decrypted file
-/// that has no user folder to go in.
+/// of an emulator's save, which has none.
 pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<String, String> {
     let platform = match (layout, owner.platform) {
         (Layout::ByUser, Some(p)) => p,
         _ if kind == Kind::Encrypted => return Ok(owner.in_console_dir(owner.title_id.clone())),
+        (_, Some(_)) => return Ok(owner.in_console_dir(join(&owner.title_id, kind.dir()))),
         _ => return Err("only a PS4 or PS5 game's save has a Decrypted folder".into()),
     };
     let user = user_dirs(list)
@@ -514,11 +518,20 @@ pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<S
     Ok(owner.in_console_dir(join(&base, &game)))
 }
 
-/// The tag of a decrypted copy made with each automatic backup (`…_<stamp>_decrypted.zip`): its
-/// own versions to keep, apart from the backups'.
+/// The tag of a decrypted copy made with a backup (`…_<stamp>_decrypted.zip`, `save_openable`):
+/// its own versions to keep, apart from the backups'.
 pub const DECRYPTED_TAG: &str = "decrypted";
 
-/// The decrypted files of `title_id` in a place (each user's `Decrypted/<PS5|PS4>/<game>`).
+/// The openable copy of the backup file `file` of `title_id` in a place.
+pub fn openable_of(list: &List, title_id: &str, file: &str) -> Option<Found> {
+    let name = crate::save_openable::name_for(file)?;
+    decrypted_files(list, title_id)
+        .into_iter()
+        .find(|f| f.name == name)
+}
+
+/// The decrypted files of `title_id` in a place (`<TITLE>/Decrypted`, and each user's
+/// `Decrypted/<PS5|PS4>/<game>`).
 pub fn decrypted_files(list: &List, title_id: &str) -> Vec<Found> {
     let mut out = Vec::new();
     for dir in title_dirs(list, Kind::Decrypted, title_id) {

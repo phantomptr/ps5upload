@@ -278,14 +278,17 @@ pub enum Outcome {
 }
 
 /// Copies the backup `zip` (just made in the backup folder) of `owner`'s save to `drive` on the
-/// console, arranged `how`, then prunes the copies there past `keep`. `drive_ok`: what
+/// console, arranged `how`, then prunes the copies there past `keep`. `kind`: `Decrypted` for the
+/// openable copy of a backup. `drive_ok`: what
 /// `check_drive` answered, asked once per console and pass.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_one(
     c: &dyn Drive,
     drive: &str,
     drive_ok: &Result<(), String>,
     owner: &Owner,
     how: Layout,
+    kind: Kind,
     zip: &Path,
     keep: u32,
 ) -> Outcome {
@@ -307,7 +310,7 @@ pub(crate) fn copy_one(
         Err(e) => return Outcome::Failed(e),
     };
     let list = drive_list(c, &root);
-    let folder = match layout::place(&list, how, Kind::Encrypted, owner) {
+    let folder = match layout::place(&list, how, kind, owner) {
         Ok(rel) => layout::join(&root, &rel),
         Err(e) => return Outcome::Failed(e),
     };
@@ -316,28 +319,15 @@ pub(crate) fn copy_one(
     if let Err(e) = crate::save_backup_server::check_zip(zip) {
         return Outcome::Failed(format!("{file}: {e}"));
     }
-    let want = match blake3_file(zip) {
-        Ok(h) => h,
-        Err(e) => return Outcome::Failed(e),
-    };
-    if let Err(e) = c.mkdir(&folder).and_then(|()| c.upload(zip, &dest)) {
-        let _ = c.delete(&dest);
+    if let Err(e) = send_checked(c, zip, &folder, &dest) {
         return Outcome::Failed(format!("{file}: {e}"));
-    }
-    match c.hash(&dest) {
-        Ok(got) if got == want => {}
-        Ok(_) => {
-            let _ = c.delete(&dest);
-            return Outcome::Failed(format!("{file}: the copy on the PS5 does not match"));
-        }
-        Err(e) => {
-            let _ = c.delete(&dest);
-            return Outcome::Failed(format!("{file}: could not check the copy on the PS5: {e}"));
-        }
     }
     // Older copies go only once the new one is there and checked, counted in both layouts.
     // Only this PS5's own: a drive moved between consoles holds the other's too.
-    let files = layout::backup_files(&list, title_id);
+    let files = match kind {
+        Kind::Encrypted => layout::backup_files(&list, title_id),
+        Kind::Decrypted => layout::decrypted_files(&list, title_id),
+    };
     let (tag, console) = (backup_tag(file), owner.console.as_deref());
     for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console) {
         let path = layout::join(&root, &old.rel());
@@ -347,6 +337,29 @@ pub(crate) fn copy_one(
     }
     local::note_shared_left(&root, &files, title_id, user, tag, console);
     Outcome::Copied(dest)
+}
+
+/// Sends the local file `zip` to `dest` in the console folder `folder` and compares it there; one
+/// that does not match, or can't be checked, is deleted.
+pub(crate) fn send_checked(
+    c: &dyn Drive,
+    zip: &Path,
+    folder: &str,
+    dest: &str,
+) -> Result<(), String> {
+    let want = blake3_file(zip)?;
+    let sent = c
+        .mkdir(folder)
+        .and_then(|()| c.upload(zip, dest))
+        .and_then(|()| match c.hash(dest) {
+            Ok(got) if got == want => Ok(()),
+            Ok(_) => Err("the copy on the PS5 does not match".to_string()),
+            Err(e) => Err(format!("could not check the copy on the PS5: {e}")),
+        });
+    if sent.is_err() {
+        let _ = c.delete(dest);
+    }
+    sent
 }
 
 /// Where `copy_one` puts the backup `file` of `owner`'s save on `drive`, arranged `how` (the run's
@@ -468,6 +481,7 @@ impl Copies {
             &ok,
             owner,
             self.arrange.layout,
+            Kind::Encrypted,
             zip,
             self.keep,
         );
@@ -487,6 +501,34 @@ impl Copies {
             }
         }
         out
+    }
+}
+
+impl Copies {
+    /// Copies the openable copy `zip` of a backup to the console's drive too. Not counted with the
+    /// backups: one that does not get there is only said in the answer.
+    pub fn copy_openable(
+        &mut self,
+        c: &dyn Drive,
+        host: &str,
+        owner: &Owner,
+        zip: &Path,
+    ) -> Result<(), String> {
+        let ok = self.checked_for(c, host);
+        let how = self.arrange.layout;
+        match copy_one(
+            c,
+            &self.drive,
+            &ok,
+            owner,
+            how,
+            Kind::Decrypted,
+            zip,
+            self.keep,
+        ) {
+            Outcome::Copied(_) => Ok(()),
+            Outcome::Skipped(why) | Outcome::Failed(why) => Err(why),
+        }
     }
 }
 
@@ -982,7 +1024,16 @@ pub(crate) mod tests {
             "{ok:?}"
         );
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
-        match copy_one(&fake, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5) {
+        match copy_one(
+            &fake,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        ) {
             Outcome::Skipped(why) => assert!(why.contains("/mnt/ext0"), "{why}"),
             other => panic!("{other:?}"),
         }
@@ -1013,7 +1064,16 @@ pub(crate) mod tests {
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
         let ok = check_drive(&fake, "/mnt/ext0");
         assert!(ok.is_ok());
-        let got = copy_one(&fake, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 2);
+        let got = copy_one(
+            &fake,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            2,
+        );
         let dest = format!("{folder}/PPSA01234_user00000001_2026-11-17_101500.zip");
         assert_eq!(got, Outcome::Copied(dest.clone()));
         assert_eq!(
@@ -1067,6 +1127,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByUser,
+            Kind::Encrypted,
             &zip,
             2,
         );
@@ -1110,6 +1171,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByGame,
+            Kind::Encrypted,
             &zip,
             1,
         );
@@ -1131,6 +1193,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByGame,
+            Kind::Encrypted,
             &zip,
             1,
         );
@@ -1152,6 +1215,7 @@ pub(crate) mod tests {
                 &Ok(()),
                 &alex(),
                 Layout::ByGame,
+                Kind::Encrypted,
                 &zip,
                 5
             ),
@@ -1174,7 +1238,16 @@ pub(crate) mod tests {
         };
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
         let ok = check_drive(&noting, "/mnt/ext0");
-        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        let got = copy_one(
+            &noting,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        );
         assert!(matches!(got, Outcome::Copied(_)), "{got:?}");
         assert_eq!(*steps.borrow(), [CopyStep::Copying, CopyStep::Checking]);
         steps.borrow_mut().clear();
@@ -1187,9 +1260,57 @@ pub(crate) mod tests {
             note: &note,
         };
         let ok = check_drive(&noting, "/mnt/ext0");
-        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        let got = copy_one(
+            &noting,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        );
         assert!(matches!(got, Outcome::Skipped(_)), "{got:?}");
         assert!(steps.borrow().is_empty());
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// The openable copy goes beside the backups on the drive, is not listed as one, and keeps its
+    /// own number of versions.
+    #[test]
+    fn an_openable_copy_goes_to_the_drive_without_counting_as_a_backup() {
+        let fake = with_m2();
+        let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
+        let copy = tmp.join("PPSA01234_user00000001_2026-11-17_101500_decrypted.zip");
+        std::fs::copy(&zip, &copy).unwrap();
+        let folder = title_folder("/mnt/ext0", T).unwrap();
+        let older =
+            format!("{folder}/Decrypted/PPSA01234_user00000001_2026-10-01_000000_decrypted.zip");
+        fake.files.borrow_mut().insert(older.clone(), b"x".to_vec());
+        let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
+        assert!(matches!(
+            copies.copy(&fake, "h", &alex(), &zip),
+            Outcome::Copied(_)
+        ));
+        copies.copy_openable(&fake, "h", &alex(), &copy).unwrap();
+        assert_eq!(*fake.deleted.borrow(), vec![older]);
+        assert_eq!(copies.status.copied, 1);
+        let listed = list_copies(&fake, "/mnt/ext0", T).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].tag, None);
+        assert!(fake.files.borrow().contains_key(&format!(
+            "{folder}/Decrypted/PPSA01234_user00000001_2026-11-17_101500_decrypted.zip"
+        )));
+        // Beside a backup on a USB drive; one that arrives damaged does not stay.
+        let usb = "/mnt/usb0/b/PPSA01234.zip";
+        let at = crate::save_openable::send_beside(&fake, &copy, usb).unwrap();
+        assert_eq!(at, "/mnt/usb0/b/PPSA01234_decrypted.zip");
+        let bad = Fake {
+            corrupt: true,
+            ..with_m2()
+        };
+        assert!(crate::save_openable::send_beside(&bad, &copy, usb).is_err());
+        assert!(bad.files.borrow().is_empty());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 

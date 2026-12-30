@@ -180,6 +180,7 @@ mod save_copy;
 mod save_folders;
 mod save_layout;
 mod save_moments;
+mod save_openable;
 mod save_sync;
 mod save_sync_auto;
 mod save_sync_console;
@@ -15307,6 +15308,10 @@ fn build_app_and_mcp(
         .route("/api/save-backup/share", post(save_copy::post_share))
         // The same, written into the user's Decrypted folder of a backup place (#886).
         .route("/api/save-backup/export", post(save_backup::post_export))
+        .route(
+            "/api/save-backup/openable",
+            post(save_openable::post_beside),
+        )
         // A shared save's zip comes as the body, written to disk as it arrives (its own limit).
         .route(
             "/api/save-backup/use-shared",

@@ -1322,6 +1322,9 @@
   "GET /api/save-backup/console/list": {
    "summary": "One game's save backups on the console's chosen drives"
   },
+  "POST /api/save-backup/openable": {
+   "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive"
+  },
   "POST /api/save-backup/export": {
    "summary": "Save a save backup as a file for a friend or another PS5"
   },
