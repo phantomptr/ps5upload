@@ -119,12 +119,34 @@ describe("Sidebar", () => {
     expect(home).toBeGreaterThan(-1);
     expect(report).toBeGreaterThan(home);
     expect(report).toBeLessThan(firstSection);
-    expect(html).not.toContain('aria-label="Hide Bug report from the sidebar"');
+    expect(html).not.toContain('aria-label="Hide Bug Report from the sidebar"');
     // Hidden by an older version: it stays, and is not counted as hidden.
     const Old = await withLists(["/bug-report"], ["nav_section_diagnostics"]);
     const old = render(<Old />);
     expect(old).toContain('href="/bug-report"');
     expect(old).not.toContain("1 hidden");
+  });
+
+  it("hides Play and Rooms like any screen, and counts them (#1431)", async () => {
+    const all = render();
+    expect(all).toContain('aria-label="Hide Play from the sidebar"');
+    expect(all).toContain('aria-label="Hide Rooms from the sidebar"');
+    const Hidden = await withLists(["/play", "/rooms"], []);
+    const html = render(<Hidden />);
+    expect(html).not.toContain('href="/play"');
+    expect(html).not.toContain('href="/rooms"');
+    expect(html).toContain('href="/home"');
+    expect(html).toContain("2 hidden");
+  });
+
+  it("lists a pinned Play once, in Pinned, and offers Edit once there is an order", async () => {
+    const One = await withLists([], [], ["/play"]);
+    const one = render(<One />);
+    expect(one.split('href="/play"').length - 1).toBe(1);
+    expect(one.indexOf('href="/play"')).toBeGreaterThan(one.indexOf('data-testid="nav-pinned"'));
+    expect(one).not.toContain(">Edit<");
+    const Two = await withLists([], [], ["/play", "/files"]);
+    expect(render(<Two />)).toContain(">Edit<");
   });
 
   it("folds a closed section away but keeps its header", async () => {
@@ -145,13 +167,15 @@ describe("Sidebar", () => {
     expect(html).not.toContain('aria-label="Pin Home"');
   });
 
-  it("shows pinned screens in pin order under Home and Bug report, and only there", async () => {
+  it("shows pinned screens in pin order between Rooms and Bug report, and only there", async () => {
     const Pinned = await withLists([], [], ["/cheats", "/files"]);
     const html = render(<Pinned />);
     const group = html.slice(html.indexOf('data-testid="nav-pinned"'));
     const groupEnd = group.indexOf("</section>");
     const inGroup = group.slice(0, groupEnd);
-    expect(html.indexOf('href="/bug-report"')).toBeLessThan(html.indexOf('data-testid="nav-pinned"'));
+    expect(html.indexOf('href="/rooms"')).toBeLessThan(html.indexOf('data-testid="nav-pinned"'));
+    for (const below of ["/bug-report", "/thanks"])
+      expect(html.indexOf(`href="${below}"`)).toBeGreaterThan(html.indexOf('data-testid="nav-pinned"') + groupEnd);
     expect(inGroup).toContain(">Pinned<");
     expect(inGroup.indexOf('href="/cheats"')).toBeLessThan(inGroup.indexOf('href="/files"'));
     expect(inGroup).toContain('aria-label="Unpin Cheats"');

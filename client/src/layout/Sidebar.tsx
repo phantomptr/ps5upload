@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router";
-import { ChevronDown, ChevronLeft, ChevronRight, EyeOff, LayoutGrid, Pin, PinOff } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, EyeOff, LayoutGrid, Pin, PinOff } from "lucide-react";
 
 import { getAppVersion } from "../lib/appVersion";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
@@ -13,13 +13,15 @@ import { useBetaFeaturesStore } from "../state/betaFeatures";
 import { AppLogo } from "../components/AppLogo";
 import { ConsoleSwitcher } from "./ConsoleSwitcher";
 import {
-  FIXED_NAV_ITEMS,
+  BELOW_PINNED_NAV_ITEMS,
   isFixedNav,
   MAX_PINNED,
   pinnedNavItems,
   sidebarGroups,
+  TOP_NAV_ITEMS,
   type NavItem,
 } from "./navItems";
+import { focusMovedRow } from "./pinFocus";
 import { isMacOrLinuxDesktop, isWindows } from "../lib/platform";
 
 /** End padding of a row's link while its hover buttons show (one is 28 px, 8 px from the edge). */
@@ -27,6 +29,8 @@ const ROOM_FOR_ONE =
   "group-hover:pe-11 group-focus-within:pe-11 [@media(hover:none)]:group-has-[[aria-current=page]]:pe-11";
 const ROOM_FOR_TWO =
   "group-hover:pe-[4.75rem] group-focus-within:pe-[4.75rem] [@media(hover:none)]:group-has-[[aria-current=page]]:pe-[4.75rem]";
+/** While the pins are put in order: the two arrows are always there, larger for a finger. */
+const ROOM_FOR_ARROWS = "pe-[5.25rem] [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:pe-[6.25rem]";
 const COLLAPSED_KEY = "ps5upload.desktop-sidebar.collapsed.v1";
 
 /**
@@ -80,6 +84,7 @@ export default function Sidebar() {
   const toggleSection = useNavSidebarStore((s) => s.toggleSection);
   const togglePinned = useNavSidebarStore((s) => s.togglePinned);
   const movePinnedTo = useNavSidebarStore((s) => s.movePinnedTo);
+  const movePinned = useNavSidebarStore((s) => s.movePinned);
   const groups = useMemo(
     () => sidebarGroups(hidden, betaEnabled, !isTauriEnv(), isMacOrLinuxDesktop()),
     [hidden, betaEnabled],
@@ -90,9 +95,16 @@ export default function Sidebar() {
     [pinned, betaEnabled],
   );
   const shownPins = useMemo(() => pinnedItems.map((i) => i.to), [pinnedItems]);
+  // Edit on the Pinned heading: arrows on its rows, for touch, the keyboard and the Windows app.
+  const [editingPins, setEditingPins] = useState(false);
+  // One pin has no order (and unpinning the last one ends the editing).
+  if (editingPins && pinnedItems.length < 2) setEditingPins(false);
+  const topItems = TOP_NAV_ITEMS.filter(
+    (i) => isFixedNav(i.to) || (!hidden.includes(i.to) && !shownPins.includes(i.to)),
+  );
   const pinFull = shownPins.length >= MAX_PINNED;
   // The Windows app's window takes every drag for its own file drop (uploads), so no in-page
-  // drag reaches a row there (as in Files): no drag there; More's Edit reorders everywhere.
+  // drag reaches a row there (as in Files): no drag there; Edit reorders everywhere.
   const dragReorderWorks = !(isTauriEnv() && isWindows());
   // The pinned screen being dragged to a new place in the Pinned group.
   const dragging = useRef<string | null>(null);
@@ -140,8 +152,8 @@ export default function Sidebar() {
   };
 
   /**
-   * One row. `fixed`: Home and Bug report, no buttons. `section`: a screen in its section, with
-   * pin and hide buttons. `pinned`: its copy in the Pinned group, with unpin, draggable to
+   * One row. `fixed`: Home, Bug report and Thanks, no buttons. `section`: a screen in its section
+   * (or Play and Rooms at the top), with pin and hide buttons. `pinned`: its copy in the Pinned group, with unpin, draggable to
    * reorder (`index` is its place).
    */
   const renderItem = (item: NavItem, kind: "fixed" | "section" | "pinned", index = 0) => {
@@ -151,6 +163,7 @@ export default function Sidebar() {
     const showErrors = item.to === "/tasks" && errorCount > 0;
     const showUpdate = item.to === "/settings" && updateAvailable;
     const hasButtons = kind !== "fixed" && !collapsed;
+    const ordering = kind === "pinned" && !collapsed && editingPins;
     const isPinned = pinned.includes(item.to);
     const draggable = kind === "pinned" && !collapsed && dragReorderWorks;
     const buttonClass =
@@ -163,6 +176,7 @@ export default function Sidebar() {
       <li
         key={item.to}
         className="group relative"
+        data-pin-row={ordering ? item.to : undefined}
         data-pinned-row={kind === "pinned" ? item.to : undefined}
         draggable={draggable || undefined}
         onDragStart={
@@ -209,14 +223,14 @@ export default function Sidebar() {
             collapsed ? "justify-center px-2" : "gap-3 px-4",
             // While the row's buttons show, the name ends before them (a long one, "Hochladen &
             // installieren", ran under them).
-            hasButtons ? (kind === "section" ? ROOM_FOR_TWO : ROOM_FOR_ONE) : "",
+            ordering ? ROOM_FOR_ARROWS : hasButtons ? (kind === "section" ? ROOM_FOR_TWO : ROOM_FOR_ONE) : "",
           ].join(" ")}
           data-testid="sidebar-link"
         >
           <Icon size={19} strokeWidth={1.7} className="nav-pill-icon shrink-0" />
           {/* A long name (German, Russian) goes on in a second line instead of being cut. Two lines are
               no taller than the row, so it doesn't jump when its buttons appear beside the name. */}
-          {!collapsed && <span className="line-clamp-2 min-w-0 flex-1 leading-[1.15] break-words hyphens-auto">{label}</span>}
+          {!collapsed && <span className="line-clamp-2 min-w-0 flex-1 pb-0.5 leading-[1.15] break-words hyphens-auto">{label}</span>}
           {showErrors && (
             <span
               className={
@@ -241,7 +255,37 @@ export default function Sidebar() {
             Not Tab stops: one after every link made the sidebar twice as long to tab
             through. From a focused link the arrow key toward the buttons reaches them (and the
             other arrow goes back); More has the same switches for every screen. */}
-        {hasButtons && (
+        {ordering && (
+          <span className="absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+            {([-1, 1] as const).map((delta) => {
+              const at = shownPins.indexOf(item.to);
+              const moveLabel =
+                delta < 0
+                  ? tr("nav_move_up_item", { name: label }, "Move {name} up")
+                  : tr("nav_move_down_item", { name: label }, "Move {name} down");
+              return (
+                <button
+                  key={delta}
+                  type="button"
+                  data-move={delta}
+                  disabled={delta < 0 ? at === 0 : at === shownPins.length - 1}
+                  onKeyDown={betweenButtons}
+                  onClick={(e) => {
+                    const list = e.currentTarget.closest("ul");
+                    movePinned(item.to, delta, shownPins);
+                    focusMovedRow(list, item.to, delta);
+                  }}
+                  aria-label={moveLabel}
+                  title={moveLabel}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--color-muted)] hover:bg-[var(--color-surface-3)] hover:text-[var(--color-text)] disabled:opacity-35 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+                >
+                  {delta < 0 ? <ArrowUp size={16} aria-hidden /> : <ArrowDown size={16} aria-hidden />}
+                </button>
+              );
+            })}
+          </span>
+        )}
+        {hasButtons && !ordering && (
           <span className="absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
             <button
               type="button"
@@ -343,21 +387,36 @@ export default function Sidebar() {
         aria-label={tr("v5_tab_primary_nav", undefined, "Primary")}
         className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3 [overscroll-behavior:contain]"
       >
-        <ul className="space-y-1">{FIXED_NAV_ITEMS.map((item) => renderItem(item, "fixed"))}</ul>
-        {/* The user's pins, right under Home/Bug report. Not there at all until something is
+        <ul className="space-y-1">
+          {topItems.map((item) => renderItem(item, isFixedNav(item.to) ? "fixed" : "section"))}
+        </ul>
+        {/* The user's pins, right under Home, Play and Rooms. Not there at all until something is
             pinned: someone who never pins sees no change. */}
         {pinnedItems.length > 0 && (
           <section data-testid="nav-pinned" className="mt-5">
             {collapsed ? (
               <div aria-hidden className="mx-3 mb-3 border-t border-[var(--color-border)]" />
             ) : (
-              <h2 className="px-2 pb-2 text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-[var(--color-muted)]">
-                {tr("nav_section_pinned", undefined, "Pinned")}
-              </h2>
+              <div className="flex items-center justify-between gap-2 px-2 pb-2">
+                <h2 className="text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-[var(--color-muted)]">
+                  {tr("nav_section_pinned", undefined, "Pinned")}
+                </h2>
+                {pinnedItems.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingPins((v) => !v)}
+                    aria-pressed={editingPins}
+                    className="rounded-full px-2 text-xs font-medium text-[var(--color-accent)] hover:bg-[var(--color-surface-3)] [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-4"
+                  >
+                    {editingPins ? tr("nav_pinned_done", undefined, "Done") : tr("nav_pinned_edit", undefined, "Edit")}
+                  </button>
+                )}
+              </div>
             )}
             <ul className="space-y-1">{pinnedItems.map((item) => renderItem(item, "pinned", pinned.indexOf(item.to)))}</ul>
           </section>
         )}
+        <ul className="mt-5 space-y-1">{BELOW_PINNED_NAV_ITEMS.map((item) => renderItem(item, "fixed"))}</ul>
         {/* A pinned screen is listed once, in Pinned: its section leaves it out (and a section
             whose screens are all pinned is not shown). More still lists every screen. */}
         {groups

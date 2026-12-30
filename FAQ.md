@@ -18,7 +18,7 @@ game's page. **Upload** and **Install Package** (later **Send to PS5**) are **Up
 **Convert Games** is **Workshop**, the PS5's **On-screen messages** are the **On the PS5** tab of
 **Notifications**, **Network shares** and **Mesh Drive** are **Shared Folders**,
 **Profile** and the Remote Play PIN screen are **Accounts**, and **Remote Play** is **Play**,
-right under Home. **Bug Report** and **Thanks & Support** sit under Play, always shown.
+right under Home. **Bug Report** and **Thanks & Support** are always shown.
 Game Activity's play time is in **Games**; **Search**, **Disk usage** ("What takes space?") and
 **Console snapshots** are in **Files**; processes and ports are the **Running** tab of
 **Payloads**; the **Firmware spoof check** is a card in **Console**; **Devices** and **Health
@@ -1250,8 +1250,10 @@ so overlapping work (a temperature read during an install) cannot crash the help
 **Q: Can I pin the screens I use most?**
 Yes. Hover a screen in the sidebar and press the pin, use the pin on its row in **More**, or
 "Pin …" in the command palette (Cmd/Ctrl + K). Pinned screens appear in a **Pinned** group near
-the top, in the order you pinned them; drag them in the sidebar, or use **Edit** in More, to
-reorder. Up to 12. Nothing changes until you pin something.
+the top, in the order you pinned them. To change the order, drag them in the sidebar, or press
+**Edit** beside **Pinned** (in the sidebar or in More) and use the arrows. Up to 12. Nothing changes
+until you pin something. What you don't use can be hidden with the eye beside it, **Play** and
+**Rooms** too; hidden screens stay in **More**.
 
 ---
 

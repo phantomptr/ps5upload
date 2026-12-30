@@ -247,8 +247,8 @@ export const HOME_NAV_ITEM: NavItem = {
   icon: LayoutDashboard,
 };
 
-/** Play (10.0.0): the console's screen streamed here, the app's centre. Right under Home,
- *  outside the sections and never hidden; everything else works without it. */
+/** Play (10.0.0): the console's screen streamed here, the app's centre. Right under Home, outside
+ *  the sections; it can be hidden and pinned like the screens in them (#1431). */
 export const PLAY_NAV_ITEM: NavItem = {
   to: "/play",
   key: "play_title",
@@ -261,7 +261,7 @@ export const ROOMS_ROUTE = "/play?mode=rooms";
 
 /** Rooms: the public rooms to join and the private games running (Play › Play Room › Rooms),
  *  right under Play so people find them. /rooms opens Play on that tab (Play stays the screen
- *  that shows as open). */
+ *  that shows as open). Hidden and pinned like Play. */
 export const ROOMS_NAV_ITEM: NavItem = {
   to: "/rooms",
   key: "rooms_title",
@@ -269,7 +269,7 @@ export const ROOMS_NAV_ITEM: NavItem = {
   icon: Globe,
 };
 
-/** Bug report: under Home and Play, outside the sections and never hidden — when something goes
+/** Bug report: under the user's pins, outside the sections and never hidden — when something goes
  *  wrong, the way to report it must be where anyone can find it. */
 export const BUG_REPORT_NAV_ITEM: NavItem = {
   to: "/bug-report",
@@ -286,10 +286,22 @@ export const THANKS_NAV_ITEM: NavItem = {
   icon: Heart,
 };
 
-/** Above every section, in this order; none can be hidden. */
-export const FIXED_NAV_ITEMS: readonly NavItem[] = [HOME_NAV_ITEM, PLAY_NAV_ITEM, ROOMS_NAV_ITEM, BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM];
+/** The top of the sidebar, above the user's Pinned group. */
+export const TOP_NAV_ITEMS: readonly NavItem[] = [HOME_NAV_ITEM, PLAY_NAV_ITEM, ROOMS_NAV_ITEM];
 
-/** Whether a screen is pinned (never hidden, never counted as hidden). */
+/** Between the Pinned group and the sections. */
+export const BELOW_PINNED_NAV_ITEMS: readonly NavItem[] = [BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM];
+
+/** Every screen outside the sections. */
+export const UNSECTIONED_NAV_ITEMS: readonly NavItem[] = [...TOP_NAV_ITEMS, ...BELOW_PINNED_NAV_ITEMS];
+
+/** The ones that can't be hidden (or pinned: they always have their place). */
+export const FIXED_NAV_ITEMS: readonly NavItem[] = [HOME_NAV_ITEM, ...BELOW_PINNED_NAV_ITEMS];
+
+/** Every screen the user can hide or pin. */
+const CHOICE_NAV_ITEMS: readonly NavItem[] = [PLAY_NAV_ITEM, ROOMS_NAV_ITEM, ...NAV_ITEMS];
+
+/** Whether a screen always has its place (never hidden, never counted as hidden). */
 export function isFixedNav(to: string): boolean {
   return FIXED_NAV_ITEMS.some((i) => i.to === to);
 }
@@ -298,10 +310,9 @@ export function isFixedNav(to: string): boolean {
  *  this build doesn't show now — a beta screen with beta off — doesn't take a place). */
 export const MAX_PINNED = 12;
 
-/** Whether the user can pin this screen: any screen in the sections. Home, Play and Bug report are
- *  already always at the top, so pinning them would only duplicate them. */
+/** Whether the user can pin this screen: Play, Rooms and any screen in the sections. */
 export function isPinnableNav(to: string): boolean {
-  return !isFixedNav(to) && NAV_ITEMS.some((i) => i.to === to);
+  return CHOICE_NAV_ITEMS.some((i) => i.to === to);
 }
 
 /**
@@ -373,7 +384,7 @@ export function pinnedNavItems(
   macOrLinux = true,
 ): NavItem[] {
   return pinned
-    .map((to) => NAV_ITEMS.find((i) => i.to === to))
+    .map((to) => CHOICE_NAV_ITEMS.find((i) => i.to === to))
     .filter(
       (i): i is NavItem =>
         !!i && navItemVisible(i, betaEnabled) && navItemOffered(i, { inBrowser, macOrLinux }),

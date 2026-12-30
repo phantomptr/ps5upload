@@ -10,7 +10,7 @@
  * Three zones: console switcher + search (sticky), the screen list
  * (grouped, or flat while searching), and a utility footer.
  *
- * Every row can be pinned (phones too: Pinned shows here, under Bug report,
+ * Every row can be pinned (phones too: Pinned shows here, above Bug report,
  * as it does in the desktop sidebar). Its Edit button shows Move up/down on
  * the pinned rows — the touch- and keyboard-friendly way to reorder them —
  * and otherwise they look like every other row.
@@ -55,6 +55,7 @@ import NotificationInbox from "../../layout/NotificationInbox";
 import { UpdateCheckButton } from "../../layout/UpdateCheckButton";
 import {
   BUG_REPORT_NAV_ITEM,
+  PLAY_NAV_ITEM,
   ROOMS_NAV_ITEM,
   isFixedNav,
   MAX_PINNED,
@@ -66,6 +67,7 @@ import {
   navItemVisible,
   type NavItem,
 } from "../../layout/navItems";
+import { focusMovedRow } from "../../layout/pinFocus";
 
 export default function MoreScreen() {
   const tr = useTr();
@@ -95,11 +97,10 @@ export default function MoreScreen() {
     [betaEnabled],
   );
   const matches = useMemo(
-    // Rooms is a tab of Play (the tab bar's), found here by its name too.
-    () => filterNavItems([BUG_REPORT_NAV_ITEM, ROOMS_NAV_ITEM, ...visible], query, tr),
+    () => filterNavItems([PLAY_NAV_ITEM, ROOMS_NAV_ITEM, BUG_REPORT_NAV_ITEM, ...visible], query, tr),
     [visible, query, tr],
   );
-  const groups = useMemo(() => groupNavItems(matches.filter((i) => !isFixedNav(i.to))), [matches]);
+  const groups = useMemo(() => groupNavItems(visible), [visible]);
   const pinned = useNavSidebarStore((s) => s.pinned);
   const pinnedItems = useMemo(
     () => pinnedNavItems(pinned, betaEnabled, !isTauriEnv(), isMacOrLinuxDesktop()),
@@ -191,14 +192,11 @@ export default function MoreScreen() {
         </ul>
       ) : (
         <>
-          {/* Pinned, like the sidebar: the way to report a problem is always first. */}
+          {/* The sidebar's top: with their switches, the way back once they are hidden (#1431). */}
           <ul className="surface-panel mt-4 overflow-hidden p-1.5">
-            <MoreRow
-              item={BUG_REPORT_NAV_ITEM}
-              errorCount={errorCount}
-              updateAvailable={updateAvailable}
-              fixed
-            />
+            {[PLAY_NAV_ITEM, ROOMS_NAV_ITEM].map((item) => (
+              <MoreRow key={item.to} item={item} errorCount={errorCount} updateAvailable={updateAvailable} />
+            ))}
           </ul>
           {/* The user's pins, in pin order, like the sidebar's Pinned group; absent until
               something is pinned. Each row also stays in its section below. */}
@@ -236,6 +234,14 @@ export default function MoreScreen() {
               </ul>
             </section>
           )}
+          <ul className="surface-panel mt-6 overflow-hidden p-1.5">
+            <MoreRow
+              item={BUG_REPORT_NAV_ITEM}
+              errorCount={errorCount}
+              updateAvailable={updateAvailable}
+              fixed
+            />
+          </ul>
           {groups.map((group) => (
             <section key={group.section.key} className="mt-6 first:mt-1">
               <h2 className="px-4 pb-2 text-[0.6875rem] font-medium uppercase tracking-[0.08em] text-[var(--color-muted)]">
@@ -333,16 +339,11 @@ export function MoreRow({
   const pinFull = shownPins.length >= MAX_PINNED;
   const togglePinned = useNavSidebarStore((s) => s.togglePinned);
   const movePinned = useNavSidebarStore((s) => s.movePinned);
-  /** Move, then keep keyboard focus on this row (the list re-orders under it): on the same
-   *  arrow if it can still move that way, else the other arrow. */
-  const move = (delta: -1 | 1) => {
+  /** Move, then keep keyboard focus on this row (the list re-orders under it). */
+  const move = (delta: -1 | 1, button: Element) => {
+    const list = button.closest("ul");
     movePinned(item.to, delta, shownPins);
-    window.setTimeout(() => {
-      const row = document.querySelector(`[data-pin-row="${CSS.escape(item.to)}"]`);
-      const same = row?.querySelector<HTMLButtonElement>(`[data-move="${delta}"]:not(:disabled)`);
-      const other = row?.querySelector<HTMLButtonElement>(`[data-move="${-delta}"]:not(:disabled)`);
-      (same ?? other ?? row?.querySelector<HTMLButtonElement>("[data-pin-toggle]"))?.focus();
-    }, 0);
+    focusMovedRow(list, item.to, delta);
   };
   const label = tr(item.key, undefined, item.fallback);
   return (
@@ -406,7 +407,7 @@ export function MoreRow({
             label={tr("nav_move_up_item", { name: label }, "Move {name} up")}
             disabled={order.first}
             data-move="-1"
-            onClick={() => move(-1)}
+            onClick={(e) => move(-1, e.currentTarget)}
           >
             <ArrowUp size={16} aria-hidden />
           </MoreIconButton>
@@ -414,7 +415,7 @@ export function MoreRow({
             label={tr("nav_move_down_item", { name: label }, "Move {name} down")}
             disabled={order.last}
             data-move="1"
-            onClick={() => move(1)}
+            onClick={(e) => move(1, e.currentTarget)}
           >
             <ArrowDown size={16} aria-hidden />
           </MoreIconButton>
@@ -435,7 +436,6 @@ export function MoreRow({
           }
           pressed={isPinned}
           disabled={!isPinned && pinFull}
-          data-pin-toggle=""
           onClick={() => togglePinned(item.to, shownPins)}
           className={isPinned ? "text-[var(--color-accent)]" : "text-[var(--color-muted)]"}
         >
@@ -523,7 +523,7 @@ function MoreIconButton({
   title?: string;
   pressed?: boolean;
   disabled?: boolean;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   className?: string;
   children: React.ReactNode;
   /** `data-*` attributes, passed through (focus lookup after a move). */
