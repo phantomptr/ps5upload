@@ -15962,6 +15962,24 @@ fn build_app_and_mcp(
         .merge(console_tools_api::router())
         .merge(console_automation_api::router())
         .route("/api/remote/test", post(remote::api::test_form_handler))
+        .route(
+            "/api/remote/cloud",
+            get(remote::api::cloud_services_handler),
+        )
+        .route(
+            "/api/remote/connections/{id}/sign-in",
+            get(remote::api::sign_in_status_handler)
+                .post(remote::api::sign_in_start_handler)
+                .delete(remote::api::sign_in_cancel_handler),
+        )
+        .route(
+            "/api/remote/connections/{id}/sign-in/finish",
+            post(remote::api::sign_in_finish_handler),
+        )
+        .route(
+            "/api/remote/connections/{id}/sign-out",
+            post(remote::api::sign_out_handler),
+        )
         .route("/api/remote/list", post(remote::api::list_dir_handler))
         .route(
             "/api/remote/connections/{id}/host-key",

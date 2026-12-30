@@ -2834,6 +2834,26 @@
         ],
         "type": "object"
       },
+      "CloudView": {
+        "description": "A cloud drive's sign-in as the app shows it.",
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in": {
+            "description": "`none`, `ok`, or `again` when it expired or was withdrawn.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sign_in",
+          "account"
+        ],
+        "type": "object"
+      },
       "CommsBody": {
         "properties": {
           "addr": {
@@ -3070,6 +3090,13 @@
           "user": {
             "description": "Empty = guest (SMB) or anonymous (FTP).",
             "type": "string"
+          },
+          "user_agent": {
+            "description": "WebDAV only: an optional custom User-Agent. Missing, `null` or omitted from the file means\nthe built-in default (`ps5upload`), so connections saved by older versions need no rewrite.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3089,6 +3116,13 @@
       },
       "ConnectionBody": {
         "properties": {
+          "client_secret": {
+            "description": "Cloud drives: the secret of the person's own app there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "connection": {
             "$ref": "#/components/schemas/ConnectionInput"
           },
@@ -3157,6 +3191,13 @@
           },
           "user": {
             "type": "string"
+          },
+          "user_agent": {
+            "description": "WebDAV only: optional connection-level User-Agent. Missing/blank means the default.\n`None` when omitted also lets an older client update other fields without clearing it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3170,6 +3211,17 @@
         "allOf": [
           {
             "properties": {
+              "cloud": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CloudView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Cloud drives only."
+              },
               "has_secret": {
                 "type": "boolean"
               }
@@ -10832,6 +10884,10 @@
           },
           "path": {
             "type": "string"
+          },
+          "refresh": {
+            "description": "Asks a cloud drive anew where a listing is kept for some minutes.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12742,6 +12798,17 @@
         ],
         "type": "object"
       },
+      "PastedBody": {
+        "properties": {
+          "pasted": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pasted"
+        ],
+        "type": "object"
+      },
       "PatchBody": {
         "properties": {
           "settings": {
@@ -14261,7 +14328,11 @@
           "sftp",
           "webdav",
           "webdavs",
-          "nfs"
+          "nfs",
+          "gdrive",
+          "onedrive",
+          "baidu",
+          "dropbox"
         ],
         "type": "string"
       },
@@ -17795,6 +17866,15 @@
         ],
         "type": "string"
       },
+      "SignInBody": {
+        "properties": {
+          "done_text": {
+            "description": "What the browser's tab says at the end, in the person's language.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Skipped": {
         "properties": {
           "container": {
@@ -19378,6 +19458,10 @@
         ],
         "description": "A backup with what is known about its moment."
       },
+      "ToolDef": {
+        "description": "Written by hand in the engine: the source has no field list for this.",
+        "x-rust-type": "ToolDef"
+      },
       "TraceReq": {
         "properties": {
           "addr": {
@@ -20278,7 +20362,7 @@
                 "type": "boolean"
               },
               "reason": {
-                "description": "Why not: `not_registered` (a package install or a system title: Uninstall removes it\nall), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,\n`shared_image`, `shared_folder`, `not_a_game`, `holds_other_game`, `unreadable`.",
+                "description": "Why not: `not_registered` (a package install or a system title: Uninstall removes it\nall), `package_installed` (it is registered from a folder too, and its package is on a\ndrive: Uninstall removes that, #1416), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,\n`shared_image`, `shared_folder`, `not_a_game`, `holds_other_game`, `unreadable`.",
                 "type": [
                   "string",
                   "null"
@@ -61758,6 +61842,46 @@
         }
       }
     },
+    "/api/remote/cloud": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "services": {
+                      "items": {
+                        "$ref": "#/components/schemas/ToolDef"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The cloud drives this version offers, and what each needs",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/remote/connections": {
       "get": {
         "responses": {
@@ -61881,6 +62005,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -61942,6 +62070,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "500": {
             "$ref": "#/components/responses/Error",
@@ -62016,6 +62148,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62078,6 +62214,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62094,6 +62234,249 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-in": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stop signing in to a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "How a cloud drive's sign-in is going",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Start signing in to a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-in/finish": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PastedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Finish a cloud drive's sign-in with a pasted address or code",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-out": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Sign out of a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
         }
       }
     },
@@ -62136,6 +62519,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -62199,6 +62586,10 @@
           "409": {
             "$ref": "#/components/responses/Error",
             "description": "Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -62385,6 +62776,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62446,6 +62841,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",

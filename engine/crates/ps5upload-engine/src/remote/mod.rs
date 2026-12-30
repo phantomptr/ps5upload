@@ -6,6 +6,7 @@
 //! the jobs that need the bytes on this computer.
 
 pub mod api;
+pub mod cloud;
 #[cfg(test)]
 pub(crate) mod contract;
 pub mod fetch;
@@ -136,9 +137,31 @@ pub enum RemoteError {
     /// The server (or this protocol) cannot do what was asked.
     #[error("{0}")]
     Unsupported(String),
+    /// A cloud drive's own refusals, by the code the app translates. Never worth another try right
+    /// away: it would only use up the service's limits.
+    #[error("{text}")]
+    Cloud { code: &'static str, text: String },
     /// The server's identity (SFTP host key, FTPS certificate) is not the one the user accepted.
     #[error("Sign-in failed: {}", if *changed { "the server's key has changed since you last connected" } else { "unknown server key — accept it to connect" })]
     HostKey { fingerprint: String, changed: bool },
+}
+
+impl RemoteError {
+    /// A stable word for the app, which has its own text for it (`RemoteErrorCode` in remote.ts).
+    pub fn code(&self) -> &'static str {
+        match self {
+            RemoteError::BadPath(_) => "bad_path",
+            RemoteError::UnknownConnection(_) => "unknown_connection",
+            RemoteError::Auth(_) => "auth_failed",
+            RemoteError::Unreachable(_) => "not_reachable",
+            RemoteError::NotFound(_) => "not_found",
+            RemoteError::Io(_) => "io",
+            RemoteError::Exists(_) => "exists",
+            RemoteError::Unsupported(_) => "unsupported",
+            RemoteError::Cloud { code, .. } => code,
+            RemoteError::HostKey { .. } => "host_key",
+        }
+    }
 }
 
 #[allow(clippy::double_must_use)] // async_trait expands to a must_use future
@@ -178,6 +201,8 @@ pub trait RemoteFs: Send + Sync {
     /// its place: a server that allows two connections counts the old ones too. Who still holds
     /// the session can go on with it.
     async fn let_go(&self) {}
+    /// Drops a listing of `path` kept from before, because the person asked for a new one.
+    async fn forget_listing(&self, _path: &str) {}
     async fn list(&self, path: &str, cursor: Option<String>) -> Result<Page, RemoteError>;
     /// Whether the connection can really be used from `start` (the Test button).
     async fn check(&self, start: &str) -> Result<(), RemoteError> {

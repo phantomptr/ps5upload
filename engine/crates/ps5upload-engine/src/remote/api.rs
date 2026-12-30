@@ -54,6 +54,9 @@ pub struct ConnectionBody {
     pub key_pem: Option<String>,
     #[serde(default)]
     pub key_passphrase: Option<String>,
+    /// Cloud drives: the secret of the person's own app there.
+    #[serde(default)]
+    pub client_secret: Option<String>,
 }
 
 fn err(code: StatusCode, msg: impl Into<String>) -> Response {
@@ -64,6 +67,9 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
 /// user is a guest/anonymous one and never keeps a secret.
 fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<Response>> {
     let c = body.connection;
+    if let Some(service) = c.protocol.cloud() {
+        return parse_cloud(service, c, body.client_secret);
+    }
     if c.name.trim().is_empty() || c.host.trim().is_empty() {
         return Err(Box::new(err(
             StatusCode::BAD_REQUEST,
@@ -177,6 +183,82 @@ fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<
     ))
 }
 
+/// The form of a cloud drive: a name, the client ID (in `user`), Baidu's app name (in `share`).
+fn parse_cloud(
+    service: super::cloud::Service,
+    c: ConnectionInput,
+    client_secret: Option<String>,
+) -> Result<(Connection, Option<Secret>), Box<Response>> {
+    let refuse = |code: &'static str, text: String| {
+        Err(Box::new(remote_err(&RemoteError::Cloud { code, text })))
+    };
+    let name = service.name();
+    if !service.available() {
+        return refuse(
+            "unavailable",
+            format!("{name} is not available in this version of PS5Upload"),
+        );
+    }
+    if c.name.trim().is_empty() {
+        return Err(Box::new(err(
+            StatusCode::BAD_REQUEST,
+            "A name is required.",
+        )));
+    }
+    // Both go into addresses and headers of requests: what a console shows, and nothing else.
+    let plain = |s: &str| s.len() <= 512 && s.bytes().all(|b| b.is_ascii_graphic());
+    let user = c.user.trim().to_string();
+    let user = if service.own_key() {
+        user
+    } else {
+        String::new()
+    };
+    if service.own_key() && (user.is_empty() || !plain(&user)) {
+        return refuse(
+            "key_missing",
+            format!("{name} needs your own client ID, as its console shows it"),
+        );
+    }
+    let secret = client_secret.map(|s| s.trim().to_string());
+    let secret = secret.filter(|s| service.has_client_secret() && !s.is_empty());
+    if secret.as_deref().is_some_and(|s| !plain(s)) {
+        return refuse("bad_key", format!("That is not a client secret of {name}"));
+    }
+    let app = c.share.trim().trim_matches('/').to_string();
+    let share = if service == super::cloud::Service::Baidu {
+        if app.is_empty() || matches!(app.as_str(), "." | "..") || app.contains(['/', '\\', '\0']) {
+            return refuse(
+                "app_folder_missing",
+                "Baidu Pan needs the name of your app: its folder has the same name".into(),
+            );
+        }
+        app
+    } else {
+        String::new()
+    };
+    Ok((
+        Connection {
+            id: String::new(),
+            name: c.name.trim().to_string(),
+            port: default_port(&c.protocol),
+            protocol: c.protocol,
+            host: String::new(),
+            share,
+            user,
+            start_path: c.start_path.trim().to_string(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        },
+        secret.map(|client_secret| Secret::Cloud {
+            client_secret,
+            tokens: None,
+            ended: false,
+        }),
+    ))
+}
+
 /// A folder that came with a pasted server address, in front of the start folder (unless the start
 /// folder already says it).
 fn join_typed_path(typed: &str, start: &str) -> String {
@@ -259,12 +341,28 @@ pub(crate) fn remote_err(e: &RemoteError) -> Response {
     let code = match e {
         RemoteError::UnknownConnection(_) | RemoteError::NotFound(_) => StatusCode::NOT_FOUND,
         RemoteError::BadPath(_) => StatusCode::BAD_REQUEST,
+        RemoteError::Cloud {
+            code: "rate_limited" | "quota",
+            ..
+        } => StatusCode::TOO_MANY_REQUESTS,
+        // What was sent, or when, is wrong; the service was not even asked.
+        RemoteError::Cloud {
+            code:
+                "key_missing" | "wrong_address" | "expired" | "not_signed_in" | "signed_out"
+                | "read_only" | "unavailable" | "app_folder_missing" | "bad_key",
+            ..
+        } => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
     };
     let msg = e.to_string();
     (
         code,
-        Json(json!({ "error": msg, "hint": hint_for(&msg), "host_key": host_key_of(e) })),
+        Json(json!({
+            "error": msg,
+            "code": e.code(),
+            "hint": hint_of(e, &msg),
+            "host_key": host_key_of(e),
+        })),
     )
         .into_response()
 }
@@ -276,15 +374,27 @@ pub(crate) fn failure_body(e: &RemoteError) -> serde_json::Value {
     json!({
         "ok": false,
         "error": msg,
-        "hint": hint_for(&msg),
+        "code": e.code(),
+        "hint": hint_of(e, &msg),
         "host_key": host_key_of(e),
     })
+}
+
+/// A cloud drive's words say what to do themselves; the hints are about servers of one's own.
+fn hint_of(e: &RemoteError, msg: &str) -> Option<&'static str> {
+    match e {
+        RemoteError::Cloud { .. } => None,
+        _ => hint_for(msg),
+    }
 }
 
 /// The error's text with its plain-language hint after it, for a job's error or a transfer's
 /// refusal, which have one line to say it in.
 pub(crate) fn error_with_hint(e: &RemoteError) -> String {
-    with_hint(e.to_string())
+    match e {
+        RemoteError::Cloud { text, .. } => text.clone(),
+        _ => with_hint(e.to_string()),
+    }
 }
 
 /// [`error_with_hint`] for a server's error that is only its text by now.
@@ -312,7 +422,17 @@ pub(crate) async fn add_connection(r: &Remote, body: ConnectionBody) -> Response
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    match r.store.add(conn, secret.unwrap_or(Secret::None)) {
+    // A cloud drive always has a place for its sign-in.
+    let none = if conn.protocol.cloud().is_some() {
+        Secret::Cloud {
+            client_secret: String::new(),
+            tokens: None,
+            ended: false,
+        }
+    } else {
+        Secret::None
+    };
+    match r.store.add(conn, secret.unwrap_or(none)) {
         Ok(v) => Json(login_start(r, v).await).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -369,11 +489,84 @@ pub(crate) async fn update_connection(r: &Remote, id: &str, body: ConnectionBody
 
 pub(crate) async fn delete_connection(r: &Remote, id: &str) -> Response {
     r.pool.invalidate(id);
+    let signed_in = cloud_account(r, id)
+        .ok()
+        .and_then(|a| Some((a.signed_in().ok()?, a)));
     let removed = r.store.remove(id);
     r.pool.invalidate(id);
+    if let (Ok(()), Some((tokens, a))) = (&removed, signed_in) {
+        tokio::spawn(super::cloud::sign_in::revoke(a, tokens));
+    }
     match removed {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(_) => remote_err(&RemoteError::UnknownConnection(id.to_string())),
+    }
+}
+
+fn cloud_account(r: &Remote, id: &str) -> Result<super::cloud::account::Account, RemoteError> {
+    let (conn, _) = r
+        .store
+        .get(id)
+        .ok_or_else(|| RemoteError::UnknownConnection(id.to_string()))?;
+    super::cloud::account::Account::new(&r.store, &conn)
+}
+
+/// The cloud drives this version offers, and what each needs.
+pub(crate) fn cloud_services() -> Response {
+    let all = super::cloud::Service::ALL.map(super::cloud::Service::view);
+    Json(json!({ "services": all })).into_response()
+}
+
+fn or_error(v: Result<serde_json::Value, RemoteError>) -> Response {
+    match v {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => remote_err(&e),
+    }
+}
+
+pub(crate) async fn start_sign_in(r: &Remote, id: &str, done_text: &str) -> Response {
+    or_error(match cloud_account(r, id) {
+        Ok(a) => super::cloud::sign_in::start(&a, done_text).await,
+        Err(e) => Err(e),
+    })
+}
+
+pub(crate) fn sign_in_status(r: &Remote, id: &str) -> Response {
+    or_error(cloud_account(r, id).map(|a| super::cloud::sign_in::status(&a)))
+}
+
+pub(crate) fn cancel_sign_in(r: &Remote, id: &str) -> Response {
+    or_error(cloud_account(r, id).map(|a| {
+        a.shared.stop_sign_in();
+        json!({ "ok": true })
+    }))
+}
+
+pub(crate) async fn finish_sign_in(r: &Remote, id: &str, pasted: &str) -> Response {
+    or_error(match cloud_account(r, id) {
+        Ok(a) => super::cloud::sign_in::finish(&a, pasted).await,
+        Err(e) => Err(e),
+    })
+}
+
+/// Forgets the sign-in here first; then the service is told, and whatever it says changes nothing.
+pub(crate) async fn sign_out(r: &Remote, id: &str) -> Response {
+    let a = match cloud_account(r, id) {
+        Ok(a) => a,
+        Err(e) => return remote_err(&e),
+    };
+    let tokens = a.signed_in().ok();
+    if let Err(e) = r.store.set_tokens(id, None, None, false) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    r.store.forget_cloud(id);
+    r.pool.invalidate(id);
+    if let Some(t) = tokens {
+        tokio::spawn(super::cloud::sign_in::revoke(a, t));
+    }
+    match r.store.list().into_iter().find(|v| v.conn.id == id) {
+        Some(v) => Json(v).into_response(),
+        None => remote_err(&RemoteError::UnknownConnection(id.to_string())),
     }
 }
 
@@ -397,13 +590,23 @@ async fn try_connection(r: &Remote, conn: &Connection, secret: &Secret) -> Respo
 }
 
 /// One page of a folder on a saved server.
-pub(crate) async fn list_dir(r: &Remote, remote: &str, cursor: Option<String>) -> Response {
+pub(crate) async fn list_dir(
+    r: &Remote,
+    remote: &str,
+    cursor: Option<String>,
+    refresh: bool,
+) -> Response {
     let result = async {
         let p = path::parse(remote)?;
         r.pool
             .with_fs(&r.store, &p.connection_id, |fs| {
                 let (dir, cursor) = (p.path.clone(), cursor.clone());
-                async move { fs.list(&dir, cursor).await }
+                async move {
+                    if refresh {
+                        fs.forget_listing(&dir).await;
+                    }
+                    fs.list(&dir, cursor).await
+                }
             })
             .await
     }
@@ -486,9 +689,12 @@ pub(crate) fn diag_summary() -> serde_json::Value {
                 "protocol": v.conn.protocol,
                 "host": v.conn.host,
                 "port": v.conn.port,
-                "share": v.conn.share,
+                // Baidu: the name the person gave their app.
+                "share": if v.cloud.is_some() { "" } else { v.conn.share.as_str() },
                 "has_user": !v.conn.user.is_empty(),
                 "has_secret": v.has_secret,
+                // Never whose it is.
+                "sign_in": v.cloud.as_ref().map(|c| c.sign_in),
                 "insecure_tls": v.conn.insecure_tls,
             })).collect::<Vec<_>>(),
         }),
@@ -531,10 +737,50 @@ pub struct ListBody {
     pub path: String,
     #[serde(default)]
     pub cursor: Option<String>,
+    /// Asks a cloud drive anew where a listing is kept for some minutes.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct SignInBody {
+    /// What the browser's tab says at the end, in the person's language.
+    #[serde(default)]
+    pub done_text: String,
+}
+
+#[derive(Deserialize)]
+pub struct PastedBody {
+    pub pasted: String,
+}
+
+pub async fn cloud_services_handler() -> Response {
+    cloud_services()
+}
+pub async fn sign_in_start_handler(
+    Path(id): Path<String>,
+    Json(body): Json<SignInBody>,
+) -> Response {
+    with_remote!(r => start_sign_in(&r, &id, &body.done_text).await)
+}
+pub async fn sign_in_status_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => sign_in_status(&r, &id))
+}
+pub async fn sign_in_cancel_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => cancel_sign_in(&r, &id))
+}
+pub async fn sign_in_finish_handler(
+    Path(id): Path<String>,
+    Json(body): Json<PastedBody>,
+) -> Response {
+    with_remote!(r => finish_sign_in(&r, &id, &body.pasted).await)
+}
+pub async fn sign_out_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => sign_out(&r, &id).await)
 }
 
 pub async fn list_dir_handler(Json(body): Json<ListBody>) -> Response {
-    with_remote!(r => list_dir(&r, &body.path, body.cursor).await)
+    with_remote!(r => list_dir(&r, &body.path, body.cursor, body.refresh).await)
 }
 
 pub async fn shares_saved_handler(Path(id): Path<String>) -> Response {
@@ -1137,7 +1383,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let out = body(list_dir(&r, &format!("remote://{id}/g"), None).await).await;
+        let out = body(list_dir(&r, &format!("remote://{id}/g"), None, false).await).await;
         let names: Vec<_> = out["entries"]
             .as_array()
             .unwrap()
@@ -1146,13 +1392,13 @@ mod tests {
             .collect();
         assert_eq!(names, ["a.pkg", "b.pkg"]);
         assert!(out["next_cursor"].is_null());
-        let gone = list_dir(&r, "remote://nope-0000/g", None).await;
+        let gone = list_dir(&r, "remote://nope-0000/g", None, false).await;
         assert_eq!(gone.status(), StatusCode::NOT_FOUND);
         assert!(body(gone).await["error"]
             .as_str()
             .unwrap()
             .contains("no longer exists"));
-        let bad = list_dir(&r, &format!("remote://{id}/../x"), None).await;
+        let bad = list_dir(&r, &format!("remote://{id}/../x"), None, false).await;
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -1166,7 +1412,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let out = body(list_dir(&r, &format!("remote://{id}/"), None).await).await;
+        let out = body(list_dir(&r, &format!("remote://{id}/"), None, false).await).await;
         assert!(out["hint"].as_str().unwrap().contains("Guest account"));
         let tested = body(test_saved(&r, &id).await).await;
         assert!(tested["hint"].as_str().unwrap().contains("Guest account"));
@@ -1213,7 +1459,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let listed = body(list_dir(&r, &format!("remote://{id}/"), None).await).await;
+        let listed = body(list_dir(&r, &format!("remote://{id}/"), None, false).await).await;
         assert_eq!(listed["host_key"], "SHA256:abc");
     }
 
@@ -1249,7 +1495,7 @@ mod tests {
             .to_string();
         r.pool.fs(&r.store, &id).await.unwrap();
         mem.fail_next_lists(1); // the NAS rebooted under the pooled session
-        let out = list_dir(&r, &format!("remote://{id}/g"), None).await;
+        let out = list_dir(&r, &format!("remote://{id}/g"), None, false).await;
         assert_eq!(out.status(), StatusCode::OK);
         assert_eq!(r.pool.connects(), 2, "signed in again");
     }

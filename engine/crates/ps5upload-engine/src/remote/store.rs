@@ -20,6 +20,29 @@ pub enum Protocol {
     Webdavs,
     /// NFSv3. `share` is the export; `user` a user and group ID, `1000:1000`.
     Nfs,
+    /// Google Drive, read only. `user` is the person's own client ID (here and for the three
+    /// below); the client secret and the sign-in's tokens are a [`Secret::Cloud`].
+    Gdrive,
+    /// OneDrive, read only.
+    Onedrive,
+    /// Baidu Pan, read only. `share` is the app's name: its folder is all the app may open.
+    Baidu,
+    /// Dropbox, read only.
+    Dropbox,
+}
+
+impl Protocol {
+    /// The cloud drive this is, if it is one.
+    pub fn cloud(&self) -> Option<super::cloud::Service> {
+        use super::cloud::Service;
+        Some(match self {
+            Protocol::Gdrive => Service::Google,
+            Protocol::Onedrive => Service::OneDrive,
+            Protocol::Baidu => Service::Baidu,
+            Protocol::Dropbox => Service::Dropbox,
+            _ => return None,
+        })
+    }
 }
 
 pub fn default_port(p: &Protocol) -> u16 {
@@ -30,6 +53,7 @@ pub fn default_port(p: &Protocol) -> u16 {
         Protocol::Webdav => 80,
         Protocol::Webdavs => 443,
         Protocol::Nfs => 2049,
+        Protocol::Gdrive | Protocol::Onedrive | Protocol::Baidu | Protocol::Dropbox => 443,
     }
 }
 
@@ -126,9 +150,47 @@ pub enum Secret {
         pem: String,
         passphrase: Option<String>,
     },
+    /// A cloud drive: the secret of the person's own app there (empty where there is none), and
+    /// the sign-in, once there is one.
+    Cloud {
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        tokens: Option<Tokens>,
+        /// There was a sign-in, and the service no longer takes it.
+        #[serde(default)]
+        ended: bool,
+    },
+}
+
+/// A sign-in at a cloud drive.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Tokens {
+    pub access: String,
+    pub refresh: String,
+    /// When `access` ends, in Unix seconds.
+    pub expires_at: i64,
+    /// Whom it is, when the service told.
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
+/// Never the tokens themselves, wherever a value is printed.
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Tokens(until {})", self.expires_at)
+    }
 }
 
 impl Secret {
+    /// The sign-in at a cloud drive, when there is one.
+    pub fn tokens(&self) -> Option<&Tokens> {
+        match self {
+            Secret::Cloud { tokens, .. } => tokens.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The strings that must never appear in anything shown or logged.
     pub fn sensitive(&self) -> Vec<&str> {
         match self {
@@ -138,6 +200,17 @@ impl Secret {
                 let mut v = vec![pem.as_str()];
                 if let Some(p) = passphrase {
                     v.push(p.as_str());
+                }
+                v
+            }
+            Secret::Cloud {
+                client_secret,
+                tokens,
+                ..
+            } => {
+                let mut v = vec![client_secret.as_str()];
+                if let Some(t) = tokens {
+                    v.extend([t.access.as_str(), t.refresh.as_str()]);
                 }
                 v
             }
@@ -153,12 +226,25 @@ pub struct ConnectionView {
     #[serde(flatten)]
     pub conn: Connection,
     pub has_secret: bool,
+    /// Cloud drives only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<CloudView>,
+}
+
+/// A cloud drive's sign-in as the app shows it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct CloudView {
+    /// `none`, `ok`, or `again` when it expired or was withdrawn.
+    pub sign_in: &'static str,
+    pub account: Option<String>,
 }
 
 pub struct Store {
     dir: PathBuf,
     key: [u8; 32],
     state: Mutex<Vec<(Connection, Secret)>>,
+    /// What the sessions of one cloud drive share (one refresh at a time, listings, waits).
+    clouds: Mutex<std::collections::HashMap<String, std::sync::Arc<super::cloud::Shared>>>,
 }
 
 /// Where the engine keeps large temporary copies: a package uploaded from a browser, a folder copied
@@ -241,6 +327,7 @@ impl Store {
             dir: dir.to_path_buf(),
             key,
             state: Mutex::new(state),
+            clouds: Mutex::default(),
         })
     }
 
@@ -289,12 +376,25 @@ impl Store {
         }
         slot.0 = conn.clone();
         match secret {
+            // A new client secret for the same app: its sign-in goes on.
+            Some(Secret::Cloud {
+                client_secret,
+                tokens: None,
+                ..
+            }) if !other_machine => {
+                slot.1 = Secret::Cloud {
+                    client_secret,
+                    tokens: slot.1.tokens().cloned(),
+                    ended: matches!(slot.1, Secret::Cloud { ended: true, .. }),
+                }
+            }
             Some(s) => slot.1 = s,
             None if other_machine => slot.1 = Secret::None,
             None => {}
         }
         let v = view(&slot.0, &slot.1);
         self.commit(&mut st, old)?;
+        self.forget_cloud(id);
         Ok(v)
     }
 
@@ -305,7 +405,52 @@ impl Store {
         if st.len() == old.len() {
             anyhow::bail!("no connection {id}");
         }
-        self.commit(&mut st, old)
+        self.commit(&mut st, old)?;
+        self.forget_cloud(id);
+        Ok(())
+    }
+
+    /// Puts `new` (or no sign-in) in the place of a cloud drive's sign-in, on disk first. With
+    /// `replacing`, only while the saved refresh token is still that one: a refresh that ends after
+    /// the person signed out, or in again, must not bring the old sign-in back. `by_service`: a sign-in taken away was ended
+    /// there, not by the person here. Whether anything was changed.
+    pub fn set_tokens(
+        &self,
+        id: &str,
+        replacing: Option<&str>,
+        new: Option<Tokens>,
+        by_service: bool,
+    ) -> anyhow::Result<bool> {
+        let mut st = self.lock();
+        let old = st.clone();
+        let Some((_, Secret::Cloud { tokens, ended, .. })) =
+            st.iter_mut().find(|(c, _)| c.id == id)
+        else {
+            return Ok(false);
+        };
+        if replacing.is_some_and(|r| tokens.as_ref().is_none_or(|t| t.refresh != r)) {
+            return Ok(false);
+        }
+        *ended = new.is_none() && by_service;
+        *tokens = new;
+        self.commit(&mut st, old)?;
+        Ok(true)
+    }
+
+    /// What the sessions of the cloud drive `id` share.
+    pub(crate) fn cloud(&self, id: &str) -> std::sync::Arc<super::cloud::Shared> {
+        let mut all = self.clouds.lock().unwrap_or_else(|e| e.into_inner());
+        std::sync::Arc::clone(all.entry(id.to_string()).or_default())
+    }
+
+    /// Drops the listings and addresses kept for the cloud drive `id`, and stops its sign-in. The
+    /// rest stays: a refresh under way must still keep a second one from starting.
+    pub(crate) fn forget_cloud(&self, id: &str) {
+        let all = self.clouds.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(shared) = all.get(id) {
+            shared.clear();
+            shared.stop_sign_in();
+        }
     }
 
     pub fn set_host_key(&self, id: &str, fingerprint: &str) -> anyhow::Result<()> {
@@ -361,13 +506,28 @@ impl Store {
 /// Whether a password saved for `saved` may be sent to `conn`. It belongs to that machine and must
 /// not go to a different one; a port fix or a host spelt in another case is still the same machine.
 pub(crate) fn same_machine(saved: &Connection, conn: &Connection) -> bool {
-    saved.host.trim().eq_ignore_ascii_case(conn.host.trim()) && saved.protocol == conn.protocol
+    saved.host.trim().eq_ignore_ascii_case(conn.host.trim())
+        && saved.protocol == conn.protocol
+        // A cloud drive's secret and sign-in belong to one app there.
+        && (saved.protocol.cloud().is_none() || saved.user == conn.user)
 }
 
 fn view(c: &Connection, s: &Secret) -> ConnectionView {
     ConnectionView {
         conn: c.clone(),
-        has_secret: !matches!(s, Secret::None),
+        has_secret: match s {
+            Secret::None => false,
+            Secret::Cloud { client_secret, .. } => !client_secret.is_empty(),
+            _ => true,
+        },
+        cloud: c.protocol.cloud().map(|_| CloudView {
+            sign_in: match s {
+                _ if s.tokens().is_some() => "ok",
+                Secret::Cloud { ended: true, .. } => "again",
+                _ => "none",
+            },
+            account: s.tokens().and_then(|t| t.account.clone()),
+        }),
     }
 }
 

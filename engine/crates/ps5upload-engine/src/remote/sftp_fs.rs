@@ -421,7 +421,7 @@ impl SftpFs {
                     ssh.authenticate_password(user.clone(), password.clone())
                         .await
                 }
-                Secret::None => ssh.authenticate_none(user.clone()).await,
+                Secret::None | Secret::Cloud { .. } => ssh.authenticate_none(user.clone()).await,
             };
             r.map_err(|e| RemoteError::Io(e.to_string()))
         })
