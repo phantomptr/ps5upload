@@ -27860,7 +27860,7 @@
     },
     "/api/data-folder": {
       "get": {
-        "description": "GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being\n`{dir, owner?, user?, error, command?, restart}` (owner and user as `uid:gid`; `command` repairs\nit in Docker; `restart` when only a restart is missing). The app shows it on every screen.",
+        "description": "GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being\n`{dir, owner?, user?, error, command?, restart, read_only}` (`dir` is what can't be written: the\ndata folder, or the pairing key's folder or file in it; owner and user as `uid:gid`; `command`\nrepairs it in Docker; `restart` when only a restart is missing; `read_only` when it is mounted\nthat way). The app shows it on every screen.",
         "responses": {
           "200": {
             "content": {
