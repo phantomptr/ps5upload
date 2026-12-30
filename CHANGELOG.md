@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Very large files get through even when the connection keeps breaking.** After every break, both sides read and checked again everything that had already arrived. With a 100 GB file on a slow drive that took longer than ten minutes, and when the connection broke again before that, the transfer stood still for good. Now the app and the PS5 remember what they have checked, and go on right away. A file that somebody changes in the meantime is still noticed. Tried on a simulated PS5: 600 MB with a break every 4 seconds finished in 45 seconds, and stood still before. This needs the new helper, so send it again after the update. Not tried on a real PS5.
+
+## 14.0.19
+
 - **Putting an uninstalled game back says at once when it can't work (#1378).** The PS5 wants about 2 GB more free than the game's size on an M.2 or USB drive. PS5Upload didn't count that, so the PS5 refused and the message was misleading. And when a game was updated, its package can become an update that the PS5 installs only over the installed game: PS5Upload now tries that once instead of four times and tells you to install the game from its original package. Not tried on a real PS5.
 - **Linux app: two security fixes in a part it uses to talk to the desktop.** Another program on the same computer could cut the app off from notifications or make it use up memory (RUSTSEC-2026-0740 and 0741).
 - **PS5 Minion on a phone: the queue is readable again (#1017).** In **Queue** and **Tasks** on Home, long names stood in a column one word wide and the buttons ran off the screen. Now the name has the whole width and the buttons are below it. Tried in a browser at phone sizes; not tried on a real PS5.

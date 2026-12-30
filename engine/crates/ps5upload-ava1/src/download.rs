@@ -629,6 +629,11 @@ impl Sink for CheckedSink {
         }
         self.inner.prepare(m)
     }
+    /// Without it the library's own answer, no, stands: everything already here was checked again
+    /// after every reconnect, and a very large file on a link that keeps breaking never got on.
+    fn untouched(&self, id: u32) -> bool {
+        self.inner.untouched(id)
+    }
     fn write_at(&self, id: u32, off: u64, data: &[u8]) -> io::Result<()> {
         self.inner.write_at(id, off, data)?;
         self.arrivals.wrote(id, off, data.len());
@@ -3031,6 +3036,49 @@ mod tests {
         again.finish().unwrap();
         assert_eq!(std::fs::read(target.join("new.bin")).unwrap(), b"new");
         assert!(!target.join("gone.bin").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// After a reconnect the library asks whether anybody else touched a half-finished large file.
+    /// Unasked, or answered with its default, it checks all of it again, and over a link that keeps
+    /// breaking a very large file never got on.
+    #[test]
+    fn a_large_file_nobody_touched_is_not_checked_again_and_a_changed_one_is() {
+        let d = crate::test_tmp::temp_path(format!("p5a-untouched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let target = d.join("Game");
+        std::fs::create_dir_all(&target).unwrap();
+        let m = Manifest {
+            entries: vec![manifest::Entry {
+                kind: gen::ENTRY_FILE,
+                mode: 0o644,
+                size: 1 << 30,
+                mtime: 0,
+                path: "big.bin".into(),
+                root: None,
+            }],
+        };
+        let sink = || {
+            let s = CheckedSink::new(&target, false, false, small_files_logged());
+            s.resume_staged(false, true);
+            s.prepare(&m).unwrap();
+            s
+        };
+        let first = sink();
+        first.write_at(0, 0, b"bytes that have arrived").unwrap();
+        first.sync(&[0]).unwrap();
+        drop(first);
+
+        assert!(sink().untouched(0), "this run wrote it, nobody else did");
+
+        let part = target.join("big.bin.ava-part");
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&part)
+            .unwrap();
+        std::io::Write::write_all(&mut f, b"somebody else").unwrap();
+        drop(f);
+        assert!(!sink().untouched(0), "it changed in between");
         let _ = std::fs::remove_dir_all(&d);
     }
 
