@@ -46,6 +46,20 @@ impl Slices {
 
     /// The bytes `start..=end`, as [`crate::pkg_install::RemotePkg::read_range`] asks for them.
     pub fn read_range(&self, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+        self.read_range_keeping(start, end, &mut None)
+    }
+
+    /// [`Self::read_range`] for a caller that reads one range after another (a response body, a
+    /// megabyte at a time): the volume it read last stays open in `open`, with its place among
+    /// the pieces. Opened anew for every megabyte, a 100 GB package cost a hundred thousand
+    /// opens, each of which a virus scanner on Windows looks at. Every reader has its own
+    /// `open`, so two that read at once never share a file's position.
+    pub fn read_range_keeping(
+        &self,
+        start: u64,
+        end: u64,
+        open: &mut Option<(usize, File)>,
+    ) -> std::io::Result<Vec<u8>> {
         let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, m.to_string());
         if start > end || end >= self.size {
             return Err(bad("outside the file in the archive"));
@@ -54,15 +68,20 @@ impl Slices {
         let mut out =
             Vec::with_capacity(usize::try_from(want).map_err(|_| bad("too much at once"))?);
         let mut before = 0u64;
-        for p in &self.pieces {
+        for (i, p) in self.pieces.iter().enumerate() {
             let (from, to) = (start.max(before), (end + 1).min(before + p.len));
             if from < to {
-                let mut f = File::open(&p.file)?;
+                // Taken out while it is read: a read that fails leaves none behind.
+                let mut f = match open.take() {
+                    Some((piece, f)) if piece == i => f,
+                    _ => open_volume(&p.file)?,
+                };
                 f.seek(SeekFrom::Start(p.at + (from - before)))?;
-                let got = f.take(to - from).read_to_end(&mut out)?;
+                let got = Read::by_ref(&mut f).take(to - from).read_to_end(&mut out)?;
                 if got as u64 != to - from {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
+                *open = Some((i, f));
             }
             before += p.len;
             if before > end {
@@ -112,6 +131,18 @@ impl Slices {
         }
         (size > 0 && sum == size).then_some(Self { pieces, size, crc })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread opened a volume to read a range from it.
+    pub(crate) static OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn open_volume(path: &Path) -> std::io::Result<File> {
+    #[cfg(test)]
+    OPENS.with(|n| n.set(n.get() + 1));
+    File::open(path)
 }
 
 /// Where `entry` (its path as the archive's listing spells it) lies in `archive` (its first volume).
