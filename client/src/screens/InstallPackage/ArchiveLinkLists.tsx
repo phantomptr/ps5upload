@@ -14,6 +14,7 @@ import {
   unconfirmedPackages,
   useArchiveLinksStore,
 } from "../../state/archiveLinks";
+import { loadArchivePasswords } from "../../state/archivePasswords";
 import { useTr } from "../../state/lang";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
 
@@ -167,7 +168,13 @@ export function ArchiveLinkListView({
       {asks && !list.active && (
         <RarPasswordPrompt
           problem={rarPasswordProblem(asks.code) ?? "required"}
-          onSubmit={(pw) => run(() => archiveLinksApi.password(list.id, pw))}
+          onSubmit={(pw, remember) =>
+            run(async () => {
+              await archiveLinksApi.password(list.id, pw, remember);
+              // The engine saved it, or did not: the count is its to say.
+              if (remember) void loadArchivePasswords();
+            })
+          }
         />
       )}
       {list.code === "no_first_part" && (

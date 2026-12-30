@@ -36,6 +36,20 @@ describe("the engine's lists of links, asked for", () => {
     await expect(archiveLinksApi.remove("l1")).rejects.toThrow("cancel it first");
   });
 
+  it("passes on that a typed password is to be remembered, only when it is", async () => {
+    const sent: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push(JSON.parse(String(init.body)));
+        return new Response("{}", { status: 200 });
+      }),
+    );
+    await archiveLinksApi.password("l1", "open sesame");
+    await archiveLinksApi.password("l1", "open sesame", true);
+    expect(sent).toEqual([{ password: "open sesame" }, { password: "open sesame", remember: true }]);
+  });
+
   it("tells the engine which drive this console keeps its packages on", async () => {
     const sent: Record<string, unknown>[] = [];
     vi.stubGlobal(

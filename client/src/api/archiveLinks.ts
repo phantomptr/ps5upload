@@ -94,6 +94,9 @@ export const archiveLinksApi = {
   /** One entry of the list, or all of it. */
   cancel: (list: string, item?: string) => ask(`/${list}/cancel`, { item }),
   retry: (list: string, item?: string) => ask(`/${list}/retry`, { item }),
-  password: (list: string, password: string) => ask(`/${list}/password`, { password }),
+  /** `remember`: the engine also saves the password with the archive passwords (unless the
+   *  archive refuses it), and tries it by itself the next time one is needed. */
+  password: (list: string, password: string, remember = false) =>
+    ask(`/${list}/password`, { password, ...(remember ? { remember: true } : {}) }),
   remove: (list: string) => ask(`/${list}/remove`, {}),
 };

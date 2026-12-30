@@ -214,7 +214,10 @@ report.json       The same, machine-readable, plus engine and console state, and
                   feature was doing: engine.features (Remote Play: the session running and
                   the last one's start, stages and end; Play Together: guests' stages,
                   round trip, skipped pictures; phone controllers and watch party; Go live
-                  destinations as service + host; saved remote connections; the mesh),
+                  destinations as service + host; saved remote connections; the mesh; the
+                  lists of download links (engine.features.archive_links): each list's state,
+                  counts, what it failed with and its last steps, with packages by name
+                  and archives by kind only),
                   ps5.features (Hush, the cheats engine, the console's network shares),
                   diagnostic.app_links (ps5upload:// links).
                   log_levels: the log levels in force (global, per category, a raise and
@@ -249,7 +252,8 @@ Addresses, MAC addresses, home folders and serials are replaced when redaction i
 (<ip-1> is the same console in every file); pairing keys, pairing PINs and tokens are always
 removed.
 Feature states are counts and names only: never stream keys or URLs, invite keys or codes,
-resume tokens, phone link keys, passcodes, share passwords or user names.
+resume tokens, phone link keys, passcodes, share or archive passwords, download links or user
+names.
 `;
 
 /** One number in bytes, then as the app shows it (GiB) and as the PS5's Storage screen does (GB). */
