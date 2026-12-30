@@ -74,6 +74,8 @@ struct World {
     locked_out: usize,
     /// The passwords the unpacks were asked with.
     unpacked_with: Vec<Value>,
+    /// What the unpacks were asked to keep of their archive.
+    unpacked_keeping: Vec<Value>,
 }
 
 type W = State<Arc<Mutex<World>>>;
@@ -168,6 +170,7 @@ async fn unpack(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     let archive = b["archive_path"].as_str().or(b["zip_path"].as_str());
     let what = format!("unpack {}", archive.unwrap());
     w.unpacked_with.push(b["password"].clone());
+    w.unpacked_keeping.push(b["excludes"].clone());
     let end = if w.password.is_some() && b["password"].as_str() != w.password.as_deref() {
         w.locked_out += 1;
         json!({ "status": "failed", "error": "rar_password_wrong" })
@@ -1882,4 +1885,51 @@ async fn the_wait_for_the_ps5_a_cancel_a_retry_and_a_restart_are_steps() {
             .starts_with("after a restart: 1 that ran go on, 0 that someone stopped stay stopped"),
         "{steps:#?}"
     );
+}
+
+/// A package in parts named after its first file (`Game.pkg`, `Game.pkg.0`, …, or a counted
+/// `Old.pkg.001`, `Old.pkg.002`): the parts are unpacked with it and it is installed as the one
+/// package it is.
+#[tokio::test]
+async fn the_parts_named_after_their_package_are_unpacked_and_go_in_with_it() {
+    for (tag, names, first) in [
+        (
+            "after",
+            ["in/Game.pkg", "in/Game.pkg.0", "in/Game.pkg.1"],
+            "Game.pkg",
+        ),
+        (
+            "counted",
+            ["in/Old.pkg.001", "in/Old.pkg.002", "in/Old.pkg.003"],
+            "Old.pkg.001",
+        ),
+    ] {
+        let world = Arc::new(Mutex::new(World {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            // The later files have no header of their own.
+            headless: names[1..]
+                .iter()
+                .map(|n| n.rsplit('/').next().unwrap().to_string())
+                .collect(),
+            ..World::default()
+        }));
+        let e = engine(&scratch(tag), &world, true);
+        e.add(&["Set.zip"], true).await;
+        let list = e.state("done").await;
+        assert_eq!(
+            e.log(),
+            [
+                "get Set.zip".to_string(),
+                "unpack /dl/Set.zip".to_string(),
+                format!("install parts {first}"),
+            ],
+            "{tag}: {list}"
+        );
+        let packages = list["units"][0]["packages"].as_array().unwrap().clone();
+        assert_eq!(packages.len(), 1, "{tag}: {list}");
+        assert_eq!(packages[0]["name"], first);
+        // The unpack keeps the parts beside the packages.
+        let kept = world.lock().unwrap().unpacked_keeping.clone();
+        assert_eq!(kept, [json!(["!*.pkg", "!*.fpkg", "!*.pkg.#"])], "{tag}");
+    }
 }

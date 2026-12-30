@@ -12426,7 +12426,8 @@ async fn transfer_rar_handler() -> impl IntoResponse {
 /// POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from
 /// the headers alone, so several packages in one archive can be found before anything is
 /// unpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so
-/// what is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is
+/// what is listed here is exactly what `/api/transfer/rar` will send (with `!*.fpkg` and
+/// `!*.pkg.#`, the later files of a package in parts, beside it). On a phone only RAR is
 /// refused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a
 /// `password` is opened with a saved one that fits (`/api/archive-passwords`).
 async fn rar_packages_handler(
@@ -12523,6 +12524,9 @@ fn saved_rar_password(saved: &SavedPasswords, path: &str, given: Option<String>)
 const RAR_PKG_ALLOW: &str = "!*.pkg";
 /// The same for a package named `.fpkg` (the name a converted package can carry).
 const RAR_FPKG_ALLOW: &str = "!*.fpkg";
+/// The later files of a package in parts that are named after it: `Game.pkg.0`, `Game.pkg.1`…
+/// and `Game.pkg.002`… They are unpacked beside their first file, and go in with it.
+const RAR_PART_ALLOW: &str = ps5upload_core::excludes::PKG_PARTS_ALLOW;
 
 /// Which archive reader a path's name asks for. A split RAR is recognised by any of its
 /// parts' names; a `.7z.001` style split 7z is not supported and is not claimed here.
@@ -12547,13 +12551,15 @@ fn archive_kind_of(path: &str) -> Option<ArchiveKind> {
 }
 
 /// The `.pkg` files inside a ZIP, 7z or RAR (path inside the archive, unpacked size), read
-/// from the archive's listing without unpacking anything. `password` only applies to RAR:
-/// the ZIP and 7z readers here do not decrypt.
+/// from the archive's listing without unpacking anything, with the later files of a package in
+/// parts (`Game.pkg.0`, `Game.pkg.002`…): they are no packages, and whoever installs puts them
+/// with their first file, as with `Game_1.pkg`. `password` only applies to RAR: the ZIP and 7z
+/// readers here do not decrypt.
 fn archive_package_entries(
     path: &str,
     password: Option<&str>,
 ) -> anyhow::Result<Vec<(String, u64)>> {
-    let allow = [RAR_PKG_ALLOW.to_string(), RAR_FPKG_ALLOW.to_string()];
+    let allow = [RAR_PKG_ALLOW, RAR_FPKG_ALLOW, RAR_PART_ALLOW].map(str::to_string);
     let p = std::path::Path::new(path);
     match archive_kind_of(path) {
         Some(ArchiveKind::Zip) => Ok(ps5upload_core::transfer::zip_plan_preview(p, &allow)?.1),
@@ -19141,6 +19147,46 @@ mod archive_packages_tests {
             vec![
                 ("game/base.pkg".to_string(), 10),
                 ("game/updates/patch.PKG".to_string(), 3)
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A package in parts named after its first file: the later files are listed with it, so
+    /// they are unpacked beside it.
+    #[test]
+    fn the_later_files_of_a_package_in_parts_are_listed_with_it() {
+        let id = uuid::Uuid::new_v4().simple();
+        let dir = crate::test_tmp::temp_path(format!("ps5upload-arcparts-{id}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("bundle.zip");
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).expect("create"));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for name in [
+            "g/Big.pkg",
+            "g/Big.pkg.0",
+            "g/Big.pkg.1",
+            "h/Old.pkg.001",
+            "h/Old.pkg.002",
+            "g/Big.pkg.txt",
+            "g/notes.1",
+        ] {
+            zw.start_file(name, opts).expect("start");
+            zw.write_all(b"12345").expect("write");
+        }
+        zw.finish().expect("finish");
+        let got = archive_package_entries(path.to_str().expect("utf8"), None).expect("list");
+        let mut names: Vec<&str> = got.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "g/Big.pkg",
+                "g/Big.pkg.0",
+                "g/Big.pkg.1",
+                "h/Old.pkg.001",
+                "h/Old.pkg.002"
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

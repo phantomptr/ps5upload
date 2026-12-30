@@ -49,7 +49,14 @@ import {
 import { rarPasswordProblem, type RarPasswordProblem } from "../lib/rarPassword";
 import { isRarFirstVolume } from "../lib/rarVolumes";
 import { isLaterPart } from "../lib/bulkPkgInstall";
-import { containerPartOf, isContainerPart, isFirstOfParts, NAMED_PART } from "../lib/pkgParts";
+import {
+  containerPartOf,
+  countedPart,
+  isContainerPart,
+  isFirstOfParts,
+  NAMED_PART,
+  SUFFIX_PART,
+} from "../lib/pkgParts";
 import { splitPkgBytes, type ListedFile } from "../lib/splitPkgSize";
 import { chosenPatterns, packagesToUnpack } from "../lib/archiveChoice";
 import { pkgLibraryStore } from "./pkgLibrary";
@@ -57,6 +64,9 @@ import { pkgLibraryStore } from "./pkgLibrary";
 /** The exclude entry that keeps only packages; the engine lists with the same one. */
 export const RAR_PKG_ALLOW = "!*.pkg";
 export const RAR_FPKG_ALLOW = "!*.fpkg";
+/** The later files of a package in parts that are named after it (`Game.pkg.0`, `Game.pkg.002`…):
+ *  unpacked beside their first file, and installed with it. */
+export const RAR_PART_ALLOW = "!*.pkg.#";
 
 export { isRarFirstVolume };
 
@@ -310,15 +320,24 @@ export function endsSet(path: string, ids: ReadonlyMap<string, string>): boolean
   return [...ids].some(([p, other]) => other === id && p.toLowerCase() === `${dir}${base}_0.pkg`.toLowerCase());
 }
 
-/** `part` is a later file of the package in parts that starts at `first` (`Game_0.pkg`): by their
- *  names, in one folder of the archive. */
+/** `part` is a later file of the package in parts that starts at `first`: by their names, in one
+ *  folder of the archive. `Game_1.pkg` and `Game_sc.pkg` with `Game_0.pkg`, `Game.pkg.0` with
+ *  `Game.pkg`, `Game.pkg.002` with `Game.pkg.001`. */
 export function goesWith(part: string, first: string): boolean {
   const dir = first.slice(0, first.length - baseOf(first).length);
-  if (!part.startsWith(dir) || part.slice(dir.length).includes("/")) return false;
-  const lead = NAMED_PART.exec(baseOf(first));
+  if (part === first || !part.startsWith(dir) || part.slice(dir.length).includes("/")) return false;
+  const name = part.slice(dir.length);
+  const head = baseOf(first);
+  const counted = countedPart(name);
+  if (counted) {
+    const lead = countedPart(head);
+    return !!lead && lead.lead === counted.lead && lead.width === counted.width && counted.n > lead.n;
+  }
+  const after = SUFFIX_PART.exec(name);
+  if (after) return after[1].toLowerCase() === head.toLowerCase();
+  const lead = NAMED_PART.exec(head);
   if (!lead || Number(lead[2]) !== 0) return false;
   const stem = lead[1].toLowerCase();
-  const name = part.slice(dir.length);
   const later = NAMED_PART.exec(name);
   return later ? later[1].toLowerCase() === stem && Number(later[2]) > 0 : containerPartOf(name) === stem;
 }
@@ -434,7 +453,7 @@ async function unpack(
     const kind = archiveKindOf(opts.archivePath);
     // Each kind has its own reader in the engine; all three take the same allow-list (or the
     // chosen packages, by path). Only RAR can be opened with a password.
-    const keep = chosen ? chosenPatterns(chosen) : [RAR_PKG_ALLOW, RAR_FPKG_ALLOW];
+    const keep = chosen ? chosenPatterns(chosen) : [RAR_PKG_ALLOW, RAR_FPKG_ALLOW, RAR_PART_ALLOW];
     jobId =
       kind === "zip"
         ? await startTransferZip(opts.archivePath, dest, addr, null, keep)

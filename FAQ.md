@@ -3156,7 +3156,9 @@ list before you start.
   unpack and install everything**, and press **Choose packages…** when the files are there. The
   downloaded files stay on the computer; delete them when you are done.
   - The game is installed before its updates and DLC, whatever the order of the links, and a game
-    that comes in several files (`Game_0.pkg`, `Game_1.pkg`, …) is installed as one package.
+    that comes in several files (`Game_0.pkg`, `Game_1.pkg`, …, or `Game.pkg`, `Game.pkg.0`, …,
+    or `Game.pkg.001`, `Game.pkg.002`, …) is installed as one package. The same holds for an
+    archive you choose yourself.
   - **Cancel** keeps what has arrived of an unfinished file, so **Retry** goes on from there;
     **Clear** removes it.
   - Archives are unpacked to the drive you chose in **Volumes** (**Store package copies here**)

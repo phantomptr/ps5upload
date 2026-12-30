@@ -292,7 +292,10 @@ curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
   An archive that was cancelled while one of its packages installed stays cancelled over a restart.
 - A game is installed before its updates and add-ons, also when they come from another archive or as
   links of their own: an archive with an update waits for the one that has, or may have, its game.
-- A package in parts (`Game_0.pkg`, `Game_1.pkg`, …) is installed as the one package it is.
+- A package in parts is installed as the one package it is, whichever way its files are named:
+  `Game_0.pkg`, `Game_1.pkg`, …; `Game.pkg`, `Game.pkg.0`, …; `Game.pkg.001`, `Game.pkg.002`, ….
+  An unpack keeps the later files with `!*.pkg.#` (a name that ends in `.pkg.` and digits) beside
+  `!*.pkg`, and `/api/rar/packages` lists them with the packages.
 - `drive` (when adding a list) is the mount point of the console's drive that archives are unpacked
   to, such as `/mnt/ext1`: its package library, `<drive>/ps5upload/pkg_library`. Without it, or while
   that drive is not there or can't be written, it is internal storage. The free space is checked on

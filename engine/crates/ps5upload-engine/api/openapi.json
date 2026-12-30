@@ -62743,7 +62743,7 @@
     },
     "/api/rar/packages": {
       "post": {
-        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
+        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send (with `!*.fpkg` and\n`!*.pkg.#`, the later files of a package in parts, beside it). On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {

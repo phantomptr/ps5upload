@@ -15,7 +15,8 @@
 //!   An item the engine had put on the queue just before it stopped is found there again.
 //! - A game is installed before its updates and add-ons, also when they are in another archive of
 //!   the list: an archive that has an update waits for the one that has, or may have, its game.
-//! - A package in parts (`Game_0.pkg`, `Game_1.pkg`, …) is installed as the one package it is.
+//! - A package in parts (`Game_0.pkg`, `Game_1.pkg`, …; `Game.pkg`, `Game.pkg.0`, …;
+//!   `Game.pkg.001`, `Game.pkg.002`, …) is installed as the one package it is.
 //! - Downloaded files are never deleted. What an unfinished download left (`<file>.partial`) is
 //!   kept for a retry and goes with its list. The unpacked copy on the console goes only once
 //!   every package of its archive is installed.
@@ -1677,7 +1678,7 @@ impl Driver {
         };
         let mut request = json!({
             "dest_root": dest, "tx_id": tx_id,
-            "excludes": [crate::RAR_PKG_ALLOW, crate::RAR_FPKG_ALLOW],
+            "excludes": [crate::RAR_PKG_ALLOW, crate::RAR_FPKG_ALLOW, crate::RAR_PART_ALLOW],
         });
         request[field] = json!(archive);
         if let (Some(password), "upload_rar") = (password, kind) {
@@ -2238,12 +2239,14 @@ struct Seen<'a> {
 }
 
 /// For each file, the place of the first part it goes in with: `Game_1.pkg`, `Game_2.pkg`… that
-/// are no packages themselves, beside a `Game_0.pkg`; and a `Game_sc.pkg` (the end of some sets,
+/// are no packages themselves, beside a `Game_0.pkg`; a `Game_sc.pkg` (the end of some sets,
 /// a container with a header of its own) beside a `Game_0.pkg` of its content ID, or one whose
-/// own header could not be read without it. `None` for a file that stands for itself. Only names
-/// and headers are looked at: the PS5 has the last word on what a set is, when it installs it.
+/// own header could not be read without it; and the files named after their first, `Game.pkg.0`,
+/// `Game.pkg.1`… beside `Game.pkg`, or `Game.pkg.002`… beside `Game.pkg.001` (or `.000`).
+/// `None` for a file that stands for itself. Only names and headers are looked at: the PS5 has
+/// the last word on what a set is, when it installs it.
 fn first_parts(files: &[Seen]) -> Vec<Option<usize>> {
-    use crate::collection::split::{container_stem, named_part};
+    use crate::collection::split::{container_stem, named_part, suffix_part};
     let place = |entry: &str| {
         let name = leaf(entry);
         let folder = entry[..entry.len() - name.len()].to_ascii_lowercase();
@@ -2277,10 +2280,32 @@ fn first_parts(files: &[Seen]) -> Vec<Option<usize>> {
                 let same = !first.content_id.is_empty() && first.content_id == f.content_id;
                 return (!first.package || same).then_some(at);
             }
-            match named_part(&name) {
-                Some((stem, n)) if n > 0 && !f.package => first_of(&folder, stem),
-                _ => None,
+            if let Some((stem, n)) = named_part(&name) {
+                return (n > 0 && !f.package)
+                    .then(|| first_of(&folder, stem))
+                    .flatten();
             }
+            let (lead, n) = suffix_part(&name).filter(|_| !f.package)?;
+            let beside = |wanted: &dyn Fn(&str) -> bool| {
+                files.iter().position(|g| {
+                    let (other, its_name) = place(g.entry);
+                    g.looked_at && other == folder && wanted(&its_name)
+                })
+            };
+            // `Game.pkg.0` goes with `Game.pkg`; a counted `Game.pkg.002` with the lowest of
+            // `Game.pkg.000` and `Game.pkg.001` that is there.
+            beside(&|other| other.eq_ignore_ascii_case(lead)).or_else(|| {
+                // Two digits or more: `Game.pkg.002`, not `Game.pkg.2`.
+                let counted = name.len() - lead.len() > 2;
+                let first = |k: u32| {
+                    beside(&|other| {
+                        suffix_part(other).is_some_and(|(l, m)| {
+                            l.eq_ignore_ascii_case(lead) && m == k && other.len() == name.len()
+                        })
+                    })
+                };
+                (0..n.min(2)).find_map(first).filter(|_| counted)
+            })
         })
         .collect()
 }
@@ -2885,6 +2910,26 @@ mod tests {
         own[0].content_id = "";
         own[1].content_id = "";
         assert_eq!(first_parts(&own), [None, None]);
+        // Named after its first file: `Game.pkg.0`… with `Game.pkg`, and a counted
+        // `Game.pkg.002`… with `Game.pkg.001`. One whose first file is not there, or in another
+        // folder, stands for itself.
+        let after = [
+            seen("in/Game.pkg", true, "ID-A"),
+            seen("in/Game.pkg.0", false, ""),
+            seen("in/GAME.PKG.1", false, ""),
+            seen("in/Old.pkg.001", true, "ID-B"),
+            seen("in/Old.pkg.002", false, ""),
+            seen("in/Old.pkg.003", false, ""),
+            seen("in/Lone.pkg.1", false, ""),
+            seen("other/Game.pkg.2", false, ""),
+            seen("in/Zero.pkg.000", true, "ID-C"),
+            seen("in/Zero.pkg.001", false, ""),
+        ];
+        let (lead, old, zero) = (Some(0), Some(3), Some(8));
+        assert_eq!(
+            first_parts(&after),
+            [None, lead, lead, None, old, old, None, None, None, zero]
+        );
         // Installed before a retry: not looked at again, and nothing new goes in with it.
         let mut again = [seen("G_0.pkg", false, ""), seen("G_1.pkg", false, "")];
         again[0].looked_at = false;

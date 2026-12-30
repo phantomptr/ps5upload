@@ -45,6 +45,7 @@ import {
   leftoverArchiveFolders,
   shouldRemoveUnpacked,
   volumeForConsoleDir,
+  goesWith,
   installRarPackages,
   isArchiveFirstVolume,
   isRarFirstVolume,
@@ -140,7 +141,7 @@ describe("installRarPackages", () => {
     // The unpack asked for the package allow-list, into the console's package folder.
     const call = vi.mocked(startTransferRar).mock.calls[0];
     expect(call[1]).toBe("/user/data/ps5upload/pkg_library/rar_Multi");
-    expect(call[5]).toEqual(["!*.pkg", "!*.fpkg"]);
+    expect(call[5]).toEqual(["!*.pkg", "!*.fpkg", "!*.pkg.#"]);
     expect(installFromConsolePath.mock.calls.map((c) => c[0])).toEqual([
       "/user/data/ps5upload/pkg_library/rar_Multi/Game/Base.pkg",
       "/user/data/ps5upload/pkg_library/rar_Multi/Update/Patch.pkg",
@@ -260,6 +261,44 @@ describe("installRarPackages", () => {
       installFromConsolePath.mock.calls.map((c) => [String(c[0]).slice(r.dest.length + 1), (c[2] as { parts?: boolean }).parts ?? false]),
     );
     expect(how).toEqual({ "G/Up_0.pkg": true, "G/Two_0.pkg": false, "G/Two_1.pkg": false });
+  });
+
+  it("installs a package with the files named after it, and unpacks them beside it", async () => {
+    vi.mocked(rarPackages).mockResolvedValue([
+      { path: "G/Big.pkg", size: 100 },
+      { path: "G/Big.pkg.0", size: 50 },
+      { path: "G/Big.pkg.1", size: 7 },
+      { path: "H/Old.pkg.001", size: 10 },
+      { path: "H/Old.pkg.002", size: 3 },
+    ]);
+    probeAs({ "G/Big.pkg": { category: "gd", title_id: "CUSA1" }, "H/Old.pkg.001": { category: "gd", title_id: "CUSA2" } });
+    const r = await installRarPackages({ host: HOST, archivePath: "/x/Big.zip" });
+    expect(r.outcomes.map((o) => [o.entry, o.status])).toEqual([
+      ["G/Big.pkg", "installed"],
+      ["H/Old.pkg.001", "installed"],
+    ]);
+    expect(installFromConsolePath.mock.calls).toEqual([
+      [`${r.dest}/G/Big.pkg`, HOST, { sizeBytes: 157, parts: true }],
+      [`${r.dest}/H/Old.pkg.001`, HOST, { sizeBytes: 13, parts: true }],
+    ]);
+    // The unpack keeps the later files with the packages.
+    expect(vi.mocked(startTransferZip).mock.calls[0][4]).toEqual(["!*.pkg", "!*.fpkg", "!*.pkg.#"]);
+  });
+
+  it("knows which file goes in with which first part, by their names", () => {
+    expect(goesWith("G/Game_1.pkg", "G/Game_0.pkg")).toBe(true);
+    expect(goesWith("G/Game_sc.pkg", "G/Game_0.pkg")).toBe(true);
+    expect(goesWith("G/Game.pkg.0", "G/Game.pkg")).toBe(true);
+    expect(goesWith("G/Game.pkg.002", "G/Game.pkg.001")).toBe(true);
+    for (const [part, first] of [
+      ["H/Game_1.pkg", "G/Game_0.pkg"],
+      ["G/Other_1.pkg", "G/Game_0.pkg"],
+      ["G/Game_0.pkg", "G/Game_0.pkg"],
+      ["G/Game.pkg.0", "G/Other.pkg"],
+      ["G/Game.pkg.001", "G/Game.pkg.002"],
+      ["G/sub/Game.pkg.0", "G/Game.pkg"],
+    ])
+      expect(goesWith(part, first), `${part} with ${first}`).toBe(false);
   });
 
   it("a later file picked without its first is still no package", async () => {
@@ -520,13 +559,13 @@ describe("archives of any kind", () => {
     let call = vi.mocked(startTransferZip).mock.calls[0];
     expect(call[0]).toBe("/x/Bundle.zip");
     expect(call[1]).toBe("/user/data/ps5upload/pkg_library/zip_Bundle");
-    expect(call[4]).toEqual(["!*.pkg", "!*.fpkg"]);
+    expect(call[4]).toEqual(["!*.pkg", "!*.fpkg", "!*.pkg.#"]);
 
     r = await installRarPackages({ host: HOST, archivePath: "/x/Bundle.7z" });
     expect(r.ok).toBe(true);
     call = vi.mocked(startTransfer7z).mock.calls[0];
     expect(call[1]).toBe("/user/data/ps5upload/pkg_library/7z_Bundle");
-    expect(call[4]).toEqual(["!*.pkg", "!*.fpkg"]);
+    expect(call[4]).toEqual(["!*.pkg", "!*.fpkg", "!*.pkg.#"]);
     expect(vi.mocked(startTransferRar)).not.toHaveBeenCalled();
   });
 });
@@ -561,7 +600,7 @@ describe("choose which packages of an archive to install (#969)", () => {
     vi.mocked(rarPackages).mockResolvedValue([{ path: "Base.pkg", size: 20 }]);
     probeAs({ "Base.pkg": { category: "gd", title_id: "PPSA1" } });
     await installRarPackages({ host: HOST, archivePath: "/x/B.zip", only: ["Base.pkg"] });
-    expect(vi.mocked(startTransferZip).mock.calls[0][4]).toEqual(["!*.pkg", "!*.fpkg"]);
+    expect(vi.mocked(startTransferZip).mock.calls[0][4]).toEqual(["!*.pkg", "!*.fpkg", "!*.pkg.#"]);
   });
 
   it("a set named by part brings its other parts along with its lead", () => {

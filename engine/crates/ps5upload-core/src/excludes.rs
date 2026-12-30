@@ -20,6 +20,10 @@
 //!   - Allow-list:           "!*.pkg"          INVERTED: when any `!` pattern is present, a path is
 //!     excluded unless it matches at least one of them (case-insensitively). Lets a caller say
 //!     "only these" with the same grammar; `*.pkg` unpacks only packages from a RAR (#370).
+//!   - Package parts:        "!*.pkg.#"        an allow entry for the later files of a package in
+//!     parts, `Game.pkg.0`, `Game.pkg.1`… and `Game.pkg.001`, `Game.pkg.002`…: a name that ends in
+//!     `.pkg.` and digits ([`PKG_PARTS_ALLOW`]). Only this one entry has `#`: anywhere else it is
+//!     the character it is.
 //!   - Chosen entry:         "=Game/base.pkg"  an allow entry (like `!`) naming one path inside an
 //!     archive exactly as its listing gives it (case kept): that file, everything under it when
 //!     it is a folder, and the folders on the way to it. "Choose files" in an archive (#969).
@@ -43,6 +47,20 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     "*.esbak",
     ".git/**",
 ];
+
+/// The allow entry that keeps the later files of a package in parts: `Game.pkg.0`, `Game.pkg.1`…
+/// and `Game.pkg.001`, `Game.pkg.002`… (beside `!*.pkg`, which keeps `Game.pkg` and the parts
+/// that are named `Game_0.pkg`, `Game_1.pkg`…).
+pub const PKG_PARTS_ALLOW: &str = "!*.pkg.#";
+
+/// `name` ends in `.pkg.` and digits, in any case.
+fn is_pkg_part(name: &str) -> bool {
+    let Some((lead, number)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    digits && lead.len() > 4 && lead.to_ascii_lowercase().ends_with(".pkg")
+}
 
 /// Returns true when `path` matches any of the supplied patterns.
 ///
@@ -75,6 +93,11 @@ pub fn is_excluded(path: &Path, patterns: &[&str]) -> bool {
                 let rel = joined.get_or_insert_with(|| relative_path(path));
                 allowed = chosen_covers(chosen, rel);
             }
+            continue;
+        }
+        if *raw == PKG_PARTS_ALLOW {
+            has_allow = true;
+            allowed = allowed || is_pkg_part(basename);
             continue;
         }
         if let Some(allow) = raw.strip_prefix('!') {
@@ -310,6 +333,42 @@ mod tests {
         assert!(is_excluded(&p("other.txt"), both));
         // An empty choice names nothing.
         assert!(is_excluded(&p("a"), &["="]));
+    }
+
+    /// The later files of a package in parts are kept beside the packages, and nothing else is.
+    #[test]
+    fn the_parts_of_a_package_are_kept_with_the_packages() {
+        let keep: &[&str] = &["!*.pkg", "!*.fpkg", PKG_PARTS_ALLOW];
+        for kept in [
+            "G/Game.pkg",
+            "G/Game.pkg.0",
+            "G/Game.PKG.12",
+            "G/Game.pkg.001",
+            "G/Game_1.pkg",
+            "Game.fpkg",
+        ] {
+            assert!(!is_excluded(&p(kept), keep), "{kept}");
+        }
+        for left in [
+            "G/Game.pkg.txt",
+            "G/Game.pkg.",
+            "G/Game.pkg.1a",
+            "G/Game.zip.1",
+            "G/.pkg.1",
+            "G/notes.1",
+            "G/Game.pkg.0/readme.txt",
+        ] {
+            assert!(is_excluded(&p(left), keep), "{left}");
+        }
+        // The entry alone keeps only the parts; `#` is no wildcard anywhere else.
+        let parts: &[&str] = &[PKG_PARTS_ALLOW];
+        assert!(!is_excluded(&p("Game.pkg.3"), parts));
+        assert!(is_excluded(&p("Game.pkg"), parts));
+        assert!(!is_excluded(&p("a#"), &["!*#"]));
+        assert!(is_excluded(&p("a7"), &["!*#"]));
+        assert!(
+            is_excluded(&p("old.pkg.7"), &["*.pkg.#", "x"]) == is_excluded(&p("old.pkg.7"), &["x"])
+        );
     }
 
     #[test]
