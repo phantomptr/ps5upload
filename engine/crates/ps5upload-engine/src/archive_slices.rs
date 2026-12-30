@@ -5,6 +5,10 @@
 //! a second copy on the PS5. Anything else (compressed, encrypted, solid, RAR4, 7z, a volume that is
 //! missing) is `None`: the archive is unpacked as before.
 //!
+//! Unpacking would notice a damaged archive; reading in place does not by itself. So the whole file is
+//! compared with the checksum the archive has for it ([`Slices::is_whole`]) before it is used, and one
+//! without a checksum is left to the unpacker.
+//!
 //! Archives come from strangers: every offset is checked against the file it points into, and what
 //! the pieces add up to against the size the archive gives.
 
@@ -25,6 +29,8 @@ struct Piece {
 pub struct Slices {
     pieces: Vec<Piece>,
     size: u64,
+    /// CRC32 of the whole file, as the archive has it.
+    crc: u32,
 }
 
 /// Volumes followed at most (a 250 GB game in 100 MB volumes has 2500).
@@ -66,8 +72,37 @@ impl Slices {
         Ok(out)
     }
 
+    /// The archive's volumes it is read from.
+    pub fn files(&self) -> impl Iterator<Item = &Path> {
+        self.pieces.iter().map(|p| p.file.as_path())
+    }
+
+    /// Reads it all and compares it with the archive's checksum. `on` is told what was read so far
+    /// and stops it with `false`. Blocking.
+    pub fn is_whole(&self, on: &mut dyn FnMut(u64) -> bool) -> std::io::Result<bool> {
+        let mut crc = flate2::Crc::new();
+        let mut buf = vec![0u8; 4 << 20];
+        let mut done = 0u64;
+        for p in &self.pieces {
+            let mut f = File::open(&p.file)?;
+            f.seek(SeekFrom::Start(p.at))?;
+            let mut left = p.len;
+            while left > 0 {
+                let n = usize::try_from(left).unwrap_or(usize::MAX).min(buf.len());
+                f.read_exact(&mut buf[..n])?;
+                crc.update(&buf[..n]);
+                left -= n as u64;
+                done += n as u64;
+                if !on(done) {
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+            }
+        }
+        Ok(crc.sum() == self.crc)
+    }
+
     /// `pieces`, when each lies inside its file and together they are `size` bytes.
-    fn checked(pieces: Vec<Piece>, size: u64) -> Option<Self> {
+    fn checked(pieces: Vec<Piece>, size: u64, crc: u32) -> Option<Self> {
         let mut sum = 0u64;
         for p in &pieces {
             if p.at.checked_add(p.len)? > std::fs::metadata(&p.file).ok()?.len() {
@@ -75,7 +110,7 @@ impl Slices {
             }
             sum = sum.checked_add(p.len)?;
         }
-        (size > 0 && sum == size).then_some(Self { pieces, size })
+        (size > 0 && sum == size).then_some(Self { pieces, size, crc })
     }
 }
 
@@ -115,7 +150,7 @@ fn in_zip(archive: &Path, entry: &str) -> Option<Slices> {
     if f.compressed_size() != f.size() {
         return None;
     }
-    let (at, size) = (f.data_start()?, f.size());
+    let (at, size, crc) = (f.data_start()?, f.size(), f.crc32());
     drop(f);
     let file = archive.to_path_buf();
     Slices::checked(
@@ -125,6 +160,7 @@ fn in_zip(archive: &Path, entry: &str) -> Option<Slices> {
             len: size,
         }],
         size,
+        crc,
     )
 }
 
@@ -202,8 +238,8 @@ fn block(f: &mut File, at: u64) -> Option<Block> {
     })
 }
 
-/// A file header: its name, its size and whether it is only stored.
-fn file_header(b: &Block) -> Option<(String, u64, bool)> {
+/// A file header: its name, its size, its CRC32 when it has one, and whether it is only stored.
+fn file_header(b: &Block) -> Option<(String, u64, Option<u32>, bool)> {
     let mut p = b.body.as_slice();
     let flags = vint(&mut p)?;
     let size = vint(&mut p)?;
@@ -211,9 +247,11 @@ fn file_header(b: &Block) -> Option<(String, u64, bool)> {
     if flags & 2 != 0 {
         take(&mut p, 4)?;
     }
-    if flags & 4 != 0 {
-        take(&mut p, 4)?;
-    }
+    let crc = if flags & 4 != 0 {
+        Some(u32::from_le_bytes(take(&mut p, 4)?.try_into().ok()?))
+    } else {
+        None
+    };
     let packing = vint(&mut p)?;
     let _os = vint(&mut p)?;
     let n = usize::try_from(vint(&mut p)?).ok()?;
@@ -232,7 +270,7 @@ fn file_header(b: &Block) -> Option<(String, u64, bool)> {
     }
     // 0x08: the size is not known; 0x01: a folder.
     let stored = plain && flags & 0x09 == 0 && (packing >> 7) & 7 == 0;
-    Some((name, size, stored))
+    Some((name, size, crc, stored))
 }
 
 /// The volume after `v`: `Game.part01.rar` -> `Game.part02.rar`, the digits as wide as they were.
@@ -284,7 +322,7 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
                 // Encrypted headers: nothing after this can be read.
                 4 => return None,
                 2 => {
-                    let (name, whole, stored) = file_header(&b)?;
+                    let (name, whole, crc, stored) = file_header(&b)?;
                     if !same_path(&name, entry) {
                         continue;
                     }
@@ -301,7 +339,8 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
                         len: b.data_len,
                     });
                     if b.flags & 0x10 == 0 {
-                        return Slices::checked(pieces, whole);
+                        // The last volume has the whole file's checksum, the ones before their part's.
+                        return Slices::checked(pieces, whole, crc?);
                     }
                     more = true;
                     break;
@@ -315,4 +354,22 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
         volume = next_volume(&volume)?;
     }
     None
+}
+
+/// The connection an archive on this computer goes by where a saved server's file is meant: no saved
+/// server can have this id.
+pub const CONNECTION: &str = "@archive";
+
+/// `entry` of `archive` as the path of a file on [`CONNECTION`].
+pub fn remote_path(archive: &str, entry: &str) -> String {
+    use crate::mcp::encode_component as enc;
+    format!("{}/{}", enc(archive), enc(entry))
+}
+
+/// The archive and the entry in `remote://@archive/...`; `None` for any other address.
+pub fn parse_remote(address: &str) -> Option<(PathBuf, String)> {
+    let path = address.strip_prefix("remote://@archive/")?;
+    let (archive, entry) = path.split_once('/')?;
+    let plain = crate::mcp::resources::percent_decode;
+    Some((PathBuf::from(plain(archive)?), plain(entry)?))
 }

@@ -128,6 +128,12 @@ struct Unit {
     queue_item: Option<String>,
     #[serde(default)]
     unpacked: bool,
+    /// Every package is stored in the archive as it is: they are installed from there.
+    #[serde(default)]
+    in_place: bool,
+    /// Installing from the archive was tried, or can't be: unpack it.
+    #[serde(default)]
+    unpack_first: bool,
     /// The packages were looked at: their order is the one to install in.
     #[serde(default)]
     checked: bool,
@@ -818,13 +824,104 @@ impl Driver {
 
     async fn unit_steps(&self, unit: &str) -> Result<(), Halt> {
         let u = self.snapshot(unit)?;
-        if let (Some(archive), false) = (&u.archive, u.unpacked) {
-            self.unpack(unit, &u, archive).await?;
+        if let (Some(archive), false) = (&u.archive, u.unpacked || u.in_place) {
+            self.list_packages(unit, archive).await?;
+            let straight = !u.unpack_first && self.all_in_place(unit, archive).await?;
+            self.with_unit(unit, |u| u.in_place = straight);
+            if !straight {
+                let u = self.snapshot(unit)?;
+                self.unpack(unit, &u, archive).await?;
+            }
         }
         if !self.snapshot(unit)?.checked {
             self.check_packages(unit).await?;
         }
-        self.install_all(unit).await
+        match self.install_all(unit).await {
+            // The PS5 may not reach this computer, or not take the package that way: unpacked to
+            // its own drive it needs neither.
+            Err(Halt::Failed(_, why)) if self.snapshot(unit)?.in_place => {
+                crate::log_info!(
+                    "archive links: installing from the archive did not work ({why}); unpacking it"
+                );
+                self.with_unit(unit, |u| {
+                    u.in_place = false;
+                    u.unpack_first = true;
+                    u.checked = false;
+                    for p in &mut u.packages {
+                        if !matches!(p.status, Status::Done | Status::Unverified) {
+                            p.status = Status::Waiting;
+                            p.queue_item = None;
+                            p.message = None;
+                        }
+                    }
+                });
+                self.links.save().await;
+                let archive = u.archive.clone().unwrap_or_default();
+                let u = self.snapshot(unit)?;
+                self.unpack(unit, &u, &archive).await?;
+                self.check_packages(unit).await?;
+                self.install_all(unit).await
+            }
+            end => end,
+        }
+    }
+
+    /// Whether every package of the archive can be installed from where it lies: each is only
+    /// stored, is a package of its own (no part of a set), and is as the archive's checksum says.
+    async fn all_in_place(&self, unit: &str, archive: &str) -> Result<bool, Halt> {
+        let u = self.snapshot(unit)?;
+        let mut all = Vec::new();
+        for p in &u.packages {
+            if p.status != Status::Waiting {
+                continue;
+            }
+            if crate::install::part_of_a_set(leaf(&p.entry)) {
+                return Ok(false);
+            }
+            let (a, e) = (PathBuf::from(archive), p.entry.clone());
+            let found = tokio::task::spawn_blocking(move || crate::archive_slices::find(&a, &e));
+            match found.await.ok().flatten() {
+                Some(s) => all.push(s),
+                None => return Ok(false),
+            }
+        }
+        self.with_unit(unit, |u| {
+            u.stage = "check".to_string();
+            u.done_bytes = 0;
+            u.total_bytes = all.iter().map(|s| s.size()).sum();
+        });
+        let mut before = 0;
+        for s in all {
+            let size = s.size();
+            let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let stop = Arc::new(AtomicBool::new(false));
+            let (tell, halt) = (Arc::clone(&seen), Arc::clone(&stop));
+            let mut whole = tokio::task::spawn_blocking(move || {
+                s.is_whole(&mut |n| {
+                    tell.store(n, Ordering::Relaxed);
+                    !halt.load(Ordering::Relaxed)
+                })
+            });
+            let whole = loop {
+                tokio::select! {
+                    end = &mut whole => break end.ok().and_then(Result::ok).unwrap_or(false),
+                    () = tokio::time::sleep(self.tick()) => {
+                        let done = before + seen.load(Ordering::Relaxed);
+                        self.with_unit(unit, |u| u.done_bytes = done);
+                        if let Err(halted) = self.snapshot(unit) {
+                            stop.store(true, Ordering::Relaxed);
+                            return Err(halted);
+                        }
+                    }
+                }
+            };
+            // The unpacker looks at it again, and says what is wrong with it.
+            if !whole {
+                return Ok(false);
+            }
+            before += size;
+        }
+        Ok(true)
     }
 
     /// The unit as it is now, unless someone stopped it.
@@ -858,10 +955,11 @@ impl Driver {
         }
     }
 
-    async fn unpack(&self, unit: &str, u: &Unit, archive: &str) -> Result<(), Halt> {
-        self.with_unit(unit, |u| u.stage = "unpack".to_string());
+    /// What packages the archive has, once.
+    async fn list_packages(&self, unit: &str, archive: &str) -> Result<(), Halt> {
+        self.with_unit(unit, |u| u.stage = "check".to_string());
         let password = self.with_list(|l| l.password.clone()).flatten();
-        if u.packages.is_empty() {
+        if self.snapshot(unit)?.packages.is_empty() {
             let body = json!({ "archive_path": archive, "password": password });
             let (status, reply) = self.post("/api/rar/packages", body).await;
             if !status.is_success() {
@@ -889,6 +987,12 @@ impl Driver {
             }
             self.with_unit(unit, |u| u.packages = packages);
         }
+        Ok(())
+    }
+
+    async fn unpack(&self, unit: &str, u: &Unit, archive: &str) -> Result<(), Halt> {
+        self.with_unit(unit, |u| u.stage = "unpack".to_string());
+        let password = self.with_list(|l| l.password.clone()).flatten();
         let dest = u.dest.clone().unwrap_or_default();
         for _ in 0..=RESUMES {
             let queued = self.snapshot(unit)?.queue_item;
@@ -1083,9 +1187,21 @@ impl Driver {
                 ids.push(String::new());
                 continue;
             }
-            let found = match &u.dest {
-                Some(dest) => self.probe(unit, &format!("{dest}/{}", p.entry)).await?,
-                None => probe_here(p.entry.clone()).await,
+            let found = match (&u.dest, &u.archive) {
+                (_, Some(archive)) if u.in_place => {
+                    let at = crate::archive_slices::remote_path(archive, &p.entry);
+                    let at = format!("remote://{}/{at}", crate::archive_slices::CONNECTION);
+                    crate::pkg_install::open_remote_package(&at)
+                        .await
+                        .map(|(_, _, m, _, _)| {
+                            json!({
+                                "title_id": m.title_id, "app_ver": m.app_ver, "category": m.category,
+                                "content_id": m.content_id,
+                            })
+                        })
+                }
+                (Some(dest), _) => self.probe(unit, &format!("{dest}/{}", p.entry)).await?,
+                (None, _) => probe_here(p.entry.clone()).await,
             };
             let what = found.unwrap_or_else(|e| {
                 p.status = Status::Failed;
@@ -1182,9 +1298,13 @@ impl Driver {
             let item = match &p.queue_item {
                 Some(item) => item.clone(),
                 None => {
-                    let source = match &u.dest {
-                        Some(dest) => json!({ "console_path": format!("{dest}/{}", p.entry) }),
-                        None => json!({ "host_file": p.entry }),
+                    let source = match (&u.dest, &u.archive) {
+                        (_, Some(archive)) if u.in_place => json!({ "remote": {
+                            "connection": crate::archive_slices::CONNECTION,
+                            "path": crate::archive_slices::remote_path(archive, &p.entry),
+                        } }),
+                        (Some(dest), _) => json!({ "console_path": format!("{dest}/{}", p.entry) }),
+                        (None, _) => json!({ "host_file": p.entry }),
                     };
                     let request = json!({ "source": source });
                     let item = self.enqueue("install", request, leaf(&p.entry)).await?;
@@ -1222,7 +1342,7 @@ impl Driver {
             return Err(Halt::Failed("not_installed", why));
         }
         // An unconfirmed install may still read its file: the folder stays, for the card to offer.
-        if u.packages.iter().all(|p| p.status == Status::Done) {
+        if !u.in_place && u.packages.iter().all(|p| p.status == Status::Done) {
             self.remove_unpacked(&u).await;
         }
         Ok(())

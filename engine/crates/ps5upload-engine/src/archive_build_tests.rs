@@ -1226,7 +1226,7 @@ fn a_rar_that_is_not_all_there_or_not_only_stored_is_left_to_the_unpacker() {
     assert!(find().is_none(), "a volume is missing");
 
     // Compressed (method 3), and encrypted (a record of type 1).
-    let header = |packing: u64, extra: &[u8]| {
+    let header = |crc: bool, packing: u64, extra: &[u8]| {
         let mut h = Vec::new();
         vint(2, &mut h);
         vint(if extra.is_empty() { 2 } else { 3 }, &mut h);
@@ -1234,9 +1234,12 @@ fn a_rar_that_is_not_all_there_or_not_only_stored_is_left_to_the_unpacker() {
             vint(extra.len() as u64, &mut h);
         }
         vint(pkg.len() as u64, &mut h);
-        vint(0, &mut h);
+        vint(if crc { 4 } else { 0 }, &mut h);
         vint(pkg.len() as u64, &mut h);
         vint(0, &mut h);
+        if crc {
+            h.extend_from_slice(&crc32(&pkg).to_le_bytes());
+        }
         vint(packing, &mut h);
         vint(1, &mut h);
         vint(5, &mut h);
@@ -1256,9 +1259,10 @@ fn a_rar_that_is_not_all_there_or_not_only_stored_is_left_to_the_unpacker() {
         std::fs::write(&one, v).unwrap();
         crate::archive_slices::find(&one, "a.pkg").is_some()
     };
-    assert!(found(header(0, &[])));
-    assert!(!found(header(3 << 7, &[])));
-    assert!(!found(header(0, &[2, 1, 0])));
+    assert!(found(header(true, 0, &[])));
+    assert!(!found(header(true, 3 << 7, &[])));
+    assert!(!found(header(false, 0, &[])), "nothing to compare it with");
+    assert!(!found(header(true, 0, &[2, 1, 0])));
 }
 
 #[test]

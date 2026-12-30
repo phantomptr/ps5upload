@@ -308,6 +308,8 @@ pub(crate) async fn send(service: Service, req: Request) -> Result<Reply, Remote
                 RemoteError::Io(format!("{name}: the secure connection failed"))
             } else if has(&["timed out", "timeout"]) {
                 RemoteError::Io(format!("{name} took too long to answer"))
+            } else if has(&["disconnect", "reset", "closed"]) {
+                RemoteError::Io(format!("{name}: the connection broke"))
             } else if has(&[
                 "connect", "refused", "resolve", "dns", "lookup", "host", "reach",
             ]) {

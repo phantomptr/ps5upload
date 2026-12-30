@@ -3951,6 +3951,12 @@ fn named_as_later_part(name: &str) -> bool {
     }
 }
 
+/// `name` is or may be a file of a package in parts, or the container of one.
+pub(crate) fn part_of_a_set(name: &str) -> bool {
+    use crate::collection::split::{container_stem, named_part, suffix_part};
+    named_part(name).is_some() || suffix_part(name).is_some() || container_stem(name).is_some()
+}
+
 /// The source is a later part sent on its own: named as one, and without a package header. A
 /// `Game_sc.pkg` has one, of a PS5 package's container (#1391), which is never a package by itself.
 async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {

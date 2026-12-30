@@ -1350,6 +1350,49 @@ async fn no_token_secret_code_or_address_is_ever_shown() {
     clean("the engine's log", &log.join("\n"));
 }
 
+/// A connection that breaks before any answer: the error names the service, not the address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broken_connection_does_not_name_the_address() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/?sign=presigned-5555",
+        gone.local_addr().unwrap().port()
+    );
+    std::thread::spawn(move || {
+        for mut s in gone.incoming().flatten() {
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b);
+        }
+    });
+    let e = super::account::send(Service::OneDrive, Request::get(url)).await;
+    let e = e.err().unwrap();
+    assert_eq!(e.code(), "io", "it was reached: {e}");
+    let e = e.to_string();
+    assert!(e.contains("OneDrive") && !e.contains("presigned"), "{e}");
+}
+
+/// The browser's own way back and a paste at the same moment: the code is used once.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_answers_at_once_use_the_code_once() {
+    let fake = Fake::new(|r| {
+        if r.path() == "/token" {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        google(r)
+    });
+    let r = remote();
+    let id = add(&r, Protocol::Gdrive, &fake, None);
+    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let state = url_field(v["url"].as_str().unwrap(), "state");
+    let pasted = format!("x?state={state}&code=c");
+    tokio::join!(
+        api::finish_sign_in(&r, &id, &pasted),
+        api::finish_sign_in(&r, &id, &pasted)
+    );
+    assert_eq!(settled(&r, &id).await["status"], "done");
+    assert_eq!(fake.count("/token"), 1);
+}
+
 #[test]
 fn a_token_goes_only_to_the_services_own_hosts() {
     let r = remote();

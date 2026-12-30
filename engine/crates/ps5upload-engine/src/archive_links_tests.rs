@@ -44,6 +44,12 @@ struct World {
     password: Option<String>,
     room: Option<u64>,
     deleted: Vec<String>,
+    /// Where the downloads land, when a test put real files there.
+    folder: Option<PathBuf>,
+    /// The packages of the archive, when not the usual two.
+    names: Vec<String>,
+    /// The PS5 takes no package out of an archive.
+    refuses_in_place: bool,
 }
 
 type W = State<Arc<Mutex<World>>>;
@@ -61,7 +67,11 @@ async fn download_start(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": e })));
     }
     let done = !w.hold_downloads;
-    let state = json!({ "path": format!("/dl/{file}"), "written": 5, "total": 10, "done": done });
+    let at = match &w.folder {
+        Some(d) => d.join(&file).to_string_lossy().into_owned(),
+        None => format!("/dl/{file}"),
+    };
+    let state = json!({ "path": at, "written": 5, "total": 10, "done": done });
     w.downloads.insert(file.clone(), state);
     (StatusCode::OK, Json(json!({ "download_id": file })))
 }
@@ -89,6 +99,14 @@ async fn packages(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>
     if want.is_some() && b["password"].as_str() != want.as_deref() {
         let e = json!({ "error": "rar_password_required" });
         return (StatusCode::BAD_REQUEST, Json(e));
+    }
+    let names = w.lock().unwrap().names.clone();
+    if !names.is_empty() {
+        let list: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "path": n, "size": 100 }))
+            .collect();
+        return (StatusCode::OK, Json(json!({ "packages": list })));
     }
     // In the order a wrong run would install them: the update first.
     let list = json!({ "packages": [
@@ -119,14 +137,29 @@ async fn unpack(State(w): W, Json(b): Json<Value>) -> Json<Value> {
 async fn install(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     let mut w = w.lock().unwrap();
     let s = &b["source"];
-    let path = s["console_path"].as_str().or(s["host_file"].as_str());
-    let name = path.unwrap().rsplit('/').next().unwrap().to_string();
-    let end = if w.bad.contains(&name) {
+    let mut in_place = false;
+    let path = if let Some(at) = s["remote"]["path"].as_str() {
+        assert_eq!(s["remote"]["connection"], "@archive");
+        in_place = true;
+        let at = format!("remote://@archive/{at}");
+        crate::archive_slices::parse_remote(&at).unwrap().1
+    } else {
+        let path = s["console_path"].as_str().or(s["host_file"].as_str());
+        path.unwrap().to_string()
+    };
+    let name = path.rsplit('/').next().unwrap().to_string();
+    let refused = in_place && w.refuses_in_place;
+    let how = if in_place {
+        "install in place"
+    } else {
+        "install"
+    };
+    let end = if refused || w.bad.contains(&name) {
         json!({ "status": "x", "phase": "failed", "reason": "no", "hint": "it broke" })
     } else {
         json!({ "status": "x", "phase": "done", "verdict": "installed" })
     };
-    Json(json!({ "job": job(&mut w, format!("install {name}"), end) }))
+    Json(json!({ "job": job(&mut w, format!("{how} {name}"), end) }))
 }
 
 async fn job_state(State(w): W, Path(id): Path<String>) -> (StatusCode, Json<Value>) {
@@ -483,4 +516,103 @@ async fn a_link_that_is_none_is_named_by_its_place() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(answer["error"].as_str().unwrap().contains("link 2"));
     assert!(!answer.to_string().contains("S3CRET"));
+}
+
+/// A ZIP with these packages, stored or packed, downloaded into `dir`; what the engine then did.
+fn zip_world(dir: &std::path::Path, names: &[&str], how: zip::CompressionMethod) -> PathBuf {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("Set.zip");
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for n in names {
+        let options = zip::write::SimpleFileOptions::default().compression_method(how);
+        z.start_file(*n, options).unwrap();
+        let kind = if n.contains("update") { 0x1B } else { 0x1A };
+        let id = "EP0001-CUSA00001_00-INPLACETEST00000";
+        z.write_all(&crate::install::certainly_a_game_tests::ps4_pkg_with_id(
+            kind, id,
+        ))
+        .unwrap();
+    }
+    z.finish().unwrap();
+    path
+}
+
+async fn run_zip(
+    tag: &str,
+    names: &[&str],
+    how: zip::CompressionMethod,
+    bend: bool,
+    refuse: bool,
+) -> Vec<String> {
+    let dir = scratch(tag);
+    let path = zip_world(&dir, names, how);
+    if bend {
+        // One byte of the package's data, far behind its header.
+        let mut b = std::fs::read(&path).unwrap();
+        let at = b.len() / 2;
+        b[at] ^= 0xff;
+        std::fs::write(&path, b).unwrap();
+    }
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: names.iter().map(|n| n.to_string()).collect(),
+        refuses_in_place: refuse,
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    e.add(&["Set.zip"], true).await;
+    let list = e.state("done").await;
+    let deleted = world.lock().unwrap().deleted.len();
+    let unpacked = e.log().iter().any(|l| l.starts_with("unpack"));
+    assert_eq!(
+        deleted,
+        usize::from(unpacked),
+        "only what was unpacked is deleted: {list}"
+    );
+    e.log()
+        .into_iter()
+        .map(|l| l.replace(&dir.to_string_lossy().into_owned(), ""))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_package_that_is_only_stored_is_installed_from_the_archive() {
+    let stored = zip::CompressionMethod::Stored;
+    let log = run_zip("inplace", &["in/game.pkg"], stored, false, false).await;
+    assert_eq!(log, ["get Set.zip", "install in place game.pkg"]);
+}
+
+#[tokio::test]
+async fn anything_doubtful_is_unpacked_as_before() {
+    let unpacked = |n: &str| {
+        vec![
+            "get Set.zip".to_string(),
+            "unpack /Set.zip".to_string(),
+            format!("install {n}"),
+        ]
+    };
+    let (stored, packed) = (
+        zip::CompressionMethod::Stored,
+        zip::CompressionMethod::Deflated,
+    );
+    // Compressed; damaged (its checksum is not the archive's); a file of a package in parts.
+    let one = ["in/game.pkg"];
+    assert_eq!(
+        run_zip("ip-packed", &one, packed, false, false).await,
+        unpacked("game.pkg")
+    );
+    assert_eq!(
+        run_zip("ip-bent", &one, stored, true, false).await,
+        unpacked("game.pkg")
+    );
+    let part = ["in/Game_0.pkg"];
+    assert_eq!(
+        run_zip("ip-part", &part, stored, false, false).await,
+        unpacked("Game_0.pkg")
+    );
+    // The PS5 did not take it from the archive: tried once, then unpacked.
+    let log = run_zip("ip-refused", &one, stored, false, true).await;
+    assert_eq!(log[1], "install in place game.pkg");
+    assert_eq!(log[2..], unpacked("game.pkg")[1..]);
 }
