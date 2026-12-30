@@ -27,6 +27,7 @@
 #include "sony.h"
 #include "escalate.h"
 #include "listen_guard.h"
+#include "log_rotate.h"
 #include "thread_name.h"
 #include "authid.h"          /* ps5_detect_firmware_major */
 
@@ -78,6 +79,7 @@ typedef struct {
     uint64_t         sony_ceiling_ms; /* how long that install may stay in flight (its wait_s) */
     int              listen_fd;     /* the :9115 listener; -1 = none */
     int              log_fd;        /* stderr's descriptor (fileno takes the stdio lock) */
+    unsigned         not_object;    /* refused lines that were no JSON object, this run (the log's cap) */
 } daemon_t;
 
 static daemon_t g_d;
@@ -306,6 +308,15 @@ static void *conn_worker(void *arg) {
 
     inst_request_t req;
     inst_parse_request(buf, len, &req);
+    if (req.not_object) {
+        /* Something other than a request was sent to the port. The log says so, with the line's
+         * length and never its text, for the first of them in a run (inst_not_object_say). */
+        int say = inst_not_object_say(__atomic_add_fetch(&g_d.not_object, 1u, __ATOMIC_RELAXED));
+        if (say)
+            fprintf(stderr, "[installer] a line of %u bytes that is not one JSON object was refused (bad_request); "
+                            "its text is not logged%s\n",
+                    (unsigned)len, say == 2 ? "; further ones in this run are not logged either" : "");
+    }
 
     char out[512];
     int olen = -1;
@@ -447,9 +458,13 @@ int main(void) {
      * goes to a socket that is already closed, and an install refusal left
      * no trace a bug report could collect. Line-buffered, appended. */
     mkdir("/data/ps5upload", 0777);
-    if (freopen("/data/ps5upload/installer.log", "a", stderr) != NULL)
+    int rotated = inst_log_rotate(INST_LOG_PATH, INST_LOG_MAX);
+    if (freopen(INST_LOG_PATH, "a", stderr) != NULL)
         setvbuf(stderr, NULL, _IOLBF, 0);
     fprintf(stderr, "=== ps5upload installer %s start ===\n", INST_VERSION);
+    if (rotated)
+        fprintf(stderr, "[installer] the log before this start %s\n",
+                rotated > 0 ? "is installer.log.old" : "is past its size and could not be moved aside; it goes on here");
     memset(&g_d, 0, sizeof(g_d));
     g_d.listen_fd = -1;
     g_d.log_fd = fileno(stderr);

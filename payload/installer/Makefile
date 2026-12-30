@@ -25,7 +25,7 @@ LIBS := -lSceSystemService -lSceUserService -lSceIpmi -lSceAppInstUtil \
         -lSceNotification -lkernel_sys -lpthread
 
 SRCS := main.c protocol.c pathsafe.c jobs.c http_range.c loopback.c \
-        hints.c sony.c escalate.c listen_guard.c
+        hints.c sony.c escalate.c listen_guard.c log_rotate.c
 HEADERS := protocol.h pathsafe.h jobs.h http_range.h loopback.h hints.h \
            sony.h escalate.h listen_guard.h thread_name.h inst_timed_init.h \
            ../include/authid.h \

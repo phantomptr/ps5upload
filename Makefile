@@ -2070,7 +2070,8 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/tests/installer_selftest.c \
 		$(PAYLOAD_DIR)/installer/protocol.c \
 		$(PAYLOAD_DIR)/installer/pathsafe.c \
-		$(PAYLOAD_DIR)/installer/jobs.c
+		$(PAYLOAD_DIR)/installer/jobs.c \
+		$(PAYLOAD_DIR)/installer/log_rotate.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-selftest
 	@echo "✓ installer request parse, replies, path safety and admission are sound"
 	@echo "Running installer HTTP/coverage self-test (host build)..."

@@ -50,6 +50,9 @@ typedef struct {
     int        force;
     /* NULL on success; otherwise our string error code ("bad_request"). */
     const char *error;
+    /* The error is that the line was not one JSON object: for the daemon's log, which is told
+     * (never the line's text). Not part of any answer. */
+    int        not_object;
 } inst_request_t;
 
 /* Parse one JSON-lines request. Never reads past `len`; a request longer

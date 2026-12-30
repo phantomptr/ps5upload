@@ -170,6 +170,7 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
     const char *end;
     if (json_object_body(buf, len, &in, &end) != 0) {
         req->error = "bad_request";
+        req->not_object = 1;
         return;
     }
 

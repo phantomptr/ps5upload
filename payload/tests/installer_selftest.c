@@ -3,12 +3,16 @@
  * loopback URL building, network-class error test, boot-wait decision,
  * and install admission. Compiled with host cc; no Sony calls. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 #include "../installer/protocol.h"
 #include "../installer/pathsafe.h"
 #include "../installer/jobs.h"
+#include "../installer/log_rotate.h"
 
 static int failures = 0;
 
@@ -439,9 +443,113 @@ static void test_admission(void) {
     CHECK(strcmp(inst_job_phase_str(INST_JOB_FAILED), "failed") == 0);
 }
 
+/* What the daemon's log is told about a line that is no JSON object: that it was one (never its
+ * text), for the first of them in a run. */
+static void test_not_object_is_said(void) {
+    inst_request_t r;
+    unsigned n, lines = 0, last = 0;
+    static const char *const not_objects[] = {
+        "GET /{\"op\":\"install\",\"url\":\"http://203.0.113.9/a.pkg\"} HTTP/1.1\r", "x{\"op\":\"hello\"}", "  ", "{",
+        "[{\"op\":\"hello\"}]",
+    };
+    /* bad requests that ARE one object, and good ones: not said as that */
+    static const char *const objects[] = {
+        "{\"op\":\"hello\"}", "{\"op\":\"nope\"}", "{}", "{\"op\":\"install\"}", " {\"op\":\"stop\"} ",
+    };
+    for (n = 0; n < sizeof not_objects / sizeof not_objects[0]; n++) {
+        inst_parse_request(not_objects[n], strlen(not_objects[n]), &r);
+        CHECK(r.error != NULL && r.not_object == 1);
+    }
+    for (n = 0; n < sizeof objects / sizeof objects[0]; n++) {
+        inst_parse_request(objects[n], strlen(objects[n]), &r);
+        CHECK(r.not_object == 0);
+    }
+    /* nothing sent at all (a port that was only knocked on) is not a line either way */
+    inst_parse_request("", 0, &r);
+    CHECK(r.error != NULL && r.not_object == 0);
+
+    /* the first INST_NOT_OBJECT_LINES of a run are said, the last of them with the note; then none */
+    CHECK(inst_not_object_say(0) == 0);
+    for (n = 1; n <= 100000; n++) {
+        int say = inst_not_object_say(n);
+        if (say) {
+            lines++;
+            last = n;
+            CHECK(say == (n == INST_NOT_OBJECT_LINES ? 2 : 1));
+        }
+    }
+    CHECK(lines == INST_NOT_OBJECT_LINES && last == INST_NOT_OBJECT_LINES);
+    CHECK(inst_not_object_say(0xffffffffu) == 0);
+}
+
+static long long size_of(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (long long)st.st_size : -1;
+}
+
+static void fill(const char *path, size_t n, char byte) {
+    FILE *f = fopen(path, "w");
+    size_t i;
+    CHECK(f != NULL);
+    if (!f) return;
+    for (i = 0; i < n; i++) fputc(byte, f);
+    fclose(f);
+}
+
+/* The log at the daemon's start: past its size it becomes "<name>.old" (one older generation,
+ * replaced), beside it. */
+static void test_log_rotate(void) {
+    char dir[64] = "/tmp/ps5u-instlog-XXXXXX", log[96], old[104], longname[400];
+    const char *tmp = getenv("TMPDIR");
+    FILE *f;
+    int c;
+    if (tmp && strlen(tmp) < 30) snprintf(dir, sizeof dir, "%s/ps5u-instlog-XXXXXX", tmp);
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(log, sizeof log, "%s/installer.log", dir);
+    snprintf(old, sizeof old, "%s.old", log);
+
+    CHECK(inst_log_rotate(log, INST_LOG_MAX) == 0); /* none yet */
+    fill(log, INST_LOG_MAX, 'a');
+    CHECK(inst_log_rotate(log, INST_LOG_MAX) == 0); /* at its size: stays */
+    CHECK(size_of(log) == INST_LOG_MAX && size_of(old) == -1);
+    fill(log, INST_LOG_MAX + 1, 'b');
+    CHECK(inst_log_rotate(log, INST_LOG_MAX) == 1); /* past it: moved beside itself */
+    CHECK(size_of(log) == -1 && size_of(old) == INST_LOG_MAX + 1);
+    /* the next one replaces that older generation: never more than two files */
+    fill(log, INST_LOG_MAX + 7, 'c');
+    CHECK(inst_log_rotate(log, INST_LOG_MAX) == 1);
+    CHECK(size_of(log) == -1 && size_of(old) == INST_LOG_MAX + 7);
+    f = fopen(old, "r");
+    c = f ? fgetc(f) : -1;
+    if (f) fclose(f);
+    CHECK(c == 'c');
+    /* a name whose ".old" would not fit is left where it is, never moved to a name cut short */
+    {
+        size_t at = strlen(dir);
+        memcpy(longname, dir, at);
+        longname[at++] = '/';
+        memset(longname + at, 'n', 240);
+        longname[at + 240] = '\0';
+        fill(longname, 10, 'x');
+        CHECK(inst_log_rotate(longname, 5) == -1);
+        CHECK(size_of(longname) == 10);
+        unlink(longname);
+    }
+    CHECK(inst_log_rotate(log, INST_LOG_MAX) == 0); /* not there: nothing to do */
+    CHECK(inst_log_rotate(NULL, 0) == 0);
+    /* the daemon's own name and size */
+    CHECK(strcmp(INST_LOG_PATH, "/data/ps5upload/installer.log") == 0 && INST_LOG_MAX == 256 * 1024);
+
+    unlink(old);
+    unlink(log);
+    rmdir(dir);
+}
+
 int main(void) {
     test_parse();
     test_only_an_object_is_a_request();
+    test_not_object_is_said();
+    test_log_rotate();
     test_replies();
     test_pathsafe();
     test_rewrite();
