@@ -50,13 +50,16 @@ export default function BrowserFilePicker({
       if (picks.some((p) => p.kind === "file" && isArchive(p.file.name)))
         throw new Error(tr("browserFile.archive", "Archive uploads require the native app. Choose a plain file or disk image."));
       if (picks.length === 0) return;
+      const review = (paths: string[]) =>
+        onPicked(paths.map((path, i) => ({ path, isDir: picks[i].kind === "folder" })));
       const paths = await stagePicksWithTask(
         picks,
         undefined,
         (sent, total) => setPercent(total > 0 ? Math.floor((sent / total) * 100) : null),
         controller.signal,
+        review,
       );
-      onPicked(paths.map((path, i) => ({ path, isDir: picks[i].kind === "folder" })));
+      review(paths);
     } catch (e) {
       if (!isStagingCancelled(e)) setError(e instanceof Error ? e.message : String(e));
     } finally {

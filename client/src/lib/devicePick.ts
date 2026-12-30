@@ -191,12 +191,17 @@ const defaultDeps: StagePicksDeps = {
  * to copy on: a file's own path, a folder's root. All or nothing: on a failure or a cancel
  * every upload made so far is removed and the error is thrown on (`isStagingCancelled` tells
  * a cancel). An empty folder has nothing to send and is left out.
+ *
+ * With `keep`, what arrived whole before the failure stays: `keep` gets those paths, in the order
+ * of the picks, and only a folder that is not complete is removed. Hours of copying are not lost
+ * with one bad file.
  */
 export async function stagePicks(
   picks: readonly DevicePick[],
   signal: AbortSignal,
   progress: (sent: number, total: number) => void,
   deps: StagePicksDeps = defaultDeps,
+  keep?: (paths: string[]) => void,
 ): Promise<string[]> {
   const total = picks.reduce((n, p) => n + pickBytes(p), 0);
   let done = 0;
@@ -237,7 +242,13 @@ export async function stagePicks(
       if (folder) paths.push(folder.path);
     }
   } catch (e) {
-    await Promise.allSettled(made.map((u) => deps.remove(u.uploadId)));
+    // Each finished pick has its path; the one after them may be a folder in the making.
+    const whole = keep ? made.slice(0, paths.length) : [];
+    await Promise.allSettled(made.slice(whole.length).map((u) => deps.remove(u.uploadId)));
+    if (whole.length) {
+      deps.note(whole);
+      keep?.(paths);
+    }
     throw e;
   }
   if (made.length) deps.note(made);
@@ -250,6 +261,7 @@ export function stagePicksWithTask(
   deps: StagePicksDeps = defaultDeps,
   onProgress?: (sent: number, total: number) => void,
   outerSignal?: AbortSignal,
+  keep?: (paths: string[]) => void,
 ): Promise<string[]> {
   const one = picks.length === 1 ? picks[0] : null;
   const label = one
@@ -264,7 +276,7 @@ export function stagePicksWithTask(
   return runStagingTask(
     label,
     picks.reduce((n, p) => n + pickBytes(p), 0),
-    (signal, progress) => stagePicks(picks, signal, progress, deps),
+    (signal, progress) => stagePicks(picks, signal, progress, deps, keep),
     onProgress,
     outerSignal,
   );

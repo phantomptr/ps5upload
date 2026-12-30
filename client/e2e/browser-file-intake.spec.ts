@@ -188,14 +188,15 @@ test("a folder of thousands of files is one row", async ({ page }) => {
   await expect(page.getByText("f1499.bin")).toHaveCount(0);
 });
 
-test("a full server is named, and what was copied there is removed", async ({ page }) => {
+test("a full server is named; the half folder goes, the finished file stays for the review", async ({ page }) => {
   const seen = await stagingEngine(page, { refuse: "b.bin" });
   await dropTree(page, "h1", ["loose.bin", "Game/a.bin", "Game/b.bin"]);
   await expect(
     page.getByText("The server doesn't have enough free space: it needs 90.0 GiB, and 12.0 GiB is free.").first(),
   ).toBeVisible();
-  await expect.poll(() => [...seen.removed].sort()).toEqual(["up0", "up1"]);
-  await expect(page.getByText("/stage/", { exact: false })).toHaveCount(0);
+  await expect.poll(() => seen.removed).toEqual(["up1"]);
+  await expect(page.getByText("/stage/up0/loose.bin", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("/stage/up1/", { exact: false })).toHaveCount(0);
 });
 
 test("a cancelled folder leaves nothing on the server", async ({ page }) => {

@@ -10,6 +10,7 @@ import {
   stagePicks,
   stagePicksWithTask,
   type DropEntry,
+  type DevicePick,
   type StagePicksDeps,
 } from "./devicePick";
 import { useTaskStore } from "../state/tasks";
@@ -242,6 +243,35 @@ describe("stagePicks", () => {
     );
     expect(paths).toEqual([]);
     expect(deps.stage).not.toHaveBeenCalled();
+  });
+
+  it("keeps what arrived whole when asked to, and removes only the folder in the making", async () => {
+    const picks: DevicePick[] = [
+      { kind: "file", file: file("big.pkg", 3) },
+      { kind: "folder", name: "Done", files: [{ relPath: "Done/a.bin", file: file("a.bin", 1) }] },
+      {
+        kind: "folder",
+        name: "Half",
+        files: [
+          { relPath: "Half/b.bin", file: file("b.bin", 1) },
+          { relPath: "Half/bad.bin", file: file("bad.bin", 1) },
+        ],
+      },
+    ];
+    const controller = new AbortController();
+    for (const how of [{ failOn: "bad.bin" }, { abortOn: "bad.bin", controller }]) {
+      const { deps } = fakeEngine(how);
+      const keep = vi.fn();
+      await expect(stagePicks(picks, new AbortController().signal, () => {}, deps, keep)).rejects.toThrow();
+      expect(keep).toHaveBeenCalledExactlyOnceWith(["/stage/u0/big.pkg", "/stage/u1/Done"]);
+      expect(vi.mocked(deps.remove).mock.calls).toEqual([["u2"]]);
+      expect(vi.mocked(deps.note).mock.calls[0][0]).toHaveLength(2);
+    }
+    // Nothing whole yet: nothing to go on with.
+    const { deps } = fakeEngine({ failOn: "big.pkg" });
+    const keep = vi.fn();
+    await expect(stagePicks(picks, controller.signal, () => {}, deps, keep)).rejects.toThrow();
+    expect(keep).not.toHaveBeenCalled();
   });
 });
 
