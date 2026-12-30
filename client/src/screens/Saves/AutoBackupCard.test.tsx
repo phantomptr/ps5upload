@@ -49,9 +49,12 @@ describe("automatic backups: a copy on a PS5 drive", () => {
 
   const internal: ConsoleDrive = { path: "/data", kind: "internal", total_bytes: 1, free_bytes: 1 };
 
-  it("starts on the M.2 drive, else a USB one, else the internal storage", () => {
-    expect(firstConsoleDrive([internal, usb, m2])).toBe("/mnt/ext1");
-    expect(firstConsoleDrive([internal, usb])).toBe("/mnt/usb0");
+  /* The order of what a reset of the console leaves alone: the reset check counts neither the
+   * internal storage nor the M.2, so the copy does not start on them while another drive is in. */
+  it("starts on a USB drive, else USB extended storage, else the M.2, else the internal storage", () => {
+    expect(firstConsoleDrive([internal, m2, usbExtended, usb])).toBe("/mnt/usb0");
+    expect(firstConsoleDrive([internal, m2, usbExtended])).toBe("/mnt/ext0");
+    expect(firstConsoleDrive([internal, m2])).toBe("/mnt/ext1");
     expect(firstConsoleDrive([internal])).toBe("/data");
     expect(firstConsoleDrive([])).toBeNull();
   });

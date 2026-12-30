@@ -85,12 +85,15 @@ export function consoleDriveLabel(path: string, tr: Tr): string {
     : tr("saves_auto_console_drive_ext", { path }, "M.2 drive ({path})");
 }
 
-/** The drive to start with when the copy is switched on: the first M.2, else the first USB, else
- *  the internal storage (the one a reset of the console wipes). */
+/** The drive to start with when the copy is switched on: the first USB drive, else USB extended
+ *  storage, else the M.2, else the internal storage. In the order of what a reset of the console
+ *  leaves alone: a reset wipes the internal storage and can erase an M.2 that is left in, which is
+ *  why **Before you reset** counts neither (save_reset_check.rs). A drive already chosen stays. */
 export function firstConsoleDrive(drives: readonly ConsoleDrive[]): string | null {
   return (
-    drives.find((d) => d.kind === "ext") ??
     drives.find((d) => d.kind === "usb") ??
+    drives.find((d) => d.path === USB_EXTENDED_DRIVE) ??
+    drives.find((d) => d.kind === "ext") ??
     drives[0]
   )?.path ?? null;
 }
