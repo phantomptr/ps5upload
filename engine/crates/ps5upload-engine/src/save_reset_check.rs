@@ -97,6 +97,22 @@ pub struct Row {
     /// Unix seconds, by the clock of the computer that made the backup. None with no backup, and
     /// for one whose name is a time still to come.
     pub backup_at: Option<i64>,
+    /// What told whether its newest backup is of the save as it is now (counted in the engine
+    /// log and the bug report).
+    #[serde(skip)]
+    pub by: By,
+}
+
+/// What told whether a save's newest backup is of the save as it is now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum By {
+    /// Nothing to compare: no backup that counts, or a save that could not be measured.
+    #[default]
+    Nothing,
+    /// What the backup notes the save was.
+    Note,
+    /// The backup's time against the save's.
+    Time,
 }
 
 /// A place that could not be looked at.
@@ -104,7 +120,18 @@ pub struct Row {
 pub struct Unread {
     pub place: String,
     pub why: String,
+    /// What kind of place it is: the engine log and the bug report say that, not `place`, which
+    /// can be a folder on someone's computer.
+    #[serde(skip)]
+    pub kind: &'static str,
 }
+
+/// The kinds of places a check looks at.
+const BACKUP_FOLDER: &str = "backup folder";
+const NETWORK_SHARE: &str = "network share";
+const PS5_DRIVE: &str = "PS5 drive";
+const USB_SAVE_PATH: &str = "USB save path";
+const WHOLE_BACKUP: &str = "whole-PS5 backup";
 
 /// A save, and what it is now by its own folder's listing; None when that could not be told.
 #[derive(Clone, Debug)]
@@ -356,24 +383,36 @@ pub fn rows(
                 .get(&(e.title_id.clone(), user_id))
                 .cloned()
                 .unwrap_or_default();
-            let of_now = |b: &Backup| holds(m, b, read(&b.note), skew);
-            let state = match &kept.backup {
+            // The newest backup: whether it is of the save as it is now, and whether its own
+            // note said so.
+            let newest = kept.backup.as_ref().map(|b| {
+                let was = read(&b.note);
+                (b, holds(m, b, was, skew), was.is_some())
+            });
+            let state = match newest {
                 None => State::None,
-                Some(b) if !of_now(b) => State::Old,
+                Some((_, false, _)) => State::Old,
                 // An emulator's save is plain files, in the backup too.
                 Some(_) if layout::platform_of(e).is_none() => State::Ok,
-                Some(b) => match &kept.openable {
+                Some((b, ..)) => match &kept.openable {
                     // The copy made with that very backup: nothing more to ask.
-                    Some(copy) if copy == b || of_now(copy) => State::Ok,
+                    Some(copy) if copy == b || holds(m, copy, read(&copy.note), skew) => State::Ok,
                     _ => State::Sealed,
                 },
+            };
+            let by = match newest {
+                Some(_) if m.now.is_none() || e.mtime <= 0 => By::Nothing,
+                Some((_, _, true)) => By::Note,
+                Some((_, _, false)) => By::Time,
+                None => By::Nothing,
             };
             Row {
                 title_id: e.title_id.clone(),
                 user_id,
                 state,
                 changed_at: e.mtime,
-                backup_at: kept.backup.and_then(|b| b.at),
+                backup_at: kept.backup.as_ref().and_then(|b| b.at),
+                by,
             }
         })
         .collect();
@@ -399,13 +438,16 @@ pub struct OnConsole {
     pub unread: Vec<Unread>,
     /// Drives with backups that are not counted (the M.2).
     pub not_counted: Vec<String>,
+    /// The kind of each place that was looked at.
+    pub looked: Vec<&'static str>,
 }
 
 impl OnConsole {
-    fn miss(&mut self, place: &str, why: String) {
+    fn miss(&mut self, kind: &'static str, place: &str, why: String) {
         self.unread.push(Unread {
             place: place.to_string(),
             why,
+            kind,
         });
     }
 
@@ -446,8 +488,9 @@ pub fn seen_on_console(
                 };
                 let list = |rel: &str| c.list(&layout::join(&root, rel));
                 add(&mut out.seen, seen_in(&list, here, now, &note_at));
+                out.looked.push(PS5_DRIVE);
             }
-            Err(e) => out.miss(drive, e),
+            Err(e) => out.miss(PS5_DRIVE, drive, e),
         }
     }
     let Some((usb, offset_min)) = usb else {
@@ -462,15 +505,24 @@ pub fn seen_on_console(
         return out;
     }
     match c.list(usb) {
-        Ok(_) => add(&mut out.seen, seen_on_usb(c, usb, offset_min, saves, now)),
+        Ok(_) => {
+            add(&mut out.seen, seen_on_usb(c, usb, offset_min, saves, now));
+            out.looked.push(USB_SAVE_PATH);
+        }
         // No such folder. With its drive in, nothing was ever saved there. With the drive out,
         // the folder is missing whatever the drive holds.
         Err(e) if ps5upload_core::fs_ops::is_not_found(&e) => match c.volumes() {
-            Ok(vols) if vols.iter().any(|v| v.path == drive && !v.is_placeholder) => {}
-            Ok(_) => out.miss(usb, format!("{drive} is not plugged in or not mounted")),
-            Err(e) => out.miss(usb, e),
+            Ok(vols) if vols.iter().any(|v| v.path == drive && !v.is_placeholder) => {
+                out.looked.push(USB_SAVE_PATH)
+            }
+            Ok(_) => out.miss(
+                USB_SAVE_PATH,
+                usb,
+                format!("{drive} is not plugged in or not mounted"),
+            ),
+            Err(e) => out.miss(USB_SAVE_PATH, usb, e),
         },
-        Err(e) => out.miss(usb, e),
+        Err(e) => out.miss(USB_SAVE_PATH, usb, e),
     }
     out
 }
@@ -513,7 +565,13 @@ pub struct Answer {
 pub async fn post_check(Json(b): Json<CheckBody>) -> Response {
     match tokio::task::spawn_blocking(move || check(&b)).await {
         Ok(Ok(answer)) => Json(answer).into_response(),
-        Ok(Err(e)) => json_error(StatusCode::BAD_GATEWAY, e),
+        Ok(Err(e)) => {
+            crate::log_warn!(
+                "save reset check: not done: {}",
+                crate::save_copy::brief(&e)
+            );
+            json_error(StatusCode::BAD_GATEWAY, e)
+        }
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
@@ -558,10 +616,13 @@ fn check(b: &CheckBody) -> Result<Answer, String> {
     let here = id.as_deref();
     let mut seen = Seen::new();
     let mut unread = Vec::new();
-    let mut miss = |place: &str, why: String| {
+    // The kind of each place that was looked at.
+    let mut looked: Vec<&'static str> = Vec::new();
+    let mut miss = |kind: &'static str, place: &str, why: String| {
         unread.push(Unread {
             place: place.to_string(),
             why,
+            kind,
         })
     };
     for dir in local::settings().read_dirs() {
@@ -572,15 +633,23 @@ fn check(b: &CheckBody) -> Result<Answer, String> {
                     &mut seen,
                     seen_in(&local::local_list(&dir), here, now, &note_at),
                 );
+                looked.push(BACKUP_FOLDER);
             }
-            Err(e) => miss(&dir, e.to_string()),
+            Err(e) => miss(BACKUP_FOLDER, &dir, e.to_string()),
         }
     }
     if crate::save_backup_server::configured() {
         let note_at = |rel: &str| about::file_of(rel).map_or(Note::None, Note::Server);
         match crate::save_backup_server::look(|list| seen_in(list, here, now, &note_at)) {
-            Ok(s) => add(&mut seen, s),
-            Err(e) => miss(&crate::save_backup_server::settings().target, e),
+            Ok(s) => {
+                add(&mut seen, s);
+                looked.push(NETWORK_SHARE);
+            }
+            Err(e) => miss(
+                NETWORK_SHARE,
+                &crate::save_backup_server::settings().target,
+                e,
+            ),
         }
     }
     let c = console::Live(host);
@@ -589,17 +658,123 @@ fn check(b: &CheckBody) -> Result<Answer, String> {
     let on_console = seen_on_console(&c, &console::chosen_drives(), usb, &entries, here, now);
     add(&mut seen, on_console.seen);
     unread.extend(on_console.unread);
+    looked.extend(on_console.looked);
     if let Some(folder) = b.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
         for (root, made) in crate::console_backup::backups_of(Path::new(folder), host, here) {
             add(&mut seen, seen_whole(&root, &made, now));
+            looked.push(WHOLE_BACKUP);
         }
     }
-    Ok(Answer {
+    let answer = Answer {
         saves: rows(&saves, &seen, skew, &|note| read_note(&c, note)),
         unread,
         not_counted: on_console.not_counted,
         clock_unread,
-    })
+    };
+    // One line for the whole check, and the same numbers for the bug report.
+    let summary = Summary::of(&answer, &looked, skew, local::now_ms());
+    crate::log_info!("{}", summary.line());
+    *last_check().lock().unwrap_or_else(|e| e.into_inner()) = Some(summary);
+    Ok(answer)
+}
+
+/// What a check found, in numbers: its one line in the engine log, and the bug report's part
+/// (`/api/diag/features`). No save, no user and no place is named: places are counted by kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Summary {
+    pub at_ms: u64,
+    pub saves: usize,
+    pub none: usize,
+    pub old: usize,
+    pub sealed: usize,
+    pub ok: usize,
+    /// How many were told by what their newest backup notes of the save, and by its time.
+    pub by_note: usize,
+    pub by_time: usize,
+    /// The places looked at, and those that could not be read: how many of each kind.
+    pub looked: BTreeMap<&'static str, usize>,
+    pub unread: BTreeMap<&'static str, usize>,
+    pub m2_not_counted: bool,
+    /// Seconds the PS5's clock is ahead of this computer's (less than 0: behind), which the
+    /// backups' times were moved by. None: the PS5's clock could not be read.
+    pub clock_ahead_s: Option<i64>,
+}
+
+/// How many there are of each kind.
+fn by_kind(kinds: impl Iterator<Item = &'static str>) -> BTreeMap<&'static str, usize> {
+    let mut out = BTreeMap::new();
+    for kind in kinds {
+        *out.entry(kind).or_insert(0) += 1;
+    }
+    out
+}
+
+impl Summary {
+    fn of(answer: &Answer, looked: &[&'static str], skew: i64, at_ms: u64) -> Summary {
+        let state = |s: State| answer.saves.iter().filter(|r| r.state == s).count();
+        let by = |b: By| answer.saves.iter().filter(|r| r.by == b).count();
+        Summary {
+            at_ms,
+            saves: answer.saves.len(),
+            none: state(State::None),
+            old: state(State::Old),
+            sealed: state(State::Sealed),
+            ok: state(State::Ok),
+            by_note: by(By::Note),
+            by_time: by(By::Time),
+            looked: by_kind(looked.iter().copied()),
+            unread: by_kind(answer.unread.iter().map(|u| u.kind)),
+            m2_not_counted: !answer.not_counted.is_empty(),
+            clock_ahead_s: answer.clock_unread.is_none().then_some(skew),
+        }
+    }
+
+    /// The check's one line in the engine log.
+    fn line(&self) -> String {
+        let kinds = |m: &BTreeMap<&'static str, usize>| match m.is_empty() {
+            true => "nothing".to_string(),
+            false => m
+                .iter()
+                .map(|(kind, n)| format!("{n} {kind}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        let clock = match self.clock_ahead_s {
+            Some(s) if s < 0 => format!(
+                "the PS5's clock is {} s behind this computer's, applied",
+                -s
+            ),
+            Some(s) => format!("the PS5's clock is {s} s ahead of this computer's, applied"),
+            None => "the PS5's clock could not be read, times compared as they are".to_string(),
+        };
+        format!(
+            "save reset check: {} save(s): {} with no backup, {} maybe older than the save, {} without a copy for other PS5s, {} backed up; told by a backup's own note: {}, by its time: {}; looked at: {}; could not read: {}; M.2 drive left out: {}; {clock}",
+            self.saves,
+            self.none,
+            self.old,
+            self.sealed,
+            self.ok,
+            self.by_note,
+            self.by_time,
+            kinds(&self.looked),
+            kinds(&self.unread),
+            match self.m2_not_counted {
+                true => "yes",
+                false => "no",
+            },
+        )
+    }
+}
+
+fn last_check() -> &'static std::sync::Mutex<Option<Summary>> {
+    static LAST: std::sync::OnceLock<std::sync::Mutex<Option<Summary>>> =
+        std::sync::OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
+/// The bug report's part: the last check since the engine started, or null.
+pub(crate) fn diag_summary() -> Value {
+    serde_json::json!(*last_check().lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// What the whole-PS5 backup `made` in `root` keeps: the saves whose files are really there.
@@ -927,6 +1102,101 @@ mod tests {
         };
         assert_eq!(state(&then), State::Ok);
         assert_eq!(state(&later), State::Old);
+    }
+
+    /// The check's one line in the engine log, and the same numbers for the bug report: how many
+    /// saves in each state, how many were told by a backup's own note and how many by its time,
+    /// the places by kind, and what was done about the two clocks. No save's name, no user and
+    /// no folder of someone's computer: the bug report is posted in public.
+    #[test]
+    fn the_check_says_in_one_line_what_it_found() {
+        let stamp = "2026-12-01_200000";
+        let files: Vec<String> = ["PPSA00001", "PPSA00002", "PPSA00004"]
+            .iter()
+            .flat_map(|t| {
+                [
+                    format!("{t}/{t}_user00000001_{stamp}.zip"),
+                    format!("{t}/Decrypted/{t}_user00000001_{stamp}_decrypted.zip"),
+                ]
+            })
+            .collect();
+        let place = tree(&files);
+        let note_at = |rel: &str| Note::Server(rel.to_string());
+        let seen = seen_in(&|r| place.list(r), Some(HERE), NOW, &note_at);
+        // 1: its backup notes what the save was. 2: a backup from before 14.0.21, by its time.
+        // 3: no backup. 4: its folder could not be listed.
+        let mut saves: Vec<Measured> = (1..=4)
+            .map(|n| as_listed(save(&format!("PPSA0000{n}"), 1, at(stamp) - 60)))
+            .collect();
+        saves[3].now = None;
+        let was = saves[0].now;
+        let read = |note: &Note| match note {
+            Note::Server(rel) if rel.starts_with("PPSA00001/") => was,
+            _ => None,
+        };
+        let rows = rows(&saves, &seen, 0, &read);
+        let told: Vec<(&str, State, By)> = rows
+            .iter()
+            .map(|r| (r.title_id.as_str(), r.state, r.by))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("PPSA00003", State::None, By::Nothing),
+                ("PPSA00004", State::Old, By::Nothing),
+                ("PPSA00001", State::Ok, By::Note),
+                ("PPSA00002", State::Ok, By::Time),
+            ]
+        );
+        // How it was told is the engine's own: the app gets the rows as before.
+        assert!(serde_json::to_value(&rows[2]).unwrap().get("by").is_none());
+        let mut answer = Answer {
+            saves: rows,
+            unread: vec![Unread {
+                place: "/home/alex/save backups".into(),
+                why: "permission denied".into(),
+                kind: BACKUP_FOLDER,
+            }],
+            not_counted: vec![console::M2.to_string()],
+            clock_unread: None,
+        };
+        let looked = [
+            BACKUP_FOLDER,
+            NETWORK_SHARE,
+            PS5_DRIVE,
+            PS5_DRIVE,
+            WHOLE_BACKUP,
+        ];
+        let summary = Summary::of(&answer, &looked, -300, 7);
+        assert_eq!(
+            summary.line(),
+            "save reset check: 4 save(s): 1 with no backup, 1 maybe older than the save, 0 without a copy for other PS5s, 2 backed up; told by a backup's own note: 1, by its time: 1; looked at: 2 PS5 drive, 1 backup folder, 1 network share, 1 whole-PS5 backup; could not read: 1 backup folder; M.2 drive left out: yes; the PS5's clock is 300 s behind this computer's, applied"
+        );
+        let json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(
+            (&json["by_note"], &json["by_time"], &json["clock_ahead_s"]),
+            (&json!(1), &json!(1), &json!(-300))
+        );
+        assert_eq!(json["unread"], json!({ "backup folder": 1 }));
+        for text in [summary.line(), json.to_string()] {
+            assert!(!text.contains("alex") && !text.contains("PPSA"), "{text}");
+        }
+        // A clock that could not be read is said, and nothing is called applied.
+        answer.clock_unread = Some("timed out".into());
+        answer.not_counted.clear();
+        answer.unread.clear();
+        let summary = Summary::of(&answer, &[], 0, 7);
+        assert!(
+            summary.line().ends_with(
+                "looked at: nothing; could not read: nothing; M.2 drive left out: no; the PS5's clock could not be read, times compared as they are"
+            ),
+            "{}",
+            summary.line()
+        );
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap()["clock_ahead_s"],
+            Value::Null
+        );
     }
 
     /// At most two notes are read for a save: its newest backup's, and that of its newest backup

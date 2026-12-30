@@ -229,7 +229,9 @@ report.json       The same, machine-readable, plus engine and console state, and
                   remote_play_refusals: each refused start with its code, whether the helper
                   was up, seconds since the console last did not answer, the console's id.
                   engine.features.host: the engine's computer, with its network interfaces
-                  by kind and MTU. payloads: what runs on the console as a payload and what
+                  by kind and MTU. engine.features.saves: the last restore of a save backup
+                  (which way it went, the PS5's firmware and the backup's, how it ended) and
+                  the last check before a reset (counts only). payloads: what runs on the console as a payload and what
                   Payload Manager stores, with versions.
 drives.txt        Each drive's numbers as the PS5 helper reads them, in bytes (and in GiB and
                   GB): total, free (what a writer can take), what an upload may use, what is

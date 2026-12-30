@@ -105,9 +105,22 @@ pub fn asked(
     if !on || layout::platform_of(entry).is_none() {
         return None;
     }
+    let started = std::time::Instant::now();
     let r = cannot(entry).and_then(|()| with_reading_helper(reads_only, make));
+    let (title, user, ms) = (
+        &entry.title_id,
+        entry.user_id as u32,
+        started.elapsed().as_millis(),
+    );
+    // One that was made is in the log with its size, by one line (`save_copy::share_file`): a
+    // whole-PS5 backup makes hundreds. One that was not says why here: a PS4 save, a running
+    // game, a helper that would write the save back, another save open than the one asked for,
+    // the helper's own error.
     if let Err(e) = &r {
-        crate::log_warn!("save backup: no openable copy of {}: {e}", entry.title_id);
+        crate::log_warn!(
+            "save backup: {title} of user {user:08x}: no copy for other PS5s, after {ms} ms: {}",
+            crate::save_copy::brief(e)
+        );
     }
     Some(Openable::of(&r))
 }
