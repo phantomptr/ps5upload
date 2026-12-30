@@ -403,6 +403,44 @@
         ],
         "type": "object"
       },
+      "Answer": {
+        "description": "What the check found.",
+        "properties": {
+          "clock_unread": {
+            "description": "Why the PS5's clock could not be read; null when it was. A backup that does not note what\nthe save was is then compared by this computer's clock alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_counted": {
+            "description": "The PS5's drives whose backups are not counted because a reset can take them too: its\nM.2 drive, when backups go there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "saves": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array"
+          },
+          "unread": {
+            "items": {
+              "$ref": "#/components/schemas/Unread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "saves",
+          "unread",
+          "not_counted",
+          "clock_unread"
+        ],
+        "type": "object"
+      },
       "AppDbEntry": {
         "properties": {
           "app_id": {
@@ -1530,6 +1568,13 @@
           "folder": {
             "description": "The PS5 save folder that was backed up.",
             "type": "string"
+          },
+          "note": {
+            "description": "The comment the app wrote into the backup (`GET /api/save-backup/note`), which the small\nfile beside it then repeats: it was asked for before the save was read, so it says what\nthe save was then. Left out, the file says what can be told now.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -16417,6 +16462,39 @@
         ],
         "type": "string"
       },
+      "Row": {
+        "properties": {
+          "backup_at": {
+            "description": "Unix seconds, by the clock of the computer that made the backup. None with no backup, and\nfor one whose name is a time still to come.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "changed_at": {
+            "description": "Unix seconds, by the PS5's clock.",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title_id",
+          "user_id",
+          "state",
+          "changed_at",
+          "backup_at"
+        ],
+        "type": "object"
+      },
       "Run": {
         "description": "What a running Workshop job is making, for a client that did not start it.",
         "properties": {
@@ -18755,6 +18833,16 @@
         ],
         "type": "object"
       },
+      "State": {
+        "description": "What a reset would do to one save.",
+        "enum": [
+          "ok",
+          "none",
+          "old",
+          "sealed"
+        ],
+        "type": "string"
+      },
       "Step": {
         "description": "One thing it does, in the order given.",
         "oneOf": [
@@ -20588,6 +20676,22 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "Unread": {
+        "description": "A place that could not be looked at.",
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "why"
         ],
         "type": "object"
       },
@@ -64732,7 +64836,7 @@
     },
     "/api/save-backup/loose/restore": {
       "post": {
-        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only.",
+        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only. Files that say they are of another\ngame than `title_id` are refused with nothing changed; `game: {title_id, name}` in the answer\nis the game they name, when they name one.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64807,7 +64911,7 @@
     },
     "/api/save-backup/note": {
       "get": {
-        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
+        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=&folder=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
         "parameters": [
           {
             "in": "query",
@@ -64834,6 +64938,18 @@
             "description": "The game, for its name and ID in the comment. An older app leaves it out.",
             "in": "query",
             "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The save's folder on the PS5, asked for before the app reads the save: the comment then\nsays what the save is now (`save_about::Listed`). Left out, it says nothing of that.",
+            "in": "query",
+            "name": "folder",
             "required": false,
             "schema": {
               "type": [
@@ -65004,7 +65120,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive",
+        "summary": "Put a copy for other PS5s beside a backup on a PS5 drive",
         "tags": [
           "saves"
         ],
@@ -65146,7 +65262,7 @@
     },
     "/api/save-backup/reset-check": {
       "post": {
-        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}]}`, `state` one of `none` (no backup away from the internal drive), `old`\n(changed after it), `sealed` (no copy another PS5 can open) and `ok`. It changes nothing.",
+        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}], not_counted: [drive], clock_unread}`, `state` one of `none` (no backup\naway from the PS5), `old` (changed after it), `sealed` (no copy for other PS5s) and `ok`.\n`not_counted`: drives of the PS5 whose backups are left out because a reset can take them too\n(the M.2). `clock_unread`: why the PS5's clock could not be read, else null. It changes\nnothing.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -65162,14 +65278,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "saves": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "unread": {}
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/Answer"
                 }
               }
             },
@@ -65192,7 +65301,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Which saves a reset of the PS5 would lose, and which have no copy another PS5 can open",
+        "summary": "Which saves a reset of the PS5 would lose, and which have no copy for other PS5s",
         "tags": [
           "saves"
         ],
@@ -65207,7 +65316,7 @@
             "name": "addr",
             "required": true
           },
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       }
     },

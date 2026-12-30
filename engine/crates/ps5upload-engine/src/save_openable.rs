@@ -124,19 +124,55 @@ pub struct BesideBody {
     pub folder: String,
     /// The backup, a `.zip` on a USB or M.2 drive of the PS5 or its `/data`.
     pub backup: String,
+    /// The comment the app wrote into the backup (`GET /api/save-backup/note`), which the small
+    /// file beside it then repeats: it was asked for before the save was read, so it says what
+    /// the save was then. Left out, the file says what can be told now.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
-/// The save in the folder `path` (`/user/home/<8 hex>/<savedata…>/<TITLE>`), of any kind.
+/// Most bytes of a note taken from a request.
+const NOTE_BYTES: usize = 4096;
+
+/// Whose save of which game the folder `path` holds, when its path says so: a console's own save
+/// folder, `/user/home/<8 hex>/<savedata…>/<TITLE>`. None for any other (an emulator's): its last
+/// name is no game's ID, and no user is in it.
+fn owner_in(path: &str) -> Option<(String, u32)> {
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        ["", "user", "home", user, "savedata_prospero" | "savedata", title]
+            if user.len() == 8 && crate::looks_like_title_id(title) =>
+        {
+            Some((title.to_string(), u32::from_str_radix(user, 16).ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// The save in the folder `path`, of any kind: an emulator's has no game and no user to its name.
 fn entry_of(path: String) -> SaveEntry {
-    let mut parts = path.split('/').skip(3);
-    let user = parts.next().and_then(|h| u32::from_str_radix(h, 16).ok());
+    let (title_id, user) = owner_in(&path).unwrap_or_default();
     SaveEntry {
-        title_id: path.rsplit('/').next().unwrap_or_default().to_string(),
-        user_id: user.unwrap_or(0) as i32,
+        title_id,
+        user_id: user as i32,
         path,
         size: 0,
         mtime: 0,
         kind: String::new(),
+    }
+}
+
+/// What the small file beside a backup of the save folder `folder` says when the app did not
+/// send the backup's own note: the PS5 and its firmware, and the game and user only where the
+/// folder says them. For an emulator's save it said "user 0" and the folder's last name.
+fn about_now(host: &str, folder: &str) -> crate::save_about::About {
+    match owner_in(folder) {
+        Some(_) => crate::save_about::of(host, &entry_of(folder.to_string())),
+        None => crate::save_about::About {
+            console: local::console_identity(host),
+            firmware: crate::save_about::firmware(host),
+            ..Default::default()
+        },
     }
 }
 
@@ -166,11 +202,12 @@ pub async fn post_beside(Json(b): Json<BesideBody>) -> Response {
     let r = tokio::task::spawn_blocking(move || {
         let host = b.addr.trim();
         let folder = b.folder.trim().trim_end_matches('/').to_string();
-        let entry = entry_of(folder);
-        let note = crate::save_about::of(host, &entry).note();
-        let text = serde_json::from_str(&note)
-            .ok()
+        let sent = b.note.as_deref().filter(|n| n.len() <= NOTE_BYTES);
+        let text = sent
+            .and_then(crate::save_about::note_in)
+            .or_else(|| crate::save_about::note_in(&about_now(host, &folder).note()))
             .and_then(|n| crate::save_about::text(&n));
+        let entry = entry_of(folder);
         let live = crate::save_backup_console::Live(host);
         crate::save_backup_console::put_about(&live, text, &backup);
         asked(
@@ -399,6 +436,37 @@ mod tests {
         let e = entry_of("/user/home/9abcdef0/savedata_prospero/PPSA01234".into());
         assert_eq!((e.title_id.as_str(), e.user_id as u32), (T, 0x9abc_def0));
         assert_eq!(layout::platform_of(&e), Some(Platform::Ps5));
+        let ps4 = owner_in("/user/home/1a2b3c4d/savedata/CUSA01234");
+        assert_eq!(ps4, Some(("CUSA01234".to_string(), 0x1a2b_3c4d)));
+    }
+
+    /// An emulator's save is in a folder of its own, which names no game and belongs to no user.
+    /// The small file beside its USB backup said "user 00000000" and that folder's last name as
+    /// the game: now it leaves both out.
+    #[test]
+    fn an_emulators_folder_names_no_game_and_no_user() {
+        for folder in [
+            "/mnt/ext1/homebrew/PPSA99249/memcards",
+            "/data/homebrew/switch/saves/0001/0100ABCD",
+            "/user/home/1a2b3c4d/savedata_prospero",
+            "/user/home/1a2b3c4d/savedata_prospero/PPSA01234/more",
+        ] {
+            assert_eq!(owner_in(folder), None, "{folder}");
+            let e = entry_of(folder.to_string());
+            assert_eq!((e.title_id.as_str(), e.user_id), ("", 0), "{folder}");
+        }
+        // What is then written: the PS5 and firmware, when they are known, and nothing else.
+        let about = crate::save_about::About {
+            console: Some("A0B1C2D3E4F5".into()),
+            firmware: Some("13.60".into()),
+            ..Default::default()
+        };
+        let note = crate::save_about::note_in(&about.note()).unwrap();
+        assert!(
+            note.get("user").is_none() && note.get("title_id").is_none(),
+            "{note}"
+        );
+        assert_eq!(note["firmware"], "13.60");
     }
 
     #[test]

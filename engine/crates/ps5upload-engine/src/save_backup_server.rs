@@ -1621,6 +1621,24 @@ pub(crate) fn look<T>(f: impl Fn(&layout::List) -> T) -> Result<T, String> {
     })
 }
 
+/// What the small file at `rel` in the chosen server folder holds (a backup's `.about.json`), as
+/// text: its first 64 KiB.
+pub(crate) fn read_text(rel: &str) -> Result<String, String> {
+    let s = settings();
+    rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        let f = fs
+            .open(&layout::join(&folder, rel))
+            .await
+            .map_err(|e| e.to_string())?;
+        let bytes = f
+            .read_at(0, f.size().min(64 * 1024))
+            .await
+            .map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    })
+}
+
 /// Copies the backup `file` of `title_id` off the server into the local file `dest` (restoring
 /// one to another user, `save_copy`).
 pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), String> {

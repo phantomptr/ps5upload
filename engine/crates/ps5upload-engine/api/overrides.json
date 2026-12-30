@@ -1329,10 +1329,10 @@
    "summary": "Put loose PS5 save files into a user's save of a game"
   },
   "POST /api/save-backup/reset-check": {
-   "summary": "Which saves a reset of the PS5 would lose, and which have no copy another PS5 can open"
+   "summary": "Which saves a reset of the PS5 would lose, and which have no copy for other PS5s"
   },
   "POST /api/save-backup/openable": {
-   "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive"
+   "summary": "Put a copy for other PS5s beside a backup on a PS5 drive"
   },
   "POST /api/save-backup/export": {
    "summary": "Save a save backup as a file for a friend or another PS5"

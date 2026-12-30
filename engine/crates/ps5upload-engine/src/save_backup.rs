@@ -809,13 +809,7 @@ pub(crate) fn ps4_save_times(
 ) {
     for e in saves.iter_mut().filter(|e| e.kind == "ps4") {
         let Ok(files) = list(&e.path) else { continue };
-        let newest = files
-            .iter()
-            .filter(|f| f.get("kind").and_then(Value::as_str) != Some("dir"))
-            .filter_map(|f| f.get("mtime").and_then(Value::as_i64))
-            .max()
-            .unwrap_or(0);
-        e.mtime = e.mtime.max(newest);
+        e.mtime = e.mtime.max(crate::save_about::listed_of(&files).mtime);
     }
 }
 
@@ -935,6 +929,9 @@ fn back_up_one_sparing(
     let tmp = make_temp_dir(&entry.title_id)?;
     let tmp_s = tmp.to_string_lossy().into_owned();
     let result = (|| {
+        // What the save is before it is read, for the backup's note: one written to after this
+        // is then not what the note says, and shows as changed (`save_reset_check`).
+        let listed = crate::save_about::listed_now(host, entry);
         download_save(host, entry, &tmp, verify)?;
         let st = match tag {
             Some(t) => format!("{}_{t}", stamp(now_ms())),
@@ -959,7 +956,7 @@ fn back_up_one_sparing(
             "{}{st}.zip",
             auto_backup_stem(&entry.title_id, user)
         ));
-        let note = crate::save_about::of(host, entry).note();
+        let note = crate::save_about::of(host, entry).with(listed).note();
         // Zipped under a temporary name and moved into place once whole: a zip cut short (the
         // app closed, the disk full) never takes a backup's name, where restore would list it
         // and prune would count it.
@@ -2445,7 +2442,7 @@ fn is_stamp(s: &str) -> bool {
 /// The newest backup of each game and user in the place `list` looks into, in both layouts: by
 /// game and by user (#886).
 pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32), String>) {
-    each_backup(list, &mut |title, user, stamp, _| {
+    each_backup(list, &mut |_, title, user, stamp| {
         let e = best.entry((title.to_string(), user)).or_default();
         if stamp > *e {
             *e = stamp;
@@ -2458,23 +2455,25 @@ pub(crate) fn latest_from(list: &layout::List, best: &mut BTreeMap<(String, u32)
 fn latest_made_on(dirs: &[String]) -> BTreeMap<(String, u32), (String, Option<String>)> {
     let mut best: BTreeMap<(String, u32), (String, Option<String>)> = BTreeMap::new();
     for dir in dirs.iter().filter(|d| !d.trim().is_empty()) {
-        each_backup(&local_list(dir), &mut |title, user, stamp, made_on| {
+        each_backup(&local_list(dir), &mut |file, title, user, stamp| {
             let e = best.entry((title.to_string(), user)).or_default();
             if stamp > e.0 {
-                *e = (stamp, made_on.map(String::from));
+                *e = (stamp, file.console().map(String::from));
             }
         });
     }
     best
 }
 
-/// Told of one backup: its title, user, stamp and the PS5 it is from.
-pub(crate) type OnBackup<'a> = dyn FnMut(&str, u32, String, Option<&str>) + 'a;
+/// Told of one backup: the file (where it is, its name and size; its folder says which PS5 it is
+/// from), and its title, user and stamp.
+pub(crate) type OnBackup<'a> = dyn FnMut(&layout::Found, &str, u32, String) + 'a;
 
-/// Every backup in the place `list` looks into.
+/// Every file named as a backup in the place `list` looks into, whatever its size and kind: a
+/// caller that asks "is this save backed up" has to look at both (`save_reset_check`).
 pub(crate) fn each_backup(list: &layout::List, found: &mut OnBackup) {
     for (rel, title_id) in layout::all_title_dirs(list) {
-        for (name, is_dir, _) in list(&rel).unwrap_or_default() {
+        for (name, is_dir, size) in list(&rel).unwrap_or_default() {
             let Some((user, stamp)) = (!is_dir)
                 .then(|| parse_backup_name(&title_id, &name))
                 .flatten()
@@ -2487,7 +2486,12 @@ pub(crate) fn each_backup(list: &layout::List, found: &mut OnBackup) {
             if !is_stamp(&stamp) {
                 continue;
             }
-            found(&title_id, user, stamp, layout::console_of_rel(&rel));
+            let file = layout::Found {
+                dir: rel.clone(),
+                name,
+                size,
+            };
+            found(&file, &title_id, user, stamp);
         }
     }
 }
@@ -4009,30 +4013,46 @@ pub struct NoteQuery {
     /// The game, for its name and ID in the comment. An older app leaves it out.
     #[serde(default)]
     pub title_id: Option<String>,
+    /// The save's folder on the PS5, asked for before the app reads the save: the comment then
+    /// says what the save is now (`save_about::Listed`). Left out, it says nothing of that.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
-/// `GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself
+/// `GET /api/save-backup/note?addr=&user_id=&title_id=&folder=` — the comment for a backup zip the app writes itself
 /// (Saves › Back up, Save to USB), so a restore can tell where it came from.
 pub async fn get_note(Query(q): Query<NoteQuery>) -> Response {
     let host = q.addr.trim().to_string();
     let title = q.title_id.unwrap_or_default().trim().to_ascii_uppercase();
+    let folder = q.folder.unwrap_or_default();
     let note = tokio::task::spawn_blocking(move || {
         if !plain(&title) {
             return backup_note(console_identity(&host).as_deref(), Some(q.user_id));
         }
-        let entry = SaveEntry {
-            title_id: title,
-            user_id: q.user_id as i32,
-            path: String::new(),
-            size: 0,
-            mtime: 0,
-            kind: String::new(),
-        };
-        crate::save_about::of(&host, &entry).note()
+        let entry = note_entry(&title, q.user_id, &folder);
+        let listed = crate::save_about::listed_now(&host, &entry);
+        crate::save_about::of(&host, &entry).with(listed).note()
     })
     .await
     .unwrap_or_default();
     Json(json!({ "note": note })).into_response()
+}
+
+/// The save a note is asked for: `user`'s of `title_id`, in `folder` when that is a save folder
+/// of that game (any other, and none, is no folder to look into).
+fn note_entry(title_id: &str, user: u32, folder: &str) -> SaveEntry {
+    let folder = folder.trim().trim_end_matches('/');
+    SaveEntry {
+        title_id: title_id.to_string(),
+        user_id: user as i32,
+        path: match save_folder_ok(folder, title_id) {
+            Ok(()) => folder.to_string(),
+            Err(_) => String::new(),
+        },
+        size: 0,
+        mtime: 0,
+        kind: String::new(),
+    }
 }
 
 /// Where a decrypted export goes.

@@ -40,8 +40,19 @@ pub(crate) trait Console {
     fn read_save(&self, host: &str, entry: &SaveEntry, tmp: &Path) -> Result<(), String>;
     /// Whose save it is, and what its folders are named after.
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner;
-    /// The comment of a backup zip of `entry` (which PS5 and user it is from, `save_about`).
-    fn note(&self, host: &str, entry: &SaveEntry) -> String;
+    /// What the save `entry` is now (`save_about::Listed`), asked before it is read; None when
+    /// that can't be said.
+    fn listed(&self, _host: &str, _entry: &SaveEntry) -> Option<crate::save_about::Listed> {
+        None
+    }
+    /// The comment of a backup zip of `entry` (which PS5 and user it is from, `save_about`),
+    /// saying what the save was before it was read (`listed`).
+    fn note(
+        &self,
+        host: &str,
+        entry: &SaveEntry,
+        listed: Option<crate::save_about::Listed>,
+    ) -> String;
     /// The console's drives and files, for the PS5 drive copies.
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a>;
     /// What the console folder `path` holds now (`save_folders::signature`); Err when it can't
@@ -71,8 +82,16 @@ impl Console for Live {
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner {
         local::owner_of(host, entry, arrange)
     }
-    fn note(&self, host: &str, entry: &SaveEntry) -> String {
-        crate::save_about::of(host, entry).note()
+    fn listed(&self, host: &str, entry: &SaveEntry) -> Option<crate::save_about::Listed> {
+        crate::save_about::listed_now(host, entry)
+    }
+    fn note(
+        &self,
+        host: &str,
+        entry: &SaveEntry,
+        listed: Option<crate::save_about::Listed>,
+    ) -> String {
+        crate::save_about::of(host, entry).with(listed).note()
     }
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a> {
         Box::new(crate::save_backup_console::Live(host))
@@ -824,13 +843,16 @@ impl Ctx<'_, '_> {
                     }),
                     None => {
                         let _ = std::fs::remove_dir_all(tmp.join(&entry.title_id));
+                        // What the save is before it is read, for the backup's note: one written
+                        // to after this is then not what the note says, and shows as changed.
+                        let listed = self.console.listed(host, entry);
                         let flag = Arc::clone(&cancel);
                         let read = local::stoppable(
                             move || flag.load(Ordering::SeqCst),
                             || self.console.read_save(host, entry, tmp),
                         );
                         read.and_then(|()| {
-                            let note = self.console.note(host, entry);
+                            let note = self.console.note(host, entry, listed);
                             zip_folder_noted(tmp, &entry.title_id, &zip, &note)
                                 .map_err(|e| format!("zip: {e:#}"))
                         })
@@ -1928,12 +1950,25 @@ mod tests {
                 console: self.id.borrow().clone(),
             }
         }
-        fn note(&self, _host: &str, e: &SaveEntry) -> String {
+        fn listed(&self, _host: &str, e: &SaveEntry) -> Option<crate::save_about::Listed> {
+            let touched = self.touched.borrow().get(&e.path).copied().unwrap_or(0);
+            Some(crate::save_about::Listed {
+                mtime: e.mtime + touched,
+                size: e.size,
+            })
+        }
+        fn note(
+            &self,
+            _host: &str,
+            e: &SaveEntry,
+            listed: Option<crate::save_about::Listed>,
+        ) -> String {
             crate::save_about::About {
                 console: self.id.borrow().clone(),
                 user: Some(e.user_id as u32),
                 title_id: Some(e.title_id.clone()),
                 firmware: Some("13.60".into()),
+                save: listed,
                 ..Default::default()
             }
             .note()
@@ -3151,5 +3186,32 @@ mod tests {
         let out = pass_touching(&c, &fs, &records, false);
         assert_eq!(out.summary.total, 1);
         assert_eq!(pass_touching(&c, &fs, &records, false).summary.total, 0);
+    }
+
+    /// A backup notes what its save was before it was read (`save_about::Listed`), not what the
+    /// console lists once it is copied. "Is this save backed up as it is now" asks for the same
+    /// time and size (`save_reset_check`): noted after the read, a save written to while it was
+    /// backed up would read as backed up with what the backup does not hold.
+    #[test]
+    fn a_backups_note_says_what_the_save_was_before_it_was_read() {
+        let c = small_console(Some(PS5_ID));
+        let game = c.saves[0].clone();
+        // The save is written to while it is read: the console then lists a later time.
+        c.read_touches.set(true);
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        pass_touching(&c, &fs, &records, false);
+        let about = fs
+            .paths()
+            .into_iter()
+            .find(|p| p.ends_with(".about.json") && p.contains(&game.title_id))
+            .expect("the small file beside the game's backup");
+        let text = String::from_utf8(fs.bytes(&about).unwrap().to_vec()).unwrap();
+        let note = crate::save_about::note_in(&text).unwrap();
+        let before = crate::save_about::Listed {
+            mtime: game.mtime,
+            size: game.size,
+        };
+        assert_eq!(crate::save_about::listed_in(&note), Some(before));
+        assert_ne!(c.listed(HOST, &game), Some(before));
     }
 }
