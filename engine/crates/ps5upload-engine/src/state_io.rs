@@ -472,7 +472,7 @@ mod tests {
         // Root reads and writes anything: the rest can only be seen as another user.
         if process_ids().is_some_and(|(u, _)| u != 0) {
             std::fs::write(ava.join("identity"), b"k").unwrap();
-            std::fs::set_permissions(ava.join("identity"), std::fs::Permissions::from_mode(0))
+            std::fs::set_permissions(ava.join("identity"), std::fs::Permissions::from_mode(0o000))
                 .unwrap();
             let p = data_folder_check_in(&dir, || false).unwrap();
             assert!(!p.restart && p.dir.ends_with("identity"), "{p:?}");
