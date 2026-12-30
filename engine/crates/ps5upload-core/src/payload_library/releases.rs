@@ -33,6 +33,9 @@ pub(super) struct GithubAsset {
     pub(super) name: String,
     pub(super) browser_download_url: String,
     pub(super) size: u64,
+    /// GitHub's number for the file; 0 when the list has none (another host, an older cache).
+    #[serde(default)]
+    pub(super) id: u64,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -237,6 +240,7 @@ fn list_release(entry: &ResolvedEntry, refresh_error: Option<String>) -> Release
             name: file,
             browser_download_url: p.url.clone(),
             size: 0,
+            id: 0,
         }],
         html_url: p.homepage.clone(),
         prerelease: false,
@@ -541,6 +545,7 @@ mod tests {
             name: name.into(),
             browser_download_url: url.into(),
             size,
+            id: 0,
         }
     }
 
@@ -803,6 +808,7 @@ mod tests {
             name: n.into(),
             browser_download_url: format!("https://example/{n}"),
             size: 1,
+            id: 0,
         };
         let r = release_with(
             "v0.22",

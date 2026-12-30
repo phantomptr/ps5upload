@@ -12263,7 +12263,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "profile.np.use_file": "Fájl használata helyette…",
 "profile.np.fetch_web": "Az np-fake-signin nem tölthető le a projektoldaláról ({error}). Saját magad által letöltött fájlt csak a PS5Upload asztali alkalmazásból lehet elküldeni: töltsd le a(z) {file} fájlt (a legújabb kiadás) innen: {page}, majd az asztali alkalmazás Fiókok oldalán nyomd meg a „Fájl használata helyette…” gombot.",
 "profile.np.build_here": "Az np-fake-signin {version} verzióját küldi (PS5-ös build), vagy újabbat, ha a projektnek van.",
-"profile.np.build_none": "A Bejelentkezés letölti az np-fake-signin legújabb PS5-ös buildjét a projekt oldaláról.",
+"profile.np.build_none": "A Bejelentkezés letölti az np-fake-signin legújabb PS5-ös buildjét a projekt oldaláról. Ehhez csak ennek a számítógépnek kell internet, a PS5-nek nem.",
 "play_setup_check_title": "Újraindítás után: a bejelentkezés ellenőrzése",
 "play_setup_check_row_helper": "A segéd válaszol",
 "play_setup_check_row_restarted": "A PS5 újraindult a bejelentkezés óta",

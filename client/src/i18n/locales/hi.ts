@@ -11984,7 +11984,7 @@ backup_restore_partial: "{count} फ़ाइलें पुनर्स्थ�
 "profile.np.use_file": "इसके बजाय फ़ाइल इस्तेमाल करें…",
 "profile.np.fetch_web": "np-fake-signin उसके प्रोजेक्ट पेज से नहीं मिल सका ({error})। खुद डाउनलोड की गई फ़ाइल सिर्फ़ PS5Upload डेस्कटॉप ऐप से भेजी जा सकती है: {page} से {file} (नवीनतम रिलीज़) डाउनलोड करें, फिर डेस्कटॉप ऐप के Accounts पेज पर \"इसके बजाय फ़ाइल इस्तेमाल करें…\" दबाएँ।",
 "profile.np.build_here": "np-fake-signin {version} (PS5 बिल्ड) भेजता है, या प्रोजेक्ट में नया हो तो वह।",
-"profile.np.build_none": "साइन इन प्रोजेक्ट पेज से np-fake-signin का नवीनतम PS5 बिल्ड लाता है।",
+"profile.np.build_none": "साइन इन प्रोजेक्ट पेज से np-fake-signin का नवीनतम PS5 बिल्ड लाता है। इसके लिए सिर्फ़ इस कंप्यूटर को इंटरनेट चाहिए, PS5 को नहीं।",
 "play_setup_check_title": "रीस्टार्ट के बाद: साइन इन जाँचा जा रहा है",
 "play_setup_check_row_helper": "हेल्पर जवाब देता है",
 "play_setup_check_row_restarted": "साइन इन के बाद PS5 रीस्टार्ट हुआ है",

@@ -11989,7 +11989,7 @@ backup_restore_partial: "{count}個のファイルを復元しました。{misse
 "profile.np.use_file": "代わりにファイルを使う…",
 "profile.np.fetch_web": "np-fake-signin をプロジェクトページから取得できませんでした（{error}）。自分でダウンロードしたファイルは PS5Upload のデスクトップアプリからしか送れません。{page} から {file}（最新リリース）をダウンロードし、デスクトップアプリのアカウントページで「代わりにファイルを使う…」を押してください。",
 "profile.np.build_here": "np-fake-signin {version}（PS5 版）を送信します。プロジェクトに新しい版があればそちらを送ります。",
-"profile.np.build_none": "「サインイン」はプロジェクトページから np-fake-signin の最新の PS5 版を取得します。",
+"profile.np.build_none": "「サインイン」はプロジェクトページから np-fake-signin の最新の PS5 版を取得します。このときインターネットが必要なのはこのパソコンだけで、PS5には不要です。",
 "play_setup_check_title": "再起動後: サインインを確認中",
 "play_setup_check_row_helper": "ヘルパーが応答する",
 "play_setup_check_row_restarted": "サインイン後に PS5 が再起動された",

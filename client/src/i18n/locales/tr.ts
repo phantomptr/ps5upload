@@ -11978,7 +11978,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "profile.np.use_file": "Bunun yerine dosya kullan…",
 "profile.np.fetch_web": "np-fake-signin proje sayfasından alınamadı ({error}). Kendi indirdiğiniz bir dosya yalnızca PS5Upload masaüstü uygulamasından gönderilebilir: {page} adresinden {file} (en son sürüm) indirin, sonra masaüstü uygulamasının Hesaplar sayfasında \"Bunun yerine dosya kullan…\" düğmesine basın.",
 "profile.np.build_here": "np-fake-signin {version} (PS5 derlemesi) gönderir; projede daha yenisi varsa onu gönderir.",
-"profile.np.build_none": "Giriş yap, np-fake-signin'in en yeni PS5 derlemesini proje sayfasından alır.",
+"profile.np.build_none": "Giriş yap, np-fake-signin'in en yeni PS5 derlemesini proje sayfasından alır. Bunun için yalnızca bu bilgisayarın internete ihtiyacı var, PS5'in değil.",
 "play_setup_check_title": "Yeniden başlatmadan sonra: oturum açma kontrol ediliyor",
 "play_setup_check_row_helper": "Yardımcı yanıt veriyor",
 "play_setup_check_row_restarted": "PS5, oturum açmadan sonra yeniden başlatıldı",

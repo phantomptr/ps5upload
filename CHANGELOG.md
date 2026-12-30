@@ -21,6 +21,7 @@ What's new in ps5upload, written for humans.
 - **Play Together: the page's PS buttons go away once your controller's own PS button works there (#1358).** Many devices keep that button for themselves, so the page can only find out when you press it. Until then its buttons stay.
 - **Playing nearby says what to do on a guest Wi-Fi:** devices often can't find each other there, but the room code and the link work.
 - **Backups of your settings and the list of a console backup are safely on the drive before older ones go.** A power cut at the wrong moment could leave an empty file.
+- **Payload downloads also work where github.com can't be reached.** That includes the offline sign-in for Remote Play, which stopped with "Sign-in did not run". The app then gets the same file from GitHub's other address, api.github.com, as it does for its own updates. The sign-in also says that only the computer needs internet for this, not the PS5. 中文：打不开 github.com 时，载荷下载（包括远程游玩的离线登录）会改用 GitHub 的另一个地址。
 
 ## 14.0.18
 

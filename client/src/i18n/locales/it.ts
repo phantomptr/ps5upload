@@ -11925,7 +11925,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "profile.np.use_file": "Usa invece un file…",
 "profile.np.fetch_web": "Impossibile ottenere np-fake-signin dalla sua pagina del progetto ({error}). Un file scaricato da te si può inviare solo dall'app desktop di PS5Upload: scarica {file} (l'ultima versione) da {page}, poi premi «Usa invece un file…» nella pagina Account dell'app desktop.",
 "profile.np.build_here": "Invia np-fake-signin {version} (build PS5), o una più recente se il progetto ce l'ha.",
-"profile.np.build_none": "Accedi scarica la build PS5 più recente di np-fake-signin dalla pagina del progetto.",
+"profile.np.build_none": "Accedi scarica la build PS5 più recente di np-fake-signin dalla pagina del progetto. Per questo serve internet solo a questo computer, non alla PS5.",
 "play_setup_check_title": "Dopo il riavvio: controllo dell'accesso",
 "play_setup_check_row_helper": "L'helper risponde",
 "play_setup_check_row_restarted": "La PS5 è stata riavviata dopo l'accesso",

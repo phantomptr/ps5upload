@@ -11931,7 +11931,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "profile.np.use_file": "改用文件…",
 "profile.np.fetch_web": "无法从项目页面获取 np-fake-signin（{error}）。自己下载的文件只能从 PS5Upload 桌面应用发送：从 {page} 下载 {file}（最新版本），然后在桌面应用的“账户”页面点“改用文件…”。",
 "profile.np.build_here": "发送 np-fake-signin {version}（PS5 版本）；如果项目有更新的版本，则发送更新的。",
-"profile.np.build_none": "“登录”会从项目页面获取 np-fake-signin 最新的 PS5 版本。",
+"profile.np.build_none": "“登录”会从项目页面获取 np-fake-signin 最新的 PS5 版本。这一步只需要这台电脑联网,PS5 不用联网。",
 "play_setup_check_title": "重启之后：正在检查登录",
 "play_setup_check_row_helper": "助手有响应",
 "play_setup_check_row_restarted": "登录之后 PS5 已重启",
