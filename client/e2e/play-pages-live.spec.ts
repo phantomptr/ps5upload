@@ -416,7 +416,8 @@ test("a start that fails says why, the same code works after Try again, and the 
   await page.getByTestId("me-passcode").fill("2468");
   await page.getByTestId("me-passcode-go").click();
   await expect(page.getByTestId("join-owner")).toBeVisible({ timeout: 45_000 });
-  expect(engineLog).not.toContain("2468");
+  // Not in a time stamp: those hit any four digits sooner or later.
+  expect(engineLog.replace(/\bts=\d+/g, "ts=")).not.toContain("2468");
   await ctx.close();
 });
 
