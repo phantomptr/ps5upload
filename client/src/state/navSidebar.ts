@@ -14,7 +14,7 @@
 
 import { create } from "zustand";
 
-import { cleanHidden, cleanPinned, isPinnableNav, MAX_PINNED } from "../layout/navItems";
+import { cleanHidden, cleanPinned, isPinnableNav, MAX_PINNED, storedHidden } from "../layout/navItems";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { registerSettingReload } from "../lib/liveSettings";
 
@@ -56,7 +56,7 @@ interface NavSidebarState {
   movePinned: (to: string, delta: number, shown?: readonly string[]) => void;
   /** Move a pinned screen to `index` (the sidebar's drag). */
   movePinnedTo: (to: string, index: number) => void;
-  /** Replace the lists — hydrating from the settings-file mirror. `pinned` left out (a file
+  /** Replace the lists, given as stored — hydrating from the settings-file mirror. `pinned` left out (a file
    *  from before pinning) keeps the current pins. */
   setAll: (
     hidden: readonly unknown[],
@@ -91,7 +91,7 @@ export const useNavSidebarStore = create<NavSidebarState>((set) => ({
   toggleHidden: (to) =>
     set((s) => {
       const hidden = flip(s.hidden, to);
-      safeSetItem(HIDDEN_KEY, JSON.stringify(hidden));
+      safeSetItem(HIDDEN_KEY, JSON.stringify(storedHidden(hidden)));
       return { hidden };
     }),
   toggleSection: (key) =>
@@ -131,7 +131,7 @@ export const useNavSidebarStore = create<NavSidebarState>((set) => ({
   setAll: (hiddenIn, closedIn, pinnedIn) => {
     const hidden = cleanHidden(strings(hiddenIn));
     const closedSections = strings(closedIn);
-    safeSetItem(HIDDEN_KEY, JSON.stringify(hidden));
+    safeSetItem(HIDDEN_KEY, JSON.stringify(storedHidden(hidden)));
     safeSetItem(CLOSED_KEY, JSON.stringify(closedSections));
     if (pinnedIn === undefined) {
       set({ hidden, closedSections });

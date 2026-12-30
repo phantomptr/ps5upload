@@ -12,6 +12,7 @@ import {
   filterNavItems,
   cleanPinned,
   cleanHidden,
+  storedHidden,
   NAV_MOVED,
   navMoved,
   pinnedNavItems,
@@ -355,7 +356,12 @@ describe("pinned screens", () => {
   it("keeps Play and Rooms among the pins and the hidden (#1431)", () => {
     expect(cleanPinned(["/files", "/rooms", "/play"])).toEqual(["/files", "/rooms", "/play"]);
     expect(pinnedNavItems(["/files", "/rooms"], false, false).map((i) => i.to)).toEqual(["/files", "/rooms"]);
-    expect(cleanHidden(["/cheats", "/play"])).toEqual(["/cheats", "/play"]);
+  });
+
+  it("counts a Play or Rooms hidden from this version on, not one saved before it", () => {
+    expect(cleanHidden(["/cheats", "/play", "/rooms"])).toEqual(["/cheats"]);
+    expect(storedHidden(["/cheats", "/play", "/rooms"])).toEqual(["/cheats", "/play#hidden", "/rooms#hidden"]);
+    expect(cleanHidden(storedHidden(["/cheats", "/play", "/rooms"]))).toEqual(["/cheats", "/play", "/rooms"]);
   });
 
   it("resolves pins in pin order, ignoring hidden, but not beta or platform rules", () => {

@@ -37,6 +37,12 @@ test.describe("the sidebar at 1280 px", () => {
     expect(await links(page)).not.toContain("/cheats");
   });
 
+  test("a Play hidden before 10.0 is not lost with this version", async ({ page }) => {
+    await open(page, { hidden: ["/cheats", "/play"] });
+    expect(await links(page)).toContain("/play");
+    expect(await links(page)).not.toContain("/cheats");
+  });
+
   test("Play and Rooms hide, stay in More, and come back from there", async ({ page }) => {
     await open(page, {});
     const side = page.getByTestId("desktop-sidebar");
@@ -100,7 +106,7 @@ test.describe("More on a 320 px phone", () => {
   test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
 
   test("Play and Rooms are listed, Pinned is above Bug Report, arrows reorder", async ({ page }) => {
-    await open(page, { hidden: ["/play"], pinned: ["/files", "/captures"] });
+    await open(page, { hidden: ["/play#hidden"], pinned: ["/files", "/captures"] });
     const main = page.locator("main");
     await expect(main.locator('a[href="/play"]')).toBeVisible();
     await expect(main.locator('a[href="/rooms"]')).toBeVisible();

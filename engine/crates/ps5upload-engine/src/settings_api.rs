@@ -420,7 +420,7 @@ const SETTINGS: &[Setting] = &[
         key: "ps5upload.desktop-sidebar.hidden.v1",
         kind: Kind::Doc,
         default: Default_::Null,
-        description: "The sidebar's hidden screens.",
+        description: "The sidebar's hidden screens. Play and Rooms are written \"/play#hidden\" and \"/rooms#hidden\".",
     },
     Setting {
         name: "games_hidden",

@@ -355,12 +355,29 @@ export function navMoved(to: string): string {
 }
 
 /**
+ * How a hidden Play or Rooms is stored. Before 10.0 Play could be hidden like any screen, and since
+ * then a saved "/play" did nothing; it could still be there. Only this spelling, written from 14.0.21
+ * on, hides them, so nobody loses Play to an old choice with the update. It is part of the value, so
+ * it holds wherever the list goes: other browsers, other devices, settings.json, a backup.
+ */
+const HIDDEN_AS: Readonly<Record<string, string>> = { "/play": "/play#hidden", "/rooms": "/rooms#hidden" };
+
+/** The hidden list as it is saved ({@link cleanHidden} reads it back). */
+export function storedHidden(hidden: readonly string[]): string[] {
+  return hidden.map((to) => HIDDEN_AS[to] ?? to);
+}
+
+/**
  * A stored hidden list made current: old routes become the screen that holds them now. A
  * screen made from several old ones stays hidden only if the user hid every one of them,
  * so nothing someone used disappears from the sidebar.
  */
 export function cleanHidden(list: readonly unknown[]): string[] {
-  const given = new Set(list.filter((v): v is string => typeof v === "string"));
+  const given = new Set(
+    list
+      .filter((v): v is string => typeof v === "string" && !(v in HIDDEN_AS))
+      .map((v) => Object.keys(HIDDEN_AS).find((to) => HIDDEN_AS[to] === v) ?? v),
+  );
   const out: string[] = [];
   for (const v of given) {
     const to = navMoved(v);
