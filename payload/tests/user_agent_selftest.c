@@ -283,7 +283,18 @@ static void test_protocol_scope_and_edit(void) {
     CHECK(smbd_user_agent_for_proto("ftp", "whatever\r\nbad", out, sizeof out) == 0 && out[0] == '\0');
 }
 
+static void test_pan_host(void) {
+    CHECK(smbd_user_agent_pan_host("d.pcs.baidu.com") && smbd_user_agent_pan_host("allall02.baidupcs.com"));
+    CHECK(smbd_user_agent_pan_host("baidupcs.com") && !smbd_user_agent_pan_host("notbaidupcs.com"));
+    CHECK(!smbd_user_agent_pan_host("baidupcs.com.example.org") && !smbd_user_agent_pan_host("pan.baidu.com"));
+    CHECK(!smbd_user_agent_pan_host("") && !smbd_user_agent_pan_host(NULL));
+    CHECK(!strcmp(smbd_user_agent_for_host("", "d.pcs.baidu.com"), "pan.baidu.com"));
+    CHECK(!strcmp(smbd_user_agent_for_host(NULL, "nas.local"), "ps5upload"));
+    CHECK(!strcmp(smbd_user_agent_for_host("Mine/1.0", "d.pcs.baidu.com"), "Mine/1.0"));
+}
+
 int main(void) {
+    test_pan_host();
     test_normalize();
     test_reject_bytes();
     test_json();

@@ -654,11 +654,10 @@ mod tests {
         let mut dav = conn("Living room", Protocol::Webdavs);
         dav.user_agent = Some("  MyDav/1.0 (PC)  ".into());
         let first = s.add(dav, pw("hunter2")).unwrap();
-        let plain = s.add(conn("Plain", Protocol::Webdav), Secret::None).unwrap();
-        assert_eq!(
-            first.conn.user_agent.as_deref(),
-            Some("MyDav/1.0 (PC)")
-        );
+        let plain = s
+            .add(conn("Plain", Protocol::Webdav), Secret::None)
+            .unwrap();
+        assert_eq!(first.conn.user_agent.as_deref(), Some("MyDav/1.0 (PC)"));
         assert!(plain.conn.user_agent.is_none());
         assert_eq!(plain.conn.webdav_user_agent(), DEFAULT_USER_AGENT);
         let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
@@ -722,7 +721,7 @@ mod tests {
             Protocol::Sftp,
             Protocol::Nfs,
         ] {
-            let mut other = conn("Other", protocol);
+            let mut other = conn("Other", protocol.clone());
             other.user_agent = Some("must-not-be-saved".into());
             let added = s.add(other, Secret::None).unwrap();
             assert!(added.conn.user_agent.is_none(), "{protocol:?}");
@@ -736,7 +735,8 @@ mod tests {
         stale.protocol = Protocol::Ftp;
         s.update(&stale.id, stale.clone(), None).unwrap();
         assert!(s.get(&stale.id).unwrap().0.user_agent.is_none());
-        assert_eq!(s.get(&stale.id).unwrap().1, pw("still-secret"));
+        // Another protocol is another machine (same_machine): the saved secret is dropped.
+        assert_eq!(s.get(&stale.id).unwrap().1, Secret::None);
         let raw = std::fs::read_to_string(dir.join("connections.json")).unwrap();
         assert!(!raw.contains("must-not-be-saved"), "{raw}");
         assert!(!raw.contains("stale-direct-update"), "{raw}");

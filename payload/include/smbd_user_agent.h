@@ -76,6 +76,28 @@ static inline const char *smbd_user_agent_value(const char *configured) {
     return configured && configured[0] ? configured : SMBD_USER_AGENT_DEFAULT;
 }
 
+/* The name Baidu's cloud storage wants for a file of more than about 20 MB. A WebDAV server that
+ * shows such storage (OpenList, AList) redirects a read to Baidu's servers, which refuse every
+ * other name. (The engine: PAN_USER_AGENT in remote/webdav_fs.rs.) */
+#define SMBD_USER_AGENT_PAN "pan.baidu.com"
+
+/* `host`: lower case, without the port. */
+static inline int smbd_user_agent_pan_host(const char *host) {
+    static const char *const names[] = { "baidupcs.com", "pcs.baidu.com" };
+    size_t n = host ? strlen(host) : 0, i;
+    for (i = 0; i < sizeof names / sizeof names[0]; i++) {
+        size_t k = strlen(names[i]);
+        if (n >= k && !strcmp(host + n - k, names[i]) && (n == k || host[n - k - 1] == '.')) return 1;
+    }
+    return 0;
+}
+
+/* The name for a request to `host`: the person's own, else the one that server wants. */
+static inline const char *smbd_user_agent_for_host(const char *configured, const char *host) {
+    if (configured && configured[0]) return configured;
+    return smbd_user_agent_pan_host(host) ? SMBD_USER_AGENT_PAN : SMBD_USER_AGENT_DEFAULT;
+}
+
 /* Whether a stored value is emitted in JSONL / a daemon request. Empty means the default and is
  * omitted; a non-empty value on any other protocol is never emitted. */
 static inline int smbd_user_agent_emit(const char *proto, const char *configured) {

@@ -326,7 +326,7 @@ static int head_text(dav_t *d, const dav_origin_t *origin, int auth_allowed, cha
         }
     }
     {
-        const char *ua = smbd_user_agent_value(d->c.user_agent);
+        const char *ua = smbd_user_agent_for_host(d->c.user_agent, origin->host);
         k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept-Encoding: identity\r\n%s%s%s%s",
                      method, target, host, ua, al ? "Authorization: " : "", al ? auth : "", al ? "\r\n" : "",
                      extra ? extra : "");

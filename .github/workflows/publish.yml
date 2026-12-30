@@ -34,7 +34,7 @@ name: publish
 # See https://securitylab.github.com/research/github-actions-untrusted-input/
 on:
   push:
-    tags: ['v*', '!v*-alist*']
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:

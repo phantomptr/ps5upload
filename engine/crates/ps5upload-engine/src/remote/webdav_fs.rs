@@ -7,14 +7,12 @@
 //! in the connection's start folder, and the browser walks down from there. Nothing here
 //! writes file contents.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::http_digest::Auth;
-use super::store::{
-    normalize_webdav_user_agent, Connection, Protocol, Secret, DEFAULT_USER_AGENT,
-};
+use super::store::{normalize_webdav_user_agent, Connection, Protocol, Secret, DEFAULT_USER_AGENT};
 use super::{Entry, Page, RemoteError, RemoteFile, RemoteFs};
 
 /// One request that is not a file's bytes (a listing, a delete, a rename), and how long a
@@ -123,6 +121,9 @@ pub struct WebdavFs {
     auth: Arc<Auth>,
     /// Connection-level User-Agent for every request, including redirected reads.
     user_agent: String,
+    /// Reads end at Baidu's servers, which want their own name ([`PAN_USER_AGENT`]). Shared by the
+    /// connection's files, so only its first read is asked twice.
+    pan: Arc<AtomicBool>,
     pages: super::Pages,
 }
 
@@ -203,6 +204,7 @@ impl WebdavFs {
             host: hostport,
             auth: Arc::new(auth),
             user_agent,
+            pan: Arc::default(),
             pages: Default::default(),
         };
         // Signing in = one PROPFIND of the start folder (or the root).
@@ -239,6 +241,7 @@ impl WebdavFs {
                 host: self.host.clone(),
                 auth: Arc::clone(&self.auth),
                 user_agent: self.user_agent.clone(),
+                pan: Arc::clone(&self.pan),
             }),
             path: normal(path),
             size,
@@ -808,6 +811,32 @@ struct WebdavInner {
     host: String,
     auth: Arc<Auth>,
     user_agent: String,
+    pan: Arc<AtomicBool>,
+}
+
+/// The name Baidu's cloud storage wants for a file of more than about 20 MB. A WebDAV server that
+/// shows such storage (OpenList, AList) sends the reader to Baidu's servers for the bytes, and those
+/// refuse every other name.
+const PAN_USER_AGENT: &str = "pan.baidu.com";
+
+fn is_pan_host(host: &str) -> bool {
+    let h = host.to_ascii_lowercase();
+    // The tests' second server.
+    if cfg!(test) && h == "localhost" {
+        return true;
+    }
+    ["baidupcs.com", "pcs.baidu.com"].iter().any(|d| {
+        h.strip_suffix(d)
+            .is_some_and(|p| p.is_empty() || p.ends_with('.'))
+    })
+}
+
+/// Whether to ask again as [`PAN_USER_AGENT`]: Baidu's own server refused the default name. A name
+/// the person set for the connection is theirs.
+fn pan_refused(user_agent: &str, status: u16, answered_by: Option<&str>) -> bool {
+    user_agent == DEFAULT_USER_AGENT
+        && (400..500).contains(&status)
+        && answered_by.is_some_and(is_pan_host)
 }
 
 /// Whether a 206's `Content-Range` (when it has one) starts where the read asked. A server or a
@@ -851,7 +880,14 @@ impl RemoteFile for WebdavFile {
                 let mut req = inner
                     .agent
                     .get(&url)
-                    .header("User-Agent", inner.user_agent.clone())
+                    .header(
+                        "User-Agent",
+                        if inner.pan.load(Ordering::Relaxed) {
+                            PAN_USER_AGENT
+                        } else {
+                            &inner.user_agent
+                        },
+                    )
                     .header("Range", format!("bytes={offset}-{end}"));
                 if let Some(a) = inner.auth.header("GET", &url) {
                     req = req.header("Authorization", a);
@@ -860,6 +896,17 @@ impl RemoteFile for WebdavFile {
             };
             let mut resp = send()?;
             if resp.status().as_u16() == 401 && inner.auth.renew(challenges(&resp)) {
+                resp = send()?;
+            }
+            let answered_by = ureq::ResponseExt::get_uri(&resp).host().map(str::to_string);
+            if !inner.pan.load(Ordering::Relaxed)
+                && pan_refused(
+                    &inner.user_agent,
+                    resp.status().as_u16(),
+                    answered_by.as_deref(),
+                )
+            {
+                inner.pan.store(true, Ordering::Relaxed);
                 resp = send()?;
             }
             // Of a packed answer they would be the packed file's.
@@ -958,6 +1005,7 @@ impl RemoteFs for WebdavFs {
             auth: Arc::clone(&self.auth),
             pages: Default::default(),
             user_agent: self.user_agent.clone(),
+            pan: Arc::clone(&self.pan),
         };
         Ok(self.file(path, size, Some(ask)))
     }
@@ -1616,9 +1664,7 @@ mod tests {
                     "<D:resourcetype/><D:getcontentlength>{size}</D:getcontentlength>"
                 ));
             }
-            out.push_str(
-                "</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>",
-            );
+            out.push_str("</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>");
         }
         out.push_str("</D:multistatus>");
         out
@@ -1639,10 +1685,7 @@ mod tests {
         if first > end {
             return dav_reply("416 Range Not Satisfiable", "", b"");
         }
-        let extra = format!(
-            "Content-Range: bytes {first}-{end}/{}\r\n",
-            data.len()
-        );
+        let extra = format!("Content-Range: bytes {first}-{end}/{}\r\n", data.len());
         dav_reply("206 Partial Content", &extra, &data[first..=end])
     }
 
@@ -1672,9 +1715,7 @@ mod tests {
             }
             // GET lets ureq follow its own redirect. Both hops must carry the configured UA.
             ("GET", "/dav/a.txt") => {
-                let location = format!(
-                    "Location: http://127.0.0.1:{port}/dav/redirected.txt\r\n"
-                );
+                let location = format!("Location: http://127.0.0.1:{port}/dav/redirected.txt\r\n");
                 dav_reply("302 Found", &location, b"")
             }
             ("GET", "/dav/redirected.txt") => dav_file_reply(req),
@@ -1770,7 +1811,8 @@ mod tests {
                     match listener.accept() {
                         Ok((mut stream, _)) => {
                             stream.set_nonblocking(false).unwrap();
-                            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                            let _ =
+                                stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                             if let Some(req) = read_loopback_request(&mut stream) {
                                 let reply = loopback_dav_reply(&req, port);
                                 worker_seen.lock().unwrap().push(req);
@@ -1800,11 +1842,124 @@ mod tests {
 
     impl Drop for DavLoopback {
         fn drop(&mut self) {
-            self.stop
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
+        }
+    }
+
+    /// OpenList in front of Baidu's storage: the share sends a read on to Baidu's server, which
+    /// refuses every name but its own. Asked once more, and from then on with that name at once.
+    #[tokio::test]
+    async fn a_read_sent_on_to_baidu_uses_the_name_it_wants() {
+        use std::io::{Read, Write};
+        let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listen.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for c in listen.incoming() {
+                let Ok(mut c) = c else { return };
+                let log = Arc::clone(&log);
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") {
+                        if c.read(&mut b).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        head.push(b[0]);
+                    }
+                    let head = String::from_utf8(head).unwrap();
+                    let field = |n: &str| {
+                        head.lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase().strip_prefix(n).map(str::to_string)
+                            })
+                            .unwrap_or_default()
+                    };
+                    let agent = field("user-agent: ");
+                    let pan = field("host: ").starts_with("localhost");
+                    let line = head.lines().next().unwrap().to_string();
+                    log.lock().unwrap().push((
+                        pan,
+                        agent.clone(),
+                        !field("authorization: ").is_empty(),
+                    ));
+                    let answer = if line.starts_with("PROPFIND") {
+                        let b = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/g.pkg</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>8</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+                        format!("HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())
+                    } else if !pan {
+                        format!("HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/file?sign=a%2Fb\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    } else if agent != "pan.baidu.com" {
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .into()
+                    } else {
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-7/8\r\nContent-Length: 8\r\nConnection: close\r\n\r\nthe game".into()
+                    };
+                    let _ = c.write_all(answer.as_bytes());
+                });
+            }
+        });
+        let mut conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port,
+            share: String::new(),
+            user: "me".into(),
+            start_path: "/alias".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        };
+        let secret = Secret::Password {
+            password: "hunter2".into(),
+        };
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        let file = fs.open("/dav/g.pkg").await.unwrap();
+        seen.lock().unwrap().clear();
+        assert_eq!(file.read_at(0, 8).await.unwrap(), b"the game");
+        assert_eq!(file.read_at(0, 8).await.unwrap(), b"the game");
+        let got = std::mem::take(&mut *seen.lock().unwrap());
+        let agents: Vec<(bool, &str)> = got.iter().map(|(p, a, _)| (*p, a.as_str())).collect();
+        assert_eq!(
+            agents,
+            [
+                (false, "ps5upload"),
+                (true, "ps5upload"),
+                (false, "pan.baidu.com"),
+                (true, "pan.baidu.com"),
+                (false, "pan.baidu.com"),
+                (true, "pan.baidu.com")
+            ]
+        );
+        // The share's sign-in never goes to the other server.
+        assert!(
+            got.iter().all(|(pan, _, signed)| !(*pan && *signed)),
+            "{got:?}"
+        );
+
+        // A name the person chose is used as it is, and the refusal is told.
+        conn.user_agent = Some("Mine/1.0".into());
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        let file = fs.open("/dav/g.pkg").await.unwrap();
+        seen.lock().unwrap().clear();
+        assert!(file.read_at(0, 8).await.is_err());
+        assert!(seen.lock().unwrap().iter().all(|(_, a, _)| a == "mine/1.0"));
+
+        for (host, pan) in [
+            ("d.pcs.baidu.com", true),
+            ("allall02.baidupcs.com", true),
+            ("BaiduPCS.com", true),
+            ("notbaidupcs.com", false),
+            ("baidupcs.com.example.org", false),
+            ("pan.baidu.com", false),
+        ] {
+            assert_eq!(is_pan_host(host), pan, "{host}");
         }
     }
 
@@ -1833,7 +1988,10 @@ mod tests {
             .entries
             .iter()
             .any(|e| e.name == "a.txt" && !e.is_dir));
-        assert!(listed.entries.iter().any(|e| e.name == "newdir" && e.is_dir));
+        assert!(listed
+            .entries
+            .iter()
+            .any(|e| e.name == "newdir" && e.is_dir));
         let file = fs.open("/dav/a.txt").await.unwrap();
         assert_eq!(file.read_at(1, 4).await.unwrap(), vec![1, 2, 3, 4]);
 
@@ -1885,7 +2043,7 @@ mod tests {
                 .iter()
                 .filter(|r| r.method == "PROPFIND" && r.target == "/alias")
                 .count()
-            >= 2
+                >= 2
         );
         // The redirected GET really was followed and served on the second hop.
         assert!(calls.contains(&("GET", "/dav/redirected.txt")));
@@ -1904,11 +2062,7 @@ mod tests {
 
     #[tokio::test]
     async fn every_request_uses_its_connections_custom_user_agent_across_redirects() {
-        exercise_loopback_user_agent(
-            Some("  LivingRoom/2.7 (PC)  "),
-            "LivingRoom/2.7 (PC)",
-        )
-        .await;
+        exercise_loopback_user_agent(Some("  LivingRoom/2.7 (PC)  "), "LivingRoom/2.7 (PC)").await;
     }
 
     #[tokio::test]

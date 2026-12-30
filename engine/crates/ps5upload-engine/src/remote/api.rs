@@ -733,11 +733,18 @@ mod tests {
             let mut body = webdav_form("nas", None, "/dav");
             body.connection.user_agent = Some(unsafe_value.into());
             let response = parse_body(body).err().expect("must be refused");
-            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{unsafe_value:?}");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{unsafe_value:?}"
+            );
         }
         let longest = "A".repeat(super::super::store::MAX_USER_AGENT_LEN);
         let body = webdav_form("nas", None, "/dav");
-        assert_eq!(parsed(body, Some(&longest)).user_agent, Some(longest.clone()));
+        assert_eq!(
+            parsed(body, Some(&longest)).user_agent,
+            Some(longest.clone())
+        );
         let mut body = webdav_form("nas", None, "/dav");
         body.connection.user_agent = Some(format!("{longest}A"));
         assert!(parse_body(body).is_err());
@@ -945,7 +952,7 @@ mod tests {
 
     #[tokio::test]
     async fn webdav_user_agent_is_connection_local_persistent_and_editing_reconnects() {
-        let r = remote_with(MemFs::new(&[("/a", b"x")]), None);
+        let r = remote_with(MemFs::new(&[("/dav/a", b"x")]), None);
         let dav = |name: &str, user_agent: Option<&str>| {
             let mut connection = json!({
                 "name": name, "protocol": "webdavs", "host": "nas.example",
@@ -956,7 +963,8 @@ mod tests {
             }
             form(json!({"connection": connection, "password": "hunter2"}))
         };
-        let added = body(add_connection(&r, dav("Living room", Some("  MyDav/1.0 (PC)  "))).await).await;
+        let added =
+            body(add_connection(&r, dav("Living room", Some("  MyDav/1.0 (PC)  "))).await).await;
         assert_eq!(added["user_agent"], "MyDav/1.0 (PC)");
         assert_eq!(added["has_secret"], true);
         assert!(!added.to_string().contains("hunter2"), "{added}");
@@ -966,11 +974,16 @@ mod tests {
         assert!(!listed.to_string().contains("hunter2"), "{listed}");
         assert_eq!(
             r.store.get(&id).unwrap().1,
-            Secret::Password { password: "hunter2".into() }
+            Secret::Password {
+                password: "hunter2".into()
+            }
         );
 
         let opened = r.pool.fs(&r.store, &id).await.unwrap();
-        assert!(Arc::ptr_eq(&opened, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert!(Arc::ptr_eq(
+            &opened,
+            &r.pool.fs(&r.store, &id).await.unwrap()
+        ));
         assert_eq!(r.pool.connects(), 1);
 
         // The draft Test uses its own value, does not save it or disturb the saved session.
@@ -978,8 +991,14 @@ mod tests {
         draft.id = Some(id.clone());
         let tested = body(test_form(&r, draft).await).await;
         assert_eq!(tested["ok"], true, "{tested}");
-        assert_eq!(r.store.get(&id).unwrap().0.user_agent.as_deref(), Some("MyDav/1.0 (PC)"));
-        assert!(Arc::ptr_eq(&opened, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert_eq!(
+            r.store.get(&id).unwrap().0.user_agent.as_deref(),
+            Some("MyDav/1.0 (PC)")
+        );
+        assert!(Arc::ptr_eq(
+            &opened,
+            &r.pool.fs(&r.store, &id).await.unwrap()
+        ));
         assert_eq!(r.pool.connects(), 1);
 
         // Saving a changed value without retyping the password keeps the secret, and the next
@@ -991,10 +1010,15 @@ mod tests {
         assert_eq!(edited["has_secret"], true);
         assert_eq!(
             r.store.get(&id).unwrap().1,
-            Secret::Password { password: "hunter2".into() }
+            Secret::Password {
+                password: "hunter2".into()
+            }
         );
         let next = r.pool.fs(&r.store, &id).await.unwrap();
-        assert!(!Arc::ptr_eq(&opened, &next), "changed UA must not reuse the old session");
+        assert!(
+            !Arc::ptr_eq(&opened, &next),
+            "changed UA must not reuse the old session"
+        );
         assert_eq!(r.pool.connects(), 2);
 
         // A rejected edit changes nothing and keeps the session usable.
@@ -1003,11 +1027,19 @@ mod tests {
         let refused = update_connection(&r, &id, invalid).await;
         assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
         let refused = body(refused).await;
-        assert_eq!(refused["error"], "User-Agent must not contain control characters.");
+        assert_eq!(
+            refused["error"],
+            "User-Agent must not contain control characters."
+        );
         assert!(!refused.to_string().contains("hunter2"), "{refused}");
         let stored = r.store.get(&id).unwrap();
         assert_eq!(stored.0.user_agent.as_deref(), Some("MyDav/2.0"));
-        assert_eq!(stored.1, Secret::Password { password: "hunter2".into() });
+        assert_eq!(
+            stored.1,
+            Secret::Password {
+                password: "hunter2".into()
+            }
+        );
         assert!(Arc::ptr_eq(&next, &r.pool.fs(&r.store, &id).await.unwrap()));
         assert_eq!(r.pool.connects(), 2);
 
@@ -1032,9 +1064,17 @@ mod tests {
             let stored = r.store.get(&id).unwrap();
             assert!(stored.0.user_agent.is_none());
             assert_eq!(stored.0.webdav_user_agent(), "ps5upload");
-            assert_eq!(stored.1, Secret::Password { password: "hunter2".into() });
+            assert_eq!(
+                stored.1,
+                Secret::Password {
+                    password: "hunter2".into()
+                }
+            );
             let reopened = r.pool.fs(&r.store, &id).await.unwrap();
-            assert!(!Arc::ptr_eq(&latest, &reopened), "a reset UA must also replace its session");
+            assert!(
+                !Arc::ptr_eq(&latest, &reopened),
+                "a reset UA must also replace its session"
+            );
             latest = reopened;
             assert_eq!(r.pool.connects(), 4 + index);
         }
@@ -1043,8 +1083,16 @@ mod tests {
         // Bad drafts and bad additions are rejected at the boundary and save nothing.
         let mut bad_draft = dav("Draft", Some("bad\nAgent"));
         bad_draft.id = Some(id.clone());
-        assert_eq!(test_form(&r, bad_draft).await.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(add_connection(&r, dav("Bad add", Some("bad\0Agent"))).await.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            test_form(&r, bad_draft).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            add_connection(&r, dav("Bad add", Some("bad\0Agent")))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
         assert_eq!(r.store.list().len(), 1);
 
         // A non-WebDAV form ignores the field even if it contains invalid header bytes.
