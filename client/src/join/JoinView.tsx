@@ -1584,11 +1584,9 @@ export function JoinView({
                 ? tr("join_full_to_play", undefined, "Tap full screen to play with the on-screen controller.")
                 : (
                   <span className="flex flex-col">
-                    <span>{tr("join_pad_none", undefined, "Connect a controller (USB or Bluetooth) and press any button.")}</span>
-                    <span className="text-white/60" data-testid="join-pad-keys">
-                      {tr("join_pad_keys", undefined, "Or use the keyboard: WASD move, arrows D-pad, Enter ✕, Backspace ○, Q □, E △, Tab Options.")}
-                    </span>
-                    {offerPad && (
+                    {/* Only a PlayStation Portal is offered the on-screen one, and it has a controller to
+                        play with already: reported once a button is pressed (#1358). */}
+                    {offerPad ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -1596,11 +1594,18 @@ export function JoinView({
                           // In the app the controller is over the full-screen picture only.
                           if (inApp && !full) void toggleFull();
                         }}
-                        className="mt-1.5 min-h-11 self-start rounded-full bg-white px-3 font-medium text-black"
+                        className="min-h-11 self-start rounded-full bg-white px-3 font-medium text-black"
                         data-testid="join-pad-on-screen"
                       >
                         {tr("rp_touch_show", undefined, "Show the on-screen controller")}
                       </button>
+                    ) : (
+                      <>
+                        <span>{tr("join_pad_none", undefined, "Connect a controller (USB or Bluetooth) and press any button.")}</span>
+                        <span className="text-white/60" data-testid="join-pad-keys">
+                          {tr("join_pad_keys", undefined, "Or use the keyboard: WASD move, arrows D-pad, Enter ✕, Backspace ○, Q □, E △, Tab Options.")}
+                        </span>
+                      </>
                     )}
                   </span>
                 )}

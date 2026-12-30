@@ -100,6 +100,10 @@ test.describe("a PlayStation Portal", () => {
     await join(page);
     await expect(offer(page)).toBeVisible();
     await expect(onScreen(page)).toHaveCount(0);
+    // It has a controller: nothing about connecting one. PS stays: the device may keep its own.
+    await expect(page.getByTestId("join-pad")).not.toContainText("Connect a controller");
+    await expect(page.getByTestId("join-pad-keys")).toHaveCount(0);
+    await expect(page.getByTestId("join-ps").first()).toBeAttached();
     // It stays while the other buttons are hidden: there is nothing else to press.
     await expect(page.getByTestId("join-show-controls")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("join-pad")).toHaveCSS("opacity", "1");
