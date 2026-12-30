@@ -40,8 +40,8 @@ pub(crate) trait Console {
     fn read_save(&self, host: &str, entry: &SaveEntry, tmp: &Path) -> Result<(), String>;
     /// Whose save it is, and what its folders are named after.
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner;
-    /// The comment of a backup zip (which PS5 and user it is from).
-    fn note(&self, host: &str, user: u32) -> String;
+    /// The comment of a backup zip of `entry` (which PS5 and user it is from, `save_about`).
+    fn note(&self, host: &str, entry: &SaveEntry) -> String;
     /// The console's drives and files, for the PS5 drive copies.
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a>;
     /// What the console folder `path` holds now (`save_folders::signature`); Err when it can't
@@ -71,8 +71,8 @@ impl Console for Live {
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner {
         local::owner_of(host, entry, arrange)
     }
-    fn note(&self, host: &str, user: u32) -> String {
-        local::backup_note(local::console_identity(host).as_deref(), Some(user))
+    fn note(&self, host: &str, entry: &SaveEntry) -> String {
+        crate::save_about::of(host, entry).note()
     }
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a> {
         Box::new(crate::save_backup_console::Live(host))
@@ -525,6 +525,7 @@ impl Dest for LocalDest {
             let _ = std::fs::remove_file(&tmp);
             return Sent::Failed(format!("write {}: {e}", dest.display()));
         }
+        crate::save_about::write_beside(&dest);
         let name = dest
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -829,7 +830,7 @@ impl Ctx<'_, '_> {
                             || self.console.read_save(host, entry, tmp),
                         );
                         read.and_then(|()| {
-                            let note = self.console.note(host, entry.user_id as u32);
+                            let note = self.console.note(host, entry);
                             zip_folder_noted(tmp, &entry.title_id, &zip, &note)
                                 .map_err(|e| format!("zip: {e:#}"))
                         })
@@ -1927,8 +1928,15 @@ mod tests {
                 console: self.id.borrow().clone(),
             }
         }
-        fn note(&self, _host: &str, user: u32) -> String {
-            local::backup_note(self.id.borrow().as_deref(), Some(user))
+        fn note(&self, _host: &str, e: &SaveEntry) -> String {
+            crate::save_about::About {
+                console: self.id.borrow().clone(),
+                user: Some(e.user_id as u32),
+                title_id: Some(e.title_id.clone()),
+                firmware: Some("13.60".into()),
+                ..Default::default()
+            }
+            .note()
         }
         fn drive<'a>(&'a self, _host: &'a str) -> Box<dyn Drive + 'a> {
             Box::new(DriveRef(&self.drive))
@@ -2435,9 +2443,9 @@ mod tests {
         );
         assert_eq!(c.reads.get() - reads, 2);
         assert_eq!(out.summary.places[&Place::Share].verified, 2);
-        // The drive, which had them, did not get them again.
+        // The drive, which had them, did not get them again (each with its about file).
         assert_eq!(out.summary.places[&Place::Drive].verified, 66);
-        assert_eq!(*c.drive.uploads.borrow(), 66);
+        assert_eq!(*c.drive.uploads.borrow(), 2 * 66);
         assert_eq!(on_share(&fs).len(), 2);
     }
 

@@ -322,6 +322,9 @@ pub(crate) fn copy_one(
     if let Err(e) = send_checked(c, zip, &folder, &dest) {
         return Outcome::Failed(format!("{file}: {e}"));
     }
+    if kind == Kind::Encrypted {
+        put_about(c, crate::save_about::text_of(zip), &dest);
+    }
     // Older copies go only once the new one is there and checked, counted in both layouts.
     // Only this PS5's own: a drive moved between consoles holds the other's too.
     let files = match kind {
@@ -333,10 +336,35 @@ pub(crate) fn copy_one(
         let path = layout::join(&root, &old.rel());
         if path != dest {
             let _ = c.delete(&path);
+            // Only one that is there: a delete of nothing is an error on the console.
+            if let Some(about) = crate::save_about::file_of(&path)
+                .filter(|a| files.iter().any(|f| layout::join(&root, &f.rel()) == *a))
+            {
+                let _ = c.delete(&about);
+            }
         }
     }
     local::note_shared_left(&root, &files, title_id, user, tag, console);
     Outcome::Copied(dest)
+}
+
+/// Writes what the backup at `backup` on the console is (`text`, `save_about`) in a small file
+/// beside it. One that can't be written is only logged.
+pub(crate) fn put_about(c: &dyn Drive, text: Option<String>, backup: &str) {
+    let (Some(text), Some(at)) = (text, crate::save_about::file_of(backup)) else {
+        return;
+    };
+    let sent = make_temp_dir("about").and_then(|tmp| {
+        let file = tmp.join("about.json");
+        let r = std::fs::write(&file, text)
+            .map_err(|e| e.to_string())
+            .and_then(|()| c.upload(&file, &at));
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+        r
+    });
+    if let Err(e) = sent {
+        crate::log_warn!("save backup: {at} was not written: {e}");
+    }
 }
 
 /// Sends the local file `zip` to `dest` in the console folder `folder` and compares it there; one
@@ -1312,6 +1340,34 @@ pub(crate) mod tests {
         assert!(crate::save_openable::send_beside(&bad, &copy, usb).is_err());
         assert!(bad.files.borrow().is_empty());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// What a backup is lies beside it on the drive too, and goes when the backup is pruned.
+    #[test]
+    fn a_backup_on_the_drive_has_its_about_file_until_it_is_pruned() {
+        let fake = with_m2();
+        let folder = title_folder("/mnt/ext0", T).unwrap();
+        let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
+        for day in ["17", "18"] {
+            let (tmp, zip) =
+                backup_zip(&format!("PPSA01234_user00000001_2026-11-{day}_101500.zip"));
+            let about = crate::save_about::About {
+                user: Some(1),
+                firmware: Some("14.42".into()),
+                ..Default::default()
+            };
+            std::fs::create_dir_all(tmp.join("b").join(T)).unwrap();
+            std::fs::write(tmp.join("b").join(T).join("sdimg_x"), b"x").unwrap();
+            ps5upload_core::save_archive::zip_folder_noted(&tmp.join("b"), T, &zip, &about.note())
+                .unwrap();
+            let got = copies.copy(&fake, "h", &alex(), &zip);
+            assert!(matches!(got, Outcome::Copied(_)), "{got:?}");
+            let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+        }
+        let files = fake.files.borrow();
+        let about = format!("{folder}/PPSA01234_user00000001_2026-11-18_101500.about.json");
+        assert!(String::from_utf8_lossy(&files[&about]).contains("14.42"));
+        assert_eq!(files.len(), 2, "{:?}", files.keys());
     }
 
     #[test]

@@ -786,7 +786,7 @@ export default function SavesScreen() {
       // savemgr's view of the save and the cross-tool resigner format.
       await saveArchiveBackupFinalize(tempDir, entry.title_id);
       // 4) Zip the cleaned `<scratch>/<title_id>/` → user-picked .zip.
-      const note = await saveBackupApi.note(hostOf(host.trim()), entry.user_id >>> 0);
+      const note = await saveBackupApi.note(hostOf(host.trim()), entry.user_id >>> 0, entry.title_id);
       const savedTo = await saveArchiveZip(tempDir, entry.title_id, destZip ?? "", destZipName, note);
       pushNotification(
         "success",
@@ -951,7 +951,7 @@ export default function SavesScreen() {
       // the zip never needs to leave the temp dir before it's uploaded).
       const zipName = `${entry.title_id}.zip`;
       const hostZip = `${tempDir}/${zipName}`;
-      const note = await saveBackupApi.note(hostOf(backupHost), entry.user_id >>> 0);
+      const note = await saveBackupApi.note(hostOf(backupHost), entry.user_id >>> 0, entry.title_id);
       await saveArchiveZip(tempDir, entry.title_id, hostZip, zipName, note);
       // 4) Size the zip (via the scratch dir listing) and confirm the USB
       // target has room for it. Best-effort: an unreadable size or an

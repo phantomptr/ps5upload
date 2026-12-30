@@ -458,11 +458,11 @@ export const saveBackupApi = {
   }) =>
     call<{ ok: boolean }>("/restore-file", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** What to write in a backup zip the app makes itself, so a restore can tell which PS5 and user
-   *  it came from. "" when that can't be said: a backup is never held up for it. */
-  note: async (addr: string, userId: number) =>
+   *  it came from, and what game, firmware and app it is of. "" when that can't be said: a backup is never held up for it. */
+  note: async (addr: string, userId: number, titleId: string) =>
     (
       await call<{ note: string }>(
-        `/note?addr=${encodeURIComponent(addr)}&user_id=${userId}`,
+        `/note?addr=${encodeURIComponent(addr)}&user_id=${userId}&title_id=${encodeURIComponent(titleId)}`,
       ).catch(() => ({ note: "" }))
     ).note,
   /** Back up a game's save now, while it may be running: a copy taken only while the save sits

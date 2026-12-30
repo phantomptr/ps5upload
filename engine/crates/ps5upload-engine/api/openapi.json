@@ -64519,7 +64519,7 @@
     },
     "/api/save-backup/note": {
       "get": {
-        "description": "`GET /api/save-backup/note?addr=&user_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
+        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
         "parameters": [
           {
             "in": "query",
@@ -64540,6 +64540,18 @@
             "schema": {
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "The game, for its name and ID in the comment. An older app leaves it out.",
+            "in": "query",
+            "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -64660,7 +64672,7 @@
     },
     "/api/save-backup/openable": {
       "post": {
-        "description": "`POST /api/save-backup/openable` `{addr, folder, backup}` — the openable copy of a backup just\nmade to a drive of the PS5 (Saves › Back up to USB), beside it: `{openable: {made, why?}}`,\nnull when they are switched off or the save needs none. Never an error for a save that can't\nbe opened: the backup itself is there.",
+        "description": "`POST /api/save-backup/openable` `{addr, folder, backup}` — what goes beside a backup just made\nto a drive of the PS5 (Saves › Back up to USB): the small file saying what it is\n(`save_about`), and its openable copy: `{openable: {made, why?}}`,\nnull when they are switched off or the save needs none. Never an error for a save that can't\nbe opened: the backup itself is there.",
         "requestBody": {
           "content": {
             "application/json": {

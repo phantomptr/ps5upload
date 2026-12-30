@@ -112,6 +112,20 @@ pub struct BesideBody {
     pub backup: String,
 }
 
+/// The save in the folder `path` (`/user/home/<8 hex>/<savedata…>/<TITLE>`), of any kind.
+fn entry_of(path: String) -> SaveEntry {
+    let mut parts = path.split('/').skip(3);
+    let user = parts.next().and_then(|h| u32::from_str_radix(h, 16).ok());
+    SaveEntry {
+        title_id: path.rsplit('/').next().unwrap_or_default().to_string(),
+        user_id: user.unwrap_or(0) as i32,
+        path,
+        size: 0,
+        mtime: 0,
+        kind: String::new(),
+    }
+}
+
 /// Whether `backup` can be a backup on a drive of the console: a plain full path of a `.zip`
 /// under `/mnt/` or `/data/`.
 fn backup_path_ok(backup: &str) -> bool {
@@ -125,8 +139,9 @@ fn backup_path_ok(backup: &str) -> bool {
             .all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
-/// `POST /api/save-backup/openable` `{addr, folder, backup}` — the openable copy of a backup just
-/// made to a drive of the PS5 (Saves › Back up to USB), beside it: `{openable: {made, why?}}`,
+/// `POST /api/save-backup/openable` `{addr, folder, backup}` — what goes beside a backup just made
+/// to a drive of the PS5 (Saves › Back up to USB): the small file saying what it is
+/// (`save_about`), and its openable copy: `{openable: {made, why?}}`,
 /// null when they are switched off or the save needs none. Never an error for a save that can't
 /// be opened: the backup itself is there.
 pub async fn post_beside(Json(b): Json<BesideBody>) -> Response {
@@ -137,14 +152,13 @@ pub async fn post_beside(Json(b): Json<BesideBody>) -> Response {
     let r = tokio::task::spawn_blocking(move || {
         let host = b.addr.trim();
         let folder = b.folder.trim().trim_end_matches('/').to_string();
-        let entry = SaveEntry {
-            title_id: folder.rsplit('/').next().unwrap_or_default().to_string(),
-            user_id: 0,
-            path: folder,
-            size: 0,
-            mtime: 0,
-            kind: String::new(),
-        };
+        let entry = entry_of(folder);
+        let note = crate::save_about::of(host, &entry).note();
+        let text = serde_json::from_str(&note)
+            .ok()
+            .and_then(|n| crate::save_about::text(&n));
+        let live = crate::save_backup_console::Live(host);
+        crate::save_backup_console::put_about(&live, text, &backup);
         asked(local::settings().asked_openable, &entry, || {
             put_beside(host, &entry, &backup)
         })
@@ -280,6 +294,13 @@ mod tests {
         let ps4 = save("ps4", "/user/home/1/savedata/CUSA01234");
         let no = asked(true, &ps4, || panic!("opened")).unwrap();
         assert!(!no.made && no.why.unwrap().contains("PS4 save"));
+    }
+
+    #[test]
+    fn a_save_folder_says_whose_save_of_which_game_it_is() {
+        let e = entry_of("/user/home/9abcdef0/savedata_prospero/PPSA01234".into());
+        assert_eq!((e.title_id.as_str(), e.user_id as u32), (T, 0x9abc_def0));
+        assert_eq!(layout::platform_of(&e), Some(Platform::Ps5));
     }
 
     #[test]

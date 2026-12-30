@@ -171,6 +171,7 @@ mod rp_live_ts;
 mod rp_replay;
 mod rp_stream_api;
 mod rp_user_watch;
+mod save_about;
 mod save_backup;
 mod save_backup_console;
 mod save_backup_pass;

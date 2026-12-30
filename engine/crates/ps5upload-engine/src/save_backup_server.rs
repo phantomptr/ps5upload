@@ -807,6 +807,24 @@ pub(crate) async fn store_verified_with(
         crate::log_warn!("save backup to server: no checksum file for {target}: {e}");
     }
     let _ = std::fs::remove_file(&sum_file);
+    // And what it is, to read there; the zip's comment says the same.
+    let about_file = scratch.with_extension("about.json");
+    if let (Some(text), Some(at)) = (
+        crate::save_about::text_of(zip),
+        crate::save_about::file_of(&target),
+    ) {
+        let sent = match std::fs::write(&about_file, text) {
+            Ok(()) => fs
+                .put_file(&at, &about_file, &quiet_progress())
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = sent {
+            crate::log_warn!("save backup to server: {at} was not written: {e}");
+        }
+        let _ = std::fs::remove_file(&about_file);
+    }
     // Older backups go only once the new one is there and checked, counted in both layouts.
     // The backup is made by now: a listing that fails prunes nothing there this time, and does
     // not fail the backup (it would be sent again at the next look, a second copy beside this).
@@ -821,6 +839,9 @@ pub(crate) async fn store_verified_with(
         }
         let _ = fs.remove_file(&p).await;
         let _ = fs.remove_file(&sidecar(&p)).await;
+        if let Some(about) = crate::save_about::file_of(&p) {
+            let _ = fs.remove_file(&about).await;
+        }
     }
     local::note_shared_left(folder, &files, title_id, user_id, tag, console);
     Ok(Verified {

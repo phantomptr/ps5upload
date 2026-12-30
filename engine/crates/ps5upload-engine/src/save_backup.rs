@@ -924,7 +924,7 @@ fn back_up_one_sparing(
             "{}{st}.zip",
             auto_backup_stem(&entry.title_id, user)
         ));
-        let note = backup_note(console_identity(host).as_deref(), Some(user));
+        let note = crate::save_about::of(host, entry).note();
         // Zipped under a temporary name and moved into place once whole: a zip cut short (the
         // app closed, the disk full) never takes a backup's name, where restore would list it
         // and prune would count it.
@@ -937,6 +937,7 @@ fn back_up_one_sparing(
             let _ = std::fs::remove_file(&part);
             return Err(format!("zip: {e}"));
         }
+        crate::save_about::write_beside(&dest);
         // Older backups go only once the new one is there, so a failed zip never costs one;
         // counted in both layouts of the folder.
         let mut spared = vec![dest.as_path()];
@@ -1082,7 +1083,7 @@ fn prune_local_sparing(
     for old in layout::to_prune(&files, title_id, user, tag, keep, console, &mine) {
         let p = local_path(dir, &old.rel());
         if !spared.contains(&real(&p)) {
-            let _ = std::fs::remove_file(p);
+            crate::save_about::remove(&p);
         }
     }
     if console.is_some() {
@@ -1102,7 +1103,7 @@ fn arrangement_for(dir: &str) -> Arrange {
 }
 
 /// The local users of the console at `host`, by account ID, with their names. Kept a while.
-fn user_name(host: &str, user: u32) -> Option<String> {
+pub(crate) fn user_name(host: &str, user: u32) -> Option<String> {
     type Seen = BTreeMap<String, (BTreeMap<u32, String>, std::time::Instant)>;
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
     let seen = SEEN.get_or_init(Mutex::default);
@@ -1127,7 +1128,7 @@ fn user_name(host: &str, user: u32) -> Option<String> {
 }
 
 /// The name of `title_id` on the console at `host`, for its folder. Kept a while (found or not).
-fn game_name(host: &str, title_id: &str) -> Option<String> {
+pub(crate) fn game_name(host: &str, title_id: &str) -> Option<String> {
     type Seen = BTreeMap<(String, String), (Option<String>, std::time::Instant)>;
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
     let seen = SEEN.get_or_init(Mutex::default);
@@ -3907,17 +3908,33 @@ pub struct NoteQuery {
     #[serde(alias = "console", alias = "host")]
     pub addr: String,
     pub user_id: u32,
+    /// The game, for its name and ID in the comment. An older app leaves it out.
+    #[serde(default)]
+    pub title_id: Option<String>,
 }
 
-/// `GET /api/save-backup/note?addr=&user_id=` — the comment for a backup zip the app writes itself
+/// `GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself
 /// (Saves › Back up, Save to USB), so a restore can tell where it came from.
 pub async fn get_note(Query(q): Query<NoteQuery>) -> Response {
     let host = q.addr.trim().to_string();
-    let console = tokio::task::spawn_blocking(move || console_identity(&host))
-        .await
-        .ok()
-        .flatten();
-    Json(json!({ "note": backup_note(console.as_deref(), Some(q.user_id)) })).into_response()
+    let title = q.title_id.unwrap_or_default().trim().to_ascii_uppercase();
+    let note = tokio::task::spawn_blocking(move || {
+        if !plain(&title) {
+            return backup_note(console_identity(&host).as_deref(), Some(q.user_id));
+        }
+        let entry = SaveEntry {
+            title_id: title,
+            user_id: q.user_id as i32,
+            path: String::new(),
+            size: 0,
+            mtime: 0,
+            kind: String::new(),
+        };
+        crate::save_about::of(&host, &entry).note()
+    })
+    .await
+    .unwrap_or_default();
+    Json(json!({ "note": note })).into_response()
 }
 
 /// Where a decrypted export goes.
