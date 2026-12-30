@@ -30,8 +30,8 @@ export interface SaveBackupSettings {
   game_names?: boolean;
   /** By user: each automatic backup of a PS5 save also leaves a decrypted copy. */
   decrypted_copy?: boolean;
-  /** Backups the person starts also keep a copy that another PS5 can open. An engine before
-   *  14.0.21 leaves it out (it makes none). */
+  /** Backups the person starts also keep a copy for other PS5s (the save's own files). An engine
+   *  before 14.0.21 leaves it out (it makes none). */
   asked_openable?: boolean;
   /** Folders on the PS5 backed up with the saves (#899). An engine before 12.6.20 leaves it out
    *  (it can't). */
@@ -41,7 +41,7 @@ export interface SaveBackupSettings {
 /** `by_game`: `<TITLE>/<file>`; `by_user`: `<name>_<id>/Encrypted/<PS5|PS4>/<TITLE>/<file>`. */
 export type BackupLayout = "by_game" | "by_user";
 
-/** What became of the copy that another PS5 can open, of a backup the person started. */
+/** What became of the copy for other PS5s, of a backup the person started. */
 export interface OpenableCopy {
   made: boolean;
   why?: string;
@@ -59,8 +59,8 @@ export interface LooseSave {
   user: string | null;
 }
 
-/** What a reset of the PS5 would do to one save: `none`: no backup away from the internal drive;
- *  `old`: it changed after its last one; `sealed`: no copy that another PS5 can open. */
+/** What a reset of the PS5 would do to one save: `none`: no backup away from the PS5; `old`: it
+ *  changed after its last one; `sealed`: backed up as it is now, without a copy for other PS5s. */
 export interface ResetSave {
   title_id: string;
   user_id: number;
@@ -74,6 +74,10 @@ export interface ResetCheck {
   saves: ResetSave[];
   /** Places that could not be looked at: backups there are not counted. */
   unread: { place: string; why: string }[];
+  /** Drives of the PS5 whose backups are left out because a reset can take them too: its M.2. */
+  not_counted?: string[];
+  /** Why the PS5's clock could not be read; null when it was. */
+  clock_unread?: string | null;
 }
 
 /** What the decrypted copies made with the backups did. */
@@ -497,16 +501,24 @@ export const saveBackupApi = {
    *  (`on_console`) or on the engine's computer. `cut`: not every folder was looked at. */
   loose: (req: { addr: string; path: string; on_console: boolean }) =>
     call<{ found: LooseSave[]; cut: boolean }>("/loose", { ...LONG, method: "POST", body: JSON.stringify(req) }),
-  /** Put such files into a user's save of `title_id`, as a backup from another PS5 goes in. */
+  /** Put such files into a user's save of `title_id`, as a backup from another PS5 goes in. The
+   *  files are refused when they say they are of another game; `game` is the one they name. */
   looseRestore: (req: { addr: string; path: string; on_console: boolean; title_id: string; to_user: number }) =>
-    call<{ ok: boolean; to: string }>("/loose/restore", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+    call<{ ok: boolean; to: string; game?: { title_id: string; name: string } }>("/loose/restore", {
+      ...LONG,
+      method: "POST",
+      body: JSON.stringify(req),
+    }),
   /** What to write in a backup zip the app makes itself, so a restore can tell which PS5 and user
    *  it came from, and what game, firmware and app it is of. "" when that can't be said: a
-   *  backup is never held up for it. */
-  note: async (addr: string, userId: number, titleId: string) =>
+   *  backup is never held up for it. With `folder` (the save's folder on the PS5) it also says
+   *  what the save is now, so ask BEFORE reading the save: one written to meanwhile then shows
+   *  as changed in "Before you reset this PS5". */
+  note: async (addr: string, userId: number, titleId: string, folder?: string) =>
     (
       await call<{ note: string }>(
-        `/note?addr=${encodeURIComponent(addr)}&user_id=${userId}&title_id=${encodeURIComponent(titleId)}`,
+        `/note?addr=${encodeURIComponent(addr)}&user_id=${userId}&title_id=${encodeURIComponent(titleId)}` +
+          (folder ? `&folder=${encodeURIComponent(folder)}` : ""),
       ).catch(() => ({ note: "" }))
     ).note,
   /** Back up a game's save now, while it may be running: a copy taken only while the save sits
@@ -516,9 +528,10 @@ export const saveBackupApi = {
   /** Back up one user's save of a game now, every part of it (a snapshot while it runs). */
   now: (req: { addr: string; title_id: string; user_id: number }) =>
     call<{ ok: boolean; file: string; openable?: OpenableCopy | null }>("/now", { ...LONG, method: "POST", body: JSON.stringify(req) }),
-  /** Beside a backup just made to a drive of the PS5 (`backup`, its path there): the copy of the
-   *  save folder `folder` that another PS5 can open. Null: switched off, or the save needs none. */
-  openableBeside: async (req: { addr: string; folder: string; backup: string }) =>
+  /** Beside a backup just made to a drive of the PS5 (`backup`, its path there): the small file
+   *  that says what it is (`note`: the comment written into the backup), and the copy of the save
+   *  folder `folder` for other PS5s. Null: switched off, or the save needs none. */
+  openableBeside: async (req: { addr: string; folder: string; backup: string; note?: string }) =>
     (
       await call<{ openable: OpenableCopy | null }>("/openable", {
         ...LONG,

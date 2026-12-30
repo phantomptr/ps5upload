@@ -1,5 +1,5 @@
 // "Before you reset this PS5" in Backup & Restore: which saves a reset would lose, and which have
-// no copy that another PS5 can open. The engine looks (save_reset_check.rs); nothing is changed.
+// no copy for other PS5s. The engine looks (save_reset_check.rs); nothing is changed.
 import { useState, type ReactNode } from "react";
 import { ShieldCheck } from "lucide-react";
 
@@ -27,6 +27,7 @@ export function ResetCheckResult({
   const tr = useTr();
   const of = (state: ResetSave["state"]) => check.saves.filter((s) => s.state === state);
   const [none, old, sealed] = [of("none"), of("old"), of("sealed")];
+  const notCounted = check.not_counted ?? [];
   const fix = tr("cb_reset_fix", undefined, "Back these saves up below or in Save Data, then check again.");
   const list = (saves: ResetSave[], hint: string) => (
     <>
@@ -45,25 +46,49 @@ export function ResetCheckResult({
     <div className="mt-3 space-y-2" data-testid="cb-reset-result">
       {none.length > 0 && (
         <ErrorCard
-          title={tr("cb_reset_none", { n: none.length }, "No backup away from the internal drive: {n}")}
+          title={tr("cb_reset_none", { n: none.length }, "No backup found outside this PS5: {n}")}
           detail={list(none, fix)}
         />
       )}
       {old.length > 0 && (
         <ErrorCard
-          title={tr("cb_reset_old", { n: old.length }, "Changed since the last backup: {n}")}
+          title={tr("cb_reset_old", { n: old.length }, "The last backup may be older than the save: {n}")}
           detail={list(old, fix)}
         />
       )}
       {sealed.length > 0 && (
         <WarningCard
-          title={tr("cb_reset_sealed", { n: sealed.length }, "Backed up, but without a copy that other PS5s can open: {n}")}
+          title={tr("cb_reset_sealed", { n: sealed.length }, "Backed up, but without a copy for other PS5s: {n}")}
           detail={list(
             sealed,
             sealed.some((s) => s.title_id.startsWith("CUSA"))
               ? `${fix} ${tr("cb_reset_ps4", undefined, "PS4 saves can't have such a copy.")}`
               : fix,
           )}
+        />
+      )}
+      {notCounted.length > 0 && (
+        <WarningCard
+          title={tr(
+            "cb_reset_m2",
+            { drive: notCounted.join(", ") },
+            "Backups on the PS5's M.2 drive ({drive}) aren't counted",
+          )}
+          detail={tr(
+            "cb_reset_m2_why",
+            undefined,
+            "A reset can erase that drive too. Sony's advice is to take it out first. Keep a backup on a USB drive or on this computer as well.",
+          )}
+        />
+      )}
+      {check.clock_unread && (
+        <WarningCard
+          title={tr(
+            "cb_reset_clock",
+            undefined,
+            "The PS5's clock couldn't be read, so the times of older backups couldn't be checked against it. If you aren't sure of a save, back it up again.",
+          )}
+          detail={<span className="break-words">{check.clock_unread}</span>}
         />
       )}
       {check.unread.length > 0 && (
@@ -85,10 +110,15 @@ export function ResetCheckResult({
           title={
             check.saves.length === 0
               ? tr("saves_none_title", undefined, "No saves on this PS5.")
+              : tr("cb_reset_ok", { n: check.saves.length }, "All {n} saves are backed up as they are now, with a copy for other PS5s.")
+          }
+          detail={
+            check.saves.length === 0
+              ? undefined
               : tr(
-                  "cb_reset_ok",
-                  { n: check.saves.length },
-                  "All {n} saves are backed up as they are now, with a copy that other PS5s can open.",
+                  "saves_openable_note",
+                  undefined,
+                  "The copy for other PS5s holds the save's own files. On another PS5 it can only go into a save of the same game that the user there already has. Games that give every save a name of its own can't take it. Not tried on a real PS5 yet.",
                 )
           }
         />

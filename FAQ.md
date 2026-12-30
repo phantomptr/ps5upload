@@ -3617,9 +3617,10 @@ they have saved any PS5 game on that PS5 before.
 
 Good to know:
 
-- **Different firmware:** we don't know if it works. A backup may not open on a PS5 with another
-  firmware; then only its copy for other PS5s helps. Or it opens and the game still doesn't accept
-  the save. If the game says the save is
+- **Different firmware:** we don't know if it works. What we measured is a save made on one PS5
+  opening on another when both ran firmware 13.60. A backup may not open on a PS5 with another
+  firmware; then only its copy for other PS5s is left to try, and that hasn't been tried on a real
+  PS5 either. Or it opens and the game still doesn't accept the save. If the game says the save is
   corrupted, close it and restore the backup made just before (**Restore…**, "Before a shared save"
   or "Before a copy").
 - **The game** must have the same title ID (PPSA number) on both PS5s.
@@ -3632,36 +3633,57 @@ Good to know:
 
 **Q: Will my save backup still help when the PS5 it is from is reset or gone?**
 
-A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. Whether one
-with other firmware can is not known. So backups you start yourself (**Back up now**, **Save to
-USB**, and **Backup & Restore**) also keep a copy that other PS5s can open: the save's own files, in
-a second `.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be
-added after that PS5 is reset. This is new and not tried on a real PS5 yet.
+It may. A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. What
+we measured: a sealed save made on one PS5 opened on another when both ran firmware 13.60. Between
+two different firmwares nobody has tried. So backups you start yourself (**Back up now**, **Save to
+USB**, and **Backup & Restore**) also keep a copy for other PS5s: the save's own files, in a second
+`.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be added after
+that PS5 is reset. The copy is new, and putting one into a save has not been tried on a real PS5
+yet.
 
 - **Restoring** uses the sealed backup first. If the PS5 can't open it, the copy is used by itself.
-  It can only go into a save the user already has: start the game once as that user, save, close it,
-  then restore. The save there is backed up first and put back if anything fails.
+  It can only go into a save of the same game that the user already has: start the game once as
+  that user, save, close it, then restore. The save there is backed up first and put back if
+  anything fails.
+- **Games that give every save a name of its own** can't take the copy: the user on the other PS5
+  never has a save of the same name for the files to go into. For such a game only the sealed
+  backup is left, on a PS5 that can open it.
 - **No copy is made** of PS4 saves, while the game runs, or if the PS5 can't open the save. The
   backup is made all the same, and the app says that the copy is missing.
 - **Automatic backups** make one only if you turned on **Also save a decrypted copy of each backup**
   (with the folder layout **By user**).
-- **Anyone with the copy can load the save**, so don't share it. To make none, switch off **Backups
-  you start yourself also keep a copy that other PS5s can open** in **Save Data › Backup settings**.
+- **With an older helper on the PS5** no copy is made, by a backup you start or an automatic one:
+  that helper writes a save back when it reads one. The app says so. Send the helper again, then
+  back up again.
+- **The copy is not locked to your PS5 or account**, so don't share it. To make none, switch off
+  **Backups you start yourself also keep a copy for other PS5s** in **Save Data › Backup
+  settings**.
 
 **Before you reset the PS5**, open **Backup & Restore › Back up** and press **Check the saves**. It
-lists saves with no backup away from the PS5's internal drive, saves that changed after their last
-backup, and saves with no copy for other PS5s. It looks in your backup folders, on the network share,
-on the USB or M.2 drives you save to, and in the folder you last chose there. Backups anywhere else
-are not counted, such as one made with **Back up to a .zip on this computer** into another folder.
+lists saves with no backup found outside the PS5, saves whose last backup may be older than the
+save, and saves with no copy for other PS5s. It looks in your backup folders, on the network share,
+on the USB drives you save to, and in the folder you last chose there.
+
+- **The M.2 drive is not counted.** A reset can erase it too, and Sony's advice is to take it out
+  first. Keep a backup on a USB drive or on this computer as well.
+- **A USB drive that isn't plugged in** is named as a place that couldn't be looked at.
+- **Backups anywhere else are not counted**, such as one made with **Back up to a .zip on this
+  computer** into another folder.
+- **Older backups are compared by their time.** A backup made with this version notes what the save
+  was, so the check knows whether the save changed since. For an older backup it compares times
+  and lists the save again when it can't be sure: back it up once more.
 
 **Save files that are in no backup** (names starting with `sdimg_`, copied by hand for example): in
 **Save Data**, press **Restore from a USB backup…**, then **Look on the drive** or **Look on this
 computer…**. The game is shown if a folder is named after its ID (such as `PPSA01234`); otherwise
 you say which game it is. The PS5 opens them first, away from your saves. If it can't, nothing
-changes. Such files have no copy for other PS5s. PS4 saves can't be restored this way.
+changes. If the files say they are from another game than the one you picked, the app names that
+game and changes nothing. Such files have no copy for other PS5s. PS4 saves can't be restored this
+way.
 
-Each backup also notes the game, the firmware of the PS5, the user and the app version, in a small
-text file beside it that ends in `.about.json`. An older backup has neither, and works as before.
+Each backup also notes the game, the firmware of the PS5, the user, the app version, and the save's
+time and size when it was made, in a small text file beside it that ends in `.about.json`. An older
+backup has neither, and works as before.
 
 **Q: Where does an Android save backup go?**
 

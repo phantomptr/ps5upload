@@ -48,7 +48,7 @@ export function exportDests(
 
 /** "Folder layout: By game / By user" for a backup place (the backup folder, the network share)
  *  and its PS5 drive copy, with the by-user extras: the game's name in its folder, and a decrypted
- *  copy with each backup (which opens on any PS5, so it says so). */
+ *  copy with each backup (which is not locked to a PS5, so it says so). */
 export function BackupLayoutChoice({
   settings,
   status,

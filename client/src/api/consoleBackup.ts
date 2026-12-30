@@ -19,7 +19,7 @@ export interface BackupOutcome {
   item: string;
   result: "done" | "failed" | "needs_save";
   detail?: string;
-  /** A save that was backed up, but why without a copy that another PS5 can open. */
+  /** A save that was backed up, but why without a copy for other PS5s. */
   no_openable?: string;
 }
 

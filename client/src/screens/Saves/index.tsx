@@ -944,6 +944,9 @@ export default function SavesScreen() {
       // 1) Scratch dir + pull the PS5 save folder, same as handleDownload.
       task = beginTask({ kind: "save-backup", origin: "saves", label: tr("saves_task_backup_usb", { id: entry.title_id }, "Save backup {id} to USB"), consoleId: backupHost });
       tempDir = await saveArchiveMakeTemp(entry.title_id);
+      // The backup's note, asked before the save is read: it says what the save is now, so one
+      // written to while it is copied shows as changed in "Before you reset this PS5".
+      const note = await saveBackupApi.note(hostOf(backupHost), entry.user_id >>> 0, entry.title_id, entry.path);
       const jobId = await startTransferDownload(entry.path, tempDir, addr, "folder");
       await waitForJob(jobId);
       // 2) Format-aware cleanup (strip sdimg_ prefix, drop emulator
@@ -953,7 +956,6 @@ export default function SavesScreen() {
       // the zip never needs to leave the temp dir before it's uploaded).
       const zipName = `${entry.title_id}.zip`;
       const hostZip = `${tempDir}/${zipName}`;
-      const note = await saveBackupApi.note(hostOf(backupHost), entry.user_id >>> 0, entry.title_id);
       await saveArchiveZip(tempDir, entry.title_id, hostZip, zipName, note);
       // 4) Size the zip (via the scratch dir listing) and confirm the USB
       // target has room for it. Best-effort: an unreadable size or an
@@ -987,7 +989,7 @@ export default function SavesScreen() {
       usbBackedUp(backupHost, entry);
       // The backup is there: whatever comes of the copy for other PS5s never fails it.
       const openable = await saveBackupApi
-        .openableBeside({ addr: hostOf(backupHost), folder: entry.path, backup: remoteZip })
+        .openableBeside({ addr: hostOf(backupHost), folder: entry.path, backup: remoteZip, note })
         .catch((e) => ({ made: false, why: humanizeCaught(e) }));
       pushNotification(
         "success",
@@ -1255,16 +1257,18 @@ export default function SavesScreen() {
       consoleId: restoreHost,
     });
     try {
-      await saveBackupApi.looseRestore({
+      const done = await saveBackupApi.looseRestore({
         addr: hostOf(restoreHost),
         path: p.file.path,
         on_console: p.where === "drive",
         title_id: p.titleId,
         to_user: t.uid >>> 0,
       });
+      // The game the save files themselves name, when they name one.
       pushNotification(
         "success",
         withConsolePrefix(restoreHost, tr("saves_notif_restored", { id: p.titleId }, "Restored {id}")),
+        done.game?.name ? { body: done.game.name } : undefined,
       );
     } catch (e) {
       task.fail(e);

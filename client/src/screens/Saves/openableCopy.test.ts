@@ -15,10 +15,10 @@ describe("openableCopyOf", () => {
 describe("openableMissing", () => {
   it("says why a backup has no copy for other PS5s, and nothing when it has one or none was wanted", () => {
     expect(openableMissing({ made: false, why: "the game is running" }, tr as never)).toBe(
-      "Backed up, but without a copy that other PS5s can open: the game is running",
+      "Backed up, but without a copy for other PS5s: the game is running",
     );
     expect(openableMissing({ made: false }, tr as never)).toBe(
-      "Backed up, but without a copy that other PS5s can open",
+      "Backed up, but without a copy for other PS5s",
     );
     expect(openableMissing({ made: true }, tr as never)).toBeNull();
     // Switched off, or an engine from before these copies.
