@@ -42,8 +42,18 @@
 #include "smbd_log.h"
 #include "smbd_serve.h"
 
+/* The line the daemon's log gets at its start about the session threads' stack (serve_log_stack). */
+static char g_stack_line[240];
+static int g_stack_lines;
+
 void smbd_log(const char *fmt, ...) {
     va_list ap;
+    if (strstr(fmt, "session threads")) {
+        va_start(ap, fmt);
+        vsnprintf(g_stack_line, sizeof g_stack_line, fmt, ap);
+        va_end(ap);
+        g_stack_lines++;
+    }
     if (!getenv("SERVE_TEST_LOG")) return;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -515,6 +525,11 @@ int main(void) {
     } else {
         CHECK(this_thread_stack() == 0); /* only where the size cannot be read */
     }
+    /* ... and the daemon's log is told that size once, at its start: here it is taken */
+    serve_log_stack();
+    if (g_stack_lines != 1 || !strstr(g_stack_line, "ask for a 256 KiB stack: taken"))
+        fprintf(stderr, "  the stack line (%d): %s\n", g_stack_lines, g_stack_line);
+    CHECK(g_stack_lines == 1 && strstr(g_stack_line, "ask for a 256 KiB stack: taken") != NULL);
     http(si.port, "HEAD", target, NULL, &r);
     CHECK(r.status == 200 && strstr(r.head, "Content-Length: 5255225") && strstr(r.head, "Accept-Ranges: bytes"));
     resp_free(&r);

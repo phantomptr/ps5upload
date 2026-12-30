@@ -912,10 +912,15 @@ static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, co
     at = (size_t)snprintf(req, 4096, "{\"op\":\"install\",\"%s\":\"", key);
     at += webui_json_escape(req + at, 4096 - at, path, strlen(path));
     if (at + 128 < 4096) {
-        int talked;
+        int talked, wait_s = webui_api_install_wait_s();
+        long long asked_at = now_ms();
+        char line[200];
         snprintf(req + at, 4096 - at, "\",\"name_hint\":\"%s\"}", hint);
         /* Only the install answer uses the configurable long wait; hello/stop and job polls stay short. */
-        talked = daemon_talk_wait(req, reply, REPLY_MAX, webui_api_install_wait_s(), install_wait_tick, c);
+        talked = daemon_talk_wait(req, reply, REPLY_MAX, wait_s, install_wait_tick, c);
+        /* for a bug report: how this wait ended and how long it was (one line per install) */
+        install_wait_line(line, sizeof line, talked, now_ms() - asked_at, wait_s);
+        fprintf(stderr, "%s\n", line);
         if (talked == INSTALL_WAIT_STOPPED) {
             say(c, "pkg_install_cancelled");
         } else if (talked != INSTALL_WAIT_ANSWER) {

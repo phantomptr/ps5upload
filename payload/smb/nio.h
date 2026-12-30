@@ -25,17 +25,33 @@ typedef enum {
     NIO_TO_HOME = 2,   /* a redirect from a server at home: never loopback, link-local or multicast */
 } nio_reach_t;
 
+/* What the rule turned away of the addresses a name led to, for the log. */
+typedef struct {
+    int n;        /* how many addresses */
+    unsigned why; /* NIO_NOT_*: the kinds they were */
+} nio_turned_t;
+enum {
+    NIO_NOT_LOOPBACK = 1,  /* this machine's loopback */
+    NIO_NOT_LINKLOCAL = 2, /* a link-local address */
+    NIO_NOT_UNSPEC = 4,    /* the unspecified address */
+    NIO_NOT_MULTICAST = 8, /* a multicast or the broadcast address */
+    NIO_NOT_PRIVATE = 16,  /* a private address (NIO_TO_PUBLIC) */
+    NIO_NOT_OWN = 32,      /* this console's own public address (NIO_TO_PUBLIC): seen once the
+                            * connection was made, which was dropped before anything was sent */
+    NIO_NOT_UNREAD = 64,   /* an address that could not be read */
+};
+
 /* nio_connect, to an address `reach` allows. The address judged is each one the name leads to, as
  * it is about to be connected to (never the name), so a name with a public and a loopback address
- * reaches the public one only. *turned (may be NULL): how many addresses the rule turned away;
- * with none left to try the answer is XE_UNREACHABLE. */
+ * reaches the public one only. *turned (may be NULL): the addresses the rule turned away; with
+ * none left to try the answer is XE_UNREACHABLE. */
 int nio_connect_to(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel,
-                   nio_reach_t reach, int *turned);
+                   nio_reach_t reach, nio_turned_t *turned);
 /* The same for a resolver's answer the caller holds (nio_connect_to's second half; the self-test
  * hands it a name with several addresses). */
 struct addrinfo;
 int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, const volatile int *cancel,
-                      nio_reach_t reach, int *turned);
+                      nio_reach_t reach, nio_turned_t *turned);
 /* 1 when the connection was made to an address at home: not a public one, or this console's own. */
 int nio_home(const nio_t *c);
 /* 1 when the connection is to this machine itself: both of its ends have the same address. */

@@ -291,7 +291,8 @@ static void test_reach(void) {
                                                  "::ffff:127.0.0.1"};
     uint16_t lp = 0, pub = 0, nas = 0, mine = 0, gone = 0;
     int ll = listen_local(&lp), lpub = listen_local(&pub), lnas = listen_local(&nas), lmine = listen_local(&mine);
-    int lgone = listen_local(&gone), turned = -1, fd, rc;
+    int lgone = listen_local(&gone), fd, rc;
+    nio_turned_t turned = {-1, 0};
     nio_t *c = NULL;
     size_t i;
     CHECK(ll >= 0 && lpub >= 0 && lnas >= 0 && lmine >= 0 && lgone >= 0);
@@ -325,7 +326,7 @@ static void test_reach(void) {
     for (i = 0; i < sizeof loopback_names / sizeof loopback_names[0]; i++) {
         nio_reach_t reach;
         for (reach = NIO_TO_PUBLIC; reach <= NIO_TO_HOME; reach++) {
-            turned = -1;
+            turned.n = -1;
             rc = nio_connect_to(&c, loopback_names[i], lp, 2000, NULL, reach, &turned);
             if (rc == 0 || c) fprintf(stderr, "  connected to %s as a redirect (reach %d)\n", loopback_names[i], (int)reach);
             CHECK(rc != 0 && c == NULL);
@@ -339,30 +340,32 @@ static void test_reach(void) {
         }
     }
     /* where the name did resolve, the rule is what turned it away */
-    turned = -1;
-    CHECK(nio_connect_to(&c, "127.0.0.1", lp, 2000, NULL, NIO_TO_HOME, &turned) == XE_UNREACHABLE && turned == 1);
-    turned = -1;
-    CHECK(nio_connect_to(&c, "localhost", lp, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned >= 1);
+    turned.n = -1;
+    CHECK(nio_connect_to(&c, "127.0.0.1", lp, 2000, NULL, NIO_TO_HOME, &turned) == XE_UNREACHABLE && turned.n == 1);
+    CHECK(turned.why == NIO_NOT_LOOPBACK); /* and the log is told which kind of address it was */
+    turned.n = -1;
+    CHECK(nio_connect_to(&c, "localhost", lp, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned.n >= 1);
 
     /* A server on the internet: reached from either kind of server, and it is not at home. */
-    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 0);
+    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned.n == 0);
     if (c) {
         CHECK(nio_home(c) == 0);
         nio_close(c);
         c = NULL;
     }
-    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned == 0);
+    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned.n == 0);
     if (c) nio_close(c);
     c = NULL;
     while ((fd = waiting(lpub)) >= 0) close(fd);
 
     /* A NAS at home: only from a server at home. */
-    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned == 1);
+    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned.n == 1);
+    CHECK(turned.why == NIO_NOT_PRIVATE);
     CHECK(c == NULL);
     fd = waiting(lnas);
     CHECK(fd < 0);
     if (fd >= 0) close(fd);
-    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned == 0);
+    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned.n == 0);
     if (c) {
         CHECK(nio_home(c) == 1);
         nio_close(c);
@@ -375,7 +378,8 @@ static void test_reach(void) {
     /* The console's own address on the internet. That it is the console's own shows only once the
      * connection is made (both ends have it): it is dropped at once with nothing sent, by a reset
      * (to the console's loader, an ordinary close would mean "that was all of it"). */
-    CHECK(nio_connect_to(&c, "127.0.0.1", mine, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned == 1);
+    CHECK(nio_connect_to(&c, "127.0.0.1", mine, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned.n == 1);
+    CHECK(turned.why == NIO_NOT_OWN);
     CHECK(c == NULL);
     fd = waiting(lmine);
     if (fd >= 0) { /* the system may also have thrown the reset connection away before it was taken */
@@ -401,11 +405,11 @@ static void test_reach(void) {
         struct addrinfo ai[2];
         struct sockaddr_in sa[2];
         two_addresses(ai, sa, pub, lp);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 0);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned.n == 0);
         if (c) nio_close(c);
         c = NULL;
         two_addresses(ai, sa, lp, pub);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 1);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned.n == 1);
         if (c) nio_close(c);
         c = NULL;
         fd = waiting(ll);
@@ -414,24 +418,29 @@ static void test_reach(void) {
         while ((fd = waiting(lpub)) >= 0) close(fd);
         /* its public address does not answer: the loopback one is still not tried instead */
         two_addresses(ai, sa, gone, lp);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned == 1);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned.n == 1);
         CHECK(c == NULL);
         two_addresses(ai, sa, gone, lp);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_HOME, &turned) != 0 && turned == 1);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_HOME, &turned) != 0 && turned.n == 1);
         CHECK(c == NULL);
         fd = waiting(ll);
         CHECK(fd < 0);
         if (fd >= 0) close(fd);
         /* a public and a home address, from a server on the internet: the home one is left alone */
         two_addresses(ai, sa, gone, nas);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned == 1);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned.n == 1);
+        CHECK(turned.why == NIO_NOT_PRIVATE);
+        /* both kinds at once are both named */
+        two_addresses(ai, sa, lp, nas);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned.n == 2);
+        CHECK(turned.why == (NIO_NOT_LOOPBACK | NIO_NOT_PRIVATE));
         CHECK(c == NULL);
         fd = waiting(lnas);
         CHECK(fd < 0);
         if (fd >= 0) close(fd);
         /* the saved server: every address is tried, as before */
         two_addresses(ai, sa, gone, lp);
-        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_ANY, &turned) == 0 && turned == 0);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_ANY, &turned) == 0 && turned.n == 0 && turned.why == 0);
         if (c) nio_close(c);
         c = NULL;
         fd = waiting(ll);

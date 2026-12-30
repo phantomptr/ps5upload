@@ -1985,13 +1985,17 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
         struct timespec t0, now;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
-        for (int looks = 0, asked = 1;; looks++) {
+        int looks = 0, asked = 1;
+        long long waited = 0;
+        unregister_ask_t why = UNREGISTER_ASK_NOT_WATCHED;
+        for (;; looks++) {
             clock_gettime(CLOCK_MONOTONIC, &now);
-            long long waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
-            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS &&
-                unregister_ask_again(out, seen.package, asked, install_all, seen.appdb_known && seen.appdb_row,
-                                     &watch)) {
+            waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+            /* the rule's answer at every look, for the log; it is acted on from the sixth */
+            why = unregister_ask_why(out, seen.package, asked, install_all, seen.appdb_known && seen.appdb_row, &watch);
+            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS && why == UNREGISTER_ASK_YES) {
                 asked++;
+                /* before the call, so the log has it whatever the call does */
                 fprintf(stderr, "[register] uninstall %s: its package is still there, asking once more\n", title_id);
                 (void)sony_uninstall(title_id, 0);
             }
@@ -1999,6 +2003,20 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
             usleep(UNREGISTER_SETTLE_STEP_MS * 1000u);
             out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
         }
+        /* One line for a bug report: whether Sony was asked twice and why not, and what was seen.
+         * For a title of ours that Sony was asked about; no other is ever asked twice. */
+        if (out->ours && out->api_called) {
+            char line[400];
+            unregister_ask_line(line, sizeof line, title_id, asked, why, &seen, check_package, looks + 1, waited);
+            fprintf(stderr, "%s\n", line);
+        }
+        /* ... and for a ShadowMount+ title: what is reported of it, its package included. */
+        if (out->smp)
+            fprintf(stderr, "[register] uninstall %s: a ShadowMount+ title, reported %s (package %s, app.db row %s); "
+                            "its mounts and links were left to it\n",
+                    title_id, out->still_present ? "still on the console" : "gone",
+                    seen.package ? "still on a drive" : "not on a drive",
+                    !seen.appdb_known ? "not read" : seen.appdb_row ? "there" : "gone");
         if (out->still_present) {
             fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X%s\n", title_id,
                     seen.package ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc,

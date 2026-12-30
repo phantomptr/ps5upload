@@ -349,11 +349,32 @@ static void drop_reset(nio_t *c) {
     c->fd = -1;
 }
 
+/* The kind of address the rule turned away, for the log (nio_turned_t). */
+static unsigned not_kind(net_scope_t sc) {
+    switch (sc) {
+    case NET_SCOPE_LOOPBACK:
+        return NIO_NOT_LOOPBACK;
+    case NET_SCOPE_LINKLOCAL:
+        return NIO_NOT_LINKLOCAL;
+    case NET_SCOPE_UNSPEC:
+        return NIO_NOT_UNSPEC;
+    case NET_SCOPE_MULTICAST:
+        return NIO_NOT_MULTICAST;
+    case NET_SCOPE_PRIVATE:
+        return NIO_NOT_PRIVATE;
+    case NET_SCOPE_PUBLIC:
+        break;
+    }
+    return NIO_NOT_OWN; /* a public address is turned away only as this console's own */
+}
+
 /* Connects `c` to the first address of `res` that answers, trying at most four. An address `reach`
- * does not allow is never tried, and is not one of the four; *turned (may be NULL) counts them. */
-static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach, int *turned) {
+ * does not allow is never tried, and is not one of the four; *turned (may be NULL) says how many
+ * those were and of which kinds. */
+static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach, nio_turned_t *turned) {
     const struct addrinfo *a;
     int rc = XE_UNREACHABLE, tries = 0, no = 0;
+    unsigned why = 0;
     int home = reach == NIO_TO_HOME;
     for (a = res; a && tries < 4; a = a->ai_next) {
         net_addr_t to;
@@ -372,6 +393,7 @@ static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach,
         /* an address that cannot be read cannot be judged: tried for the saved server only */
         if (reach != NIO_TO_ANY && (!known || !net_hop_allowed(sc, 0, home))) {
             no++;
+            why |= known ? not_kind(sc) : NIO_NOT_UNREAD;
             continue;
         }
         tries++;
@@ -384,6 +406,7 @@ static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach,
             if (reach != NIO_TO_ANY && !net_hop_allowed(sc, own, home)) {
                 drop_reset(c);
                 no++;
+                why |= own ? NIO_NOT_OWN : not_kind(sc);
                 rc = XE_UNREACHABLE;
                 continue;
             }
@@ -394,7 +417,10 @@ static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach,
         if (c->fd >= 0) close(c->fd);
         c->fd = -1;
     }
-    if (turned) *turned = no;
+    if (turned) {
+        turned->n = no;
+        turned->why = why;
+    }
     return rc;
 }
 
@@ -408,11 +434,11 @@ static nio_t *nio_new(int timeout_ms, const volatile int *cancel) {
 }
 
 int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, const volatile int *cancel,
-                      nio_reach_t reach, int *turned) {
+                      nio_reach_t reach, nio_turned_t *turned) {
     nio_t *c;
     int rc;
     *out = NULL;
-    if (turned) *turned = 0;
+    if (turned) memset(turned, 0, sizeof *turned);
     c = nio_new(timeout_ms, cancel);
     if (!c) return XE_NOMEM;
     rc = connect_list(c, res, reach, turned);
@@ -425,12 +451,12 @@ int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, c
 }
 
 int nio_connect_to(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel,
-                   nio_reach_t reach, int *turned) {
+                   nio_reach_t reach, nio_turned_t *turned) {
     struct addrinfo hints, *res = NULL;
     char ps[8];
     int rc;
     *out = NULL;
-    if (turned) *turned = 0;
+    if (turned) memset(turned, 0, sizeof *turned);
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;

@@ -174,12 +174,12 @@ static int conn_reach_ok(const dconn_t *k, nio_reach_t reach) { return reach != 
 
 /* A connection of the pool, busy and connected. `fresh` asks for a new one (the old one closed).
  * `reach`: which addresses it may be made to (NIO_TO_ANY for the saved server, else the rule for a
- * redirect: net_scope.h); *turned (may be NULL) counts the addresses the rule turned away. */
+ * redirect: net_scope.h); *turned (may be NULL): the addresses the rule turned away. */
 static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, rfs_cert_t *cert, nio_reach_t reach,
-                int *turned) {
+                nio_turned_t *turned) {
     dconn_t *k = NULL;
     int i, rc;
-    if (turned) *turned = 0;
+    if (turned) memset(turned, 0, sizeof *turned);
     pthread_mutex_lock(&d->mu);
     for (;;) {
         if (cancelled(d)) {
@@ -419,9 +419,9 @@ static void finish(dav_t *d, dconn_t *k, const http1_head *h, const rh_t *rh, in
 /* One request to the exact chosen URL. 0 returns a busy connection whose body is unread (finish()
  * it). A reused connection that the server had closed is tried once more on a fresh one, and a
  * same-origin 401 gets one renewed sign-in. Credentials never cross an origin boundary. `reach`:
- * take(); *turned is not 0 only when no connection was made and the address rule turned some
+ * take(); turned->n is not 0 only when no connection was made and the address rule turned some
  * away. `loc` (DAV_URL_MAX bytes, or NULL): where a Location's value goes. */
-static int request_once(dav_t *d, const dav_url_t *url, nio_reach_t reach, int *turned, const char *method,
+static int request_once(dav_t *d, const dav_url_t *url, nio_reach_t reach, nio_turned_t *turned, const char *method,
                         const char *extra, const void *body, size_t blen, dconn_t **out, http1_head *h, rh_t *rh,
                         char *loc, int timeout_ms, rfs_cert_t *cert) {
     char *req = malloc(DAV_REQ_MAX);
@@ -433,7 +433,7 @@ static int request_once(dav_t *d, const dav_url_t *url, nio_reach_t reach, int *
         int n, was_reused;
         rc = take(d, &k, fresh, &url->origin, cert, reach, turned);
         if (rc != 0) break;
-        if (turned) *turned = 0; /* connected: whatever fails from here on is not the rule's doing */
+        if (turned) memset(turned, 0, sizeof *turned); /* connected: what fails from here on is not the rule's doing */
         was_reused = k->reused;
         n = head_text(d, &url->origin, auth_allowed, req, DAV_REQ_MAX, method, url->target, extra, body != NULL, blen, 0);
         if (n < 0) {
@@ -557,16 +557,28 @@ static uint64_t key_add(uint64_t k, const void *p, size_t n) {
     return k;
 }
 
-/* A redirect from one server to another was followed, or (`refused`) turned away by the address
- * rule: counted, and 1 the first time this pair of servers is seen on the connection, for the one
- * line the log gets about it. A copy sent on to cloud storage is redirected for every block; a
- * line for each pushed what a failure had logged out of the log within a few GiB. */
-static int redir_note(dav_t *d, const dav_origin_t *from, const dav_origin_t *to, int refused) {
+/* What became of a redirect, for the log: each kind is said once for a pair of servers. */
+enum {
+    RN_FOLLOWED = 0,
+    RN_ADDRESS,   /* the address rule (net_scope.h) */
+    RN_DOWNGRADE, /* https to http */
+    RN_HOPS,      /* more than DAV_URL_MAX_REDIRECTS in a row */
+    RN_LOCATION,  /* no Location that can be used */
+    RN_METHOD,    /* this request is not sent to another server */
+    RN_STAY,      /* a listing, or the share's own folder, at another place */
+    RN_303,       /* a 303 for a request that is not a read */
+};
+
+/* A redirect from one server to another was followed (RN_FOLLOWED) or not (any other kind):
+ * counted, and 1 the first time this pair of servers is seen with this kind on the connection,
+ * for the one line the log gets about it. A copy sent on to cloud storage is redirected for every
+ * block; a line for each pushed what a failure had logged out of the log within a few GiB. */
+static int redir_note(dav_t *d, const dav_origin_t *from, const dav_origin_t *to, int kind) {
     uint64_t key = 0xcbf29ce484222325ull;
     unsigned i;
     int first = 0;
     unsigned char bits[5];
-    bits[0] = (unsigned char)(refused ? 1 : 0);
+    bits[0] = (unsigned char)kind;
     bits[1] = (unsigned char)(from->https ? 1 : 0);
     bits[2] = (unsigned char)(to->https ? 1 : 0);
     bits[3] = 0;
@@ -577,7 +589,7 @@ static int redir_note(dav_t *d, const dav_origin_t *from, const dav_origin_t *to
     key = key_add(key, &to->port, sizeof to->port);
     key = key_add(key, to->host, strlen(to->host) + 1);
     pthread_mutex_lock(&d->mu);
-    if (refused) d->redir_refused++;
+    if (kind != RN_FOLLOWED) d->redir_refused++;
     else d->redir_followed++;
     for (i = 0; i < d->redir_pairs && d->redir_seen[i] != key; i++) {
     }
@@ -590,14 +602,55 @@ static int redir_note(dav_t *d, const dav_origin_t *from, const dav_origin_t *to
     return first;
 }
 
-static void redirect_log(const dav_origin_t *from, int code, int rc) {
-    const char *why;
-    if (rc == DAV_URL_REDIRECT_DOWNGRADE) why = "HTTPS downgrade refused";
-    else if (rc == DAV_URL_REDIRECT_TOO_LONG) why = "Location is too long";
-    else if (rc == DAV_URL_REDIRECT_BAD) why = "Location is not a safe http/https URL";
-    else why = "too many redirects";
-    smbd_log("webdav redirect: %s:%u answered HTTP %d: %s; not following", from->host, (unsigned)from->port, code,
-             why);
+/* The log's one line for a redirect that is not followed: who answered, the server the answer
+ * names (`to`; NULL when it names none that can be read) and why. Servers and ports only, never a
+ * path or a query: those of a redirect carry sign-in tokens, and the log goes into bug reports.
+ * Said the first time for these two servers and this reason on the connection; the rest are
+ * counted (dav_free). */
+static void refused_log(dav_t *d, int kind, const char *method, const dav_origin_t *from, int code,
+                        const dav_origin_t *to, const char *why) {
+    if (!redir_note(d, from, to ? to : from, kind)) return;
+    if (to)
+        smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u refused: %s; more like it between these two are "
+                 "counted, not logged",
+                 method, from->host, (unsigned)from->port, code, to->host, (unsigned)to->port, why);
+    else
+        smbd_log("webdav redirect: %s %s:%u HTTP %d refused: %s; more like it are counted, not logged", method,
+                 from->host, (unsigned)from->port, code, why);
+}
+
+/* Why the address rule turned a redirect away, in words for that line: the kinds of address it led
+ * to (nio_turned_t). `back`: the redirect named the saved server again. `from_outside`: the
+ * request was not at home any more. */
+static void turned_text(const nio_turned_t *t, int back, int from_outside, int xerr, char *out, size_t cap) {
+    static const struct {
+        unsigned bit;
+        const char *what;
+    } kinds[] = {
+        {NIO_NOT_LOOPBACK, "loopback"},
+        {NIO_NOT_PRIVATE, "a private address"},
+        {NIO_NOT_OWN, "the PS5's own address"},
+        {NIO_NOT_LINKLOCAL, "a link-local address"},
+        {NIO_NOT_MULTICAST, "a multicast or broadcast address"},
+        {NIO_NOT_UNSPEC, "the unspecified address"},
+        {NIO_NOT_UNREAD, "an address that cannot be read"},
+    };
+    size_t at = 0, i;
+    int k, some = 0;
+    if (!cap) return;
+    k = snprintf(out, cap, "%s", back ? "the saved server's name now leads to " : "it leads to ");
+    if (k > 0 && (size_t)k < cap) at = (size_t)k;
+    for (i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        if (!(t->why & kinds[i].bit)) continue;
+        k = snprintf(out + at, cap - at, "%s%s", some ? " and " : "", kinds[i].what);
+        if (k < 0 || (size_t)k >= cap - at) break; /* what fits is said; the line stays whole */
+        at += (size_t)k;
+        some = 1;
+    }
+    k = snprintf(out + at, cap - at, "%s%s (%d address%s, xerr %d)", some ? "" : "an address the rule does not allow",
+                 back ? ", after a public one" : from_outside ? ", from a server on the internet" : "", t->n,
+                 t->n == 1 ? "" : "es", xerr);
+    if (k < 0 || (size_t)k >= cap - at) out[at] = '\0';
 }
 
 enum {
@@ -637,35 +690,34 @@ static int redirect_next(dav_t *d, hop_t *hp, const dav_origin_t *from, int code
         int r2 = dav_url_resolve(&hp->cur, hp->location, &hp->cur);
         if (r2 == DAV_URL_ENOMEM) return XE_NOMEM;
         if (r2 != 0) {
-            redirect_log(from, code, r);
+            refused_log(d, RN_DOWNGRADE, method, from, code, NULL, "https to http");
             return REDIR_NO;
         }
     } else if (r != DAV_URL_FOLLOW) {
-        redirect_log(from, code, r);
+        refused_log(d, RN_LOCATION, method, from, code, NULL,
+                    r == DAV_URL_REDIRECT_TOO_LONG ? "its Location is too long"
+                                                   : "its Location is not an http or https address that can be used");
         return REDIR_NO;
     }
     n_bare = bare_path(&hp->cur, hp->named, &n_slash);
     if (a_bare && n_bare && !a_slash && n_slash && !strcmp(hp->asked, hp->named)) return REDIR_SLASH;
     if (r == DAV_URL_REDIRECT_DOWNGRADE) {
-        redirect_log(from, code, r);
+        refused_log(d, RN_DOWNGRADE, method, from, code, &hp->cur.origin, "https to http");
         if (stay && mv) moved_fill(mv, &hp->cur, hp->named);
         return REDIR_NO;
     }
     if (!dav_origin_same(from, &hp->cur.origin) && !dav_url_method_may_cross_origin(method)) {
-        smbd_log("webdav redirect: %s %s:%u answered HTTP %d for %s:%u; cross-origin refused for this method", method,
-                 from->host, (unsigned)from->port, code, hp->cur.origin.host, (unsigned)hp->cur.origin.port);
+        refused_log(d, RN_METHOD, method, from, code, &hp->cur.origin, "this request is not sent to another server");
         return REDIR_NO;
     }
     if (stay && !(n_bare && dav_origin_same(&hp->cur.origin, &d->origin) && !strcmp(hp->named, stay))) {
         if (mv) moved_fill(mv, &hp->cur, hp->named);
-        smbd_log("webdav redirect: %s %s:%u answered HTTP %d for another folder or server (%s:%u); a listing and "
-                 "the share's own folder are not followed there",
-                 method, from->host, (unsigned)from->port, code, hp->cur.origin.host, (unsigned)hp->cur.origin.port);
+        refused_log(d, RN_STAY, method, from, code, &hp->cur.origin,
+                    "a listing and the share's own folder are not followed to another folder or server");
         return REDIR_NO;
     }
     if (code == 303 && !dav_url_method_may_303(method)) {
-        smbd_log("webdav redirect: %s %s:%u answered HTTP 303; refusing to change the method to GET", method,
-                 from->host, (unsigned)from->port);
+        refused_log(d, RN_303, method, from, code, &hp->cur.origin, "a 303 would turn this request into a GET");
         return REDIR_NO;
     }
     return REDIR_FOLLOW;
@@ -697,7 +749,8 @@ static int request(dav_t *d, const char *method, const char *target, const char 
     }
     for (;;) {
         dconn_t *k;
-        int saved = dav_origin_same(&hp->cur.origin, &d->origin), turned = 0;
+        int saved = dav_origin_same(&hp->cur.origin, &d->origin);
+        nio_turned_t turned = {0, 0};
         /* The saved server, as the request was made, is not judged: it is the address the person
          * typed. Named again by a redirect it is the same server by its name only, and a name can
          * lead to another address at the next connection (whoever answers for the name decides):
@@ -706,14 +759,10 @@ static int request(dav_t *d, const char *method, const char *target, const char 
         rc = request_once(d, &hp->cur, reach, &turned, method, extra, body, blen, &k, h, rh, hp->location, timeout_ms,
                           cert);
         if (rc != 0) {
-            if (hops && turned) {
-                if (redir_note(d, &from, &hp->cur.origin, 1))
-                    smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u refused (%d address%s, xerr %d): %s", method,
-                             from.host, (unsigned)from.port, code, hp->cur.origin.host, (unsigned)hp->cur.origin.port,
-                             turned, turned == 1 ? "" : "es", rc,
-                             reach == NIO_TO_PUBLIC
-                                 ? "a server on the internet may not send the PS5 to itself or to an address at home"
-                                 : "a redirect may not lead to the PS5 itself, a link-local or a multicast address");
+            if (hops && turned.n) {
+                char why[200];
+                turned_text(&turned, saved, reach == NIO_TO_PUBLIC, rc, why, sizeof why);
+                refused_log(d, RN_ADDRESS, method, &from, code, &hp->cur.origin, why);
                 rc = XE_IO;
             } else if (hops && rc != XE_CANCELLED) {
                 smbd_log("webdav redirect: %s %s:%u not reached after %u redirect%s (xerr %d)", method,
@@ -731,15 +780,15 @@ static int request(dav_t *d, const char *method, const char *target, const char 
         finish(d, k, h, rh, !strcmp(method, "HEAD"));
         rc = XE_IO; /* a redirect that is not followed */
         if (hops >= DAV_URL_MAX_REDIRECTS) {
-            redirect_log(&from, code, 0);
+            refused_log(d, RN_HOPS, method, &from, code, NULL, "too many redirects in a row");
         } else if (!rh->has_loc || rh->loc_long || rh->loc_multi) {
-            smbd_log("webdav redirect: %s:%u answered HTTP %d without one unambiguous Location; not following",
-                     from.host, (unsigned)from.port, code);
+            refused_log(d, RN_LOCATION, method, &from, code, NULL,
+                        rh->loc_long ? "its Location is too long" : "no single Location in the answer");
         } else {
             int next = redirect_next(d, hp, &from, code, method, stay, mv);
             if (next == REDIR_FOLLOW || next == REDIR_SLASH) {
                 hops++;
-                if (redir_note(d, &from, &hp->cur.origin, 0))
+                if (redir_note(d, &from, &hp->cur.origin, RN_FOLLOWED))
                     smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u)%s; more between these two are "
                              "counted, not logged",
                              method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
@@ -1579,8 +1628,8 @@ static void dav_free(dav_t *d) {
     }
     /* the count of what was not logged one by one (redir_note) */
     if (d->redir_followed + d->redir_refused > d->redir_said)
-        smbd_log("webdav redirect: %s:%u: %llu followed and %llu refused on this connection; the first between "
-                 "each two servers is logged above",
+        smbd_log("webdav redirect: %s:%u: %llu followed and %llu refused on this connection; the first of each kind "
+                 "between two servers is logged above",
                  d->origin.host, (unsigned)d->origin.port, (unsigned long long)d->redir_followed,
                  (unsigned long long)d->redir_refused);
     http_auth_wipe(&d->auth);

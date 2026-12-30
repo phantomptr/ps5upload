@@ -1211,6 +1211,7 @@ int main(void) {
     }
     g_last_request = time(NULL);
     smbd_log("started v%s elf %s pid %ld", PS5UPLOAD2_VERSION, g_elf_id, (long)getpid());
+    serve_log_stack();
     while (!g_quit) {
         struct timeval tv = {5, 0};
         fd_set rf;

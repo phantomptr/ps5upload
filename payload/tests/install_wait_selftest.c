@@ -118,10 +118,11 @@ int main(void) {
         CHECK(w.ticks == 2 && reply[0] == '\0' && took < WAIT_MS);
     }
 
-    /* No answer in the whole wait: the wait is still only as long as it was asked to be. */
+    /* No answer in the whole wait: the wait is still only as long as it was asked to be, and it is
+     * told apart from a daemon that went away. */
     {
         wait_t w = {0};
-        CHECK(run(&w, reply, sizeof reply, 6 * SLICE_MS, &took) == INSTALL_WAIT_NONE);
+        CHECK(run(&w, reply, sizeof reply, 6 * SLICE_MS, &took) == INSTALL_WAIT_TIME_UP);
         CHECK(w.ticks >= 1 && reply[0] == '\0');
         CHECK(took >= 6 * SLICE_MS - 1);
     }
@@ -150,13 +151,37 @@ int main(void) {
     }
 
     /* No tick given: the wait is still made in slices and still ends when its time is up. */
-    CHECK(run(&(wait_t){0}, reply, sizeof reply, 3 * SLICE_MS, &took) == INSTALL_WAIT_NONE);
+    CHECK(run(&(wait_t){0}, reply, sizeof reply, 3 * SLICE_MS, &took) == INSTALL_WAIT_TIME_UP);
     {
         int sv[2];
         CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
-        CHECK(install_wait_reply(sv[0], reply, sizeof reply, 3 * SLICE_MS, SLICE_MS, NULL, NULL) == INSTALL_WAIT_NONE);
+        CHECK(install_wait_reply(sv[0], reply, sizeof reply, 3 * SLICE_MS, SLICE_MS, NULL, NULL) ==
+              INSTALL_WAIT_TIME_UP);
         close(sv[0]);
         close(sv[1]);
+    }
+
+    /* The helper's log line about the wait: how it ended and after how long, each way of ending
+     * in its own words, bounded. */
+    {
+        char line[200], small[24];
+        static const int ends[] = {INSTALL_WAIT_ANSWER, INSTALL_WAIT_STOPPED, INSTALL_WAIT_TIME_UP, INSTALL_WAIT_NONE};
+        size_t i, j;
+        for (i = 0; i < sizeof ends / sizeof ends[0]; i++) {
+            for (j = 0; j < i; j++) CHECK(strcmp(install_wait_text(ends[i]), install_wait_text(ends[j])) != 0);
+            install_wait_line(line, sizeof line, ends[i], 4321, 300);
+            CHECK(strstr(line, install_wait_text(ends[i])) && strstr(line, "after 4.3 s of 300 s"));
+            CHECK(strlen(line) < sizeof line - 1);
+        }
+        install_wait_line(line, sizeof line, INSTALL_WAIT_TIME_UP, 600000, 600);
+        CHECK(!strcmp(line, "[pkg] the wait for the installer's answer to an install: no answer, the wait is over, "
+                            "after 600.0 s of 600 s"));
+        install_wait_line(line, sizeof line, INSTALL_WAIT_STOPPED, -5, 120);
+        CHECK(strstr(line, "stopped by the job's Stop, after 0.0 s of 120 s"));
+        memset(small, 'x', sizeof small);
+        install_wait_line(small, sizeof small, INSTALL_WAIT_ANSWER, 1000, 120);
+        CHECK(strlen(small) == sizeof small - 1); /* cut to its buffer, terminated */
+        install_wait_line(NULL, 9, INSTALL_WAIT_ANSWER, 0, 0);
     }
 
     if (g_fail) {

@@ -189,11 +189,79 @@ static inline void unregister_watch_look(unregister_watch_t *w, uint64_t bytes, 
  *     nothing is known, and nothing is asked.
  *   - `watch`: no look has found the package smaller or its folder emptier than the look before.
  *     A package that is going is not asked about again, ever. */
+typedef enum {
+    UNREGISTER_ASK_YES = 0,     /* ask */
+    UNREGISTER_ASK_GONE,        /* the package is not on a drive: nothing to ask for */
+    UNREGISTER_ASK_NOT_TAKEN,   /* not a title of ours whose uninstall Sony accepted */
+    UNREGISTER_ASK_TWICE,       /* asked twice already */
+    UNREGISTER_ASK_PER_TITLE,   /* not `install_all`: this firmware registers with the per-title call */
+    UNREGISTER_ASK_NO_ROW,      /* not `appdb_row`: no row left in app.db, or app.db not read */
+    UNREGISTER_ASK_NOT_WATCHED, /* the package was not looked at yet */
+    UNREGISTER_ASK_GOING,       /* `watch`: the package was seen going */
+} unregister_ask_t;
+
+/* The rule above with its reason, which the helper's log is told once per uninstall. */
+static inline unregister_ask_t unregister_ask_why(const unregister_outcome_t *o, int package_left, int asked,
+                                                  int install_all, int appdb_row,
+                                                  const unregister_watch_t *watch) {
+    if (!package_left) return UNREGISTER_ASK_GONE;
+    if (!o->ours || !o->api_called || o->sony_rc != 0) return UNREGISTER_ASK_NOT_TAKEN;
+    if (asked >= 2) return UNREGISTER_ASK_TWICE;
+    if (!install_all) return UNREGISTER_ASK_PER_TITLE;
+    if (!appdb_row) return UNREGISTER_ASK_NO_ROW;
+    if (!watch || !watch->seen) return UNREGISTER_ASK_NOT_WATCHED;
+    if (watch->going) return UNREGISTER_ASK_GOING;
+    return UNREGISTER_ASK_YES;
+}
+
 static inline int unregister_ask_again(const unregister_outcome_t *o, int package_left, int asked,
                                        int install_all, int appdb_row, const unregister_watch_t *watch) {
-    if (!package_left || !o->ours || !o->api_called || o->sony_rc != 0 || asked >= 2) return 0;
-    if (!install_all || !appdb_row) return 0;
-    return watch && watch->seen && !watch->going;
+    return unregister_ask_why(o, package_left, asked, install_all, appdb_row, watch) == UNREGISTER_ASK_YES;
+}
+
+/* The reason in words, for that line. */
+static inline const char *unregister_ask_text(unregister_ask_t why) {
+    switch (why) {
+    case UNREGISTER_ASK_YES:
+        return "the wait was over before the sixth look";
+    case UNREGISTER_ASK_GONE:
+        return "the package was gone";
+    case UNREGISTER_ASK_NOT_TAKEN:
+        return "not a title of ours whose uninstall Sony accepted";
+    case UNREGISTER_ASK_TWICE:
+        return "asked twice already";
+    case UNREGISTER_ASK_PER_TITLE:
+        return "this firmware registers with the per-title call, where one ask was never measured to leave a package";
+    case UNREGISTER_ASK_NO_ROW:
+        return "no row for the title left in app.db, or app.db not read";
+    case UNREGISTER_ASK_NOT_WATCHED:
+        return "the package was not looked at yet";
+    case UNREGISTER_ASK_GOING:
+        return "the package was getting smaller, Sony is still removing it";
+    }
+    return "unknown";
+}
+
+/* The one line about an uninstall's second ask, into `out` (cut to `cap`, always terminated; the
+ * length it has). `asked`: how often Sony was asked (1 or 2). `why`: the rule's last answer while
+ * it was not asked again. `looks` and `waited_ms`: how often and how long the title was looked for.
+ * Only the title's id is named, never a path. */
+static inline int unregister_ask_line(char *out, size_t cap, const char *title_id, int asked, unregister_ask_t why,
+                                      const unregister_presence_t *seen, int checked_package, int looks,
+                                      long long waited_ms) {
+    int k;
+    if (!out || !cap) return 0;
+    k = snprintf(out, cap, "[register] uninstall %s: second ask %s%s%s; package %s, app.db row %s, after %d look%s in %lld ms",
+                 title_id, asked >= 2 ? "made" : "not made (", asked >= 2 ? "" : unregister_ask_text(why),
+                 asked >= 2 ? "" : ")",
+                 !checked_package ? "not looked for" : seen->package ? "still on a drive" : "gone",
+                 !seen->appdb_known ? "not read" : seen->appdb_row ? "there" : "gone", looks, looks == 1 ? "" : "s",
+                 waited_ms);
+    if (k < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)k >= cap ? (int)cap - 1 : k;
 }
 
 /* How long the title is given to go after Sony accepted: UNREGISTER_SETTLE_POLLS looks half a

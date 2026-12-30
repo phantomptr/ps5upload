@@ -54,6 +54,30 @@ static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_log[64][400];
 static int g_nlog;
 
+/* A redirect's path and query carry sign-in tokens, and the log goes into bug reports: a line about
+ * a redirect names servers and ports and nothing of a URL. Every such line is held to that here as
+ * it is written (the "/" of "hop 1/10" apart). */
+static int g_redirect_lines, g_redirect_leaks;
+static void redirect_line_names_no_url(const char *line) {
+    char copy[400];
+    char *hop;
+    static const char *const of_a_url[] = {"/", "?", "tok", "sign", "store", "install", "blobs", "hop2", "final", "%"};
+    size_t i;
+    if (!strstr(line, "webdav redirect")) return;
+    g_redirect_lines++;
+    snprintf(copy, sizeof copy, "%s", line);
+    hop = strstr(copy, "(hop ");
+    if (hop) {
+        char *end = strchr(hop, ')');
+        if (end) memset(hop, ' ', (size_t)(end - hop) + 1);
+    }
+    for (i = 0; i < sizeof of_a_url / sizeof of_a_url[0]; i++) {
+        if (!strstr(copy, of_a_url[i])) continue;
+        g_redirect_leaks++;
+        fprintf(stderr, "FAIL a redirect's log line carries part of a URL (\"%s\"): %s\n", of_a_url[i], line);
+    }
+}
+
 void smbd_log(const char *fmt, ...) {
     va_list ap;
     pthread_mutex_lock(&g_log_mu);
@@ -62,6 +86,7 @@ void smbd_log(const char *fmt, ...) {
         vsnprintf(g_log[g_nlog], sizeof g_log[0], fmt, ap);
         va_end(ap);
         if (getenv("DAVFS_TEST_LOG")) fprintf(stderr, "  log: %s\n", g_log[g_nlog]);
+        redirect_line_names_no_url(g_log[g_nlog]);
         g_nlog++;
     }
     pthread_mutex_unlock(&g_log_mu);
@@ -336,6 +361,8 @@ static void serve_saved(int fd, const req_t *rq) {
         redirect(fd, "301 Moved Permanently", "http://127.0.0.1:%u/dav/slashdir/", p0);
     } else if (is(rq, "MKCOL", "/dav/slashdir/")) {
         reply(fd, "201 Created", NULL, NULL, 0);
+    } else if (is(rq, "MKCOL", "/dav/other303")) {
+        redirect(fd, "303 See Other", "/dav/sub/");
     } else if (is(rq, "MKCOL", "/dav/x-origin")) {
         redirect(fd, "307 Temporary Redirect", "http://127.0.0.1:%u/dav/x-origin", p1);
     } else {
@@ -735,6 +762,7 @@ static void home_share_reads(void) {
         CHECK(saw(SAVED, "GET", "/dav/loop.bin", NULL) == 11, "after ten redirects (%d requests)",
               saw(SAVED, "GET", "/dav/loop.bin", NULL));
         CHECK(requests(SAVED) - before < 20, "and no more");
+        CHECK(logged("refused: too many redirects in a row") == 1, "and the log says why");
     }
 
     /* writes never leave the saved server, and follow its own slash redirect */
@@ -743,9 +771,14 @@ static void home_share_reads(void) {
     rc = fs.ops->mkdir(&fs, "x-origin");
     CHECK(rc == XE_IO, "a folder is not made on another server (%d)", rc);
     CHECK(saw(OTHER, "MKCOL", "/dav/x-origin", NULL) == 0, "which never saw the request");
+    CHECK(logged("refused: this request is not sent to another server") == 1, "and the log says why");
+    /* ... and never turn into a read */
+    rc = fs.ops->mkdir(&fs, "other303");
+    CHECK(rc == XE_IO && saw(SAVED, "GET", "/dav/sub/", NULL) == 0, "a 303 for a folder to make is not followed (%d)", rc);
+    CHECK(logged("refused: a 303 would turn this request into a GET") == 1, "and the log says why");
 
     davfs_close(&fs);
-    CHECK(logged("followed and 0 refused on this connection") == 1, "the count is logged when the share closes");
+    CHECK(logged("followed and 3 refused on this connection") == 1, "the count is logged when the share closes");
 }
 
 /* Several reads of one file in flight at once, as a faster copy and a stream install make them:
@@ -815,7 +848,8 @@ static void reads_in_flight(void) {
     /* and every one of them is turned away from loopback */
     window_reads(&fs, "lo.bin", XE_IO);
     CHECK(conns(LOOP) == 0, "loopback was never connected to by any of them (%d)", conns(LOOP));
-    CHECK(logged("refused (") == 1, "with one log line (%d)", logged("refused ("));
+    CHECK(logged("refused: it leads to loopback (") == 1, "with one log line (%d)",
+          logged("refused: it leads to loopback ("));
     davfs_close(&fs);
 }
 
@@ -840,7 +874,7 @@ static void never_to_loopback(const char *who, const char *saved_as) {
     }
     CHECK(conns(LOOP) == 0, "%s: loopback was never connected to (%d connections)", who, conns(LOOP));
     CHECK(requests(LOOP) == 0, "%s: and never sent a request (%d)", who, requests(LOOP));
-    CHECK(logged("refused (") >= 1, "%s: the refusal is in the log", who);
+    CHECK(logged("refused: it leads to loopback") >= 1, "%s: the refusal is in the log, with its reason", who);
     davfs_close(&fs);
 }
 
@@ -861,10 +895,11 @@ static void home_addresses(void) {
     rc = read_whole(&fs, "out.bin");
     CHECK(rc == XE_IO, "a server on the internet sends a read to an address at home: refused (%d)", rc);
     CHECK(conns(OTHER) == 0, "the address at home was never connected to (%d)", conns(OTHER));
-    CHECK(logged("a server on the internet may not send the PS5") == 1, "and the log says why");
+    CHECK(logged("refused: it leads to a private address, from a server on the internet (1 address") == 1,
+          "and the log says why");
     rc = read_whole(&fs, "out.bin");
     CHECK(rc == XE_IO && conns(OTHER) == 0, "again refused");
-    CHECK(logged("a server on the internet may not send the PS5") == 1, "with no second line for the same two servers");
+    CHECK(logged("it leads to a private address") == 1, "with no second line for the same two servers");
     davfs_close(&fs);
     CHECK(logged("refused on this connection") == 1, "the refusals are counted when the share closes");
 
@@ -887,6 +922,7 @@ static void home_addresses(void) {
     rc = read_whole(&fs, "out.bin");
     CHECK(rc == XE_IO, "a server on the internet sends a read to the console's own address: refused (%d)", rc);
     CHECK(requests(OTHER) == 0, "no request was sent there (%d)", requests(OTHER));
+    CHECK(logged("refused: it leads to the PS5's own address, from a server on the internet") == 1, "and the log says why");
     davfs_close(&fs);
 
     /* at home -> at home: a NAS that hands the reader on to another machine at home */
@@ -937,7 +973,7 @@ static void home_addresses(void) {
     CHECK(rc == XE_IO, "a server on the internet a NAS sent the read on to sends it back home: refused (%d)", rc);
     CHECK(saw(OTHER, "GET", "/hop2", NULL) >= 1, "the server on the internet was asked");
     CHECK(conns(HOME2) == 0, "the address at home was never connected to (%d)", conns(HOME2));
-    CHECK(logged("a server on the internet may not send the PS5") == 1, "and the log says why");
+    CHECK(logged("refused: it leads to a private address, from a server on the internet") == 1, "and the log says why");
     davfs_close(&fs);
     /* the same when the share is reached at this machine's own loopback address */
     stand(SAVED, NULL, 0);
@@ -967,6 +1003,8 @@ static void listings_stay(void) {
     CHECK(rc == XE_IO, "a share whose folder moved does not open (rc %d)", rc);
     CHECK(!strcmp(detail, want), "and says where it moved to (\"%s\")", detail);
     CHECK(saw(SAVED, "PROPFIND", "/new/place/", NULL) == 0, "without asking there");
+    CHECK(logged("refused: a listing and the share's own folder are not followed to another folder or server") == 1,
+          "the log says why, without the folder's path");
     if (rc == 0) davfs_close(&fs);
 
     /* ... or to another server */
@@ -1077,8 +1115,8 @@ static void saved_name_moves(void) {
     CHECK(rc == XE_IO, "the server's name leads to an address at home by then: refused (%d)", rc);
     CHECK(saw(SAVED, "GET", "/internal/rebound", NULL) == 0, "nothing was asked at that address (%d)",
           saw(SAVED, "GET", "/internal/rebound", NULL));
-    CHECK(logged("a server on the internet may not send the PS5") == 1, "and the log says why (%d)",
-          logged("a server on the internet may not send the PS5"));
+    CHECK(logged("refused: the saved server's name now leads to a private address, after a public one") == 1,
+          "and the log says why (%d)", logged("the saved server's name now leads to"));
     davfs_close(&fs);
     /* ... or to this machine itself */
     stand(SAVED, INTERNET, 0);
@@ -1089,6 +1127,7 @@ static void saved_name_moves(void) {
     g_rebind_to = "127.0.0.1";
     rc = read_whole(&fs, "rebind.bin");
     CHECK(rc == XE_IO && saw(SAVED, "GET", "/internal/rebound", NULL) == 0, "or to this machine: refused (%d)", rc);
+    CHECK(logged("refused: the saved server's name now leads to loopback, after a public one") == 1, "and the log says so");
     davfs_close(&fs);
     stand(SAVED, NULL, 0);
 }
@@ -1114,6 +1153,8 @@ int main(void) {
     saved_name_moves();
 
     nio_selftest_stand_in = NULL;
+    CHECK(g_redirect_lines >= 20, "the log had lines about redirects to look at (%d)", g_redirect_lines);
+    CHECK(g_redirect_leaks == 0, "none of them carried a path or a query (%d did)", g_redirect_leaks);
     for (i = 0; i < NSRV; i++) srv_stop(&g_srv[i]);
     if (failures) {
         fprintf(stderr, "davfs_selftest: %d failure(s)\n", failures);

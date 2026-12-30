@@ -16,6 +16,7 @@
 
 #include <errno.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -25,9 +26,10 @@
 #define INSTALL_WAIT_SLICE_MS 1000
 
 enum {
-    INSTALL_WAIT_ANSWER = 0,  /* a line came (or as much of one as fits) */
-    INSTALL_WAIT_NONE = -1,   /* the daemon closed, an error, or the time is up */
-    INSTALL_WAIT_STOPPED = -2 /* `tick` ended the wait */
+    INSTALL_WAIT_ANSWER = 0,   /* a line came (or as much of one as fits) */
+    INSTALL_WAIT_NONE = -1,    /* the daemon closed the connection, or it failed, with no answer */
+    INSTALL_WAIT_STOPPED = -2, /* `tick` ended the wait */
+    INSTALL_WAIT_TIME_UP = -3  /* the whole wait went by with no answer */
 };
 
 /* The daemon's one-line answer from the connected socket `s` into `reply` (NUL-terminated, the
@@ -38,6 +40,7 @@ static inline int install_wait_reply(int s, char *reply, size_t cap, long long w
                                      int (*tick)(void *), void *arg) {
     struct timespec t0, now;
     size_t got = 0;
+    int time_up = 0;
     char *nl;
     if (!reply || cap < 2) return INSTALL_WAIT_NONE;
     reply[0] = '\0';
@@ -49,7 +52,10 @@ static inline int install_wait_reply(int s, char *reply, size_t cap, long long w
         ssize_t n;
         clock_gettime(CLOCK_MONOTONIC, &now);
         left = wait_ms - ((long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000);
-        if (left <= 0) break;
+        if (left <= 0) {
+            time_up = 1;
+            break;
+        }
         if (left > slice_ms) left = slice_ms;
         tv.tv_sec = (time_t)(left / 1000);
         tv.tv_usec = (suseconds_t)((left % 1000) * 1000);
@@ -72,7 +78,33 @@ static inline int install_wait_reply(int s, char *reply, size_t cap, long long w
     reply[got] = '\0';
     nl = strchr(reply, '\n');
     if (nl) *nl = '\0';
-    return got ? INSTALL_WAIT_ANSWER : INSTALL_WAIT_NONE;
+    return got ? INSTALL_WAIT_ANSWER : time_up ? INSTALL_WAIT_TIME_UP : INSTALL_WAIT_NONE;
+}
+
+/* How the wait ended, in words for the log. */
+static inline const char *install_wait_text(int ended) {
+    switch (ended) {
+    case INSTALL_WAIT_ANSWER:
+        return "the installer answered";
+    case INSTALL_WAIT_STOPPED:
+        return "stopped by the job's Stop";
+    case INSTALL_WAIT_TIME_UP:
+        return "no answer, the wait is over";
+    case INSTALL_WAIT_NONE:
+        return "the installer was not reached or closed the connection with no answer";
+    }
+    return "unknown";
+}
+
+/* The helper's one log line about the wait for an install's answer: how it ended and after how
+ * long, into `out` (cut to `cap`, always terminated). Nothing of the request is in it. */
+static inline void install_wait_line(char *out, size_t cap, int ended, long long waited_ms, int wait_s) {
+    int k;
+    if (!out || !cap) return;
+    if (waited_ms < 0) waited_ms = 0;
+    k = snprintf(out, cap, "[pkg] the wait for the installer's answer to an install: %s, after %lld.%lld s of %d s",
+                 install_wait_text(ended), waited_ms / 1000, (waited_ms % 1000) / 100, wait_s);
+    if (k < 0) out[0] = '\0';
 }
 
 #endif
