@@ -21,7 +21,7 @@ const row = (id: string, over: object = {}) =>
 
 const props = (over: Partial<BatchReviewProps> = {}): BatchReviewProps => ({
   rows: [row("A"), row("B", { status: "needs-password", source: null, path: "/dl/B.rar", isDir: false })],
-  check: { issues: new Map(), skip: new Set(), space: [], blocked: false },
+  check: { issues: new Map(), skip: new Set(), space: [], blocked: false, blocking: new Set() },
   destFor: (r) => (r.source ? `/data/homebrew/${r.id}` : null),
   sizeFor: () => 1024,
   kindLabel: () => "Game folder",
@@ -59,6 +59,7 @@ describe("the Upload review list", () => {
             skip: new Set(),
             space: [{ key: "batch_space_short", vars: { drive: "/data", size: "2 GB", free: "1 GB" }, text: "/data: needs 2 GB, only 1 GB free" }],
             blocked: true,
+            blocking: new Set(["A"]),
           },
         })}
       />,

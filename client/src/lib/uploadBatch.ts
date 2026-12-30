@@ -60,6 +60,8 @@ export interface BatchCheck {
   space: BatchMsg[];
   /** Nothing can be added until these are fixed. */
   blocked: boolean;
+  /** The rows that block it. */
+  blocking: Set<string>;
 }
 
 const fileNameOf = (p: string) => p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1);
@@ -120,7 +122,7 @@ export function validateBatch(
   const issues = new Map<string, BatchMsg[]>();
   const note = (id: string, msg: BatchMsg) => issues.set(id, [...(issues.get(id) ?? []), msg]);
   const skip = new Set<string>();
-  let blocked = false;
+  const blocking = new Set<string>();
 
   for (const r of rows) {
     if (queued.some((q) => q.sourcePath === r.sourcePath && q.resolvedDest === r.dest)) skip.add(r.id);
@@ -133,8 +135,8 @@ export function validateBatch(
     if (same.length < 2) continue;
     // The parts of one zip/7z set land in one folder on purpose (see resolveUploadDest).
     if (isManualPartSet(same.map((r) => fileNameOf(r.sourcePath)))) continue;
-    blocked = true;
     for (const r of same) {
+      blocking.add(r.id);
       note(r.id, {
         key: "batch_same_dest",
         vars: { dest },
@@ -145,7 +147,7 @@ export function validateBatch(
 
   for (const r of live) {
     if (r.needsPassword) {
-      blocked = true;
+      blocking.add(r.id);
       note(r.id, { key: "batch_needs_password", text: "needs its password" });
     }
     const setNote = setIssueNote(r, live);
@@ -199,5 +201,5 @@ export function validateBatch(
     });
   }
 
-  return { issues, skip, space, blocked };
+  return { issues, skip, space, blocked: blocking.size > 0, blocking };
 }

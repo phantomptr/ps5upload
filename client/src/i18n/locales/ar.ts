@@ -6054,6 +6054,7 @@ first_run_step_already_running: "يعمل بالفعل — لن يُرسل مج�
 first_run_step_skipped_own: "تم التخطي — جهازك يحمّله",
 fs_bulk_cancel_copy: "إلغاء النسخ",
 fs_bulk_cancel_copy_explainer: "جارٍ الإلغاء: يوقف جهاز PS5 النسخ ويزيل الملفات المنسوخة جزئيًا. ملفاتك الأصلية لا تُمس.",
+fs_bulk_cancel_move_explainer: "جارٍ الإلغاء: يوقف PS5 النقل. إذا كان على وشك الانتهاء فسيُكمله بدلاً من ذلك. انتظر ردّه.",
 fs_bulk_cancel_copy_tooltip: "ألغِ النسخ الحالي وتخطَّ الباقي. الأصل لا يُمس؛ وتُزال الملفات المنسوخة جزئيًا.",
 fs_finishing_files_left: "تبقّى {left} ملف",
 fs_progress_eta: "تبقّى نحو {time}",

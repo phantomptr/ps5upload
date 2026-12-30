@@ -6067,6 +6067,7 @@ first_run_step_already_running: "पहले से चल रहा है —
 first_run_step_skipped_own: "छोड़ा गया — आपका कंसोल इसे लोड करता है",
 fs_bulk_cancel_copy: "कॉपी रद्द करें",
 fs_bulk_cancel_copy_explainer: "रद्द किया जा रहा है: PS5 कॉपी रोक रहा है और आधी कॉपी हुई फ़ाइलें हटा रहा है। आपकी मूल फ़ाइलों को छुआ नहीं जाता।",
+fs_bulk_cancel_move_explainer: "रद्द किया जा रहा है: PS5 मूव को रोक रहा है। अगर यह लगभग पूरा हो चुका था, तो वह इसे पूरा कर देगा। उसके जवाब का इंतज़ार करें।",
 fs_bulk_cancel_copy_tooltip: "मौजूदा कॉपी रद्द करें और बाकी छोड़ दें। मूल को छुआ नहीं जाता; आधी कॉपी हुई फ़ाइलें हटा दी जाती हैं।",
 fs_finishing_files_left: "{left} फ़ाइलें बाकी",
 fs_progress_eta: "लगभग {time} बाकी",

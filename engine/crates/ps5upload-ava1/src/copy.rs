@@ -498,6 +498,8 @@ enum Stopped {
 /// Unanswered status calls in a row after which the console counts as gone: deleting a move's
 /// source with many files can hold up an answer, one that never comes should not hold the user up.
 const STOP_UNANSWERED: u32 = 2;
+/// The same for a move: up to about half a minute.
+const STOP_UNANSWERED_MOVE: u32 = 13;
 /// A console that keeps answering "still running" this long after a stop has a job that hangs.
 const STOP_WAIT: Duration = Duration::from_secs(10 * 60);
 
@@ -505,7 +507,12 @@ const STOP_WAIT: Duration = Duration::from_secs(10 * 60);
 /// the stop came after the last file had its name, finished or failed (AVA1 1.0.33). It is asked
 /// for as long as it answers. Best effort: the user's stop must not wait on a console that is not
 /// there, and a lost session or an unexpected answer is `Unconfirmed`, never a guess.
-async fn stop_on_console(pool: &Pool, console: &str, jobref: &[u8]) -> Stopped {
+async fn stop_on_console(pool: &Pool, console: &str, jobref: &[u8], move_source: bool) -> Stopped {
+    let patience = if move_source {
+        STOP_UNANSWERED_MOVE
+    } else {
+        STOP_UNANSWERED
+    };
     let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(5), pool.session(console)).await
     else {
         return Stopped::Unconfirmed;
@@ -540,7 +547,7 @@ async fn stop_on_console(pool: &Pool, console: &str, jobref: &[u8]) -> Stopped {
                     _ => {}
                 }
             }
-            Err(_) if unanswered + 1 < STOP_UNANSWERED => unanswered += 1,
+            Err(_) if unanswered + 1 < patience => unanswered += 1,
             _ => return Stopped::Unconfirmed,
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -613,7 +620,7 @@ fn copy_job(
                     }
                     .into());
                 }
-                return match stop_on_console(pool, console, &jobref).await {
+                return match stop_on_console(pool, console, &jobref, move_source).await {
                     Stopped::Finished => Ok(()),
                     Stopped::Failed(why) => Err(failed(why).into()),
                     // The console confirmed it let go. Cleanup is allowed only when it had
@@ -634,8 +641,12 @@ fn copy_job(
                     Stopped::Unconfirmed => Err(CopyCancelled {
                         clean: false,
                         note: Some(format!(
-                            "the {kind} was stopped here but the console did not confirm it stopped: it may still be finishing {from} -> {to}; nothing was deleted{}",
-                            if move_source { " and the source is untouched" } else { "" }
+                            "the {kind} was stopped here but the console did not confirm it stopped: it may still be finishing {from} -> {to}; {}",
+                            if move_source {
+                                "nothing was deleted from here, but at its end a move removes the source, so check both places"
+                            } else {
+                                "nothing was deleted"
+                            }
                         )),
                     }
                     .into()),

@@ -57,6 +57,28 @@ describe("trackRate", () => {
     }
   });
 
+  it("after a pause the speed is the speed again at once, not the pause's", () => {
+    const total = 90_000 * MiB;
+    for (const step of [1, 5]) {
+      for (const pause of [12, 30, 300]) {
+        const t = newRateTracker();
+        let done = 0;
+        for (let s = 0; s <= 20; s++) trackRate(t, s * 1000, (done = Math.floor(s / step) * step * 100 * MiB), total);
+        for (let s = 21; s < 20 + pause; s++) trackRate(t, s * 1000, done, total);
+        for (let s = 0; s <= 20; s++) {
+          const v = trackRate(t, (20 + pause + s) * 1000, done + (Math.floor(s / step) + 1) * step * 100 * MiB, total);
+          expect(v.stalled).toBe(false);
+          // One poll after the bytes are back, and from then on (12 s is no pause for 5 s steps).
+          if (s > 0 && (step === 1 || pause > 12)) {
+            expect(v.bytesPerSec / MiB).toBeGreaterThan(60);
+            expect(v.bytesPerSec / MiB).toBeLessThan(140);
+            if (v.etaSeconds !== null) expect(v.etaSeconds).toBeLessThan(1500);
+          }
+        }
+      }
+    }
+  });
+
   it("steps: the speed falls once the next step is overdue", () => {
     const t = newRateTracker();
     const total = 90_000 * MiB;

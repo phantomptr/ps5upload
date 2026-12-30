@@ -6271,11 +6271,17 @@ function BulkOpBanner({
 
       {cancelRequested && op !== "delete" && (
         <div className="mb-2 rounded-[var(--radius-field)] border border-[color-mix(in_srgb,var(--color-warn)_40%,transparent)] bg-[var(--color-warn-soft)] p-2 text-xs text-[var(--color-warn)]">
-          {tr(
-            "fs_bulk_cancel_copy_explainer",
-            undefined,
-            "Cancelling: the PS5 is stopping the copy and removing the half-copied files. Your original files are not touched.",
-          )}
+          {op === "paste-move"
+            ? tr(
+                "fs_bulk_cancel_move_explainer",
+                undefined,
+                "Cancelling: the PS5 is stopping the move. If it was almost done, it finishes instead. Wait for its answer.",
+              )
+            : tr(
+                "fs_bulk_cancel_copy_explainer",
+                undefined,
+                "Cancelling: the PS5 is stopping the copy and removing the half-copied files. Your original files are not touched.",
+              )}
         </div>
       )}
 

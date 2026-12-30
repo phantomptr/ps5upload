@@ -1410,7 +1410,10 @@ async fn a_cancel_that_never_reaches_the_console_deletes_nothing() {
         msg.contains("may still be finishing") && msg.contains("nothing was deleted"),
         "{msg}"
     );
-    assert!(msg.contains("source is untouched"), "a move says so: {msg}");
+    assert!(
+        msg.contains("removes the source") && !msg.contains("untouched"),
+        "a move that may have finished says so: {msg}"
+    );
     assert!(
         rec.0.lock().unwrap().is_empty(),
         "no cleanup after an undelivered cancel"

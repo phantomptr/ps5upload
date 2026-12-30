@@ -14,6 +14,7 @@
  *   yet reached (at the total the job is finishing, and "0 s left" would be a lie).
  * - Stalled: nothing moved for {@link STALL_MS} while bytes are still to come; speed and time left
  *   are then hidden.
+ * - After a pause the speed starts from where the bytes move again: the pause is not part of it.
  * - Bytes going down (a new item, or a job restarted after a resume) start the window again; the
  *   elapsed time keeps counting from the first sample.
  */
@@ -45,6 +46,8 @@ export interface RateTracker {
   lastMoveAt: number;
   /** The bytes ever went up while watched. */
   moved: boolean;
+  /** The usual time between two moves of the count; 0 while unknown. */
+  usual: number;
 }
 
 export interface RateView {
@@ -59,7 +62,19 @@ export interface RateView {
 }
 
 export function newRateTracker(): RateTracker {
-  return { samples: [], startAt: NaN, windowAt: NaN, lastMoveAt: NaN, moved: false };
+  return { samples: [], startAt: NaN, windowAt: NaN, lastMoveAt: NaN, moved: false, usual: 0 };
+}
+
+/** The bytes move again after a pause (paused, connecting again, checking what is there): the time
+ *  nothing moved is no part of the speed, or it read a small part of the real one, and hours too
+ *  much time left, until the window had passed. */
+function afterPause(t: RateTracker, now: number, last: Sample): void {
+  const gap = now - t.lastMoveAt;
+  if (gap < STALL_MS && !(t.usual > 0 && gap > RATE_WINDOW_MS && gap > 3 * t.usual)) return;
+  // As if this step had taken as long as the ones before it (a second, when there were none).
+  const step = Math.min(gap, t.usual || 1000);
+  t.samples = [{ at: now - step, done: last.done }];
+  t.windowAt = NaN;
 }
 
 /** One poll: record `(now, done)` and read the speed, time left and stalled state. `minRate`: under
@@ -75,10 +90,13 @@ export function trackRate(t: RateTracker, now: number, done: number, total: numb
     t.windowAt = now;
     t.lastMoveAt = now;
   } else if (d > last.done) {
+    afterPause(t, now, last);
     t.lastMoveAt = now;
     t.moved = true;
     if (now > last.at) t.samples.push({ at: now, done: d });
     else last.done = d;
+    // The first move only ends a step that began before the window did.
+    if (t.samples.length > 2) t.usual = (now - t.samples[1].at) / (t.samples.length - 2);
     // The first sample fell somewhere within a step: measure from a move once two are far enough apart.
     if (t.samples.length > 2 && t.samples[0].at === t.windowAt && now - t.samples[1].at >= ETA_AFTER_MS) t.samples.shift();
   }

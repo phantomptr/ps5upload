@@ -145,11 +145,14 @@ const ROWS_STEP = 100;
 
 export function BatchReview(p: BatchReviewProps) {
   const [shown, setShown] = useState(ROWS_STEP);
-  // A row that holds the list back until it is answered is always there to be answered.
+  // A row that holds the list back (it asks something, or has another's destination) is always
+  // there to be answered, up to a page of them at a time.
+  const stops = new Set(Array.from(p.check.blocking).slice(0, ROWS_STEP));
   const drawn = p.rows.filter(
     (r, i) =>
       i < shown ||
       r.status === "needs-password" ||
+      stops.has(r.id) ||
       (r.include && r.status === "ready" && r.source?.kind === "archive" && !r.archiveChoice),
   );
   const installs = !!p.onInstall && (p.installCount ?? 0) > 0;
