@@ -15909,6 +15909,10 @@
           "title_id": {
             "type": "string"
           },
+          "update_package": {
+            "description": "The package is an update of the game (a PS5 game's own package becomes one when the game is\nupdated). The PS5 installs it only over the installed game, so it may refuse it here.",
+            "type": "boolean"
+          },
           "updated_at": {
             "minimum": 0,
             "type": "integer"

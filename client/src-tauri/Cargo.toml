@@ -256,5 +256,3 @@ opt-level = 3
 [patch.crates-io]
 # 32-bit fix: archive sizes stay u64 (third_party/sevenz-rust2/README.md, #434).
 sevenz-rust2 = { path = "../../third_party/sevenz-rust2" }
-# RUSTSEC-2026-0724 for the Tauri plugins, which are still on 5.x (third_party/zbus/README.md).
-zbus = { path = "../../third_party/zbus" }

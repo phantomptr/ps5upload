@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Putting an uninstalled game back says at once when it can't work (#1378).** The PS5 wants about 2 GB more free than the game's size on an M.2 or USB drive. PS5Upload didn't count that, so the PS5 refused and the message was misleading. And when a game was updated, its package can become an update that the PS5 installs only over the installed game: PS5Upload now tries that once instead of four times and tells you to install the game from its original package. Not tried on a real PS5.
+- **Linux app: two security fixes in a part it uses to talk to the desktop.** Another program on the same computer could cut the app off from notifications or make it use up memory (RUSTSEC-2026-0740 and 0741).
 
 ## 14.0.18
 
