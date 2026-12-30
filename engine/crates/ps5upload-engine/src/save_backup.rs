@@ -2898,6 +2898,7 @@ fn made_theirs(
 /// when the caller knows (a USB backup's folder, a backup's name on the share). `openable`: gets
 /// the backup's openable copy when it is not beside the zip here (a server, a PS5 drive). See
 /// [`must_make_theirs`]; otherwise as [`restore_zip_any_user`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn restore_file(
     host: &str,
     title_id: &str,

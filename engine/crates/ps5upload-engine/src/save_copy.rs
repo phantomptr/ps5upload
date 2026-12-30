@@ -2184,11 +2184,11 @@ fn failed_json(f: Failed) -> Response {
         .into_response()
 }
 
-fn done_json(d: Done) -> Response {
+pub(crate) fn done_json(d: Done) -> Response {
     Json(json!({ "ok": true, "from": d.from, "to": d.to, "parts": d.parts })).into_response()
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, Failed> + Send + 'static,
     ok: impl FnOnce(T) -> Response,
 ) -> Response {

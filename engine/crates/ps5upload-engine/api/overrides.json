@@ -1322,6 +1322,12 @@
   "GET /api/save-backup/console/list": {
    "summary": "One game's save backups on the console's chosen drives"
   },
+  "POST /api/save-backup/loose": {
+   "summary": "Find PS5 save files (sdimg_…) that are in no backup, on a PS5 drive or this computer"
+  },
+  "POST /api/save-backup/loose/restore": {
+   "summary": "Put loose PS5 save files into a user's save of a game"
+  },
   "POST /api/save-backup/openable": {
    "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive"
   },

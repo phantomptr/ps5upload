@@ -917,6 +917,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/save-backup/import-ps4"),
     ("GET", "/api/save-backup/latest"),
     ("GET", "/api/save-backup/list"),
+    ("POST", "/api/save-backup/loose"),
+    ("POST", "/api/save-backup/loose/restore"),
     ("GET", "/api/save-backup/note"),
     ("POST", "/api/save-backup/now"),
     ("POST", "/api/save-backup/openable"),

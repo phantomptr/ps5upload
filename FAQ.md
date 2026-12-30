@@ -3631,6 +3631,12 @@ added after that PS5 is reset. This is new and not tried on a real PS5 yet.
 - **Anyone with the copy can load the save**, so don't share it. To make none, switch off **Backups
   you start yourself also keep a copy that other PS5s can open** in **Save Data › Backup settings**.
 
+**Save files that are in no backup** (names starting with `sdimg_`, copied by hand for example): in
+**Save Data**, press **Restore from a USB backup…**, then **Look on the drive** or **Look on this
+computer…**. The game is shown if a folder is named after its ID (such as `PPSA01234`); otherwise
+you say which game it is. The PS5 opens them first, away from your saves. If it can't, nothing
+changes. Such files have no copy for other PS5s. PS4 saves can't be restored this way.
+
 Each backup also notes the game, the firmware of the PS5, the user and the app version, in a small
 text file beside it that ends in `.about.json`. An older backup has neither, and works as before.
 

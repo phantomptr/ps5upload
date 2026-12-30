@@ -50,6 +50,8 @@ import { partMissingText } from "./partMissing";
 import { useBackupFolder } from "./useBackupFolder";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
+import type { LooseFound, LoosePick, LooseWhere } from "./LooseSaveFiles";
+import { looseSearchRoot } from "./looseSaves";
 import { openableCopyOf, openableMissing } from "./openableCopy";
 import { saveFile } from "../../lib/rpCapture";
 import { openInFileSystem } from "../../state/fsNavigation";
@@ -1228,6 +1230,51 @@ export default function SavesScreen() {
     }
   }
 
+  /** Save files that are in no backup, on the drive of the save path or in a folder picked on
+   *  this computer. */
+  async function findLooseSaves(where: LooseWhere): Promise<LooseFound | null> {
+    if (!host?.trim()) throw new Error(tr("saves_usb_restore_no_console", undefined, "No PS5 is selected."));
+    const path =
+      where === "drive" ? looseSearchRoot(getSavePath()) : await pickPath({ purpose: "saves", mode: "folder" });
+    if (!path) return null;
+    const r = await saveBackupApi.loose({ addr: hostOf(host.trim()), path, on_console: where === "drive" });
+    return { where, path, ...r };
+  }
+
+  /** Puts save files into `t`'s save: the engine opens them on the PS5 first, away from the saves,
+   *  and backs up the save there now before anything of it changes. */
+  async function restoreLooseSave(p: LoosePick, t: UsbRestoreTarget): Promise<void> {
+    if (!host?.trim()) throw new Error(tr("saves_usb_restore_no_console", undefined, "No PS5 is selected."));
+    const restoreHost = host.trim();
+    const savePath = t.save?.path ?? newSavePath(t.uid, p.titleId);
+    markBusy(savePath, true);
+    const task = beginTask({
+      kind: "save-restore",
+      origin: "saves",
+      label: tr("saves_task_restore", { id: p.titleId }, "Save restore {id}"),
+      consoleId: restoreHost,
+    });
+    try {
+      await saveBackupApi.looseRestore({
+        addr: hostOf(restoreHost),
+        path: p.file.path,
+        on_console: p.where === "drive",
+        title_id: p.titleId,
+        to_user: t.uid >>> 0,
+      });
+      pushNotification(
+        "success",
+        withConsolePrefix(restoreHost, tr("saves_notif_restored", { id: p.titleId }, "Restored {id}")),
+      );
+    } catch (e) {
+      task.fail(e);
+      throw e;
+    } finally {
+      task.done();
+      markBusy(savePath, false);
+    }
+  }
+
   function handleRestoreFromUsb(entry: SaveEntry) {
     restoreOneFromUsb(entry).catch(() => {
       // Already surfaced via setError + pushNotification above.
@@ -1665,6 +1712,9 @@ export default function SavesScreen() {
               gameName={(id) => saveGameName(id, names) ?? id}
               load={loadUsbBackups}
               restore={restoreUsbBackup}
+              gameIds={(installedTitles ?? []).map((t) => t.titleId)}
+              findLoose={findLooseSaves}
+              restoreLoose={restoreLooseSave}
               onShowAll={() => setUsbPicker({})}
               onClose={() => setUsbPicker(null)}
               onDone={() => void refresh()}

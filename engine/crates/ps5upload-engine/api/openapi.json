@@ -5563,6 +5563,29 @@
         ],
         "type": "object"
       },
+      "FindBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "on_console": {
+            "description": "It is on a drive of the PS5 at `addr`, else on the computer the engine runs on.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The folder to look in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
       "FinderReq": {
         "properties": {
           "off": {
@@ -23068,6 +23091,39 @@
           "addr",
           "path",
           "file"
+        ],
+        "type": "object"
+      },
+      "engine.save_loose.RestoreBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "on_console": {
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The folder with the save files.",
+            "type": "string"
+          },
+          "title_id": {
+            "description": "The game they are of: from `loose`, or as the person says.",
+            "type": "string"
+          },
+          "to_user": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr",
+          "path",
+          "title_id",
+          "to_user"
         ],
         "type": "object"
       },
@@ -64524,6 +64580,147 @@
         }
       }
     },
+    "/api/save-backup/loose": {
+      "post": {
+        "description": "`POST /api/save-backup/loose` `{addr, path, on_console}` — the folders with PS5 save files\n(`sdimg_…`) in `path` or below it: `{found: [{path, images, size, title_id, user}], cut}`.\n`title_id` is null when no folder's name says it; `cut`: not every folder was looked at.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cut": {
+                      "type": "string"
+                    },
+                    "found": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Find PS5 save files (sdimg_…) that are in no backup, on a PS5 drive or this computer",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/loose/restore": {
+      "post": {
+        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.save_loose.RestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "missing": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Put loose PS5 save files into a user's save of a game",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/save-backup/note": {
       "get": {
         "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
@@ -65901,24 +66098,7 @@
                     "ok": {
                       "type": "boolean"
                     },
-                    "parts": {
-                      "maxItems": 2,
-                      "minItems": 2,
-                      "prefixItems": [
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        }
-                      ],
-                      "type": [
-                        "array",
-                        "null"
-                      ]
-                    }
+                    "parts": {}
                   },
                   "type": "object"
                 }

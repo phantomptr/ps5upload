@@ -26,6 +26,7 @@ What's new in ps5upload, written for humans.
 - **Every save backup now says what it is.** The game, the PS5's firmware, the user and the app version are in the backup, and in a small text file beside it (`….about.json`). Older backups still work, and older versions of the app can read the new ones. Not tried on a real PS5.
 - **Restore a save backup on a PS5 that can't open it.** When the PS5 can't open a backup, for example because of its firmware, PS5Upload now uses the copy for other PS5s by itself, if the backup has one. This works for backups on USB, on your computer, on a network share and in a whole-PS5 backup. The user needs a save of the game first: start it once and save. The save there now is still backed up first, and put back if anything fails. Not tried on a real PS5.
 - **A clearer message when a save backup can't be opened.** It names the firmware of the PS5 and the one the backup was made on, as far as they are known, and says what to do next.
+- **Restore PS5 save files that aren't in a backup.** Files named `sdimg_…` on a USB drive or on your computer, copied there by hand for example: **Save Data › Restore from a USB backup…** now finds them and shows the game, if a folder is named after its ID. Otherwise it asks you which game they are from. The PS5 tries to open them first, and your save there is backed up before anything changes. PS5 saves only. Not tried on a real PS5.
 
 
 ## 14.0.20

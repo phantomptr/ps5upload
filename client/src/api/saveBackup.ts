@@ -47,6 +47,18 @@ export interface OpenableCopy {
   why?: string;
 }
 
+/** A folder with PS5 save files that are in no backup. */
+export interface LooseSave {
+  path: string;
+  /** The save images in it (`sdimg_…`). */
+  images: string[];
+  size: number;
+  /** The game, when a folder's name says it. */
+  title_id: string | null;
+  /** The hex ID of the user, for a copy of the PS5's own folders. */
+  user: string | null;
+}
+
 /** What the decrypted copies made with the backups did. */
 export interface DecryptedCopyStatus {
   at: number;
@@ -460,8 +472,16 @@ export const saveBackupApi = {
     openable?: string;
   }) =>
     call<{ ok: boolean }>("/restore-file", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** The folders with PS5 save files (`sdimg_…`) in `path` or below it, on a drive of the PS5
+   *  (`on_console`) or on the engine's computer. `cut`: not every folder was looked at. */
+  loose: (req: { addr: string; path: string; on_console: boolean }) =>
+    call<{ found: LooseSave[]; cut: boolean }>("/loose", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** Put such files into a user's save of `title_id`, as a backup from another PS5 goes in. */
+  looseRestore: (req: { addr: string; path: string; on_console: boolean; title_id: string; to_user: number }) =>
+    call<{ ok: boolean; to: string }>("/loose/restore", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** What to write in a backup zip the app makes itself, so a restore can tell which PS5 and user
-   *  it came from, and what game, firmware and app it is of. "" when that can't be said: a backup is never held up for it. */
+   *  it came from, and what game, firmware and app it is of. "" when that can't be said: a
+   *  backup is never held up for it. */
   note: async (addr: string, userId: number, titleId: string) =>
     (
       await call<{ note: string }>(
