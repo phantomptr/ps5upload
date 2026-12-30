@@ -4,7 +4,7 @@ What's new in ps5upload, written for humans.
 
 ---
 
-## Unreleased
+## 14.0.20
 
 - **Very large files get through even when the connection keeps breaking.** After every break, both sides read and checked again everything that had already arrived. With a 100 GB file on a slow drive that took longer than ten minutes, and when the connection broke again before that, the transfer stood still for good. Now the app and the PS5 remember what they have checked, and go on right away. A file that somebody changes in the meantime is still noticed. Tried on a simulated PS5: 600 MB with a break every 4 seconds finished in 45 seconds, and stood still before. This needs the new helper, so send it again after the update. Not tried on a real PS5.
 - **Folders with thousands of files get through a bad connection too.** The PS5 first lists what is in a folder, and small files were sent only once a megabyte of them was together. When the connection broke before that, both started over and the download never began. Now the list goes on where it was, and what is there is sent right away. Needs the new helper, so send it again after updating.
