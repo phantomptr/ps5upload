@@ -11,6 +11,9 @@
 //! usually goes back with [`save_copy::restore_to_user`], which needs that user's own save of the
 //! game to put it in. A save with nowhere to go yet is reported, and restoring again later is safe.
 //!
+//! Trophies are copied and not put back: the files name the account they belong to, and what a PS5
+//! does with a set that comes back has not been tried on one. So [`restorable`] leaves them out.
+//!
 //! Everything else goes over the engine's own transfer routes, as `save_backup` does: one transfer
 //! path to trust. One run at a time. A folder that fails is noted and the rest carry on.
 
@@ -46,8 +49,16 @@ pub const GROUP_CAPTURES: &str = "captures";
 pub const GROUP_SETTINGS: &str = "settings";
 pub const GROUP_HOMEBREW: &str = "homebrew";
 pub const GROUP_OTHER: &str = "other";
+pub const GROUP_TROPHIES: &str = "trophies";
 
 const CAPTURES_DIR: &str = "/user/av_contents";
+
+const HOME: &str = "/user/home";
+/// What a user has earned, in `/user/home/<user>`: PS5 games' sets (`trophies_api`), and PS4
+/// games', which are encrypted and copied as they are.
+const TROPHY_FOLDERS: &[&str] = &["trophy2", "trophy"];
+const NO_TROPHY_RESTORE: &str =
+    "Trophies can't be put back yet: it hasn't been tested on a PS5. They stay in the backup.";
 
 /// Payloads' own folders in `/data`, kept apart from what takes real room.
 const SETTINGS_FOLDERS: &[&str] = &[
@@ -451,9 +462,39 @@ fn data_folders(host: &str) -> Result<Vec<(String, &'static str)>, String> {
     Ok(out)
 }
 
+/// The trophy folders of every user. `list` lists a console folder.
+fn trophy_folders(
+    list: &dyn Fn(&str) -> Result<Vec<Value>, String>,
+) -> Result<Vec<(String, &'static str)>, String> {
+    let dirs = |path: &str| -> Result<Vec<String>, String> {
+        Ok(list(path)
+            .map_err(|e| format!("{path} could not be listed: {e}"))?
+            .iter()
+            .filter(|e| e.get("kind").and_then(Value::as_str) == Some("dir"))
+            .filter_map(|e| e.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect())
+    };
+    let mut out = Vec::new();
+    for user in dirs(HOME)? {
+        if user.len() != 8 || !user.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let home = format!("{HOME}/{user}");
+        for name in dirs(&home)? {
+            if TROPHY_FOLDERS.contains(&name.as_str()) {
+                out.push((format!("{home}/{name}"), GROUP_TROPHIES));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn scan(host: &str) -> Result<(), String> {
     let mut wanted: Vec<(String, &'static str)> = vec![(CAPTURES_DIR.to_string(), GROUP_CAPTURES)];
     wanted.extend(data_folders(host)?);
+    // Only their size is asked here; a backup says so when they can't be read.
+    wanted.extend(trophy_folders(&|p| folder_entries(host, p)).unwrap_or_default());
     update(|s| s.steps = wanted.len() as u32 + 1);
 
     let saves = game_saves(host).unwrap_or_default();
@@ -464,6 +505,7 @@ fn scan(host: &str) -> Result<(), String> {
         GROUP_SETTINGS,
         GROUP_HOMEBREW,
         GROUP_OTHER,
+        GROUP_TROPHIES,
     ] {
         groups.insert(
             id,
@@ -522,7 +564,15 @@ pub fn local_path(root: &Path, console_path: &str) -> Option<PathBuf> {
     Some(root.join(FILES_DIR).join(rel))
 }
 
-/// A path a backup may put things in on the console: only what a backup can hold.
+/// Whether a console path in a backup is a user's trophies.
+fn is_trophies(console_path: &str) -> bool {
+    console_path
+        .strip_prefix(HOME)
+        .and_then(|p| p.rsplit('/').next())
+        .is_some_and(|name| TROPHY_FOLDERS.contains(&name))
+}
+
+/// A path a backup may put things in on the console: only what a backup can hold and a PS5 takes.
 pub fn restorable(console_path: &str) -> bool {
     if console_path.contains('\\') || console_path.split('/').any(|p| p == "..") {
         return false;
@@ -613,6 +663,20 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         folders.extend(found.into_iter().filter(|(_, g)| has(g)));
     }
 
+    let mut no_trophies = None;
+    if has(GROUP_TROPHIES) {
+        // One group that can't be listed doesn't cost the person the rest.
+        match when_it_answers(TRY_AGAIN_S, &mut false, &pause, || {
+            trophy_folders(&|p| folder_entries(host, p))
+        }) {
+            Ok(found) => folders.extend(found),
+            Err(e) => match run_over(&Err(e.clone())) {
+                Some(why) => return Err(why),
+                None => no_trophies = Some(e),
+            },
+        }
+    }
+
     let mut m = Manifest {
         format: FORMAT,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -622,6 +686,9 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         users: users_of(host),
         ..Manifest::default()
     };
+    if let Some(e) = no_trophies {
+        note(&mut m, GROUP_TROPHIES, HOME, Err(e), &[]);
+    }
     write_manifest(&root, &m)?;
     update(|s| s.steps = (saves.len() + folders.len()) as u32);
 
@@ -717,7 +784,9 @@ fn copy_down(host: &str, root: &Path, path: &str) -> Result<Vec<String>, String>
             _ => changing.push(file),
         }
     }
-    prune(&local);
+    if !is_trophies(path) {
+        prune(&local);
+    }
     Ok(changing)
 }
 
@@ -958,6 +1027,9 @@ fn restore(
 }
 
 fn copy_up(host: &str, root: &Path, path: &str) -> Result<(), String> {
+    if is_trophies(path) {
+        return Err(NO_TROPHY_RESTORE.into());
+    }
     if !restorable(path) {
         return Err("This backup names a folder the app won't write to.".into());
     }
@@ -1152,6 +1224,54 @@ mod tests {
         assert_eq!(group_of("etaHEN"), Some(GROUP_SETTINGS));
         assert_eq!(group_of("something_else"), Some(GROUP_OTHER));
         assert_eq!(group_of("ps5upload"), None);
+    }
+
+    #[test]
+    fn every_users_trophies_are_found_and_never_put_back() {
+        let dir = |n: &str| json!({ "name": n, "kind": "dir" });
+        let file = |n: &str| json!({ "name": n, "kind": "file" });
+        let list = |path: &str| match path {
+            "/user/home" => Ok(vec![
+                dir("1a2b3c4d"),
+                dir("10000000"),
+                dir(".."),
+                dir("shared"),
+                file("deadbeef"),
+            ]),
+            "/user/home/1a2b3c4d" => Ok(vec![
+                dir("savedata_prospero"),
+                dir("trophy2"),
+                dir("trophy"),
+                file("trophy2.old"),
+            ]),
+            "/user/home/10000000" => Ok(vec![dir("np"), file("trophy2")]),
+            other => panic!("listed {other}"),
+        };
+        let found = trophy_folders(&list).unwrap();
+        let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/user/home/1a2b3c4d/trophy", "/user/home/1a2b3c4d/trophy2"]
+        );
+        assert!(found.iter().all(|(_, g)| *g == GROUP_TROPHIES));
+
+        // A user who can't be read is said, not left out in silence.
+        let e = trophy_folders(&|p| match p {
+            "/user/home" => list(p),
+            _ => Err("no".into()),
+        })
+        .unwrap_err();
+        assert!(e.contains("/user/home/1a2b3c4d"), "{e}");
+
+        for p in paths {
+            assert!(local_path(Path::new("/b"), p).is_some());
+            assert!(!restorable(p));
+            assert_eq!(
+                copy_up("nowhere", Path::new("/b"), p),
+                Err(NO_TROPHY_RESTORE.into())
+            );
+        }
+        assert!(!is_trophies("/data/trophy2") && !is_trophies("/user/home/1a2b3c4d/savedata"));
     }
 
     #[test]

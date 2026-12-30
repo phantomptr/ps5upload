@@ -26622,7 +26622,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Back up the chosen parts of a console (saves, captures, payload settings, homebrew) into a folder on this computer",
+        "summary": "Back up the chosen parts of a console (saves, trophies, captures, payload settings, homebrew) into a folder on this computer",
         "tags": [
           "console-backup"
         ],

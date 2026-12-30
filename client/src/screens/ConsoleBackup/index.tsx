@@ -16,6 +16,7 @@ import { profileInfo, type ProfileUser } from "../../api/ps5";
 import {
   consoleBackupApi,
   groupsInBackup,
+  hasTrophies,
   matchUser,
   restoreUsers,
   usersWithSaves,
@@ -43,6 +44,8 @@ function groupName(tr: Tr, id: BackupGroupId): string {
   switch (id) {
     case "saves":
       return tr("cb_group_saves", undefined, "Save data");
+    case "trophies":
+      return tr("cb_group_trophies", undefined, "Trophies");
     case "captures":
       return tr("cb_group_captures", undefined, "Screenshots and clips");
     case "settings":
@@ -61,6 +64,12 @@ function groupWhy(tr: Tr, id: BackupGroupId): string {
         "cb_why_saves",
         undefined,
         "Every game's saves, for every user. They only open on this PS5, so they can't move to another console this way.",
+      );
+    case "trophies":
+      return tr(
+        "cb_why_trophies",
+        undefined,
+        "What each user has earned, for PS5 and PS4 games. The app can only save them for now, not put them back. The files hold the account's ID, so don't share this backup.",
       );
     case "captures":
       return tr(
@@ -293,7 +302,7 @@ function BackupPane({
           </Button>
         </div>
         <ul className="mt-3 space-y-3">
-          {(["saves", "settings", "captures", "homebrew", "other"] as BackupGroupId[]).map((id) => {
+          {(["saves", "trophies", "settings", "captures", "homebrew", "other"] as BackupGroupId[]).map((id) => {
             const g = groups.find((x) => x.id === id);
             return (
               <li key={id}>
@@ -478,6 +487,15 @@ function RestorePane({
                 "Files with the same name on the PS5 are replaced. Nothing else there is deleted. Saves are backed up first.",
               )}
             </p>
+            {hasTrophies(manifest) && (
+              <p className="mt-2 text-xs text-[var(--color-muted)]" data-testid="cb-trophies-kept">
+                {tr(
+                  "cb_trophies_kept",
+                  undefined,
+                  "This backup also holds trophies. The app can't put them back yet, so they stay in the backup folder.",
+                )}
+              </p>
+            )}
             <ul className="mt-3 space-y-2">
               {groupsInBackup(manifest).map((id) => (
                 <li key={id}>

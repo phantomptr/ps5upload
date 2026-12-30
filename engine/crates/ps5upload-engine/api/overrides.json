@@ -1284,7 +1284,7 @@
    "summary": "How the engine reaches one console now: on the home network, or through Tailscale direct or relayed"
   },
   "POST /api/console-backup/backup": {
-   "summary": "Back up the chosen parts of a console (saves, captures, payload settings, homebrew) into a folder on this computer"
+   "summary": "Back up the chosen parts of a console (saves, trophies, captures, payload settings, homebrew) into a folder on this computer"
   },
   "POST /api/console-backup/restore": {
    "summary": "Put a console backup from this computer back onto a console"
