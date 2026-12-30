@@ -881,7 +881,9 @@ straight to the console is a Public network.
 To see every port in use on your PS5, and which payload usually sits on it, open **Payloads →
 Running**.
 
-Every connection is encrypted, and the console remembers each device the first time it connects.
+The AVA1 connection on 9120 is encrypted, and the console remembers each device the first time it
+connects. The ELF loader (9021) and the installer the helper starts (9115) are plaintext helper
+ports with no check of their own; they rely on the LAN being trusted.
 With **Ask before a new device can connect** on (on the PS5's card, or **Connection → Devices**),
 a new device waits for an Allow, or types the 6-digit code the TV shows. If a different PS5
 answers at an address you reuse, forget the old one and connect again.

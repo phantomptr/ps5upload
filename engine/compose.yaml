@@ -44,6 +44,9 @@ services:
       # Where the web UI's file browser opens. Without this it starts at the
       # engine's home directory (/data), not at your packages below.
       # Comma-separate the value to offer more than one root.
+      # NOTE: this only sets where the picker opens, it is NOT an access limit.
+      # An admitted client can still list and read any path the container can,
+      # so mount only what you are willing to expose.
       PS5UPLOAD_BROWSE_ROOTS: "/pkgs"
       # Only needed without host networking: this server's LAN IP, and the port
       # you publish if it is not 19113 (`ports: ["8080:19113"]`).

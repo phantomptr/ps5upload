@@ -50,7 +50,6 @@ engine that needs no other device (play discovery is then off too).
 `npm run validate` is not the whole gate. Before a PR also run:
 
 ```sh
-( cd client/src-tauri && cargo fmt --all -- --check )   # validate only checks fmt in engine/
 ( cd engine && cargo test -p ps5upload-ctest -- --test-threads=1 )
 make test-payload                                       # needs PS5_PAYLOAD_SDK
 make check-no-ftx2                                      # the retired protocol must stay gone

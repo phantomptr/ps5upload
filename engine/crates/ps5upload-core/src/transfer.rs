@@ -693,6 +693,8 @@ pub fn inspect_7z_with_progress(
         std::fs::File::open(archive_path)
             .with_context(|| format!("open 7z {}", archive_path.display()))?,
     );
+    ps5upload_archive::stream::guard_7z_header(&mut src, compressed_size)
+        .with_context(|| format!("read 7z header {}", archive_path.display()))?;
     let pw = sevenz_rust2::Password::from("");
     let archive = sevenz_rust2::Archive::read(&mut src, &pw)
         .map_err(|e| anyhow::anyhow!("read 7z header {}: {e}", archive_path.display()))?;
@@ -748,10 +750,15 @@ pub fn sevenz_plan_preview_with_progress(
     excludes: &[String],
     mut on_progress: impl FnMut(u64),
 ) -> Result<(u64, Vec<(String, u64)>)> {
+    let len = std::fs::metadata(archive_path)
+        .with_context(|| format!("stat 7z {}", archive_path.display()))?
+        .len();
     let mut src = std::io::BufReader::new(
         std::fs::File::open(archive_path)
             .with_context(|| format!("open 7z {}", archive_path.display()))?,
     );
+    ps5upload_archive::stream::guard_7z_header(&mut src, len)
+        .with_context(|| format!("read 7z header {}", archive_path.display()))?;
     let pw = sevenz_rust2::Password::from("");
     let archive = sevenz_rust2::Archive::read(&mut src, &pw)
         .map_err(|e| anyhow::anyhow!("read 7z header {}: {e}", archive_path.display()))?;
