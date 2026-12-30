@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { programParts, totalOf, userParts, type UserFiles } from "./gameParts";
+import { notInstalledIds, programParts, totalOf, userParts, type UserFiles } from "./gameParts";
 
 const pkg = { titleId: "PPSA00001", titleName: "A", origin: "pkg" as const, source: "" };
 const folder = { ...pkg, origin: "registered" as const, source: "/data/homebrew/A" };
-const inventory = async () => [
+const installed = [
   { kind: "base", path: "/user/app/PPSA00001/app.pkg", size: 90 },
   { kind: "patch", path: "/user/patch/PPSA00001/patch.pkg", size: 7 },
   { kind: "dlc", path: "/user/addcont/PPSA00001/X/ac.pkg", size: 2 },
@@ -12,23 +12,22 @@ const inventory = async () => [
 ];
 
 describe("what an installed game takes in all", () => {
-  it("is its package, its update and its add-ons, each on its own", async () => {
-    expect(await programParts(pkg, null, inventory)).toEqual({ game: { bytes: 90 }, update: { bytes: 7 }, addons: { bytes: 5 } });
+  it("is its package, its update and its add-ons, each on its own", () => {
+    expect(programParts(pkg, null, installed)).toEqual({ game: { bytes: 90 }, update: { bytes: 7 }, addons: { bytes: 5 } });
   });
 
-  it("counts a folder and the package installed beside it (#1416)", async () => {
-    const parts = await programParts(folder, { bytes: 40, path: folder.source }, inventory);
+  it("counts a folder and the package installed beside it (#1416)", ()  => {
+    const parts = programParts(folder, { bytes: 40, path: folder.source }, installed);
     expect(parts.game).toEqual({ bytes: 130 });
   });
 
-  it("is unknown for a folder nobody measured, and at least the package where one is there", async () => {
-    expect(await programParts(folder, null, async () => [])).toEqual({ game: null });
-    expect((await programParts(folder, null, inventory)).game).toEqual({ bytes: 90, atLeast: true });
+  it("is unknown for a folder nobody measured, and at least the package where one is there", () => {
+    expect(programParts(folder, null, [])).toEqual({ game: null });
+    expect(programParts(folder, null, installed).game).toEqual({ bytes: 90, atLeast: true });
   });
 
-  it("a PS5 that doesn't answer is unknown, not empty", async () => {
-    const down = async () => Promise.reject(new Error("down"));
-    expect(await programParts(pkg, null, down)).toEqual({ game: null });
+  it("a PS5 that doesn't answer is unknown, not empty", () => {
+    expect(programParts(pkg, null, null)).toEqual({ game: null });
   });
 
   const files: UserFiles = {
@@ -49,6 +48,17 @@ describe("what an installed game takes in all", () => {
     // An edition that keeps its saves under another ID.
     expect(userParts(pkg, new Set(["PPSA00009"]), files).saves).toEqual({ bytes: 100 });
     expect(userParts(pkg, new Set(["PPSA00001"]), { ...files, cut: { saves: true } }).saves).toEqual({ bytes: 10, atLeast: true });
+  });
+
+  it("finds the saves and captures of games that aren't installed", () => {
+    const with2: UserFiles = {
+      ...files,
+      saves: [...files.saves!, { title_id: "PPSA00007.bak", size: 1 }],
+      screenshots: [...files.screenshots!, { path: "/user/av_contents/photo/NPXS40087/NPXS40002/0/c.jxr", size: 1 }],
+    };
+    expect(notInstalledIds([pkg], with2)).toEqual(["PPSA00002", "PPSA00007", "PPSA00009"]);
+    // The save folder an installed edition uses is that game's.
+    expect(notInstalledIds([{ ...pkg, saveTitleId: "PPSA00009" }], files)).toEqual(["PPSA00002"]);
   });
 
   it("totals what is known and says when it may be more", () => {

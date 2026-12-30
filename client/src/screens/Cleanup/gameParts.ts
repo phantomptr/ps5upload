@@ -9,8 +9,9 @@ import {
   type SaveEntry,
   type ScreenshotEntry,
 } from "../../api/ps5";
+import { iconTitleId } from "../../lib/titleId";
 import { mediaOf } from "../Share/shareModel";
-import type { InstalledSize, SizeSources } from "./installedSizes";
+import type { InstalledSize } from "./installedSizes";
 
 export type PartKind = "game" | "update" | "addons" | "saves" | "screenshots" | "clips";
 
@@ -26,13 +27,13 @@ export type Parts = Partial<Record<PartKind, Part | null>>;
 export const PART_ORDER: readonly PartKind[] = ["game", "update", "addons", "saves", "screenshots", "clips"];
 
 /** The game itself, its update and its add-ons. */
-export async function programParts(
-  t: Pick<InstalledTitle, "titleId" | "origin">,
+export function programParts(
+  t: Pick<InstalledTitle, "origin">,
   /** Its folder or image, when it runs from one and the size is known. */
   folder: InstalledSize | null,
-  inventory: SizeSources["inventory"],
-): Promise<Parts> {
-  const files = await inventory(t.titleId).catch(() => null);
+  /** Its installed package files; null when they could not be read. */
+  files: readonly { kind: string; size: number }[] | null,
+): Parts {
   const of = (kind: string) => (files ?? []).filter((f) => f.kind === kind).reduce((n, f) => n + f.size, 0);
   const base = of("base");
   // A folder or image, and its package too when it was installed from one as well (#1416).
@@ -71,6 +72,31 @@ export async function readUserFiles(addr: string): Promise<UserFiles> {
   };
 }
 
+/** One game's own among `list` (screenshots or clips). */
+export function capturesOf(
+  t: Pick<InstalledTitle, "titleId" | "titleName">,
+  list: NonNullable<UserFiles["clips"]>,
+): NonNullable<UserFiles["clips"]> {
+  const own = new Set(mediaOf([...list], t.titleId, t.titleName));
+  return list.filter((e) => own.has(e.path));
+}
+
+/** The title a capture was taken in, from its folder; null for the PS5's own (NPXS…). */
+function captureTitle(path: string): string | null {
+  return path.split("/").find((s) => /^[A-Z]{4}\d{5}$/.test(s) && !s.startsWith("NPXS")) ?? null;
+}
+
+/** Title IDs with saves or captures on the PS5 and no game installed for them. `titles`: every
+ *  installed title, system ones too; an edition's shared save folder counts as installed (#1119). */
+export function notInstalledIds(titles: readonly Pick<InstalledTitle, "titleId" | "saveTitleId">[], files: UserFiles): string[] {
+  const here = new Set(titles.flatMap((t) => [t.titleId.toUpperCase(), ...(t.saveTitleId ? [t.saveTitleId.toUpperCase()] : [])]));
+  const found = new Set([
+    ...(files.saves ?? []).map((s) => iconTitleId(s.title_id)),
+    ...[...(files.screenshots ?? []), ...(files.clips ?? [])].map((c) => captureTitle(c.path)),
+  ]);
+  return [...found].filter((id): id is string => !!id && !here.has(id) && !id.startsWith("NPXS")).sort();
+}
+
 /** The saves, screenshots and clips of one game. `saveIds`: the save folders that are its own (an
  *  edition of a game can keep its saves under another one's ID, #1119). */
 export function userParts(
@@ -85,11 +111,7 @@ export function userParts(
     else if (bytes > 0) parts[kind] = { bytes, ...(cut ? { atLeast: true } : {}) };
   };
   put("saves", files.saves && files.saves.filter((s) => saveIds.has(s.title_id.toUpperCase())).map((s) => s.size), files.cut?.saves);
-  const media = (list: UserFiles["clips"]) => {
-    if (!list) return null;
-    const own = new Set(mediaOf([...list], t.titleId, t.titleName));
-    return list.filter((e) => own.has(e.path)).map((e) => e.size);
-  };
+  const media = (list: UserFiles["clips"]) => list && capturesOf(t, list).map((e) => e.size);
   put("screenshots", media(files.screenshots), files.cut?.screenshots);
   put("clips", media(files.clips), files.cut?.clips);
   return parts;

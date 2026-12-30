@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { routeEngine, seedConsole } from "./fixtures/engine";
 
-// Clean up lists the installed games by the room they take, each opening its page; a Make room
+// Clean up lists the installed games by the room they take, each opening its page (removing parts of
+// them: cleanup-remove-parts.spec.ts); here the helper can remove neither updates nor add-ons. A Make room
 // plan that falls short lists the drive's other games the same way, never as something to tick.
 
 const GIB = 1024 ** 3;
@@ -102,7 +103,7 @@ test("Clean up lists the installed games, largest first, and a game opens its pa
   await expect(rows.nth(3)).toContainText("Folder game");
   await expect(rows.nth(3)).toContainText("Size not known");
   expect(posts.filter((p) => p.includes("measure") || p.includes("uninstall") || p.includes("apply"))).toEqual([]);
-  await expect(page.getByTestId("installed-games").getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByTestId("installed-games").getByRole("checkbox", { checked: true })).toHaveCount(0);
   await rows.nth(1).click({ position: { x: 60, y: 20 } });
   await expect(page).toHaveURL(/\/games\/PPSA00002/);
 });
@@ -127,11 +128,11 @@ for (const [width, height] of [[1280, 900], [320, 640]]) {
     await page.getByTestId("cleanup-not-played").click({ timeout: 30_000 });
     const row = (name: string) => page.getByTestId("installed-game-row").filter({ hasText: name });
     const parts = row("Big game").locator("[data-part]");
-    await expect(parts).toHaveText(["Game 90.0 GiB", "Update 7.00 GiB", "Add-ons 2.00 GiB", "Saves 1.00 GiB", "Screenshots 256 MiB"]);
+    await expect(parts).toHaveText(["Game 90.0 GiB", "Update 7.00 GiB (remove it on the PS5, in Settings › Storage)", "Add-ons 2.00 GiB (remove it on the PS5, in Settings › Storage)", "Saves 1.00 GiB", "Screenshots 256 MiB"]);
     await expect(row("Small game").locator("[data-part]")).toHaveText(["Game 5.00 GiB", "Video clips 3.00 GiB"]);
     // Looking measures and removes nothing.
     expect(posts.filter((p) => /measure|uninstall|apply|delete/.test(p))).toEqual([]);
-    await expect(page.getByTestId("installed-games").getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByTestId("installed-games").getByRole("checkbox", { checked: true })).toHaveCount(0);
 
     const folder = row("Folder game");
     await expect(folder.locator('[data-part="game"]')).toHaveText("Game Size not known");

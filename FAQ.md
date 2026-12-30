@@ -3647,13 +3647,23 @@ leftovers of removed games. Updates of games you still have are listed too, unti
 warning that the game goes back to its base version. You see sizes and a total first, nothing
 is removed without a confirm, and saves are never touched.
 
-**Q: How much room does each game really take?**
+**Q: How much room does each game really take, and can I remove only a part of it?**
 Open **Clean up** and press **Show games by size**. Every installed game is listed, largest first,
 with the size of each part: the game, its update, its add-ons, the saves of all users, and its
-screenshots and clips. Nothing is measured by itself: a game that runs from a folder shows **Size not
-known** until you press **Measure size**. Nothing is ticked or removed in this list; press a game to
-open its page, where you can uninstall it. "At least" before a size means that the PS5 could not
-read everything.
+screenshots and clips. A game that runs from a folder shows **Size not known** until you press
+**Measure size**. "At least" before a size means that the PS5 could not read everything.
+
+Tick the parts that should go; nothing is ticked beforehand. PS5Upload shows what it would remove and
+asks first. Each part then says whether it is gone or why it stayed, with **Try again**. Nothing is
+removed while the game runs or while an upload, install or backup is under way.
+
+**Saves are never deleted by PS5Upload.** Delete them on the PS5, in **Settings › Saved Data and
+Game/App Settings**, and make a backup in **Save Data** first. When you remove a game, its saves stay,
+and its screenshots and clips stay too unless you tick them. Saves and captures of games that aren't
+installed are listed at the end: keep them if you may play the game again.
+
+A part without a tick box says where it can be removed instead: on the game's page, or in the PS5's
+**Settings › Storage**.
 
 ---
 

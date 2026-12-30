@@ -512,7 +512,14 @@ export default function CleanupScreen() {
               {error ?? errorText(tr, runError)}
             </Callout>
           ) : null}
-          {payloadStatus === "up" && !planning ? <NotPlayedCard host={host} /> : null}
+          {payloadStatus === "up" && !planning ? (
+            <NotPlayedCard
+              host={host}
+              scan={scan && scan.state === "done" && !scanning ? { id: scan.scan_id, items } : null}
+              disabled={starting || applying !== null}
+              onRemoved={() => void runScan(true)}
+            />
+          ) : null}
 
           {planning && host ? (
             <SpacePlanner
