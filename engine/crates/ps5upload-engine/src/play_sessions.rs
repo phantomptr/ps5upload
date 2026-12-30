@@ -146,9 +146,10 @@ fn number_secs(text: &str) -> Option<i64> {
 }
 
 /// The moment a log's date names (unix seconds), in the forms a log may write one: a number (see
-/// [`number_secs`]), or `2026-09-11 18:22:05.123` with `T` or a blank before the time, slashes in
-/// the day, the time and its parts left out from the end, and `Z` or an offset after it. Without
-/// an offset it is taken as UTC. None for anything else: a day is never guessed.
+/// [`number_secs`], also with a fraction), or `2026-09-11 18:22:05.123` with `T` or a blank before
+/// the time, slashes in the day, the time and its parts left out from the end, and `Z` or an
+/// offset after it. Without an offset it is taken as UTC. None for anything else: a day is never
+/// guessed.
 fn date_secs(text: &str) -> Option<i64> {
     let t = text.trim().as_bytes();
     if t.is_empty() || t.len() > 40 {
@@ -156,6 +157,16 @@ fn date_secs(text: &str) -> Option<i64> {
     }
     if t.iter().all(u8::is_ascii_digit) {
         return number_secs(text.trim());
+    }
+    // A number with a fraction: its whole part.
+    if let Some((whole, part)) = text.trim().split_once('.') {
+        if !part.is_empty()
+            && [whole, part]
+                .iter()
+                .all(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return (!whole.is_empty()).then(|| number_secs(whole)).flatten();
+        }
     }
     if t.len() < 10 || !matches!(t[4], b'-' | b'/') || t[7] != t[4] {
         return None;

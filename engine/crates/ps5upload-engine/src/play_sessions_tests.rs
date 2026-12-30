@@ -160,6 +160,8 @@ fn a_date_is_read_in_the_forms_a_log_may_write_it() {
         "1789150925123",
         "1789150925123456",
         "63924747725123456",
+        "1789150925.5",
+        "1789150925123.25",
     ] {
         assert_eq!(date_secs(form), Some(when), "{form}");
     }
@@ -194,6 +196,12 @@ fn what_is_no_date_is_not_made_one() {
         "20260911",
         "2026",
         "0",
+        // A day counted from somewhere else (a Julian day), and what only looks like a number.
+        "2461295.26534",
+        "1789150925.",
+        ".5",
+        "1789150925.5.1",
+        "17891e5",
         "99999999999999999999999999999999999999999",
         "2026-09-11 18:22:05.123 and a great deal more than a date",
     ] {
