@@ -1575,7 +1575,17 @@ fn restore(
         })?;
         // The zip is `restore.zip` here: its name on the server says whose it is.
         let owner = parse_backup_name(title_id, file).map(|(user, _)| user);
-        local::restore_file(host, title_id, &zip, save_path, user_id, owner, None)
+        let get = || fetch_openable(title_id, file, &tmp.join("openable.zip"));
+        local::restore_file(
+            host,
+            title_id,
+            &zip,
+            save_path,
+            user_id,
+            owner,
+            None,
+            Some(&get),
+        )
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {
@@ -1612,6 +1622,36 @@ pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), St
         let (fs, folder) = open_target(&s.target).await?;
         fetch_backup(fs.as_ref(), &folder, title_id, file, dest).await
     })
+}
+
+/// Copies the openable copy (`save_openable`) of the backup `file` off the server into the local
+/// file `dest`; None when there is none, or it does not come over whole.
+pub(crate) fn fetch_openable(title_id: &str, file: &str, dest: &Path) -> Option<PathBuf> {
+    let s = settings();
+    let got = rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        openable_from(fs.as_ref(), &folder, title_id, file, dest).await
+    });
+    if let Err(e) = &got {
+        crate::log_warn!("save backup: the openable copy of {file} could not be fetched: {e}");
+    }
+    got.ok()?.then(|| dest.to_path_buf())
+}
+
+/// The openable copy of `file` in `folder` on the server, into `dest`; false when there is none.
+async fn openable_from(
+    fs: &dyn RemoteFs,
+    folder: &str,
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<bool, String> {
+    let found = with_listings(fs, folder, |list| layout::openable_of(list, title_id, file)).await;
+    let Some(found) = found else {
+        return Ok(false);
+    };
+    fetch_file(fs, &layout::join(folder, &found.rel()), dest).await?;
+    check_zip(dest).map(|_| true)
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────

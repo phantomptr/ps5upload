@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::save_backup_run::{self as runs, Place, Which};
+use crate::save_copy::GetOpenable;
 use crate::save_layout::{self as layout, Arrange, DecryptedStatus, Kind, Layout, Owner, Platform};
 use crate::save_openable::Openable;
 
@@ -2643,7 +2644,7 @@ fn restore(
     }
     let zip = find_backup(&s.read_dirs(), title_id, file)
         .ok_or_else(|| format!("no backup {file} in {}", s.dir))?;
-    restore_file(host, title_id, &zip, save_path, user_id, None, None)?;
+    restore_file(host, title_id, &zip, save_path, user_id, None, None, None)?;
     mark_restored(host, save_path);
     Ok(())
 }
@@ -2824,12 +2825,13 @@ pub(crate) fn restore_zip_any_user(
     save_path: &str,
     user_id: u32,
     beside: Option<PathBuf>,
+    openable: Option<GetOpenable<'_>>,
 ) -> Result<(), String> {
     let _op = save_op(&[host]);
     match restore_zip(host, title_id, zip, save_path, user_id, beside.as_deref()) {
         Err(e) if e == OTHER_USER_ERROR || e == OTHER_CONSOLE_ERROR => {
             let from = backup_user(zip, title_id);
-            restore_made_theirs(host, title_id, zip, from, user_id, beside)
+            restore_made_theirs(host, title_id, zip, from, user_id, beside, openable)
         }
         r => r,
     }
@@ -2846,12 +2848,14 @@ fn restore_made_theirs(
     from: Option<u32>,
     user_id: u32,
     beside: Option<PathBuf>,
+    openable: Option<GetOpenable<'_>>,
 ) -> Result<(), String> {
     let file = backup_file_name(zip, title_id, from);
     let live = match beside {
         Some(dir) => crate::save_copy::Live::keeping_in(host, dir),
         None => crate::save_copy::Live::new(host),
-    };
+    }
+    .getting(openable);
     crate::log_info!("save backup: restoring {file} into {user_id:08x}'s save, made theirs");
     crate::save_copy::restore_backup_into(&live, title_id, &file, zip, user_id)
         .map(|_| ())
@@ -2891,7 +2895,8 @@ fn made_theirs(
 
 /// Every restore the person asks for: from the backup folder, the network share, a PS5 drive or a
 /// zip on this computer (`POST /api/save-backup/restore-file`). `from_user`: whose backup it is
-/// when the caller knows (a USB backup's folder, a backup's name on the share). See
+/// when the caller knows (a USB backup's folder, a backup's name on the share). `openable`: gets
+/// the backup's openable copy when it is not beside the zip here (a server, a PS5 drive). See
 /// [`must_make_theirs`]; otherwise as [`restore_zip_any_user`].
 pub(crate) fn restore_file(
     host: &str,
@@ -2901,6 +2906,7 @@ pub(crate) fn restore_file(
     user_id: u32,
     from_user: Option<u32>,
     beside: Option<PathBuf>,
+    openable: Option<GetOpenable<'_>>,
 ) -> Result<(), String> {
     let _op = save_op(&[host]);
     let emulator = save_writer(save_path, title_id, user_id)?
@@ -2911,10 +2917,10 @@ pub(crate) fn restore_file(
         let (theirs, owner) = made_theirs(&saves, title_id, zip, save_path, user_id, from_user);
         if theirs {
             // The game running or a save open is refused there before anything changes.
-            return restore_made_theirs(host, title_id, zip, owner, user_id, beside);
+            return restore_made_theirs(host, title_id, zip, owner, user_id, beside, openable);
         }
     }
-    restore_zip_any_user(host, title_id, zip, save_path, user_id, beside)
+    restore_zip_any_user(host, title_id, zip, save_path, user_id, beside, openable)
 }
 
 /// Whether `zip` is a save backup this app made (its comment says so; from 10.6.0).
@@ -3855,6 +3861,10 @@ pub struct RestoreFileBody {
     /// folder is named after the user (`<name>-<8 hex>`). An older app leaves it out.
     #[serde(default)]
     pub from_user: Option<u32>,
+    /// Where on a drive of the PS5 the backup's openable copy is (`save_openable`), if it has one:
+    /// fetched only when this PS5 can't open the backup. Without it, one beside `zip` is used.
+    #[serde(default)]
+    pub openable: Option<String>,
 }
 
 /// A backup's name as `restore_to_user` wants it: its own, or one built from the user whose it is
@@ -3885,6 +3895,10 @@ pub async fn post_restore_file(Json(b): Json<RestoreFileBody>) -> Response {
         let host = b.addr.trim();
         let title_id = b.title_id.trim().to_ascii_uppercase();
         let beside = zip.parent().map(|d| d.join("before-restore"));
+        let get = b.openable.as_deref().map(|on_console| {
+            let to = zip.with_extension("openable.zip");
+            move || crate::save_openable::fetch(host, on_console, &to)
+        });
         restore_file(
             host,
             &title_id,
@@ -3893,6 +3907,7 @@ pub async fn post_restore_file(Json(b): Json<RestoreFileBody>) -> Response {
             b.user_id,
             b.from_user,
             beside,
+            get.as_ref().map(|g| g as GetOpenable<'_>),
         )
     })
     .await;

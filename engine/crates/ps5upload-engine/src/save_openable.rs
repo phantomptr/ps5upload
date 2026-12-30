@@ -170,6 +170,29 @@ pub async fn post_beside(Json(b): Json<BesideBody>) -> Response {
     }
 }
 
+/// Copies the openable copy at `from`, on a drive of the console, into the local file `to`; None
+/// when there is none, or it does not come over whole.
+pub fn fetch(host: &str, from: &str, to: &Path) -> Option<PathBuf> {
+    fetch_with(&crate::save_backup_console::Live(host), from, to)
+}
+
+fn fetch_with(c: &dyn Drive, from: &str, to: &Path) -> Option<PathBuf> {
+    let from = from.trim();
+    let (dir, name) = from.rsplit_once('/').filter(|_| backup_path_ok(from))?;
+    // Most backups from before these copies have none, which is no error.
+    if !c
+        .list(dir)
+        .ok()?
+        .iter()
+        .any(|(n, is_dir, _)| n == name && !is_dir)
+    {
+        return None;
+    }
+    crate::save_backup_console::bring(c, from, to)
+        .map_err(|e| crate::log_warn!("save backup: the openable copy was not fetched: {e}"))
+        .ok()
+}
+
 /// The openable copy of the backup `zip` on this computer, wherever the backup is kept: beside it
 /// (a USB backup, one fetched from a server), or in the `Decrypted` folder of its place.
 pub fn beside(zip: &Path, title_id: &str) -> Option<PathBuf> {
@@ -294,6 +317,26 @@ mod tests {
         let ps4 = save("ps4", "/user/home/1/savedata/CUSA01234");
         let no = asked(true, &ps4, || panic!("opened")).unwrap();
         assert!(!no.made && no.why.unwrap().contains("PS4 save"));
+    }
+
+    #[test]
+    fn a_copy_on_a_drive_is_fetched_only_whole() {
+        let fake = crate::save_backup_console::tests::with_m2();
+        let at = "/mnt/usb0/b/PPSA01234_decrypted.zip";
+        in_temp(|tmp| {
+            let to = tmp.join("got.zip");
+            assert_eq!(fetch_with(&fake, at, &to), None);
+            std::fs::create_dir_all(tmp.join(T)).unwrap();
+            std::fs::write(tmp.join(T).join("GAME.DAT"), b"x").unwrap();
+            let zip = tmp.join("z.zip");
+            ps5upload_core::save_archive::zip_folder(tmp, T, &zip).unwrap();
+            let whole = std::fs::read(&zip).unwrap();
+            fake.files.borrow_mut().insert(at.into(), b"cut".to_vec());
+            assert_eq!(fetch_with(&fake, at, &to), None);
+            fake.files.borrow_mut().insert(at.into(), whole.clone());
+            assert_eq!(fetch_with(&fake, at, &to), Some(to.clone()));
+            assert_eq!(std::fs::read(&to).unwrap(), whole);
+        });
     }
 
     #[test]

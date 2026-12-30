@@ -3592,15 +3592,17 @@ not tried on a real PS5 yet.
 2. Press **Restore to this PS5…**, or **Restore to another PS5…** and pick the PS5.
 3. Pick the user who gets the save, and confirm. The game must be closed on that PS5.
 
-What happens: the PS5 first tries to open the backup. If it can't, it stops there and your saves are
-not touched. Then the save there now is backed up, and the one from the backup becomes that user's.
+What happens: the PS5 first tries to open the backup. If it can't, PS5Upload uses the copy for other
+PS5s that is kept with it, if there is one (see the next question). Without one it stops there and
+your saves are not touched. Then the save there now is backed up, and the one from the backup becomes that user's.
 If a step fails, the save there before is put back. A user with no save of this game gets one, if
 they have saved any PS5 game on that PS5 before.
 
 Good to know:
 
 - **Different firmware:** we don't know if it works. A backup may not open on a PS5 with another
-  firmware, or it opens and the game still doesn't accept the save. If the game says the save is
+  firmware; then only its copy for other PS5s helps. Or it opens and the game still doesn't accept
+  the save. If the game says the save is
   corrupted, close it and restore the backup made just before (**Restore…**, "Before a shared save"
   or "Before a copy").
 - **The game** must have the same title ID (PPSA number) on both PS5s.
@@ -3610,6 +3612,27 @@ Good to know:
   want to play on they're listed as from a user who isn't on this PS5. **Restore** makes the save the
   user's there as well: the save there now is backed up first, and put back if the backup can't be
   opened.
+
+**Q: Will my save backup still help when the PS5 it is from is reset or gone?**
+
+A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. Whether one
+with other firmware can is not known. So backups you start yourself (**Back up now**, **Back up to
+USB**, and **Backup & Restore**) also keep a copy that other PS5s can open: the save's own files, in
+a second `.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be
+added after that PS5 is reset. This is new and not tried on a real PS5 yet.
+
+- **Restoring** uses the sealed backup first. If the PS5 can't open it, the copy is used by itself.
+  It can only go into a save the user already has: start the game once as that user, save, close it,
+  then restore. The save there is backed up first and put back if anything fails.
+- **No copy is made** of PS4 saves, while the game runs, or if the PS5 can't open the save. The
+  backup is made all the same, and the app says that the copy is missing.
+- **Automatic backups** make one only if you turned on **Also save a decrypted copy of each backup**
+  (with the folder layout **By user**).
+- **Anyone with the copy can load the save**, so don't share it. To make none, switch off **Backups
+  you start yourself also keep a copy that other PS5s can open** in **Save Data › Backup settings**.
+
+Each backup also notes the game, the firmware of the PS5, the user and the app version, in a small
+text file beside it that ends in `.about.json`. An older backup has neither, and works as before.
 
 **Q: Where does an Android save backup go?**
 

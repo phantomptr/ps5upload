@@ -9,3 +9,8 @@ export function openableMissing(copy: OpenableCopy | null | undefined, tr: Trans
   const said = tr("saves_openable_missing", undefined, "Backed up, but without a copy that other PS5s can open");
   return copy.why ? `${said}: ${copy.why}` : said;
 }
+
+/** Where the copy of the USB backup `zip` that other PS5s can open is, when it has one. */
+export function openableCopyOf(zip: string): string {
+  return zip.replace(/\.zip$/, "_decrypted.zip");
+}

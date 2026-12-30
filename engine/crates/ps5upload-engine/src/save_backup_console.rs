@@ -679,6 +679,37 @@ pub(crate) fn fetch_to(host: &str, title_id: &str, file: &str, dest: &Path) -> R
     fetch(&c, &drive, title_id, file, dest)
 }
 
+/// Copies the openable copy (`save_openable`) of the backup `file` off the chosen drive on `host`
+/// into the local file `dest`; None when there is none, or it does not come over whole.
+pub(crate) fn fetch_openable(
+    host: &str,
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Option<PathBuf> {
+    let c = Live(host);
+    let drive = drive_holding(&c, &chosen_drives(), title_id, file).ok()?;
+    let root = root_of(&drive).ok()?;
+    let found = layout::openable_of(&drive_list(&c, &root), title_id, file)?;
+    bring(&c, &layout::join(&root, &found.rel()), dest)
+        .map_err(|e| {
+            crate::log_warn!("save backup: the openable copy of {file} was not fetched: {e}")
+        })
+        .ok()
+}
+
+/// Copies the console file `from` into the local file `dest`, and checks it reads back whole.
+pub(crate) fn bring(c: &dyn Drive, from: &str, dest: &Path) -> Result<PathBuf, String> {
+    let name = from.rsplit('/').next().unwrap_or_default();
+    let dir = make_temp_dir("openable")?;
+    let got = c
+        .download(from, &dir)
+        .and_then(|()| crate::save_backup_server::check_zip(&dir.join(name)))
+        .and_then(|_| std::fs::copy(dir.join(name), dest).map_err(|e| e.to_string()));
+    let _ = cleanup_temp_dir(&dir.to_string_lossy());
+    got.map(|_| dest.to_path_buf())
+}
+
 /// Puts the copy `file` of `title_id` on the chosen drive back into the save folder `save_path`
 /// on `host`, the way a backup in the backup folder is put back (the save there now kept first).
 fn restore(
@@ -694,7 +725,17 @@ fn restore(
     let result = (|| {
         let zip: PathBuf = tmp.join(file);
         fetch(&Live(host), &drive, title_id, file, &zip)?;
-        local::restore_file(host, title_id, &zip, save_path, user_id, None, None)
+        let get = || fetch_openable(host, title_id, file, &tmp.join("openable.zip"));
+        local::restore_file(
+            host,
+            title_id,
+            &zip,
+            save_path,
+            user_id,
+            None,
+            None,
+            Some(&get),
+        )
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {

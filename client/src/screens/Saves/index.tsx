@@ -50,7 +50,7 @@ import { partMissingText } from "./partMissing";
 import { useBackupFolder } from "./useBackupFolder";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
-import { openableMissing } from "./openableCopy";
+import { openableCopyOf, openableMissing } from "./openableCopy";
 import { saveFile } from "../../lib/rpCapture";
 import { openInFileSystem } from "../../state/fsNavigation";
 import {
@@ -1135,6 +1135,7 @@ export default function SavesScreen() {
         zip: `${tempDir}/${zipName}`,
         save_path: entry.path,
         user_id: entry.user_id >>> 0,
+        openable: openableCopyOf(remoteZip),
       });
       pushNotification(
         "success",
@@ -1209,6 +1210,7 @@ export default function SavesScreen() {
         zip: `${tempDir}/${zipName}`,
         save_path: savePath,
         user_id: t.uid >>> 0,
+        openable: openableCopyOf(remoteZip),
         ...(b.ownerHex ? { from_user: parseInt(b.ownerHex, 16) >>> 0 } : {}),
       });
       pushNotification(

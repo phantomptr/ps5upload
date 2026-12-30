@@ -15688,6 +15688,13 @@
               "null"
             ]
           },
+          "openable": {
+            "description": "Where on a drive of the PS5 the backup's openable copy is (`save_openable`), if it has one:\nfetched only when this PS5 can't open the backup. Without it, one beside `zip` is used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "save_path": {
             "description": "The save folder on the console: the save's own from the saves list, or, for a user with\nno save of the game yet, where theirs goes (`/user/home/<8 hex>/savedata_prospero/<TITLE>`).",
             "type": "string"

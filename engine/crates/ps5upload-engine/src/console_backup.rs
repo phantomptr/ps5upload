@@ -1010,6 +1010,7 @@ fn restore_save(
             to,
             Some(s.user_id),
             beside,
+            None,
         )
         // Their own save, so this only comes up when the PS5 has none of the game: said as what to
         // do about it.

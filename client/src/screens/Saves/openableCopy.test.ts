@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { openableMissing } from "./openableCopy";
+import { openableCopyOf, openableMissing } from "./openableCopy";
 
 const tr = (_k: string, _v: unknown, fallback?: string) => fallback ?? "";
+
+describe("openableCopyOf", () => {
+  it("names the copy as the engine does (save_openable.rs name_for)", () => {
+    expect(openableCopyOf("/mnt/usb0/s/PPSA01234/u/2026/PPSA01234.zip")).toBe(
+      "/mnt/usb0/s/PPSA01234/u/2026/PPSA01234_decrypted.zip",
+    );
+  });
+});
 
 describe("openableMissing", () => {
   it("says why a backup has no copy for other PS5s, and nothing when it has one or none was wanted", () => {
