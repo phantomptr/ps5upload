@@ -7,6 +7,8 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Very large files get through even when the connection keeps breaking.** After every break, both sides read and checked again everything that had already arrived. With a 100 GB file on a slow drive that took longer than ten minutes, and when the connection broke again before that, the transfer stood still for good. Now the app and the PS5 remember what they have checked, and go on right away. A file that somebody changes in the meantime is still noticed. Tried on a simulated PS5: 600 MB with a break every 4 seconds finished in 45 seconds, and stood still before. This needs the new helper, so send it again after the update. Not tried on a real PS5.
+- **Backing up a whole PS5 no longer gives up when the connection breaks for a moment.** Saves and folders whose turn came while the PS5 wasn't answering failed at once, so on weak Wi-Fi a backup could end with one save of four. PS5Upload now waits for the PS5 and copies that save or folder again. The automatic save backup waits in more of these cases too.
+- **Downloading an archive from links shows up under what's running (#1430).** While **Install packages from an archive** downloaded its files, the app said "Nothing running", so it was easy to close the app or restart Docker in the middle. The download now has its own line with its progress, on every screen and under **Tasks**. Click it to open the archive, or stop it right there.
 
 ## 14.0.19
 

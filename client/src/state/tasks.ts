@@ -142,6 +142,9 @@ export type TaskControlRef =
   // A link being downloaded to this computer before it is installed ("Download
   // through this computer"). Cancel stops the engine's download.
   | { owner: "link-download"; downloadId: string }
+  // The parts of an archive being downloaded from links (state/archiveInstall): Cancel stops the
+  // part under way and the rest.
+  | { owner: "archive-download"; host: string }
   // A Convert or .ffpfsc run; Cancel stops its build job.
   | { owner: "fpkg-convert" }
   // A copy from a saved server (NAS) to this computer: Cancel stops the engine's fetch job.

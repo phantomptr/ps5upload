@@ -119,6 +119,9 @@ describe("labels and routes", () => {
     // #1062: a clip download opens Screenshots & Clips; other downloads still open Files.
     expect(routeForTask(task({ kind: "download", origin: "captures" }))).toBe("/captures?tab=videos");
     expect(routeForTask(task({ kind: "download", origin: "files" }))).toBe("/files");
+    expect(
+      routeForTask(task({ kind: "download", control: { owner: "archive-download", host: "10.0.0.5" } })),
+    ).toBe("/send");
     expect(shortLabel("library-move")).toBe("Move");
     expect(shortLabelKey("pkg-dpi-install")).toBe("activity_kind_pkg_dpi_install");
   });

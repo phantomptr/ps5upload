@@ -447,6 +447,9 @@ interface LinkStatus {
   error?: string | null;
 }
 
+/** The Tasks entry of a download of parts; its row opens the screen with the archive card. */
+const ARCHIVE_LINKS_ORIGIN = "pkg.archive-links";
+
 /** What downloading the parts needs from the app. Injected so it is testable. */
 export interface ArchiveLinkDeps {
   /** Starts one link downloading to this computer, keeping the file's own name. */
@@ -491,8 +494,29 @@ export async function downloadArchiveParts(
     },
   }));
   const paths: string[] = [];
-  const fail = (error: string) =>
+  // In Tasks as well, so it is seen and can be stopped from any screen, and the app is not
+  // closed under it (#1430). Named after the file, never the link: a link can carry a token.
+  let taskId: string | null = null;
+  const endTask = (status: "done" | "failed" | "cancelled", detail?: string) => {
+    if (taskId) useTaskStore.getState().finishTask(taskId, status, detail ? { detail } : {});
+    taskId = null;
+  };
+  const fail = (error: string) => {
+    endTask(
+      "failed",
+      error === "no_first_part"
+        ? trStatic(
+            "arcpkg.noFirstPart",
+            "The files were downloaded, but none of them is the first part of an archive (.zip, .7z, .rar or .part1.rar). Check the links.",
+          )
+        : error,
+    );
     put(host, { downloading: null, downloaded: paths, error });
+  };
+  const cancelled = () => {
+    endTask("cancelled");
+    put(host, { downloading: null, downloaded: paths });
+  };
   const stopped = () =>
     archiveInstallFor(useArchiveInstallStore.getState(), host)?.downloading
       ?.stopRequested ?? true;
@@ -528,6 +552,23 @@ export async function downloadArchiveParts(
     const id = started.download_id;
     if (!id || !started.path)
       return fail(tx("arcpkg.dl_not_started", { which }, "The engine did not start downloading {which}."));
+    const detail = tx(
+      "arcpkg.links.progress",
+      { n: i + 1, count: links.length },
+      "Downloading file {n} of {count} to this computer…",
+    );
+    if (!taskId) {
+      const name = started.path.replace(/\\/g, "/").split("/").pop() ?? "";
+      taskId = useTaskStore.getState().registerTask({
+        kind: "download",
+        origin: ARCHIVE_LINKS_ORIGIN,
+        label: tx("arcpkg.task", { name }, "Packages from {name}"),
+        detail,
+        consoleId: host,
+        status: "running",
+        control: { owner: "archive-download", host },
+      });
+    }
     for (;;) {
       let st: LinkStatus;
       try {
@@ -542,8 +583,7 @@ export async function downloadArchiveParts(
         );
       }
       if (st.error) return fail(tx("arcpkg.dl_failed", { which, error: st.error }, "Downloading {which} failed: {error}"));
-      if (st.cancelled)
-        return put(host, { downloading: null, downloaded: paths });
+      if (st.cancelled) return cancelled();
       if (st.done) break;
       put(host, {
         downloading: {
@@ -554,10 +594,18 @@ export async function downloadArchiveParts(
           stopRequested: stopAsked(),
         },
       });
+      const total = st.total ?? started.total ?? 0;
+      useTaskStore.getState().updateTask(taskId, {
+        detail,
+        progress:
+          total > 0
+            ? { current: st.written ?? 0, total, unit: "bytes" as const }
+            : undefined,
+      });
       await deps.sleep(1000);
       if (stopped()) {
         await deps.cancel(id).catch(() => {});
-        return put(host, { downloading: null, downloaded: paths });
+        return cancelled();
       }
     }
     paths.push(started.path);
@@ -565,6 +613,7 @@ export async function downloadArchiveParts(
 
   const first = paths.find((p) => isArchiveFirstVolume(p));
   if (!first) return fail("no_first_part");
+  endTask("done");
   // Open it exactly as if the user had chosen that file, keeping the list of what was fetched.
   await chooseArchive(host, first);
   put(host, { downloaded: paths });

@@ -44,6 +44,7 @@ vi.mock("../api/installCancel", async (importOriginal) => ({
 
 import { commandTask, stopRunningInstall, taskCapabilities } from "./taskControls";
 import { cancelKindOf } from "../api/installCancel";
+import { useArchiveInstallStore } from "./archiveInstall";
 import type { Task } from "./tasks";
 
 const task = (control: Task["control"], status: Task["status"] = "running") =>
@@ -60,6 +61,18 @@ describe("real task controls", () => {
     owners.queue.retryItem.mockReset().mockReturnValue(true);
     owners.queue.startHost.mockClear();
     askInstall.mockReset().mockResolvedValue(true);
+  });
+
+  // #1430: the parts of an archive downloading from links.
+  it("stops an archive's download from links", async () => {
+    const byHost = { "10.0.0.5": { downloading: { index: 1, count: 2, written: 0, total: 9, stopRequested: false } } };
+    useArchiveInstallStore.setState({ byHost: byHost as never });
+    const current = task({ owner: "archive-download", host: "10.0.0.5" });
+    expect(taskCapabilities(current)).toMatchObject({ canCancel: true, canRetry: false });
+    expect(await commandTask(current, "cancel")).toBe(true);
+    const now = useArchiveInstallStore.getState().byHost["10.0.0.5"];
+    expect(now?.downloading?.stopRequested).toBe(true);
+    expect(taskCapabilities({ ...current, status: "done" }).canCancel).toBe(false);
   });
 
   // #992: a stream install's row (Activity, the task list) had no Cancel, so on a phone it could

@@ -144,6 +144,8 @@ export function routeForTask(task: Task): string {
   if (k.startsWith("upload-")) return "/send";
   // A clip downloaded from Screenshots & Clips (#1062) opens there, not in Files.
   if (k === "download" && task.origin === "captures") return "/captures?tab=videos";
+  // An archive's parts from links (#1430): the archive card is on the Send screen.
+  if (task.control?.owner === "archive-download") return "/send";
   if (k.startsWith("fs-") || k === "download") return "/files";
   if (k.startsWith("pkg-") || k === "install-batch") return "/send";
   if (k.startsWith("backup-")) return "/files?view=snapshots";
