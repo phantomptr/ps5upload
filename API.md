@@ -293,6 +293,10 @@ curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
 - A game is installed before its updates and add-ons, also when they come from another archive or as
   links of their own: an archive with an update waits for the one that has, or may have, its game.
 - A package in parts (`Game_0.pkg`, `Game_1.pkg`, …) is installed as the one package it is.
+- `drive` (when adding a list) is the mount point of the console's drive that archives are unpacked
+  to, such as `/mnt/ext1`: its package library, `<drive>/ps5upload/pkg_library`. Without it, or while
+  that drive is not there or can't be written, it is internal storage. The free space is checked on
+  the drive that is used.
 - Links and passwords are never in an answer. Downloaded files are never deleted. What a cancelled or
   failed download had fetched stays as `<file>.partial` for a retry, and goes when its list is removed.
 
