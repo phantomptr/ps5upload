@@ -1558,6 +1558,20 @@ async fn a_cloud_drive_that_is_not_reached_gets_no_advice_about_a_server() {
             "{p:?} {ended}"
         );
     }
+    // Where there is one line to say it in (a job's error, a folder that was asked about): the
+    // same, and a refusal by the service is no server that refused the connection.
+    let not_reached = RemoteError::Unreachable(Service::Google.name().into());
+    assert_eq!(
+        api::error_with_hint(&not_reached),
+        "Can't reach Google Drive. Check this computer's internet connection."
+    );
+    for said in [
+        "Baidu Pan: the request was refused (error 2)",
+        "OneDrive refused the request (HTTP 400)",
+        "Google Drive has a problem right now (HTTP 522)",
+    ] {
+        assert_eq!(api::with_hint(said.into()), said);
+    }
 }
 
 #[tokio::test]
