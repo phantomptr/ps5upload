@@ -9426,7 +9426,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
   "save_backup_restore_to_console_title": "다른 PS5에 복원",
   "save_backup_restore_console_title_to": "{console}에 복원",
   "save_backup_restore_console_pick": "{game}의 {when} 백업을 넣을 PS5:",
-  "save_backup_elsewhere_note": "PS5가 먼저 백업을 열어 봅니다. 열 수 없으면 아무것도 바뀌지 않습니다. 두 PS5의 펌웨어가 다르면 게임이 세이브를 받아들이지 않을 수도 있습니다. 이 경우는 시험해 보지 않았습니다.",
+  "save_backup_elsewhere_note": "PS5가 먼저 백업을 열어 봅니다. 열 수 없으면 백업에 있는 다른 PS5용 사본을 사용하고, 사본이 없으면 아무것도 바뀌지 않습니다. 두 PS5의 펌웨어가 다르면 게임이 세이브를 받아들이지 않을 수도 있습니다. 이 경우는 시험해 보지 않았습니다.",
   "save_backup_from_console": "{console}에서 만든 백업",
   "save_backup_from_other_ps5": "다른 PS5에서 만든 백업",
   "saves_backup_ps4_other_ps5": "PS4 세이브입니다. 아직 다른 PS5에 복원할 수 없습니다.",

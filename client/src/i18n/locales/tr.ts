@@ -9417,7 +9417,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
   "save_backup_restore_to_console_title": "Başka PS5'e geri yükle",
   "save_backup_restore_console_title_to": "{console} konsoluna geri yükle",
   "save_backup_restore_console_pick": "{game} oyununun {when} tarihli yedeği nereye konsun:",
-  "save_backup_elsewhere_note": "PS5 önce yedeği açmayı dener. Açamazsa hiçbir şey değişmez. İki PS5'in sistem yazılımı farklıysa oyun kaydı yine de kabul etmeyebilir: bunu denemedik.",
+  "save_backup_elsewhere_note": "PS5 önce yedeği açmayı dener. Açamazsa yedeğin başka PS5'ler için olan kopyası kullanılır; o da yoksa hiçbir şey değişmez. İki PS5'in sistem yazılımı farklıysa oyun kaydı yine de kabul etmeyebilir: bunu denemedik.",
   "save_backup_from_console": "{console} konsolundan",
   "save_backup_from_other_ps5": "Başka bir PS5'ten",
   "saves_backup_ps4_other_ps5": "Bu bir PS4 kaydı. Henüz başka bir PS5'e geri yüklenemez.",

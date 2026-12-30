@@ -9424,7 +9424,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
   "save_backup_restore_to_console_title": "Restaurar em outro PS5",
   "save_backup_restore_console_title_to": "Restaurar em {console}",
   "save_backup_restore_console_pick": "Colocar o backup de {game} de {when} em:",
-  "save_backup_elsewhere_note": "O PS5 tenta abrir o backup primeiro. Se não conseguir, nada muda. Se os dois PS5 tiverem firmwares diferentes, o jogo ainda pode não aceitar o save: não testamos isso.",
+  "save_backup_elsewhere_note": "O PS5 tenta abrir o backup primeiro. Se não conseguir, é usada a cópia para outros PS5 que vem com o backup; sem ela, nada muda. Se os dois PS5 tiverem firmwares diferentes, o jogo ainda pode não aceitar o save: não testamos isso.",
   "save_backup_from_console": "De {console}",
   "save_backup_from_other_ps5": "De outro PS5",
   "saves_backup_ps4_other_ps5": "Este é um save de PS4. Ainda não dá para restaurá-lo em outro PS5.",

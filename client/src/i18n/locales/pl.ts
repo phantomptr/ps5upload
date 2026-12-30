@@ -9647,7 +9647,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
   "save_backup_restore_to_console_title": "Przywróć na innej PS5",
   "save_backup_restore_console_title_to": "Przywróć na: {console}",
   "save_backup_restore_console_pick": "Gdzie wstawić kopię {game} z {when}:",
-  "save_backup_elsewhere_note": "PS5 najpierw próbuje otworzyć kopię. Jeśli się nie uda, nic się nie zmieni. Gdy obie PS5 mają różny firmware, gra może mimo to nie przyjąć zapisu: tego nie sprawdzaliśmy.",
+  "save_backup_elsewhere_note": "PS5 najpierw próbuje otworzyć kopię zapasową. Jeśli się nie uda, używana jest dołączona do niej kopia dla innych PS5; gdy jej nie ma, nic się nie zmieni. Gdy obie PS5 mają różny firmware, gra może mimo to nie przyjąć zapisu: tego nie sprawdzaliśmy.",
   "save_backup_from_console": "Z: {console}",
   "save_backup_from_other_ps5": "Z innej PS5",
   "saves_backup_ps4_other_ps5": "To zapis PS4. Nie można go jeszcze przywrócić na innej PS5.",

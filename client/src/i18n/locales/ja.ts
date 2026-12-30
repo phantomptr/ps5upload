@@ -9428,7 +9428,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
   "save_backup_restore_to_console_title": "別のPS5に復元",
   "save_backup_restore_console_title_to": "{console} に復元",
   "save_backup_restore_console_pick": "{game} の {when} のバックアップを入れるPS5:",
-  "save_backup_elsewhere_note": "PS5はまずバックアップを開けるか試します。開けなければ何も変更しません。2台のPS5のファームウェアが違うと、ゲームがセーブを受け付けないことがあります。これはまだ試していません。",
+  "save_backup_elsewhere_note": "PS5はまずバックアップを開けるか試します。開けなければ、バックアップに付いているほかのPS5用のコピーを使います。それもなければ何も変更しません。2台のPS5のファームウェアが違うと、ゲームがセーブを受け付けないことがあります。これはまだ試していません。",
   "save_backup_from_console": "{console} のもの",
   "save_backup_from_other_ps5": "別のPS5のもの",
   "saves_backup_ps4_other_ps5": "PS4のセーブです。別のPS5にはまだ復元できません。",

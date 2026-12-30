@@ -9370,7 +9370,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
   "save_backup_restore_to_console_title": "恢复到另一台 PS5",
   "save_backup_restore_console_title_to": "恢复到 {console}",
   "save_backup_restore_console_pick": "把 {game} 在 {when} 的备份放到：",
-  "save_backup_elsewhere_note": "PS5 会先试着打开备份。打不开就不会改动任何内容。如果两台 PS5 的系统软件版本不同，游戏仍可能不接受该存档：我们没有试过这种情况。",
+  "save_backup_elsewhere_note": "PS5 会先试着打开备份。打不开时，会使用备份附带的供其他 PS5 使用的副本；没有副本就不会改动任何内容。如果两台 PS5 的系统软件版本不同，游戏仍可能不接受该存档：我们没有试过这种情况。",
   "save_backup_from_console": "来自 {console}",
   "save_backup_from_other_ps5": "来自另一台 PS5",
   "saves_backup_ps4_other_ps5": "这是 PS4 存档，暂时还不能恢复到另一台 PS5。",

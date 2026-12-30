@@ -9688,7 +9688,7 @@ helper_copies_failed_body: "هنوز کمک‌یار قدیمی است: {list}. 
   "save_backup_restore_to_console_title": "بازگردانی روی PS5 دیگر",
   "save_backup_restore_console_title_to": "بازگردانی روی {console}",
   "save_backup_restore_console_pick": "پشتیبان {game} از {when} روی کدام قرار گیرد:",
-  "save_backup_elsewhere_note": "PS5 ابتدا سعی می‌کند پشتیبان را باز کند. اگر نتواند، چیزی تغییر نمی‌کند. اگر فریمور دو PS5 متفاوت باشد، شاید بازی باز هم ذخیره را نپذیرد: این را امتحان نکرده‌ایم.",
+  "save_backup_elsewhere_note": "PS5 ابتدا سعی می‌کند پشتیبان را باز کند. اگر نتواند، نسخهٔ مخصوص PS5های دیگر که همراه پشتیبان است به کار می‌رود؛ اگر نباشد، چیزی تغییر نمی‌کند. اگر فریمور دو PS5 متفاوت باشد، شاید بازی باز هم ذخیره را نپذیرد: این را امتحان نکرده‌ایم.",
   "save_backup_from_console": "از {console}",
   "save_backup_from_other_ps5": "از یک PS5 دیگر",
   "saves_backup_ps4_other_ps5": "این ذخیرهٔ PS4 است. هنوز نمی‌توان آن را روی PS5 دیگر بازگرداند.",

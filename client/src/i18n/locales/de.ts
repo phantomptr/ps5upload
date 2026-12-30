@@ -9450,7 +9450,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
   "save_backup_restore_to_console_title": "Auf einer anderen PS5 wiederherstellen",
   "save_backup_restore_console_title_to": "Auf {console} wiederherstellen",
   "save_backup_restore_console_pick": "Die Sicherung von {game} vom {when} kommt auf:",
-  "save_backup_elsewhere_note": "Die PS5 versucht zuerst, die Sicherung zu öffnen. Geht das nicht, wird nichts geändert. Haben die beiden PS5 verschiedene Firmware, nimmt das Spiel den Spielstand vielleicht trotzdem nicht an: Das haben wir nicht ausprobiert.",
+  "save_backup_elsewhere_note": "Die PS5 versucht zuerst, die Sicherung zu öffnen. Geht das nicht, wird die Kopie für andere PS5 aus der Sicherung verwendet; gibt es keine, wird nichts geändert. Haben die beiden PS5 verschiedene Firmware, nimmt das Spiel den Spielstand vielleicht trotzdem nicht an: Das haben wir nicht ausprobiert.",
   "save_backup_from_console": "Von {console}",
   "save_backup_from_other_ps5": "Von einer anderen PS5",
   "saves_backup_ps4_other_ps5": "Das ist ein PS4-Spielstand. Er lässt sich noch nicht auf einer anderen PS5 wiederherstellen.",

@@ -9410,7 +9410,7 @@ helper_copies_failed_body: "এখনও পুরোনো হেল্পা�
   "save_backup_restore_to_console_title": "অন্য PS5-এ পুনরুদ্ধার",
   "save_backup_restore_console_title_to": "{console}-এ পুনরুদ্ধার",
   "save_backup_restore_console_pick": "{game}-এর {when}-এর ব্যাকআপ কোথায় রাখবেন:",
-  "save_backup_elsewhere_note": "PS5 আগে ব্যাকআপটি খোলার চেষ্টা করে। না পারলে কিছুই বদলায় না। দুটি PS5-এর ফার্মওয়্যার আলাদা হলে গেমটি তবুও সেভটি না-ও নিতে পারে: আমরা এটি পরীক্ষা করিনি।",
+  "save_backup_elsewhere_note": "PS5 আগে ব্যাকআপটি খোলার চেষ্টা করে। না পারলে ব্যাকআপের অন্য PS5-এর জন্য রাখা কপিটি ব্যবহার হয়; সেটি না থাকলে কিছুই বদলায় না। দুটি PS5-এর ফার্মওয়্যার আলাদা হলে গেমটি তবুও সেভটি না-ও নিতে পারে: আমরা এটি পরীক্ষা করিনি।",
   "save_backup_from_console": "{console} থেকে",
   "save_backup_from_other_ps5": "অন্য একটি PS5 থেকে",
   "saves_backup_ps4_other_ps5": "এটি একটি PS4 সেভ। এটি এখনও অন্য PS5-এ পুনরুদ্ধার করা যায় না।",

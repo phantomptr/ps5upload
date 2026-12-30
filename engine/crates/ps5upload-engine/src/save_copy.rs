@@ -1362,12 +1362,12 @@ fn put_backup(
         }
         // Known to be from another firmware, also of this PS5's own from before an update: opened
         // away from the saves first too.
-        let other_firmware = match (crate::save_about::firmware_of(zip), c.firmware()) {
-            (Some(made), Some(here)) => {
-                made != here && !in_backup.iter().any(|i| ps4_image(&src.join(i)))
-            }
-            _ => false,
+        let firmwares = Firmwares {
+            made: crate::save_about::firmware_of(zip),
+            here: c.firmware(),
         };
+        let other_firmware =
+            firmwares.differ() && !in_backup.iter().any(|i| ps4_image(&src.join(i)));
         let backup = Backup {
             title_id: &title_id,
             zip,
@@ -1375,8 +1375,11 @@ fn put_backup(
             missing: &missing,
             to: to.as_ref(),
             to_user,
+            firmwares: &firmwares,
         };
-        if try_first || other_firmware {
+        let tried = try_first || other_firmware;
+        let copying = ps5upload_core::save_archive::backup_tag(file) == Some(COPY_SOURCE_TAG);
+        if tried {
             if in_backup.iter().any(|i| ps4_image(&src.join(i))) {
                 return Err(PS4_OTHER_PS5.into());
             }
@@ -1392,6 +1395,7 @@ fn put_backup(
                 &title_id,
                 &in_backup,
                 &out.join(&title_id),
+                &firmwares,
             ) {
                 return match e.wont_open {
                     true => use_openable(c, &backup, None, e.msg),
@@ -1435,7 +1439,11 @@ fn put_backup(
                 (None, true) => Err(no_target_save(&title_id).into()),
                 // Everything is back as it was (or `e` says what is not), and the slots are
                 // still missing: this only says what can be done.
-                _ if wont_open(&e.msg) => use_openable(c, &backup, None, e.msg),
+                // Not when it opened a moment ago, or is no backup but a copy being made.
+                _ if !tried && !copying && wont_open(&e.msg) => {
+                    let why = format!("{}: {}", firmwares.cannot_open(), e.msg);
+                    use_openable(c, &backup, None, why)
+                }
                 _ => Err(e),
             });
         }
@@ -1454,7 +1462,7 @@ fn put_backup(
                 // the message does not guess one.
                 if e.starts_with(IMAGE_OPEN_FAILED) {
                     sealed.set(true);
-                    format!("the PS5 would not open the backup's save: {e}")
+                    format!("{} ({e})", firmwares.cannot_open())
                 } else {
                     format!("the backup could not be read: {e}")
                 }
@@ -1513,6 +1521,47 @@ struct Backup<'a> {
     missing: &'a [String],
     to: Option<&'a SaveEntry>,
     to_user: u32,
+    firmwares: &'a Firmwares,
+}
+
+/// The firmware a backup was made on and the one of the PS5 it goes to, where known.
+struct Firmwares {
+    made: Option<String>,
+    here: Option<String>,
+}
+
+impl Firmwares {
+    fn differ(&self) -> bool {
+        self.made.is_some() && self.here.is_some() && self.made != self.here
+    }
+
+    /// "this PS5 (firmware 12.40) can't open the backup, …": what is known, and no guess.
+    fn cannot_open(&self) -> String {
+        let here = match &self.here {
+            Some(h) => format!("this PS5 (firmware {h})"),
+            None => "this PS5".to_string(),
+        };
+        let made = match &self.made {
+            Some(m) if self.made == self.here => format!("made on the same firmware, {m}"),
+            Some(m) => format!("made on firmware {m}"),
+            None => "which doesn't say what firmware it was made on".to_string(),
+        };
+        format!("{here} can't open the backup, {made}")
+    }
+
+    /// What to do about a backup this PS5 can't open and that has no openable copy.
+    fn next_step(&self) -> String {
+        if self.made.is_some() && self.made == self.here {
+            return "Try another backup of this game.".into();
+        }
+        let on = match &self.made {
+            Some(m) => format!("a PS5 with firmware {m}"),
+            None => "the PS5 it is from".to_string(),
+        };
+        format!(
+            "This backup has no copy for other PS5s. Try to restore it on {on}, then bring the save here from there: Copy to… › Save as a file for a friend or another PS5."
+        )
+    }
 }
 
 /// Whether `e`, from the helper, says the PS5 would not open a save image.
@@ -1532,7 +1581,7 @@ fn use_openable(
     why: String,
 ) -> Result<Vec<String>, Failed> {
     let Some(copy) = c.openable(b.zip, b.title_id) else {
-        return Err(why.into());
+        return Err(format!("{why} {}", b.firmwares.next_step()).into());
     };
     // One of other images is not this backup's.
     let same = shared_images(&copy, b.title_id).is_some_and(|mut names| {
@@ -1541,7 +1590,7 @@ fn use_openable(
     });
     if !same {
         return Err(format!(
-            "{why} Its copy for other PS5s can't be used either: it is damaged, or not of this backup."
+            "{why} Its copy for other PS5s can't be used either: it is damaged, or not of this backup. Try another backup of this game."
         )
         .into());
     }
@@ -1617,6 +1666,7 @@ fn try_backup(
     title_id: &str,
     images: &[String],
     out: &Path,
+    firmwares: &Firmwares,
 ) -> Result<(), TryFailed> {
     let folder = try_folder(to_user, title_id);
     let mut wont_open = false;
@@ -1629,10 +1679,7 @@ fn try_backup(
             read_image(c, &format!("{folder}/{i}"), &dest).map_err(|e| {
                 if e.starts_with(IMAGE_OPEN_FAILED) {
                     wont_open = true;
-                    format!(
-                        "this PS5 can't open the backup, maybe because the PS5 it is from has different firmware ({}: {e})",
-                        part_label(i)
-                    )
+                    format!("{} ({}: {e})", firmwares.cannot_open(), part_label(i))
                 } else {
                     format!("the backup could not be read on this PS5: {e}")
                 }
@@ -3960,11 +4007,9 @@ mod tests {
                     c.saves = vec![];
                 }
                 let e = restore_to_console(&c, T, &file, &zip, B).unwrap_err().msg;
-                assert!(
-                    e.ends_with("The saves on this PS5 were not touched."),
-                    "{e}"
-                );
+                assert!(e.contains("The saves on this PS5 were not touched."), "{e}");
                 assert_eq!(e.contains("firmware"), fail_open, "{e}");
+                assert_eq!(e.contains("Try to restore it on"), fail_open, "{e}");
                 assert!(!c.wrote(), "{:?}", c.calls());
                 assert_eq!(
                     c.calls().last(),
@@ -4147,6 +4192,51 @@ mod tests {
         run(&there(), "damaged, or not of this backup");
         std::fs::remove_file(&copy).unwrap();
         run(&there(), "The saves on this PS5 were not touched.");
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// A backup neither way opens names both firmwares when they are known, guesses none, and
+    /// says what to do next.
+    #[test]
+    fn a_backup_that_cannot_be_opened_names_both_firmwares_and_the_next_step() {
+        let f = |made: Option<&str>, here: Option<&str>| {
+            let f = Firmwares {
+                made: made.map(String::from),
+                here: here.map(String::from),
+            };
+            format!("{}. {}", f.cannot_open(), f.next_step())
+        };
+        let both = f(Some("14.42"), Some("12.40"));
+        assert!(
+            both.starts_with(
+                "this PS5 (firmware 12.40) can't open the backup, made on firmware 14.42."
+            ),
+            "{both}"
+        );
+        assert!(both.contains("Try to restore it on a PS5 with firmware 14.42"));
+        let old = f(None, Some("12.40"));
+        assert!(old.contains("doesn't say what firmware") && old.contains("the PS5 it is from"));
+        let same = f(Some("13.60"), Some("13.60"));
+        assert!(same.contains("the same firmware, 13.60"), "{same}");
+        assert!(same.ends_with("Try another backup of this game."), "{same}");
+        assert!(f(None, None).starts_with("this PS5 can't open"));
+        // On the way through a restore, whichever way the backup goes in.
+        let tmp = make_temp_dir("openable").unwrap();
+        for id in [Some(PS5_2), None] {
+            let (zip, file) = from_ps5(&tmp, Some(PS5_1));
+            let c = Fake {
+                id,
+                fw: Some("12.40"),
+                seals: true,
+                ..Fake::both(&[MAIN, STAR])
+            };
+            let e = restore_to_user(&c, T, &file, &zip, B).unwrap_err().msg;
+            assert!(e.contains("firmware 12.40"), "{e}");
+            assert!(
+                e.contains("Save as a file for a friend or another PS5"),
+                "{e}"
+            );
+        }
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 
@@ -4429,7 +4519,8 @@ mod tests {
             ..Fake::both(&[MAIN, STAR])
         };
         let e = restore_to_user(&c, T, &file, &zip, B).unwrap_err().msg;
-        assert!(e.starts_with("save_mount_failed. Nothing was left"), "{e}");
+        assert!(e.contains("save_mount_failed. Nothing was left"), "{e}");
+        assert!(e.starts_with("this PS5 can't open the backup, "), "{e}");
         assert_eq!(
             c.calls().last().unwrap(),
             &format!("take_away {} {STAR},{MAIN} true", folder(B))
@@ -4440,7 +4531,7 @@ mod tests {
             ..Fake::two_users(&[MAIN, STAR], &[MAIN])
         };
         let e = restore_to_user(&c, T, &file, &zip, B).unwrap_err().msg;
-        assert!(e.ends_with("The save there before was put back."), "{e}");
+        assert!(e.contains("The save there before was put back."), "{e}");
         let calls = c.calls();
         let n = calls.len();
         assert_eq!(
@@ -4456,7 +4547,7 @@ mod tests {
             ..Fake::two_users(&[MAIN, STAR], &[MAIN])
         };
         let e = restore_to_user(&c, T, &file, &zip, B).unwrap_err().msg;
-        assert!(e.ends_with("still listed"), "{e}");
+        assert!(e.contains("still listed"), "{e}");
         assert!(
             c.calls().last().unwrap().starts_with("put_back"),
             "{:?}",
@@ -4708,10 +4799,16 @@ mod tests {
     #[test]
     fn a_failed_whole_copy_puts_the_targets_save_back() {
         let tmp = make_temp_dir("copywhole").unwrap();
+        // Under the name such a copy has: a failure is not told as a backup that won't open.
+        let made = backup_zip(&tmp, &[W_AUTO, W_MANUAL]);
+        let sent = tmp.join(format!(
+            "{T}_user{A:08x}_2026-11-01_101500_{COPY_SOURCE_TAG}.zip"
+        ));
+        std::fs::rename(made, &sent).unwrap();
         let c = Fake {
             owner: true,
             fail_owner: Some(W_MANUAL.into()),
-            source_zip: Some(backup_zip(&tmp, &[W_AUTO, W_MANUAL])),
+            source_zip: Some(sent),
             ..Fake::two_users(&[W_AUTO, W_MANUAL], &[W_THEIRS])
         };
         let e = copy_to_user(&c, &body(A, B)).unwrap_err().msg;

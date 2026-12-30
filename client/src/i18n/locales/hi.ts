@@ -9423,7 +9423,7 @@ helper_copies_failed_body: "अब भी पुराना हेल्पर:
   "save_backup_restore_to_console_title": "दूसरे PS5 पर पुनर्स्थापित करें",
   "save_backup_restore_console_title_to": "{console} पर पुनर्स्थापित करें",
   "save_backup_restore_console_pick": "{game} का {when} का बैकअप यहाँ रखें:",
-  "save_backup_elsewhere_note": "PS5 पहले बैकअप खोलने की कोशिश करता है। अगर नहीं खुलता, तो कुछ नहीं बदलता। अगर दोनों PS5 का फ़र्मवेयर अलग है, तो हो सकता है गेम फिर भी सेव न माने: हमने यह आज़माया नहीं है।",
+  "save_backup_elsewhere_note": "PS5 पहले बैकअप खोलने की कोशिश करता है। अगर नहीं खुलता, तो बैकअप की दूसरे PS5 के लिए रखी कॉपी इस्तेमाल होती है; वह न हो, तो कुछ नहीं बदलता। अगर दोनों PS5 का फ़र्मवेयर अलग है, तो हो सकता है गेम फिर भी सेव न माने: हमने यह आज़माया नहीं है।",
   "save_backup_from_console": "{console} से",
   "save_backup_from_other_ps5": "दूसरे PS5 से",
   "saves_backup_ps4_other_ps5": "यह PS4 सेव है। इसे अभी दूसरे PS5 पर पुनर्स्थापित नहीं किया जा सकता।",

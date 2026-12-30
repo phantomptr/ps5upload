@@ -9702,7 +9702,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
   "save_backup_restore_to_console_title": "Visszaállítás másik PS5-re",
   "save_backup_restore_console_title_to": "Visszaállítás ide: {console}",
   "save_backup_restore_console_pick": "Hová kerüljön a(z) {game} {when} biztonsági mentése:",
-  "save_backup_elsewhere_note": "A PS5 először megpróbálja megnyitni a biztonsági mentést. Ha nem sikerül, semmi sem változik. Ha a két PS5 firmware-e eltér, előfordulhat, hogy a játék mégsem fogadja el a mentést: ezt nem próbáltuk ki.",
+  "save_backup_elsewhere_note": "A PS5 először megpróbálja megnyitni a biztonsági mentést. Ha nem sikerül, a mentés más PS5-öknek szánt másolatát használja; ha nincs ilyen, semmi sem változik. Ha a két PS5 firmware-e eltér, előfordulhat, hogy a játék mégsem fogadja el a mentést: ezt nem próbáltuk ki.",
   "save_backup_from_console": "Innen: {console}",
   "save_backup_from_other_ps5": "Egy másik PS5-ről",
   "saves_backup_ps4_other_ps5": "Ez egy PS4-mentés. Másik PS5-re még nem állítható vissza.",

@@ -124,7 +124,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           user's save of the game on this one, as theirs. PS5 saves only; the \
                           game must not be running. The PS5 opens the backup first, away from \
                           the saves: if it can't, which may happen when the two PS5s have \
-                          different firmware, nothing is changed. The save there now is backed \
+                          different firmware, the backup's copy for other PS5s is used, and \
+                          without one nothing is changed. The save there now is backed \
                           up first. Even then a game may not accept a save from another \
                           firmware: say so, and confirm with the user first. It can take a \
                           while: past `wait_s` this answers with an op_id for files_op_status.",

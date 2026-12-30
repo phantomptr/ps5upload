@@ -9416,7 +9416,7 @@ helper_copies_failed_body: "ยังเป็นตัวช่วยเก่�
   "save_backup_restore_to_console_title": "กู้คืนไปยัง PS5 เครื่องอื่น",
   "save_backup_restore_console_title_to": "กู้คืนไปยัง {console}",
   "save_backup_restore_console_pick": "ใส่ข้อมูลสำรองของ {game} จาก {when} ไว้ที่:",
-  "save_backup_elsewhere_note": "PS5 จะลองเปิดข้อมูลสำรองก่อน ถ้าเปิดไม่ได้จะไม่มีอะไรเปลี่ยน ถ้า PS5 สองเครื่องใช้เฟิร์มแวร์ต่างกัน เกมอาจยังไม่ยอมรับเซฟ เรายังไม่ได้ทดสอบกรณีนี้",
+  "save_backup_elsewhere_note": "PS5 จะลองเปิดข้อมูลสำรองก่อน ถ้าเปิดไม่ได้จะใช้สำเนาสำหรับ PS5 เครื่องอื่นที่มากับข้อมูลสำรอง ถ้าไม่มีจะไม่มีอะไรเปลี่ยน ถ้า PS5 สองเครื่องใช้เฟิร์มแวร์ต่างกัน เกมอาจยังไม่ยอมรับเซฟ เรายังไม่ได้ทดสอบกรณีนี้",
   "save_backup_from_console": "จาก {console}",
   "save_backup_from_other_ps5": "จาก PS5 เครื่องอื่น",
   "saves_backup_ps4_other_ps5": "นี่คือเซฟ PS4 ยังกู้คืนไปยัง PS5 เครื่องอื่นไม่ได้",

@@ -9419,7 +9419,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
   "save_backup_restore_to_console_title": "Pulihkan ke PS5 lain",
   "save_backup_restore_console_title_to": "Pulihkan ke {console}",
   "save_backup_restore_console_pick": "Taruh cadangan {game} dari {when} di:",
-  "save_backup_elsewhere_note": "PS5 mencoba membuka cadangan itu dulu. Kalau tidak bisa, tidak ada yang berubah. Kalau firmware kedua PS5 berbeda, game mungkin tetap tidak menerima save itu: kami belum mencobanya.",
+  "save_backup_elsewhere_note": "PS5 mencoba membuka cadangan itu dulu. Kalau tidak bisa, salinan untuk PS5 lain dari cadangan itu dipakai; kalau tidak ada, tidak ada yang berubah. Kalau firmware kedua PS5 berbeda, game mungkin tetap tidak menerima save itu: kami belum mencobanya.",
   "save_backup_from_console": "Dari {console}",
   "save_backup_from_other_ps5": "Dari PS5 lain",
   "saves_backup_ps4_other_ps5": "Ini save PS4. Belum bisa dipulihkan ke PS5 lain.",

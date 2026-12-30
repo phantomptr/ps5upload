@@ -9364,7 +9364,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
   "save_backup_restore_to_console_title": "還原到另一台 PS5",
   "save_backup_restore_console_title_to": "還原到 {console}",
   "save_backup_restore_console_pick": "把 {game} 在 {when} 的備份放到：",
-  "save_backup_elsewhere_note": "PS5 會先試著開啟備份。打不開就不會更動任何內容。如果兩台 PS5 的系統軟體版本不同，遊戲仍可能不接受該存檔：我們沒有試過這種情況。",
+  "save_backup_elsewhere_note": "PS5 會先試著開啟備份。打不開時，會使用備份附帶的供其他 PS5 使用的副本；沒有副本就不會更動任何內容。如果兩台 PS5 的系統軟體版本不同，遊戲仍可能不接受該存檔：我們沒有試過這種情況。",
   "save_backup_from_console": "來自 {console}",
   "save_backup_from_other_ps5": "來自另一台 PS5",
   "saves_backup_ps4_other_ps5": "這是 PS4 存檔，目前還不能還原到另一台 PS5。",

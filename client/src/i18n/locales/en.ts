@@ -9761,7 +9761,7 @@ helper_copies_failed_body: "Still the old helper: {list}. The PS5 starts it agai
   "save_backup_restore_to_console_title": "Restore to another PS5",
   "save_backup_restore_console_title_to": "Restore to {console}",
   "save_backup_restore_console_pick": "Put the backup of {game} from {when} on:",
-  "save_backup_elsewhere_note": "The PS5 first tries to open the backup. If it can't, nothing is changed. Between two PS5s with different firmware, the game may still not accept the save: we haven't tried that.",
+  "save_backup_elsewhere_note": "The PS5 first tries to open the backup. If it can't, the backup's copy for other PS5s is used; without one, nothing is changed. Between two PS5s with different firmware, the game may still not accept the save: we haven't tried that.",
   "save_backup_from_console": "From {console}",
   "save_backup_from_other_ps5": "From another PS5",
   "saves_backup_ps4_other_ps5": "This is a PS4 save. It can't be restored to another PS5 yet.",

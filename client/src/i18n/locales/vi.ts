@@ -9412,7 +9412,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
   "save_backup_restore_to_console_title": "Khôi phục vào PS5 khác",
   "save_backup_restore_console_title_to": "Khôi phục vào {console}",
   "save_backup_restore_console_pick": "Đưa bản sao lưu {game} lúc {when} vào:",
-  "save_backup_elsewhere_note": "PS5 thử mở bản sao lưu trước. Nếu không mở được thì không có gì thay đổi. Nếu hai máy PS5 có firmware khác nhau, trò chơi vẫn có thể không nhận bản lưu: chúng tôi chưa thử điều này.",
+  "save_backup_elsewhere_note": "PS5 thử mở bản sao lưu trước. Nếu không mở được, bản dành cho PS5 khác đi kèm bản sao lưu sẽ được dùng; nếu không có thì không có gì thay đổi. Nếu hai máy PS5 có firmware khác nhau, trò chơi vẫn có thể không nhận bản lưu: chúng tôi chưa thử điều này.",
   "save_backup_from_console": "Từ {console}",
   "save_backup_from_other_ps5": "Từ một PS5 khác",
   "saves_backup_ps4_other_ps5": "Đây là dữ liệu lưu PS4. Chưa thể khôi phục vào PS5 khác.",

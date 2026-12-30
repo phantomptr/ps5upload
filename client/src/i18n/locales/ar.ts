@@ -9410,7 +9410,7 @@ helper_copies_failed_body: "لا يزال المساعد القديم: {list}. �
   "save_backup_restore_to_console_title": "استعادة إلى جهاز PS5 آخر",
   "save_backup_restore_console_title_to": "استعادة إلى {console}",
   "save_backup_restore_console_pick": "وضع النسخة الاحتياطية للعبة {game} من {when} على:",
-  "save_backup_elsewhere_note": "يحاول جهاز PS5 فتح النسخة الاحتياطية أولًا، وإن لم يستطع فلن يتغير شيء. إذا كان الجهازان بإصدارَي برنامج ثابت مختلفين فقد لا تقبل اللعبة الحفظ مع ذلك: لم نجرّب ذلك.",
+  "save_backup_elsewhere_note": "يحاول جهاز PS5 فتح النسخة الاحتياطية أولًا. وإن لم يستطع تُستخدم نسختها المخصّصة لأجهزة PS5 الأخرى، وإن لم توجد فلن يتغير شيء. إذا كان الجهازان بإصدارَي برنامج ثابت مختلفين فقد لا تقبل اللعبة الحفظ مع ذلك: لم نجرّب ذلك.",
   "save_backup_from_console": "من {console}",
   "save_backup_from_other_ps5": "من جهاز PS5 آخر",
   "saves_backup_ps4_other_ps5": "هذا حفظ PS4. لا يمكن استعادته إلى جهاز PS5 آخر بعد.",

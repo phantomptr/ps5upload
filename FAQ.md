@@ -3616,7 +3616,7 @@ Good to know:
 **Q: Will my save backup still help when the PS5 it is from is reset or gone?**
 
 A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. Whether one
-with other firmware can is not known. So backups you start yourself (**Back up now**, **Back up to
+with other firmware can is not known. So backups you start yourself (**Back up now**, **Save to
 USB**, and **Backup & Restore**) also keep a copy that other PS5s can open: the save's own files, in
 a second `.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be
 added after that PS5 is reset. This is new and not tried on a real PS5 yet.
