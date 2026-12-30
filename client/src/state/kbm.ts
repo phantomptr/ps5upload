@@ -47,7 +47,15 @@ interface Saved {
   hinted: boolean;
   /** The first capture's "how to get your keyboard & mouse back" card was shown on this device. */
   captureHinted: boolean;
+  /** The person knows how to get their keyboard & mouse back: they used the shortcut or answered
+   *  the card. */
+  releaseKnown: boolean;
+  /** How often the card came because they seemed to look for the way out. */
+  attemptHints: number;
 }
+
+/** After this many, no more: camera turns and clicks in a game look the same (#1425). */
+const ATTEMPT_HINTS = 2;
 
 function load(): Saved {
   try {
@@ -55,9 +63,12 @@ function load(): Saved {
     const modes: Record<string, KbmMode> = {};
     for (const [t, m] of Object.entries(raw.modes ?? {}))
       if ((t === HOME || /^[A-Z]{4}\d{5}$/.test(t)) && KBM_MODES.includes(m as KbmMode)) modes[t] = m as KbmMode;
-    return { modes, hinted: raw.hinted === true, captureHinted: raw.captureHinted === true };
+    return { modes, hinted: raw.hinted === true, captureHinted: raw.captureHinted === true,
+      releaseKnown: raw.releaseKnown === true,
+      attemptHints: Number(raw.attemptHints) || 0,
+    };
   } catch {
-    return { modes: {}, hinted: false, captureHinted: false };
+    return { modes: {}, hinted: false, captureHinted: false, releaseKnown: false, attemptHints: 0 };
   }
 }
 
@@ -69,6 +80,9 @@ interface State extends Saved {
   setMode: (title: string | null, mode: KbmMode) => void;
   markHinted: () => void;
   markCaptureHinted: () => void;
+  markReleaseKnown: () => void;
+  /** Whether the card may come for someone who seems to look for the way out; counts it. */
+  takeAttemptHint: () => boolean;
   shortcuts: Shortcuts;
   /** Sets a shortcut (null: back to the default). */
   setShortcut: (kind: ShortcutKind, s: Shortcut | null) => void;
@@ -77,8 +91,10 @@ interface State extends Saved {
 }
 
 export const useKbmStore = create<State>((set, get) => {
-  const save = () =>
-    safeSetItem(KEY, JSON.stringify({ modes: get().modes, hinted: get().hinted, captureHinted: get().captureHinted }));
+  const save = () => {
+    const { modes, hinted, captureHinted, releaseKnown, attemptHints } = get();
+    safeSetItem(KEY, JSON.stringify({ modes, hinted, captureHinted, releaseKnown, attemptHints }));
+  };
   return {
     ...load(),
     caps: null,
@@ -95,6 +111,18 @@ export const useKbmStore = create<State>((set, get) => {
     markCaptureHinted: () => {
       set({ captureHinted: true });
       save();
+    },
+    markReleaseKnown: () => {
+      if (get().releaseKnown) return;
+      set({ releaseKnown: true });
+      save();
+    },
+    takeAttemptHint: () => {
+      const { releaseKnown, attemptHints } = get();
+      if (releaseKnown || attemptHints >= ATTEMPT_HINTS) return false;
+      set({ attemptHints: attemptHints + 1 });
+      save();
+      return true;
     },
     shortcuts: loadShortcuts(),
     setShortcut: (kind, sc) => {

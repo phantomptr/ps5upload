@@ -138,11 +138,9 @@ function onLockChange(): void {
   if (locked && (locked === pending || locked === state.el)) {
     clearTimer();
     pending = null;
+    hideCursor(null); // the lock hides it
     // A lock that came late wins over the grab.
-    if (grabOn) {
-      hideCursor(null);
-      runGrab(false);
-    }
+    if (grabOn) runGrab(false);
     set({ kind: "lock", el: locked, failed: false });
     return;
   }
@@ -151,8 +149,13 @@ function onLockChange(): void {
     const el = state.el;
     if (!inRelease) endReason = "browser";
     // Esc in full screen (useNativeKbm.ts): the picture keeps the keyboard, and the mouse as a
-    // browser that captures nothing gives it, until the lock is back.
-    if (!inRelease && el && keepsKeys?.(el)) set({ kind: "none", el: null, failed: true });
+    // browser that captures nothing gives it, until the lock is back. The game still has the mouse,
+    // so this computer's cursor stays hidden over the picture: it came back with every Esc, over
+    // the game's own menu (#1414).
+    if (!inRelease && el && keepsKeys?.(el)) {
+      hideCursor(el as HTMLElement);
+      set({ kind: "none", el: null, failed: true });
+    }
     else set({ kind: "none", el: null, engaged: null });
   }
 }

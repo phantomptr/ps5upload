@@ -22,6 +22,9 @@ What's new in ps5upload, written for humans.
 - **Playing nearby says what to do on a guest Wi-Fi:** devices often can't find each other there, but the room code and the link work.
 - **Backups of your settings and the list of a console backup are safely on the drive before older ones go.** A power cut at the wrong moment could leave an empty file.
 - **Payload downloads also work where github.com can't be reached.** That includes the offline sign-in for Remote Play, which stopped with "Sign-in did not run". The app then gets the same file from GitHub's other address, api.github.com, as it does for its own updates. The sign-in also says that only the computer needs internet for this, not the PS5. 中文：打不开 github.com 时，载荷下载（包括远程游玩的离线登录）会改用 GitHub 的另一个地址。
+- **Remote Play with keyboard & mouse on Windows: the cursor stays away after Esc (#1414).** Windows takes the mouse back with every Esc, so this computer's cursor came up over the game's menu. Now it stays hidden there, and the next key or click captures the mouse again. **Ctrl+Alt** gives it back as before. Not tried on a real Windows PC.
+- **Remote Play: the "press Ctrl+Alt" card no longer comes up in the middle of a game (#1425).** Quick camera turns and clicks looked like someone who wants their mouse back. Once you have used the shortcut or pressed **Got it**, it stays away; before that it comes twice at most.
+- **Cheats: the log now says what happened with each cheat you switch,** written or refused and why, so a Bug Report shows it (#1401).
 
 ## 14.0.18
 
