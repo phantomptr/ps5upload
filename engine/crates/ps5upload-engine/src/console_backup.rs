@@ -265,6 +265,51 @@ fn run_over(result: &Result<(), String>) -> Option<String> {
     }
 }
 
+/// The pauses before a save or folder is copied again when the PS5 stopped answering, in seconds:
+/// a link that breaks every few seconds is back at once, and a helper sent a moment ago gets its
+/// minute.
+const TRY_AGAIN_S: &[u64] = &[1, 2, 5, 10, 20, 30];
+
+/// Copies one item (`copy`), again after a pause while the PS5 is not answering. `away`: the item
+/// before this one waited in vain, so this one gets one try, or a PS5 that is off would cost a
+/// minute for every save. Anything else that goes wrong, rest mode and a cancel are not waited for.
+fn when_it_answers<T>(
+    pauses: &[u64],
+    away: &mut bool,
+    pause: &dyn Fn(u64) -> Result<(), String>,
+    mut copy: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut pauses = pauses.iter();
+    loop {
+        let e = match copy() {
+            Ok(v) => {
+                *away = false;
+                return Ok(v);
+            }
+            Err(e) => e,
+        };
+        if run_over(&Err(e.clone())).is_some() || !crate::save_backup_pass::console_gone(&e) {
+            return Err(e);
+        }
+        match pauses.next() {
+            Some(s) if !*away => pause(*s)?,
+            _ => {
+                *away = true;
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// Waits `seconds`, or until the run is cancelled.
+fn pause(seconds: u64) -> Result<(), String> {
+    for _ in 0..seconds * 4 {
+        stopped()?;
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    stopped()
+}
+
 /// The console's own copies in a user's save folder, which it manages itself, aren't anyone's game.
 pub fn is_a_game_save(title_id: &str) -> bool {
     !title_id.starts_with("sce_")
@@ -552,7 +597,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
 
     let has = |g: &str| wanted.iter().any(|w| w == g);
     let saves: Vec<SaveEntry> = if has(GROUP_SAVES) {
-        game_saves(host)?
+        when_it_answers(TRY_AGAIN_S, &mut false, &pause, || game_saves(host))?
     } else {
         Vec::new()
     };
@@ -564,7 +609,8 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         .iter()
         .any(|g| has(g))
     {
-        folders.extend(data_folders(host)?.into_iter().filter(|(_, g)| has(g)));
+        let found = when_it_answers(TRY_AGAIN_S, &mut false, &pause, || data_folders(host))?;
+        folders.extend(found.into_iter().filter(|(_, g)| has(g)));
     }
 
     let mut m = Manifest {
@@ -582,6 +628,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
     let saves_dir = root.join(SAVES_DIR);
     let saves_dir_s = saves_dir.to_string_lossy().into_owned();
     let mut step = 0;
+    let mut away = false;
     for entry in &saves {
         stopped()?;
         step += 1;
@@ -591,7 +638,9 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.bytes = 0;
             s.total_bytes = 0;
         });
-        let made = back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(()));
+        let made = when_it_answers(TRY_AGAIN_S, &mut away, &pause, || {
+            back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(()))
+        });
         let result = match made {
             Ok(zip) => {
                 m.saves.push(SavedGame {
@@ -623,7 +672,10 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.bytes = 0;
             s.total_bytes = 0;
         });
-        let (result, changing) = match copy_down(host, &root, path) {
+        let copied = when_it_answers(TRY_AGAIN_S, &mut away, &pause, || {
+            copy_down(host, &root, path)
+        });
+        let (result, changing) = match copied {
             Ok(changing) => (Ok(()), changing),
             Err(e) => (Err(e), Vec::new()),
         };
@@ -1255,6 +1307,55 @@ mod tests {
         assert_eq!(run_over(&Err(CANCELLED.into())).as_deref(), Some(CANCELLED));
         assert_eq!(run_over(&Err("no such file".into())), None);
         assert_eq!(run_over(&Ok(())), None);
+    }
+
+    /// Over a link that broke every 4 s the backup of the whole console ended after two breaks, one
+    /// save of four done: the others failed at once while the PS5 was not answering for a moment.
+    #[test]
+    fn a_ps5_that_does_not_answer_for_a_moment_is_waited_for() {
+        use ps5upload_ava1::console::HELPER_STARTING_MESSAGE;
+        let waited = std::cell::RefCell::new(Vec::new());
+        let pause = |s: u64| {
+            waited.borrow_mut().push(s);
+            Ok(())
+        };
+        let run = |away: &mut bool, answers: &[Result<u8, &str>]| {
+            waited.borrow_mut().clear();
+            let mut left = answers.iter();
+            let r = when_it_answers(&[1, 2, 5], away, &pause, || {
+                left.next()
+                    .expect("asked too often")
+                    .map_err(str::to_string)
+            });
+            (r, left.len())
+        };
+        let gone = format!("helper_not_ava1: {HELPER_STARTING_MESSAGE}");
+        let mut away = false;
+        assert_eq!(
+            run(&mut away, &[Err(&gone), Err("connection reset"), Ok(7)]),
+            (Ok(7), 0)
+        );
+        assert_eq!(*waited.borrow(), [1, 2]);
+
+        // What waiting can't change is said at once.
+        for e in ["no such file", CANCELLED, "The PS5 is in rest mode."] {
+            assert_eq!(run(&mut away, &[Err(e), Ok(7)]), (Err(e.into()), 1));
+            assert!(waited.borrow().is_empty() && !away);
+        }
+
+        // Waited for in vain once: the next items get one try each, until one goes through.
+        let down = [Err(gone.as_str()); 4];
+        assert_eq!(run(&mut away, &down), (Err(gone.clone()), 0));
+        assert_eq!((waited.borrow().len(), away), (3, true));
+        assert_eq!(run(&mut away, &down), (Err(gone.clone()), 3));
+        assert_eq!(run(&mut away, &[Ok(1)]), (Ok(1), 0));
+        assert_eq!(run(&mut away, &[Err(&gone), Ok(2)]), (Ok(2), 0));
+
+        // Stopped while it waits.
+        let r = when_it_answers(&[1], &mut false, &|_| Err(CANCELLED.into()), || {
+            Err::<(), _>(gone.clone())
+        });
+        assert_eq!(r, Err(CANCELLED.into()));
     }
 
     #[test]

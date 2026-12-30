@@ -100,6 +100,8 @@ pub(crate) fn console_gone(e: &str) -> bool {
         "not answering",
         "did not answer",
         "didn't answer",
+        // Its helper is on its way, or was moments ago (`console::HELPER_STARTING_MESSAGE`).
+        "does not answer yet",
         "rest mode",
         "timed out",
         "connection refused",
@@ -108,6 +110,11 @@ pub(crate) fn console_gone(e: &str) -> bool {
         "no route to host",
         "host is down",
         "broken pipe",
+        // AVA1's own words for a session that broke (`Ava1Error::Lost`, `Closed`, `Io`), the last
+        // one in front of the system's, which Windows says in the person's language.
+        "connection lost",
+        "connection closed",
+        "network: ",
     ]
     .iter()
     .any(|k| l.contains(k))
