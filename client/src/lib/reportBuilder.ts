@@ -236,6 +236,10 @@ report.json       The same, machine-readable, plus engine and console state, and
                   (which way it went, the PS5's firmware and the backup's, how it ended) and
                   the last check before a reset (counts only). payloads: what runs on the console as a payload and what
                   Payload Manager stores, with versions.
+                  engine.features.play_sessions: per PS5, how many of its finished game
+                  sessions the app keeps for the play time card, the first and last day, how
+                  many games and users they name, how many had a day that could not be read,
+                  and the firmware. Numbers and two days: no game, no user, no session.
 drives.txt        Each drive's numbers as the PS5 helper reads them, in bytes (and in GiB and
                   GB): total, free (what a writer can take), what an upload may use, what is
                   likely to fit; and for internal storage what the PS5 holds back. For telling
