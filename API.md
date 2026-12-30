@@ -299,6 +299,43 @@ curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
   the drive that is used.
 - Links and passwords are never in an answer. Downloaded files are never deleted. What a cancelled or
   failed download had fetched stays as `<file>.partial` for a retry, and goes when its list is removed.
+- A RAR that needs a password is first tried with the saved archive passwords (below), then with the
+  list's own. `/password` takes `{"password": "...", "remember": true}` to save the typed one as well.
+- Every step of a list is one line of the engine's log, in the `install` category, as
+  `links[<the list's id, shortened>]: …`: each download's start and end with its host, what an archive
+  holds, why it is or is not installed from where it lies, the unpack, each package's end, a wait for
+  the console, a cancel, a retry, what a restart found. `GET /api/diag/features` has each list's
+  state, counts and last 40 steps under `archive_links` (a bug report carries it). Neither has a
+  link, a password, or a file's name other than a package's: an archive is its place and kind.
+
+### Saved archive passwords
+
+`/api/archive-passwords` keeps passwords you give it and tries them, by itself, for a RAR that needs
+one when none was given: in the lists of links, and in `/api/rar/inspect`, `/api/rar/packages`,
+`/api/archive/entries` and `/api/transfer/rar`. When one opens the archive it is used as if you had
+passed it; when none does, the route answers `rar_password_required` as before.
+
+```sh
+curl -s -X POST http://127.0.0.1:19113/api/archive-passwords -H 'content-type: application/json' -d '{"password":"example"}'
+curl -s http://127.0.0.1:19113/api/archive-passwords
+curl -s -X DELETE http://127.0.0.1:19113/api/archive-passwords/<id>
+curl -s -X DELETE http://127.0.0.1:19113/api/archive-passwords
+```
+
+- They stay on the engine's computer, in `archive-passwords.json` in its data folder, sealed with
+  the key of the saved servers. Nothing goes to a console. `kept: false` in the answer means they
+  could not be written down and end with the engine.
+- No answer has a password. `GET` gives `{count, max, kept, passwords: [{id, length, ends_with?,
+  added_at_ms}]}`: the length in characters and, from six characters on, the last one. Every change
+  answers with the same list.
+- At most 50 are kept (`409 archive_passwords_full`), each at most 256 bytes.
+- `POST` with `"archive_path"` (the RAR the password was typed for) saves it only if that archive does
+  not refuse it (`422 rar_password_wrong`).
+- A wrong password is told from the right one without unpacking: RAR 5 checks the password itself, and
+  an archive whose names are encrypted does not list with a wrong one. RAR 4 with only its data
+  encrypted has nothing to check with, so a small file of it is decoded; when it has none, the saved
+  passwords are not tried and the archive asks as before. The engine opens no password-protected ZIP
+  or 7z, so there is nothing to try for those.
 
 Known gaps:
 

@@ -3139,6 +3139,15 @@ list before you start.
   others in the same folder.
 - A **password** is asked for when a RAR needs one. Password-protected ZIP and 7z files are not
   supported.
+  - To not type it every time, open **Saved archive passwords** in the same card and add the
+    passwords you use, or tick **Remember this password** when you are asked for one. PS5Upload
+    then tries them by itself, for archives from links, archives you choose and RAR uploads, and
+    asks only when none fits. Up to 50 are kept, sealed, on the computer PS5Upload runs on; they
+    never go to the PS5, and the list shows only how long each one is and its last character.
+    **Remove** takes one out.
+  - An old RAR (RAR 4) whose file names can be read without the password can only tell a wrong
+    password by unpacking a file. PS5Upload checks with a small file of the archive; when it has
+    only large ones, it asks you instead of trying the saved passwords.
 - If the archive is **behind download links**, open "The archive is behind download links" in
   the same card and paste the links, one per line: to an archive, to every part of a split one, or
   to packages. The files are downloaded to the computer PS5Upload runs on (`Downloads/ps5upload`),
