@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { notInstalledIds, programParts, totalOf, userParts, type UserFiles } from "./gameParts";
+import { capturesOf, notInstalledIds, programParts, totalOf, userParts, type UserFiles } from "./gameParts";
 
 const pkg = { titleId: "PPSA00001", titleName: "A", origin: "pkg" as const, source: "" };
 const folder = { ...pkg, origin: "registered" as const, source: "/data/homebrew/A" };
@@ -48,6 +48,24 @@ describe("what an installed game takes in all", () => {
     // An edition that keeps its saves under another ID.
     expect(userParts(pkg, new Set(["PPSA00009"]), files).saves).toEqual({ bytes: 100 });
     expect(userParts(pkg, new Set(["PPSA00001"]), { ...files, cut: { saves: true } }).saves).toEqual({ bytes: 10, atLeast: true });
+  });
+
+  it("takes a capture for a game's by its title ID alone: two editions can share a name", () => {
+    const named: UserFiles = {
+      saves: [],
+      screenshots: [
+        { path: "/user/av_contents/photo/NPXS40087/PPSA00001/0ff/a.jxr", size: 1 },
+        { path: "/user/av_contents/photo/NPXS40087/CUSA00001/0ff/b.jxr", size: 50 },
+        // A folder that only carries the name is nobody's here: it could be either edition's.
+        { path: "/user/av_contents/photo/Same Name/c.jxr", size: 500 },
+      ],
+      clips: [],
+    };
+    const ps5 = { titleId: "PPSA00001", titleName: "Same Name" };
+    const ps4 = { titleId: "CUSA00001", titleName: "Same Name" };
+    expect(capturesOf(ps5, named.screenshots!).map((c) => c.path)).toEqual([named.screenshots![0].path]);
+    expect(capturesOf(ps4, named.screenshots!).map((c) => c.path)).toEqual([named.screenshots![1].path]);
+    expect(userParts(ps5, new Set(), named).screenshots).toEqual({ bytes: 1 });
   });
 
   it("finds the saves and captures of games that aren't installed", () => {

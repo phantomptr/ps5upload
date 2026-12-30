@@ -621,9 +621,45 @@ mod tests {
             "c",
             &no("helper_not_ava1", HELPER_TOO_OLD_MESSAGE)
         ));
+        // Nor the no of a helper that answered: another version, another console.
+        for reason in [
+            HELPER_TOO_NEW,
+            HELPER_ALIVE_UNREADABLE,
+            "ava1_wrong_console",
+        ] {
+            assert!(!away_for_a_moment(&p, "c", &no(reason, "")), "{reason}");
+        }
         // Nor a console in rest mode.
         p.note_verdict("c", "x", "y", Some(Power::Rest));
         assert!(!away_for_a_moment(&p, "c", &first));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The wait's look at a console whose helper port is closed never goes on to the loader's
+    /// port, and leaves nothing behind that the next check would answer from.
+    #[test]
+    fn the_wait_never_asks_the_loader() {
+        use ps5upload_core::loader_gate;
+        let d = crate::test_tmp::temp_path(format!("p5a-wait-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // A port nothing listens on: bound, read, and closed again.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let p = Pool::new(d.join("ava")).with_addr(format!("127.0.0.1:{port}"));
+        let name = "wait-no-loader.invalid";
+        loader_gate::tests_forget_boot(name);
+        let mut trace = SessionTrace::default();
+        let f = require_with(&p, name, gen::CAP_DATA_PLANE, &mut trace, false).unwrap_err();
+        assert_eq!(f.reason, HELPER_NOT_AVA1);
+        assert_eq!(f.detail, HELPER_STARTING_MESSAGE);
+        assert!(p.recent_refusal(name).is_none(), "nothing is remembered");
+        // A check of the loader would have noted its port under the console's name: closed, so
+        // that an open one seen next starts the quiet time of a console that boots.
+        loader_gate::note_loader(name, true);
+        assert!(loader_gate::quiet(name).is_none(), "the loader was asked");
+        loader_gate::tests_forget_boot(name);
         let _ = std::fs::remove_dir_all(&d);
     }
 

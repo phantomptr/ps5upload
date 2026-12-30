@@ -8,7 +8,7 @@
  */
 import { create } from "zustand";
 
-import { archiveLinksApi, NoArchiveLinks, type ArchiveLinkList } from "../api/archiveLinks";
+import { archiveLinksApi, NoArchiveLinks, type ArchiveLinkList, type ArchiveUnit } from "../api/archiveLinks";
 import { hostOf } from "../lib/addr";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { isTerminal, useTaskStore, type Task, type TaskProgress } from "./tasks";
@@ -63,6 +63,11 @@ export function archiveListDetail(l: ArchiveLinkList): string {
   return "";
 }
 
+/** Packages the PS5 accepted without confirming that they are installed. */
+export function unconfirmedPackages(l: Pick<ArchiveLinkList, "units">): ArchiveUnit["packages"] {
+  return l.units.flatMap((u) => u.packages.filter((p) => p.status === "unverified"));
+}
+
 /** Why it needs someone, for its ended row. */
 function failureOf(l: ArchiveLinkList): string {
   if (l.state === "needs_password") return trStatic("queue_rar_password_required", "This archive needs a password.");
@@ -97,8 +102,11 @@ export function applyArchiveLists(lists: ArchiveLinkList[]): void {
     if (!l.active) {
       if (!row) continue;
       const bad = l.state === "failed" || l.state === "needs_password";
-      const status = bad ? "failed" : l.state === "cancelled" ? "cancelled" : "done";
-      store.finishTask(row.id, status, { detail: bad ? failureOf(l) : "" });
+      // The engine is done with it, but the PS5 never confirmed a package: not "done".
+      const open = l.state === "done" ? unconfirmedPackages(l) : [];
+      const status = bad ? "failed" : l.state === "cancelled" ? "cancelled" : open.length > 0 ? "unverified" : "done";
+      const detail = bad ? failureOf(l) : open.map((p) => (p.message ? `${p.name}: ${p.message}` : p.name)).join("\n");
+      store.finishTask(row.id, status, { detail });
       continue;
     }
     // Named after the file, never the link: a link can carry a token.

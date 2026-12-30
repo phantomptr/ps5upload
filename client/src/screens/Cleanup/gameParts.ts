@@ -77,7 +77,10 @@ export function capturesOf(
   t: Pick<InstalledTitle, "titleId" | "titleName">,
   list: NonNullable<UserFiles["clips"]>,
 ): NonNullable<UserFiles["clips"]> {
-  const own = new Set(mediaOf([...list], t.titleId, t.titleName));
+  // By the title ID alone: the PS5 files captures in a folder named with it
+  // (/user/av_contents/photo/NPXS40087/<TITLE ID>/…, seen on FW 13.60). A name can be two
+  // editions' at once, and what is listed here can be deleted.
+  const own = new Set(mediaOf([...list], t.titleId, ""));
   return list.filter((e) => own.has(e.path));
 }
 

@@ -26,6 +26,7 @@ import {
   stopPartsRun,
   usePartsRun,
   type PartJob,
+  type PartResult,
   type PartsRunState,
   type Why,
 } from "../../state/partsRun";
@@ -216,6 +217,14 @@ export function GameSpace({
   const [names, setNames] = useState<ReadonlyMap<string, string>>(() => new Map());
   const run = usePartsRun();
   const mine = run.host === hostOf(host);
+  /** The PS5 this list shows now; "" once it is gone. What comes back for another one is dropped. */
+  const shown = useRef(host);
+  useEffect(() => {
+    shown.current = host;
+    return () => {
+      shown.current = "";
+    };
+  }, [host]);
   const ctx: PartsContext = { scan, canAddons: cans.addons, kraken: cans.kraken, userFiles };
 
   // A game removed just now keeps its name in the list of those that aren't installed.
@@ -294,6 +303,8 @@ export function GameSpace({
   const deps = useMemo(() => consolePartsDeps(host), [host]);
   const start = async (jobs: PartJob[], retry = false) => {
     await runParts(host, jobs, deps, retry);
+    // Another PS5 is shown by now, or none: its list is not read again for this one's sake.
+    if (shown.current !== host) return;
     const st = usePartsRun.getState();
     const done = jobs.filter((j) => st.results[j.id]?.state === "done");
     setPicked((s) => new Set([...s].filter((id) => !done.some((j) => j.id === id))));
@@ -336,6 +347,7 @@ export function GameSpace({
     } finally {
       setPreparing(false);
     }
+    if (shown.current !== host) return;
     setOnPage(page);
     if (ready.length === 0) return;
     const jobs = ready.map((r) => r.job);
@@ -352,6 +364,9 @@ export function GameSpace({
       ...jobs
         .filter((j) => j.kind === "game" && j.action.do === "uninstall" && !j.action.deleteSource && copies && !copies.has(j.titleId.toUpperCase()))
         .map((j) => `${j.name}: ${tr("cleanup_games_no_copy", undefined, "You have no copy to install again")}`),
+      jobs.some((j) => j.kind === "game" && takesMore(ticked.find((p) => p.row.titleId === j.titleId)?.row, has))
+        ? takesLine(tr)
+        : "",
       jobs.some((j) => j.kind === "game") ? stayLine(tr) : "",
     ];
     const total = jobs.reduce((n, j) => n + j.bytes, 0);
@@ -366,29 +381,35 @@ export function GameSpace({
       confirmLabel: tr("cw_cleanup_remove_size", { size: formatBytes(total) }, "Remove {size}"),
       destructive: true,
     });
-    if (ok) await start(jobs);
+    // Asked about one PS5, answered while another is shown: nothing is removed.
+    if (ok && shown.current === host) await start(jobs);
   };
 
   /** "Try again" of one part: only what is left of it, and only what was confirmed. */
   const retry = async (job: PartJob) => {
     let next: PartJob | null = job;
     if (job.action.do === "update") next = scan && updateAgain(job, scan);
+    const end = (r: PartResult) => {
+      if (shown.current === host) usePartsRun.setState((s) => ({ results: { ...s.results, [job.id]: r } }));
+    };
     if (job.action.do === "uninstall") {
       const row = rows.find((r) => r.row?.titleId === job.titleId)?.row;
-      const g = row ? await prepareGame(row) : null;
-      const same =
-        g?.job.action.do === "uninstall" && (g.job.action.deleteSource ?? "") === (job.action.deleteSource ?? "");
-      // No longer in the PS5's list: it is gone. Something else there now than was confirmed: its page.
-      if (row && !same) {
-        usePartsRun.setState((s) => ({ results: { ...s.results, [job.id]: { state: "failed", why: { why: "open_page" } } } }));
-        return;
+      if (row) {
+        const g = await prepareGame(row);
+        const same =
+          g?.job.action.do === "uninstall" && (g.job.action.deleteSource ?? "") === (job.action.deleteSource ?? "");
+        // Something else there now than was confirmed: its page.
+        if (!same) return end({ state: "failed", why: { why: "open_page" } });
+      } else {
+        // Out of the PS5's list of games, which is not the same as gone: its package can outlive
+        // the title (#1416). The PS5 is asked; "Done" only when no package of the game is left.
+        const left = await gamePackageLeft(host, job.titleId);
+        if (left === null) return end({ state: "failed", why: { why: "unverified" } });
+        if (!left) next = null;
       }
-      next = row ? job : null;
     }
-    if (!next) {
-      usePartsRun.setState((s) => ({ results: { ...s.results, [job.id]: { state: "done" } } }));
-      return;
-    }
+    if (!next) return end({ state: "done" });
+    if (shown.current !== host) return;
     await start([next], true);
   };
 
@@ -431,6 +452,11 @@ export function GameSpace({
         })}
         {extra}
       </div>
+      {picked.has(partId(row.titleId, "game")) && takesMore(row, (id, k) => picked.has(partId(id, k))) && (
+        <p className="mt-1 text-xs text-[var(--color-muted)]" data-testid="parts-takes">
+          {takesLine(tr)}
+        </p>
+      )}
       {picked.has(partId(row.titleId, "game")) && (row.parts.saves || row.parts.screenshots || row.parts.clips) && (
         <p className="mt-1 text-xs text-[var(--color-muted)]" data-testid="parts-stay">
           {stayLine(tr)}
@@ -545,6 +571,25 @@ export function GameSpace({
 }
 
 const partsSum = (p: Parts) => Object.values(p).reduce((n, x) => n + (x?.bytes ?? 0), 0);
+
+/** Whether the game's own package is still on the PS5; null when that could not be read. */
+async function gamePackageLeft(host: string, titleId: string): Promise<boolean | null> {
+  try {
+    return (await pkgInstalledInventory(transferAddr(host), titleId)).some((f) => f.kind === "base");
+  } catch {
+    return null;
+  }
+}
+
+/** The game is ticked and has an update or add-ons that are not: the uninstall takes them along. */
+function takesMore(row: GameRow | undefined, ticked: (titleId: string, kind: PartKind) => boolean): boolean {
+  if (!row) return false;
+  return (["update", "addons"] as const).some((k) => row.parts[k] !== undefined && !ticked(row.titleId, k));
+}
+
+function takesLine(tr: Tr): string {
+  return tr("cleanup_parts_game_takes", undefined, "Uninstalling a game also removes its update, and may remove its add-ons.");
+}
 
 function stayLine(tr: Tr): string {
   return tr("cleanup_parts_stay", undefined, "The game's saves stay on the PS5. Its screenshots and clips stay too unless you tick them.");

@@ -13,6 +13,8 @@ interface World {
   /** Deleting this path fails, until it is taken out. */
   stuck?: string;
   addonRefused?: boolean;
+  /** The first uninstall takes the title off the list and leaves its package. */
+  packageStays?: boolean;
 }
 
 async function open(page: Page, world: World = {}) {
@@ -20,6 +22,7 @@ async function open(page: Page, world: World = {}) {
   let free = 100 * GIB;
   let update = true;
   let addon = true;
+  let base = true;
   const installed = new Set(["PPSA00001", "PPSA00002"]);
   let shots = [shot("PPSA00001", 1), shot("PPSA00001", 2), shot("PPSA00009", 1)];
   await seedConsole(page);
@@ -49,7 +52,7 @@ async function open(page: Page, world: World = {}) {
             q.get("title_id") !== "PPSA00001"
               ? []
               : [
-                  { kind: "base", path: "/user/app/PPSA00001/app.pkg", size: 90 * GIB, fingerprint: "", content_id: "" },
+                  ...(base ? [{ kind: "base", path: "/user/app/PPSA00001/app.pkg", size: 90 * GIB, fingerprint: "", content_id: "" }] : []),
                   ...(update ? [{ kind: "patch", path: "/user/patch/PPSA00001/patch.pkg", size: 7 * GIB, fingerprint: "", content_id: "" }] : []),
                   ...(addon ? [{ kind: "dlc", path: "/user/addcont/PPSA00001/PACK/ac.pkg", size: 2 * GIB, fingerprint: "", content_id: "UP0-PPSA00001_00-PACK", title: "Extra levels" }] : []),
                 ],
@@ -81,6 +84,12 @@ async function open(page: Page, world: World = {}) {
         return { ok: true };
       case "/api/ps5/app/unregister":
         installed.delete(String(body.title_id));
+        // The title leaves the PS5's list, its package stays (#1416): the next one removes it.
+        if (world.packageStays) {
+          world.packageStays = false;
+          return { ok: true, still_present: true };
+        }
+        base = base && body.title_id !== "PPSA00001";
         free += (body.delete_source ? 40 : 90) * GIB;
         return { ok: true, still_present: false, ...(body.delete_source ? { source_deleted: true } : {}) };
       case "/api/ps5/fs/delete": {
@@ -215,6 +224,23 @@ test("one part that fails says why, the others go on, and Try again does what is
   // Only the one that was left (and its thumbnail), nothing else again.
   expect(removals().slice(before).map((p) => p.body.path)).toEqual([shot("PPSA00001", 2).path, expect.stringContaining("/thumbnails/")]);
   await expect(of("· Add-ons")).toHaveAttribute("data-state", "failed");
+});
+
+test("a game gone from the list with its package still there is not called done: Try again uninstalls again", async ({ page }) => {
+  const world: World = { packageStays: true };
+  const { removals } = await open(page, world);
+  await tickBox(page, "Big game: Game").check();
+  // Its update and add-ons are not ticked: the question says that they go along.
+  await expect(page.getByTestId("parts-takes")).toContainText("also removes its update");
+  const ask = await confirm(page);
+  await expect(ask).toContainText("also removes its update");
+  await ask.getByRole("button", { name: /^Remove/ }).click();
+  await expect(results(page)).toContainText("the game is still there");
+  expect(removals()).toHaveLength(1);
+  // The game is out of the list now; its package is not.
+  await results(page).getByRole("button", { name: "Try again" }).click();
+  await expect(results(page)).toHaveAttribute("data-state", "done");
+  expect(removals().map((p) => p.path)).toEqual(["/api/ps5/app/unregister", "/api/ps5/app/unregister"]);
 });
 
 test("nothing of a running game is touched, nor anything while an install or backup runs", async ({ page }) => {

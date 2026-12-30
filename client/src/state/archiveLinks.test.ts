@@ -59,6 +59,32 @@ describe("the engine's lists of links, in Activity", () => {
     expect(tasks()[0]).toMatchObject({ status: "failed", detail: "This archive needs a password." });
   });
 
+  it("does not call a list done whose package the PS5 never confirmed", () => {
+    const unit = (status: "done" | "unverified", message: string | null) => ({
+      id: "u1",
+      name: "G.part1.rar",
+      status: "done" as const,
+      stage: "" as const,
+      dest: null,
+      done_bytes: 0,
+      total_bytes: 0,
+      packages: [
+        { name: "game.pkg", status: "done" as const, message: null },
+        { name: "update.pkg", status, message },
+      ],
+      error: null,
+      code: null,
+    });
+    applyArchiveLists([list()]);
+    applyArchiveLists([list({ active: false, state: "done", units: [unit("unverified", "Check on the PS5.")] })]);
+    expect(tasks()[0]).toMatchObject({ status: "unverified", detail: "update.pkg: Check on the PS5." });
+    // Every package confirmed: done.
+    useTaskStore.setState({ tasks: [] });
+    applyArchiveLists([list()]);
+    applyArchiveLists([list({ active: false, state: "done", units: [unit("done", null)] })]);
+    expect(tasks()[0]).toMatchObject({ status: "done", detail: "" });
+  });
+
   it("does not take a row of its own over a reload as interrupted", async () => {
     vi.stubGlobal("window", {});
     const row = { id: "t", kind: "download", status: "running", control: { owner: "archive-download", listId: "l1" } };

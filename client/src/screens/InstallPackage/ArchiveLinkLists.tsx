@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { RotateCcw, X } from "lucide-react";
 
 import { archiveLinksApi, type ArchiveLinkList, type ArchiveLinkStatus } from "../../api/archiveLinks";
@@ -6,7 +6,13 @@ import { Button } from "../../components";
 import { ProgressBar } from "../../components/ProgressBar";
 import { formatBytes } from "../../lib/format";
 import { rarPasswordProblem } from "../../lib/rarPassword";
-import { archiveListDetail, archiveListsOf, changeArchiveLists, useArchiveLinksStore } from "../../state/archiveLinks";
+import {
+  archiveListDetail,
+  archiveListsOf,
+  changeArchiveLists,
+  unconfirmedPackages,
+  useArchiveLinksStore,
+} from "../../state/archiveLinks";
 import { useTr } from "../../state/lang";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
 
@@ -58,6 +64,9 @@ export function ArchiveLinkListView({
     cancelled: tr("cq_cancelled", undefined, "Cancelled"),
   };
   const asks = list.units.find((u) => u.status === "needs_password");
+  /** A list the engine is done with is only "Done" when the PS5 confirmed every package. */
+  const open = unconfirmedPackages(list);
+  const ended: ArchiveLinkStatus = list.state === "done" && open.length > 0 ? "unverified" : (list.state as ArchiveLinkStatus);
   const kept = list.links.filter((l) => l.status === "done" && l.path);
   const row = (
     r: { id: string; status: ArchiveLinkStatus; error: string | null },
@@ -102,7 +111,7 @@ export function ArchiveLinkListView({
     <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] p-3 text-xs">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 basis-[12rem]" role="status">
-          {list.active ? archiveListDetail(list) : words[list.state === "done" ? "done" : (list.state as ArchiveLinkStatus)]}
+          {list.active ? archiveListDetail(list) : words[ended]}
         </span>
         {list.active ? (
           <Button variant="secondary" size="sm" onClick={() => run(() => archiveLinksApi.cancel(list.id))}>
@@ -132,7 +141,21 @@ export function ArchiveLinkListView({
         )}
         {list.units.map((u) => {
           const names = u.packages.map((p) => p.name).join(", ");
-          return row(u, u.name ? tr("arcpkg.task", { name: u.name }, "Packages from {name}") : names, u.done_bytes, u.total_bytes);
+          const unsure = u.packages.filter((p) => p.status === "unverified");
+          // Its packages were handed over, but not all of them confirmed.
+          const shown = u.status === "done" && unsure.length > 0 ? { ...u, status: "unverified" as const } : u;
+          return (
+            <Fragment key={u.id}>
+              {row(shown, u.name ? tr("arcpkg.task", { name: u.name }, "Packages from {name}") : names, u.done_bytes, u.total_bytes)}
+              {unsure.map((p) => (
+                <li key={`${u.id}/${p.name}`} className="ps-3 text-[var(--color-warn)]" data-testid="archive-package-unverified">
+                  <span className="break-words">
+                    {p.name}: {p.message ?? words.unverified}
+                  </span>
+                </li>
+              ))}
+            </Fragment>
+          );
         })}
       </ul>
       {asks && !list.active && (

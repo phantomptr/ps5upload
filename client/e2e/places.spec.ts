@@ -119,7 +119,8 @@ test("an SFTP server's key is accepted once: the connection is saved, tried and 
   // Saved with what was typed, the key kept on it, tried as saved, and its folders shown.
   await expect(page.getByRole("dialog").getByText("Games", { exact: true })).toBeVisible();
   const wrote = calls.filter((c) => !c.startsWith("GET") && !c.endsWith("/list"));
-  expect(wrote.slice(-4)).toEqual([
+  const tried = wrote.lastIndexOf("POST /api/remote/test");
+  expect(wrote.slice(tried, tried + 4)).toEqual([
     "POST /api/remote/test",
     "POST /api/remote/connections",
     "POST /api/remote/connections/new/host-key",
@@ -143,7 +144,8 @@ test("editing a server whose key is asked for again keeps the edit", async ({ pa
   await expect(page.getByTestId("conn-connect")).toHaveCount(0);
   // The new address is saved before its key is kept on it.
   const wrote = calls.filter((c) => !c.startsWith("GET"));
-  expect(wrote.slice(-4)).toEqual([
+  const tried = wrote.lastIndexOf("POST /api/remote/test");
+  expect(wrote.slice(tried, tried + 4)).toEqual([
     "POST /api/remote/test",
     "PUT /api/remote/connections/box",
     "POST /api/remote/connections/box/host-key",
