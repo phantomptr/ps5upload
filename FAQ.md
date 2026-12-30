@@ -3908,17 +3908,17 @@ two are never added.
   game's total for that day. This begins on the day PS5Upload first read your PS5's play time.
 
 If what is known does not reach back to 1 January, the card says since when it counts, for example
-"since Sep 11, 2026". "With gaps" means the PS5 had already dropped some sessions before PS5Upload could
-read them (the app was not opened for a long time, for example), so some play after that day may be
-missing. Nothing is estimated. A session counts for the year in which it ended.
+"since Sep 11, 2026". "With gaps" means the PS5 had already dropped some sessions before PS5Upload
+could read them (the app was not opened for a long time, for example), so some play after that day
+may be missing. Nothing is estimated. A session counts for the year in which it ended.
 
 When the sessions name more than one user of the PS5, a list above the card lets you pick **All
 users** or one of them. A session that two users played together counts for both. The saved
 picture never names a user.
 
 The sessions stay in PS5Upload's own data folder on your computer, for three years. Nothing is sent
-anywhere. A bug report only says how many sessions are kept, the first and the last day, and how
-many games and users they name: no game, no user and no list.
+anywhere. A bug report only carries numbers about them (how many sessions, games and users, and the
+first and the last day): no game, no user and no list.
 
 A PS5 tells its ID only while **Remote Play** is turned on in its settings. Without the ID
 PS5Upload cannot tell two PS5s apart, so it keeps nothing of that PS5: the card then counts a year
