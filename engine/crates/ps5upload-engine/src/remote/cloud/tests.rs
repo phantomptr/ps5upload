@@ -1629,6 +1629,54 @@ async fn an_edit_keeps_the_sign_in_and_another_app_does_not_get_it() {
     assert_eq!(r.store.get(&id).unwrap().0.protocol, Protocol::Gdrive);
 }
 
+/// What a newer version saved and this one cannot read is not there for the API: not in the list,
+/// and not to open, try, change, sign in to or remove. It stays in its file for that version.
+#[tokio::test]
+async fn an_entry_of_a_newer_version_is_not_there_for_the_api() {
+    let dir = test_dir();
+    let servers = r#"{ "version": 1, "connections": [
+        { "id": "nas-0001", "name": "NAS", "protocol": "smb", "host": "nas", "port": 445,
+          "share": "games" },
+        { "id": "bucket-0001", "name": "Bucket", "protocol": "s3", "host": "s3.example.test",
+          "port": 443 } ] }"#;
+    let clouds = r#"{ "version": 1, "connections": [
+        { "id": "vault-0001", "name": "Vault", "protocol": "vault", "host": "", "port": 443,
+          "user": "client-id" } ] }"#;
+    std::fs::write(dir.join("connections.json"), servers).unwrap();
+    std::fs::write(dir.join("connections-cloud.json"), clouds).unwrap();
+    let store = Arc::new(Store::open(&dir).unwrap());
+    let r = Remote {
+        pool: Arc::new(Pool::new(Box::new(EngineConnector {
+            store: Arc::clone(&store),
+        }))),
+        store,
+    };
+    let listed = body(api::list_connections(&r).await).await;
+    assert_eq!(listed["connections"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["connections"][0]["id"], "nas-0001");
+    for id in ["bucket-0001", "vault-0001"] {
+        let edit = json!({ "connection": {
+            "name": "Mine", "protocol": "smb", "host": "nas", "share": "games" } });
+        let edit = serde_json::from_value(edit).unwrap();
+        let listing = api::list_dir(&r, &format!("remote://{id}/"), None, false).await;
+        for (what, answer) in [
+            ("list", listing),
+            ("test", api::test_saved(&r, id).await),
+            ("update", api::update_connection(&r, id, edit).await),
+            ("host key", api::accept_host_key(&r, id, "SHA256:abc").await),
+            ("sign in", api::start_sign_in(&r, id, "", "").await),
+            ("sign out", api::sign_out(&r, id).await),
+            ("remove", api::delete_connection(&r, id).await),
+        ] {
+            assert_eq!(answer.status(), 404, "{what} {id}");
+        }
+    }
+    // Asked about, and as it was.
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    assert_eq!(read("connections.json"), servers);
+    assert_eq!(read("connections-cloud.json"), clouds);
+}
+
 /// Every way it can go wrong, with a server that repeats all it was sent: nothing of it comes out.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_token_secret_code_or_address_is_ever_shown() {

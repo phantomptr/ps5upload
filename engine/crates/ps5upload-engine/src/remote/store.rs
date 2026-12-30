@@ -5,6 +5,9 @@
 //! Cloud drives are kept the same way in a file of their own beside it, `connections-cloud.json`.
 //! Versions before 14.0.21 do not know their protocols, and a `connections.json` they cannot read
 //! is set aside whole, with every server in it: so that file only ever holds what they read.
+//!
+//! From 14.0.21 on, an entry this version cannot read (a protocol, or a kind of secret, that a
+//! newer one brought) is that newer version's: it is not shown, and stays in its file as it is.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -258,6 +261,12 @@ pub struct Store {
     /// A connection was read from the file that is not its own (a cloud drive in
     /// `connections.json`, as a build before the two files wrote it): the next save puts it right.
     misplaced: AtomicBool,
+    /// What a newer version wrote into the servers' file and into the cloud drives', and this one
+    /// cannot read: as it was read, in its place among that file's other entries, and written back
+    /// with every save of the file. Empty for a file that holds nothing of the kind.
+    newer: [Vec<Slot>; 2],
+    /// The IDs of those entries: no connection made here is given one of them.
+    newer_ids: std::collections::HashSet<String>,
     /// What the sessions of one cloud drive share (one refresh at a time, listings, waits).
     clouds: Mutex<std::collections::HashMap<String, std::sync::Arc<super::cloud::Shared>>>,
 }
@@ -297,10 +306,26 @@ struct Stored {
     secret: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct FileShape {
+#[derive(Serialize)]
+struct FileShape<'a> {
     version: u32,
-    connections: Vec<Stored>,
+    connections: Vec<Entry<'a>>,
+}
+
+/// One entry of a file as it is written: a connection of this version, or what a newer version
+/// wrote there, untouched.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Entry<'a> {
+    Ours(Box<Stored>),
+    Newer(&'a serde_json::Value),
+}
+
+/// One entry of a file as it was read: a connection of this version by its ID, or an entry of a
+/// newer version, whole.
+enum Slot {
+    Ours(String),
+    Newer(serde_json::Value),
 }
 
 impl Store {
@@ -316,16 +341,16 @@ impl Store {
         // Cloud drives found in `connections.json`: they come last, after their own file's.
         let mut strays = Vec::new();
         let mut misplaced = false;
+        let mut newer: [Vec<Slot>; 2] = Default::default();
+        let mut newer_ids = std::collections::HashSet::new();
         for (file, clouds) in [(SERVERS_FILE, false), (CLOUD_FILE, true)] {
-            for st in read_file(&dir.join(file))? {
-                // A secret that no longer decrypts (key replaced) is dropped, not guessed at:
-                // the user re-enters it, and the connection itself survives.
-                let secret = st
-                    .secret
-                    .as_deref()
-                    .and_then(|blob| decrypt(&key, blob))
-                    .unwrap_or_else(|| no_secret(&st.conn.protocol));
-                let mut conn = st.conn;
+            let slots = &mut newer[usize::from(clouds)];
+            for raw in read_file(&dir.join(file))? {
+                let Some((mut conn, secret)) = understood(&key, &raw) else {
+                    newer_ids.extend(raw["id"].as_str().map(str::to_string));
+                    slots.push(Slot::Newer(raw));
+                    continue;
+                };
                 // Saved before 10.7.3 with folders in Share: fixed the way the form now does.
                 if conn.protocol == Protocol::Smb {
                     (conn.share, conn.start_path) =
@@ -344,11 +369,33 @@ impl Store {
                 // An older version, which does not look into this file, gave a new server the
                 // same ID: IDs are one of a kind over both files.
                 if clouds && state.iter().any(|(c, _)| c.id == conn.id) {
-                    conn.id = new_id(&conn.name, &state);
+                    conn.id = new_id(&conn.name, |id| {
+                        state.iter().any(|(c, _)| c.id == id) || newer_ids.contains(id)
+                    });
                     misplaced = true;
                 }
+                slots.push(Slot::Ours(conn.id.clone()));
                 state.push((conn, secret));
             }
+            // A file with nothing of a newer version in it is written as ever.
+            if !slots.iter().any(|slot| matches!(slot, Slot::Newer(_))) {
+                slots.clear();
+            }
+        }
+        let kept = newer.each_ref().map(|slots| {
+            let theirs = slots.iter().filter(|slot| matches!(slot, Slot::Newer(_)));
+            theirs.count()
+        });
+        if kept != [0, 0] {
+            // How many, never what: an entry holds an address and a name.
+            crate::log_warn!(
+                "saved connections in {}: {} in {SERVERS_FILE} and {} in {CLOUD_FILE} were made \
+                 by a newer version of PS5Upload. They are kept as they are, and not shown by \
+                 this one",
+                dir.display(),
+                kept[0],
+                kept[1]
+            );
         }
         for (conn, secret) in strays {
             // In its own file already: that one is the newer.
@@ -362,6 +409,8 @@ impl Store {
             key,
             state: Mutex::new(state),
             misplaced: AtomicBool::new(misplaced),
+            newer,
+            newer_ids,
             clouds: Mutex::default(),
         })
     }
@@ -377,7 +426,9 @@ impl Store {
     pub fn add(&self, mut conn: Connection, secret: Secret) -> anyhow::Result<ConnectionView> {
         canonicalize_user_agent(&mut conn);
         let mut st = self.lock();
-        conn.id = new_id(&conn.name, &st);
+        conn.id = new_id(&conn.name, |id| {
+            st.iter().any(|(c, _)| c.id == id) || self.newer_ids.contains(id)
+        });
         let old = st.clone();
         // A server goes after the servers, in front of the cloud drives.
         let at = match conn.protocol.cloud() {
@@ -548,31 +599,54 @@ impl Store {
         let misplaced = self.misplaced.load(Ordering::SeqCst);
         for (file, cloud) in [(CLOUD_FILE, true), (SERVERS_FILE, false)] {
             if misplaced || !kept_in(now, cloud).eq(kept_in(before, cloud)) {
-                self.write(file, kept_in(now, cloud))?;
+                let newer = &self.newer[usize::from(cloud)];
+                self.write(file, newer, kept_in(now, cloud))?;
             }
         }
         self.misplaced.store(false, Ordering::SeqCst);
         Ok(())
     }
 
+    /// Writes `file` with the connections in `list`, and with what a newer version had in it
+    /// (`newer`, the file as it was read) where it was: each such entry after the entries that
+    /// were in front of it and are still there. A connection made since goes to the end.
     fn write<'a>(
         &self,
         file: &str,
+        newer: &[Slot],
         list: impl Iterator<Item = &'a (Connection, Secret)>,
     ) -> anyhow::Result<()> {
+        let ours = |(c, s): &(Connection, Secret)| -> anyhow::Result<Entry<'a>> {
+            Ok(Entry::Ours(Box::new(Stored {
+                conn: c.clone(),
+                secret: match s {
+                    Secret::None => None,
+                    s => Some(encrypt(&self.key, s)?),
+                },
+            })))
+        };
+        let mut list: Vec<_> = list.map(Some).collect();
+        let mut connections = Vec::with_capacity(list.len() + newer.len());
+        for slot in newer {
+            match slot {
+                Slot::Newer(raw) => connections.push(Entry::Newer(raw)),
+                // Removed since, or in the other file now: nothing in its place.
+                Slot::Ours(id) => {
+                    let still = list
+                        .iter_mut()
+                        .find(|e| e.is_some_and(|(c, _)| c.id == *id));
+                    if let Some(entry) = still.and_then(Option::take) {
+                        connections.push(ours(entry)?);
+                    }
+                }
+            }
+        }
+        for entry in list.into_iter().flatten() {
+            connections.push(ours(entry)?);
+        }
         let shape = FileShape {
             version: 1,
-            connections: list
-                .map(|(c, s)| {
-                    Ok(Stored {
-                        conn: c.clone(),
-                        secret: match s {
-                            Secret::None => None,
-                            s => Some(encrypt(&self.key, s)?),
-                        },
-                    })
-                })
-                .collect::<anyhow::Result<_>>()?,
+            connections,
         };
         replace_private(&self.dir.join(file), &serde_json::to_vec_pretty(&shape)?)
     }
@@ -605,15 +679,29 @@ pub(crate) fn no_secret(protocol: &Protocol) -> Secret {
     }
 }
 
-/// The connections saved in the file at `path`: none when there is no such file, or when it is
-/// not ours to read ([`parse_or_set_aside`]).
-fn read_file(path: &Path) -> anyhow::Result<Vec<Stored>> {
+/// The entries of the file at `path`: none when there is no such file, or when it is not ours to
+/// read ([`parse_or_set_aside`]).
+fn read_file(path: &Path) -> anyhow::Result<Vec<serde_json::Value>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
     let bytes = std::fs::read(path)
         .map_err(|e| anyhow::anyhow!(crate::state_io::describe("saved connections", path, &e)))?;
-    Ok(parse_or_set_aside(path, &bytes)?.connections)
+    parse_or_set_aside(path, &bytes)
+}
+
+/// The connection in one entry of a file, and its secret. `None` for an entry this version cannot
+/// read: a newer one wrote it, with a protocol or a kind of secret that came later.
+fn understood(key: &[u8; 32], raw: &serde_json::Value) -> Option<(Connection, Secret)> {
+    let stored: Stored = serde_json::from_value(raw.clone()).ok()?;
+    let secret = match stored.secret.as_deref().map(|blob| open_sealed(key, blob)) {
+        // A secret that no longer decrypts (key replaced) is dropped, not guessed at: the user
+        // re-enters it, and the connection itself survives.
+        None | Some(None) => no_secret(&stored.conn.protocol),
+        // One that does, and is nothing this version knows, was sealed by a newer one.
+        Some(Some(plain)) => serde_json::from_slice(&plain).ok()?,
+    };
+    Some((stored.conn, secret))
 }
 
 /// Whether a password saved for `saved` may be sent to `conn`. It belongs to that machine and must
@@ -644,8 +732,8 @@ fn view(c: &Connection, s: &Secret) -> ConnectionView {
     }
 }
 
-/// A readable, stable id: a slug of the name plus four hex digits.
-fn new_id(name: &str, taken: &[(Connection, Secret)]) -> String {
+/// A readable, stable id: a slug of the name plus four hex digits, and none that is `taken`.
+fn new_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let slug: String = name
         .chars()
         .map(|c| {
@@ -669,18 +757,27 @@ fn new_id(name: &str, taken: &[(Connection, Secret)]) -> String {
         let mut r = [0u8; 2];
         let _ = getrandom::fill(&mut r);
         let id = format!("{slug}-{:02x}{:02x}", r[0], r[1]);
-        if !taken.iter().any(|(c, _)| c.id == id) {
+        if !taken(&id) {
             return id;
         }
     }
 }
 
-/// The file parsed, or an empty store when it is not ours to read: a file that cannot be parsed
-/// would otherwise fail every use of saved connections, with no way out in the app. It stays beside
-/// the store under another name, so nothing is lost.
-fn parse_or_set_aside(path: &Path, bytes: &[u8]) -> anyhow::Result<FileShape> {
-    match serde_json::from_slice(bytes) {
-        Ok(shape) => Ok(shape),
+/// The file's entries, or none when it is not ours to read: a file that cannot be parsed would
+/// otherwise fail every use of saved connections, with no way out in the app. It stays beside the
+/// store under another name, so nothing is lost.
+///
+/// Only the list is asked for here. Its entries are read one by one ([`understood`]): one that a
+/// newer version wrote must not cost the others.
+fn parse_or_set_aside(path: &Path, bytes: &[u8]) -> anyhow::Result<Vec<serde_json::Value>> {
+    #[derive(Deserialize)]
+    struct Read {
+        #[serde(rename = "version")]
+        _version: u32,
+        connections: Vec<serde_json::Value>,
+    }
+    match serde_json::from_slice::<Read>(bytes) {
+        Ok(read) => Ok(read.connections),
         Err(e) => {
             let aside = path.with_extension(format!("json.bad-{}", crate::now_ms()));
             std::fs::rename(path, &aside).map_err(|io| {
@@ -691,10 +788,7 @@ fn parse_or_set_aside(path: &Path, bytes: &[u8]) -> anyhow::Result<FileShape> {
                 path.display(),
                 aside.display()
             );
-            Ok(FileShape {
-                version: 1,
-                connections: Vec::new(),
-            })
+            Ok(Vec::new())
         }
     }
 }
@@ -801,10 +895,6 @@ pub(crate) fn open_sealed(key: &[u8; 32], blob: &str) -> Option<Vec<u8>> {
 
 fn encrypt(key: &[u8; 32], secret: &Secret) -> anyhow::Result<String> {
     seal(key, &serde_json::to_vec(secret)?)
-}
-
-fn decrypt(key: &[u8; 32], blob: &str) -> Option<Secret> {
-    serde_json::from_slice(&open_sealed(key, blob)?).ok()
 }
 
 #[cfg(test)]
@@ -1294,7 +1384,7 @@ mod tests {
         let cloud = s.add(drive("Cloud"), signed_in()).unwrap();
         let all = s.lock().clone();
         let as_that_build_wrote_it = |s: &Store| {
-            s.write(SERVERS_FILE, all.iter()).unwrap();
+            s.write(SERVERS_FILE, &[], all.iter()).unwrap();
             std::fs::remove_file(dir.join(CLOUD_FILE)).unwrap();
         };
         as_that_build_wrote_it(&s);
@@ -1315,7 +1405,7 @@ mod tests {
         assert!(s.set_tokens(&cloud.conn.id, None, None, false).unwrap());
         assert_eq!(as_an_older_version_reads_it(&dir), ["NAS"]);
         // Moved, and the servers' file could not be written: the copy left in it is the older one.
-        s.write(SERVERS_FILE, all.iter()).unwrap();
+        s.write(SERVERS_FILE, &[], all.iter()).unwrap();
         let s = Store::open(&dir).unwrap();
         assert_eq!(names(&s), ["NAS", "Cloud"]);
         assert!(s.get(&cloud.conn.id).unwrap().1.tokens().is_none());
@@ -1329,7 +1419,8 @@ mod tests {
         let cloud = s.add(drive("Games"), signed_in()).unwrap();
         let mut nas = conn("Games", Protocol::Smb);
         nas.id = cloud.conn.id.clone();
-        s.write(SERVERS_FILE, [(nas, pw("pw"))].iter()).unwrap();
+        s.write(SERVERS_FILE, &[], [(nas, pw("pw"))].iter())
+            .unwrap();
         let s = Store::open(&dir).unwrap();
         let all = s.list();
         assert_eq!(all.len(), 2);
@@ -1393,6 +1484,269 @@ mod tests {
         assert!(s.update(&cloud.conn.id, as_server, None).is_err());
         assert_eq!(s.get(&nas.conn.id).unwrap(), (nas.conn, pw("pw")));
         assert_eq!(s.get(&cloud.conn.id).unwrap(), (cloud.conn, signed_in()));
+    }
+
+    /// The entries of one of the two files, as they are written there.
+    fn written(dir: &Path, file: &str) -> Vec<serde_json::Value> {
+        let raw = std::fs::read(dir.join(file)).unwrap();
+        let all: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        all["connections"].as_array().unwrap().clone()
+    }
+
+    /// Writes one of the two files with these entries, as any version writes it.
+    fn write_file(dir: &Path, file: &str, entries: &[serde_json::Value]) {
+        let all = serde_json::json!({ "version": 1, "connections": entries });
+        std::fs::write(dir.join(file), serde_json::to_vec_pretty(&all).unwrap()).unwrap();
+    }
+
+    /// An entry as a version after this one may write it: a protocol this one has never heard of,
+    /// fields it does not know, and a secret sealed that version's way.
+    fn of_a_newer_version(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "name": "Bucket of a newer version", "protocol": "s3",
+            "host": "s3.example.test", "port": 443, "region": "eu-1",
+            "more": { "list": [1, 2.5, null, true] },
+            "secret": "c2VhbGVkLWJ5LWEtbmV3ZXItdmVyc2lvbg==",
+        })
+    }
+
+    /// A file a newer version saved: what this one cannot read in it is that version's, and stays.
+    #[test]
+    fn what_a_newer_version_saved_is_kept_as_it_is_and_never_shown() {
+        let dir = test_dir();
+        let s = Store::open(&dir).unwrap();
+        let nas = s.add(conn("NAS", Protocol::Smb), pw("hunter2")).unwrap();
+        let cloud = s.add(drive("Cloud"), signed_in()).unwrap();
+        // One file with a server, an entry of a newer version and a cloud drive (where a build
+        // before the two files kept those).
+        let newer = of_a_newer_version("bucket-0001");
+        let (servers, clouds) = (written(&dir, SERVERS_FILE), written(&dir, CLOUD_FILE));
+        let all = [servers[0].clone(), newer.clone(), clouds[0].clone()];
+        write_file(&dir, SERVERS_FILE, &all);
+        std::fs::remove_file(dir.join(CLOUD_FILE)).unwrap();
+
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(names(&s), ["NAS", "Cloud"]);
+        assert_eq!(s.get(&nas.conn.id).unwrap().1, pw("hunter2"));
+        assert_eq!(s.get(&cloud.conn.id).unwrap().1, signed_in());
+        // Not there for anybody who asks for it.
+        assert!(s.get("bucket-0001").is_none());
+        assert!(s.remove("bucket-0001").is_err());
+        let mine = conn("Mine", Protocol::Smb);
+        assert!(s.update("bucket-0001", mine, None).is_err());
+        assert!(s.set_host_key("bucket-0001", "SHA256:abc").is_err());
+        let signed = s.set_tokens("bucket-0001", None, Some(sign_in()), false);
+        assert!(!signed.unwrap());
+        // Reading writes nothing.
+        assert_eq!(written(&dir, SERVERS_FILE), all);
+
+        // An add, an update and a remove: it is in the file as it was, in its place.
+        let kept = |at: usize, of: usize| {
+            let all = written(&dir, SERVERS_FILE);
+            assert_eq!(all.len(), of, "{all:?}");
+            assert_eq!(all[at], newer, "{all:?}");
+        };
+        let ftp = s.add(conn("Box", Protocol::Ftp), pw("pw")).unwrap();
+        // The cloud drive has moved to its own file.
+        kept(1, 3);
+        assert_eq!(written(&dir, SERVERS_FILE)[2]["name"], "Box");
+        let mut renamed = nas.conn.clone();
+        renamed.name = "Home".into();
+        s.update(&nas.conn.id, renamed, None).unwrap();
+        kept(1, 3);
+        assert_eq!(written(&dir, SERVERS_FILE)[0]["name"], "Home");
+        s.set_host_key(&ftp.conn.id, "SHA256:abc").unwrap();
+        kept(1, 3);
+        s.remove(&nas.conn.id).unwrap();
+        kept(0, 2);
+        s.remove(&ftp.conn.id).unwrap();
+        kept(0, 1);
+        // After a restart too, with what this version saves beside it.
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(names(&s), ["Cloud"]);
+        s.add(conn("Again", Protocol::Sftp), Secret::None).unwrap();
+        kept(0, 2);
+        assert_eq!(written(&dir, SERVERS_FILE)[1]["name"], "Again");
+    }
+
+    /// The same in the cloud drives' file. And an entry of a protocol this version knows, with a
+    /// kind of secret that came later, is that later version's as well: its secret must not be
+    /// taken for one that can no longer be read, and saved over.
+    #[test]
+    fn the_cloud_drives_file_and_a_later_kind_of_secret_are_kept_too() {
+        let dir = test_dir();
+        let s = Store::open(&dir).unwrap();
+        let one = s.add(drive("One"), signed_in()).unwrap();
+        let two = s.add(drive("Two"), no_sign_in()).unwrap();
+        let nas = s.add(conn("NAS", Protocol::Smb), pw("pw")).unwrap();
+        let newer = of_a_newer_version("mega-0001");
+        let later = br#"{"kind":"passkey","credential":"of a newer version"}"#;
+        let later = seal(&s.key, later).unwrap();
+        let (servers, clouds) = (written(&dir, SERVERS_FILE), written(&dir, CLOUD_FILE));
+        let as_later = |entry: &serde_json::Value, id: &str| {
+            let mut entry = entry.clone();
+            entry["id"] = id.into();
+            entry["secret"] = later.clone().into();
+            entry
+        };
+        let (drive_later, nas_later) = (
+            as_later(&clouds[1], "three-0001"),
+            as_later(&servers[0], "nas-0001"),
+        );
+        let all = [
+            clouds[0].clone(),
+            newer.clone(),
+            drive_later.clone(),
+            clouds[1].clone(),
+        ];
+        write_file(&dir, CLOUD_FILE, &all);
+        write_file(&dir, SERVERS_FILE, &[nas_later.clone(), servers[0].clone()]);
+
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(names(&s), ["NAS", "One", "Two"]);
+        for id in ["mega-0001", "three-0001", "nas-0001"] {
+            assert!(s.get(id).is_none(), "{id}");
+        }
+        // A sign-in, a new drive, a drive that goes.
+        s.set_tokens(&two.conn.id, None, Some(sign_in()), false)
+            .unwrap();
+        s.add(drive("Four"), no_sign_in()).unwrap();
+        let now = written(&dir, CLOUD_FILE);
+        assert_eq!(now.len(), 5, "{now:?}");
+        assert_eq!((&now[1], &now[2]), (&newer, &drive_later));
+        assert_eq!(now[3]["name"], "Two");
+        assert_eq!(now[4]["name"], "Four");
+        s.remove(&one.conn.id).unwrap();
+        let now = written(&dir, CLOUD_FILE);
+        assert_eq!((&now[0], &now[1]), (&newer, &drive_later));
+        assert_eq!(now.len(), 4);
+        // The servers' file was not written by any of that, and is as it was when it is.
+        assert_eq!(written(&dir, SERVERS_FILE)[0], nas_later);
+        s.set_host_key(&nas.conn.id, "SHA256:abc").unwrap();
+        let now = written(&dir, SERVERS_FILE);
+        assert_eq!(now.len(), 2);
+        assert_eq!(now[0], nas_later);
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(names(&s), ["NAS", "Two", "Four"]);
+        assert_eq!(s.get(&nas.conn.id).unwrap().1, pw("pw"));
+    }
+
+    /// An ID is a slug and four hex digits. With every one of them but one held by entries of a
+    /// newer version, in both files, a new connection gets the one that is left.
+    #[test]
+    fn a_new_connection_never_gets_the_id_of_a_newer_versions_entry() {
+        let dir = test_dir();
+        Store::open(&dir).unwrap();
+        let held = |file: u32| -> Vec<serde_json::Value> {
+            (0..=0xffff_u32)
+                .filter(|n| *n != 0x5eed && n % 2 == file)
+                .map(|n| serde_json::json!({ "id": format!("nas-{n:04x}"), "protocol": "s3" }))
+                .collect()
+        };
+        write_file(&dir, SERVERS_FILE, &held(0));
+        write_file(&dir, CLOUD_FILE, &held(1));
+        let s = Store::open(&dir).unwrap();
+        assert!(s.list().is_empty());
+        let nas = s.add(conn("NAS", Protocol::Smb), Secret::None).unwrap();
+        assert_eq!(nas.conn.id, "nas-5eed");
+        // A cloud drive is given its ID the same way.
+        s.remove(&nas.conn.id).unwrap();
+        let cloud = s.add(drive("NAS"), no_sign_in()).unwrap();
+        assert_eq!(cloud.conn.id, "nas-5eed");
+        // All of them are still there: 0x8000 in one file, and one fewer with the new drive.
+        assert_eq!(written(&dir, SERVERS_FILE).len(), 0x8000);
+        assert_eq!(written(&dir, CLOUD_FILE).len(), 0x8000);
+    }
+
+    /// Only an entry is ever kept for a newer version. A file that is no list of connections at
+    /// all is not ours to read, and goes aside whole as before.
+    #[test]
+    fn a_file_of_another_shape_is_still_set_aside_whole() {
+        for file in [SERVERS_FILE, CLOUD_FILE] {
+            for other in [
+                r#"[{"id":"nas-0001","name":"NAS","protocol":"smb","host":"nas","port":445}]"#,
+                r#"{"connections":[]}"#,
+                r#"{"version":1}"#,
+                r#"{"version":1,"connections":{"nas-0001":{}}}"#,
+                r#"{"version":"1","connections":[]}"#,
+                r#""connections""#,
+                "{ not json",
+            ] {
+                let dir = test_dir();
+                let s = Store::open(&dir).unwrap();
+                s.add(conn("NAS", Protocol::Smb), pw("pw")).unwrap();
+                s.add(drive("Cloud"), signed_in()).unwrap();
+                std::fs::write(dir.join(file), other).unwrap();
+                let s = Store::open(&dir).unwrap();
+                let left = if file == SERVERS_FILE { "Cloud" } else { "NAS" };
+                assert_eq!(names(&s), [left], "{file}: {other}");
+                assert!(!dir.join(file).exists(), "{file}: {other}");
+                let aside: Vec<_> = std::fs::read_dir(&dir)
+                    .unwrap()
+                    .flatten()
+                    .filter(|e| e.file_name().to_string_lossy().contains(".bad-"))
+                    .collect();
+                assert_eq!(aside.len(), 1, "{file}: {other}");
+                assert_eq!(std::fs::read(aside[0].path()).unwrap(), other.as_bytes());
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_a_newer_versions_entries_where_they_were() {
+        let dir = test_dir();
+        let s = Store::open(&dir).unwrap();
+        let nas = s.add(conn("NAS", Protocol::Smb), pw("pw")).unwrap();
+        let newer = of_a_newer_version("bucket-0001");
+        let servers = written(&dir, SERVERS_FILE);
+        write_file(&dir, SERVERS_FILE, &[newer.clone(), servers[0].clone()]);
+        let s = Store::open(&dir).unwrap();
+        let before = std::fs::read(dir.join(SERVERS_FILE)).unwrap();
+        // A folder in the way of the file being written.
+        let blocked = dir.join(format!("{SERVERS_FILE}.tmp"));
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(s.add(conn("Box", Protocol::Ftp), Secret::None).is_err());
+        assert!(s.remove(&nas.conn.id).is_err());
+        assert_eq!(names(&s), ["NAS"]);
+        assert_eq!(std::fs::read(dir.join(SERVERS_FILE)).unwrap(), before);
+        std::fs::remove_dir(&blocked).unwrap();
+        // The next save that goes through has all of it.
+        s.add(conn("Box", Protocol::Ftp), Secret::None).unwrap();
+        let now = written(&dir, SERVERS_FILE);
+        assert_eq!(now.len(), 3, "{now:?}");
+        assert_eq!(now[0], newer);
+        assert_eq!(now[1]["name"], "NAS");
+        assert_eq!(now[2]["name"], "Box");
+    }
+
+    #[test]
+    fn a_load_says_how_many_entries_it_kept_for_a_newer_version_and_nothing_of_them() {
+        let dir = test_dir();
+        Store::open(&dir).unwrap();
+        let newer = |n: u32| of_a_newer_version(&format!("bucket-{n:04}"));
+        // Whatever a newer version may put in the list, also what is no connection at all.
+        let odd = serde_json::json!(["bucket", { "s3": "eu-1" }]);
+        let theirs = [newer(1), odd, newer(2)];
+        write_file(&dir, SERVERS_FILE, &theirs);
+        write_file(&dir, CLOUD_FILE, &[newer(3)]);
+        let s = Store::open(&dir).unwrap();
+        assert!(s.list().is_empty());
+        s.add(conn("NAS", Protocol::Smb), Secret::None).unwrap();
+        assert_eq!(written(&dir, SERVERS_FILE)[..3], theirs);
+        assert_eq!(written(&dir, CLOUD_FILE), [newer(3)]);
+        let folder = dir.to_string_lossy().into_owned();
+        let said: Vec<String> = crate::engine_log::tail_since(0)
+            .iter()
+            .filter(|line| line.msg.contains(&folder))
+            .map(|line| line.msg.replace(&folder, ""))
+            .collect();
+        // One line for the load that kept some, none for the one that found nothing.
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("3 in connections.json"), "{said:?}");
+        assert!(said[0].contains("1 in connections-cloud.json"), "{said:?}");
+        for theirs in ["ucket", "s3", "eu-1", "c2VhbGVk"] {
+            assert!(!said[0].contains(theirs), "{said:?}");
+        }
     }
 
     #[test]
