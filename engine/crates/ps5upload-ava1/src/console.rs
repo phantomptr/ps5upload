@@ -293,6 +293,18 @@ pub fn require_in_traced(
     cap: u64,
     trace: &mut SessionTrace,
 ) -> Result<(), UploadFailure> {
+    require_with(pool, console, cap, trace, true)
+}
+
+/// [`require_in_traced`]; without `ask_loader`, a closed helper port is never followed by a
+/// connection to the loader's port (the answer then is "starting", and nothing is remembered).
+fn require_with(
+    pool: &Pool,
+    console: &str,
+    cap: u64,
+    trace: &mut SessionTrace,
+    ask_loader: bool,
+) -> Result<(), UploadFailure> {
     // A failed attempt is repeated for a few seconds without dialling again: the client polls
     // many endpoints, and each fresh handshake with an unpaired console can show a pairing code
     // and count against the console's connection cap, while an unreachable one blocks for the
@@ -337,6 +349,11 @@ pub fn require_in_traced(
         }
         // Nothing on the helper's port: say whether the loader is up, which decides what the
         // person does next (#447: "not running or an old version" sent people in circles).
+        Ok(Err(Ava1Error::Io(io)))
+            if io.kind() == std::io::ErrorKind::ConnectionRefused && !ask_loader =>
+        {
+            return Err(helper_not_ava1_because(HELPER_STARTING_MESSAGE));
+        }
         Ok(Err(Ava1Error::Io(io))) if io.kind() == std::io::ErrorKind::ConnectionRefused => {
             let seen = loader_seen(
                 console,
@@ -510,8 +527,11 @@ pub fn require_for_job_in(
         // must be left alone there (#1265).
         if port_answers(&pool.dial_addr(console), RECHECK_TIMEOUT) {
             pool.clear_refusal(console);
-            match require_in(pool, console, gen::CAP_DATA_PLANE) {
+            let mut trace = SessionTrace::default();
+            match require_with(pool, console, gen::CAP_DATA_PLANE, &mut trace, false) {
                 Ok(()) => return Ok(()),
+                // Its port closed again between the two: still away, with the first answer.
+                Err(f) if f.detail == HELPER_STARTING_MESSAGE => {}
                 Err(f) => last = f,
             }
         }
@@ -523,6 +543,9 @@ pub fn require_for_job_in(
 /// not answer with a no of its own (not paired, an older helper).
 fn away_for_a_moment(pool: &Pool, console: &str, failure: &UploadFailure) -> bool {
     pool.ready_within(console, READY_LATELY)
+        // A helper that answered said no itself (another version, another console): asking it
+        // again changes nothing.
+        && !helper_answered(&failure.reason)
         && failure.reason != NOT_PAIRED
         && failure.reason != "ava1_not_paired"
         && failure.detail != HELPER_TOO_OLD_MESSAGE

@@ -229,6 +229,61 @@ describe("connection form", () => {
     });
   });
 
+  it("takes an address apart whatever it looks like, and leaves a plain name alone", () => {
+    const of = (place: Parameters<typeof placeById>[0], host: string, more: Partial<FormValue> = {}) =>
+      tidyAddress({ ...formForPlace(placeById(place)), host, ...more });
+    // Nextcloud without encryption (its tile starts encrypted), and one in a sub-folder.
+    const plain = of("nextcloud", "http://192.168.1.5:8080");
+    expect([plain.protocol, plain.host, plain.port, plain.startPath]).toEqual([
+      "webdav",
+      "192.168.1.5",
+      8080,
+      "/remote.php/dav/files/",
+    ]);
+    expect(of("nextcloud", "https://c.example.com/nextcloud/index.php/apps/files/").startPath).toBe(
+      "/nextcloud/remote.php/dav/files/",
+    );
+    expect(of("nextcloud", "https://c.example.com/remote.php/dav/files/ann/My%20Games/").startPath).toBe(
+      "/remote.php/dav/files/ann/My Games",
+    );
+    // A folder with a space, as a browser shows it; one that is no valid encoding stays as typed.
+    expect(of("webdav", "http://nas/My%20Games").startPath).toBe("/My Games");
+    expect(of("webdav", "http://nas/100%").startPath).toBe("/100%");
+    // No scheme: the port and the folder are still found; the encryption stays as chosen.
+    const bare = of("openlist", "nas.local:5245/dav/games");
+    expect([bare.protocol, bare.host, bare.port, bare.startPath]).toEqual(["webdav", "nas.local", 5245, "/dav/games"]);
+    // The user of an address, an SFTP address typed into FTP, and IPv6.
+    const ssh = of("ftp", "sftp://ann@box:2222/home/ann");
+    expect([ssh.place, ssh.protocol, ssh.user, ssh.host, ssh.port, ssh.startPath, ssh.guest]).toEqual([
+      "sftp",
+      "sftp",
+      "ann",
+      "box",
+      2222,
+      "/home/ann",
+      false,
+    ]);
+    expect(of("webdav", "http://[fd00::5]:8080/dav").host).toBe("fd00::5");
+    // A scheme this place has no use for changes neither the protocol nor a port already typed.
+    const odd = of("sftp", "https://box/x", { port: 2200 });
+    expect([odd.protocol, odd.port, odd.host]).toEqual(["sftp", 2200, "box"]);
+    // Nothing to take apart: the very same form comes back (no change, no loop on leaving the field).
+    for (const host of ["nas.local", "10.0.0.5", "fe80::1", ""]) {
+      const form = { ...formForPlace(placeById("webdav")), host };
+      expect(tidyAddress(form)).toBe(form);
+    }
+    // Tidied once is tidied.
+    expect(tidyAddress(bare)).toBe(bare);
+  });
+
+  it("offers a switch for encryption where the place has both, also for Nextcloud", () => {
+    const nextcloud = formForPlace(placeById("nextcloud"));
+    expect(nextcloud.protocol).toBe("webdavs");
+    expect(html(nextcloud)).toContain("Encrypted connection");
+    expect(switchProtocol(nextcloud, "webdav").port).toBe(80);
+    expect(html(formForPlace(placeById("sftp")))).not.toContain("Encrypted connection");
+  });
+
   it("says what went wrong in the app's words, with the server's under Details", () => {
     const out = html({}, { testResult: { ok: false, error: "STATUS_LOGON_FAILURE", code: "auth_failed" } });
     expect(out).toContain("was not accepted");

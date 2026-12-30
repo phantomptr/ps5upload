@@ -20,9 +20,12 @@ export type PlaceId =
 export interface Place {
   id: PlaceId;
   group: PlaceGroup;
-  /** Tried first; `secure` is the same place with encryption, where that is a protocol of its own. */
+  /** Without encryption; `secure` is the same place with it, where that is a protocol of its own. */
   protocol: Protocol;
   secure?: Protocol;
+  /** A new one starts encrypted. */
+  startsSecure?: boolean;
+  /** The port a new one starts with. */
   port: number;
   startPath?: string;
 }
@@ -41,8 +44,9 @@ export const PLACES: readonly Place[] = [
   {
     id: "nextcloud",
     group: "webdav",
-    protocol: "webdavs",
+    protocol: "webdav",
     secure: "webdavs",
+    startsSecure: true,
     port: 443,
     startPath: "/remote.php/dav/files/",
   },
@@ -53,6 +57,11 @@ const CLOUD: readonly string[] = ["gdrive", "onedrive", "dropbox", "baidu"];
 
 export function isCloud(p: Protocol): p is CloudProtocol {
   return CLOUD.includes(p);
+}
+
+/** The protocol a new connection to `p` starts with. */
+export function startProtocol(p: Place): Protocol {
+  return p.startsSecure && p.secure ? p.secure : p.protocol;
 }
 
 /** Files can be put there: cloud drives are only read from. */

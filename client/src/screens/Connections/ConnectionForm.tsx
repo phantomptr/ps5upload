@@ -5,7 +5,15 @@ import { AlertTriangle, ChevronRight, KeyRound, ShieldAlert, XCircle } from "luc
 
 import { Button, Input, SegmentedControl, Toggle } from "../../components";
 import type { CloudService, Connection, ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
-import { isCloud, placeById, placeName, placeOf, type Place, type PlaceId } from "../../lib/places";
+import {
+  isCloud,
+  placeById,
+  placeName,
+  placeOf,
+  startProtocol,
+  type Place,
+  type PlaceId,
+} from "../../lib/places";
 import { remoteErrorText } from "../../lib/remoteErrors";
 import { DEFAULT_USER_AGENT } from "../../lib/userAgent";
 import { useTr } from "../../state/lang";
@@ -85,7 +93,7 @@ export function emptyForm(): FormValue {
 
 /** The empty form of a place, with what it presets. */
 export function formForPlace(p: Place): FormValue {
-  return { ...emptyForm(), place: p.id, protocol: p.protocol, port: p.port, startPath: p.startPath ?? "" };
+  return { ...emptyForm(), place: p.id, protocol: startProtocol(p), port: p.port, startPath: p.startPath ?? "" };
 }
 
 /** A saved connection as the edit form, including its per-connection WebDAV User-Agent. */
@@ -159,22 +167,80 @@ export function tidySmbAddress(v: FormValue): FormValue {
   return { ...v, host, share, startPath, port };
 }
 
-const WEB_ADDRESS = /^(https?|davs?|ftps?|sftp):\/\/(?:[^/@]*@)?(\[[^\]]+\]|[^/:]+)(?::(\d{1,5}))?(\/[^?#]*)?/i;
+/** `scheme://user@host:port/path`: the user, the server, its port and the folder. */
+const WEB_ADDRESS = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/@:]*)(?::[^/@]*)?@)?(\[[^\]]+\]|[^/:?#]+)(?::(\d{1,5}))?(\/[^?#]*)?/i;
+/** `host:port/path` typed without a scheme. */
+const BARE_ADDRESS = /^(\[[^\]]+\]|[^:/\s?#@]+)(?::(\d{1,5}))?(\/[^?#]*)?$/;
+const NEXTCLOUD_FILES = "/remote.php/dav/files/";
 
-/** A whole address pasted into Server (`https://cloud.example.com:8443/dav`) put where each part
- *  belongs: the server alone, its port, encryption, and the folder in Start folder. */
+/** A pasted folder as the server names it: in an address a space is `%20`. */
+function plainPath(path: string): string {
+  const p = path.replace(/\/+$/, "");
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+}
+
+/** A whole address typed or pasted into Server (`https://cloud.example.com:8443/dav`,
+ *  `nas.local:8080/files`) put where each part belongs: the server alone, its port, encryption, the
+ *  user, and the folder in Start folder. */
 export function tidyAddress(v: FormValue): FormValue {
   if (v.protocol === "smb") return tidySmbAddress(v);
-  const m = WEB_ADDRESS.exec(v.host.trim());
-  if (!m || v.protocol === "nfs" || isCloud(v.protocol)) return v;
-  const scheme = m[1].toLowerCase();
-  const place = placeById(v.place);
-  const secure = scheme === "https" || scheme === "davs" || scheme === "ftps";
-  const protocol = place.secure ? (secure ? place.secure : place.protocol) : v.protocol;
-  const typed = Number(m[3]);
-  const port = typed > 0 && typed <= 65535 ? typed : DEFAULT_PORT[protocol];
-  const path = (m[4] ?? "").replace(/\/+$/, "");
-  return { ...v, host: m[2].replace(/^\[|\]$/g, ""), protocol, port, startPath: path || v.startPath };
+  if (v.protocol === "nfs" || isCloud(v.protocol)) return v;
+  const typed = v.host.trim();
+  const url = WEB_ADDRESS.exec(typed);
+  const bare = url ? null : BARE_ADDRESS.exec(typed);
+  const m = url
+    ? { user: url[2], host: url[3], port: url[4], path: url[5] }
+    : bare
+      ? { user: undefined, host: bare[1], port: bare[2], path: bare[3] }
+      : null;
+  // A plain server name is left as it is.
+  if (!m || (!url && !m.port && m.path === undefined)) return v;
+  let place = v.place;
+  let protocol = v.protocol;
+  let known = false;
+  if (url) {
+    const scheme = url[1].toLowerCase();
+    const web = isWebdav(v.protocol);
+    const ftp = v.protocol === "ftp" || v.protocol === "ftps";
+    known = true;
+    if (scheme === "sftp" && (ftp || v.protocol === "sftp")) {
+      place = "sftp";
+      protocol = "sftp";
+    } else if (web && (scheme === "http" || scheme === "dav")) protocol = "webdav";
+    else if (web && (scheme === "https" || scheme === "davs")) protocol = "webdavs";
+    else if (ftp && scheme === "ftp") protocol = "ftp";
+    else if (ftp && scheme === "ftps") protocol = "ftps";
+    // Any other scheme says nothing this place can use: only the address is taken.
+    else known = false;
+  }
+  const n = Number(m.port);
+  const port = n > 0 && n <= 65535 ? n : known ? DEFAULT_PORT[protocol] : v.port;
+  let startPath = v.startPath;
+  if (m.path !== undefined) {
+    const path = plainPath(m.path);
+    if (v.place === "nextcloud") {
+      // The address of its web page (its files are under remote.php), or of the files' own folder.
+      if (/\/remote\.php\/dav\/files$/.test(path)) startPath = `${path}/`;
+      else if (path.includes("/remote.php/")) startPath = path;
+      else startPath = path.replace(/\/(index\.php|apps|login)(\/.*)?$/, "") + NEXTCLOUD_FILES;
+    } else if (path) startPath = path;
+  }
+  const user = !v.user.trim() && m.user ? plainPath(m.user) : v.user;
+  return {
+    ...v,
+    place,
+    host: m.host.replace(/^\[|\]$/g, ""),
+    protocol,
+    port,
+    startPath,
+    user,
+    guest: user !== v.user ? false : v.guest,
+    authKind: protocol === "sftp" ? v.authKind : "password",
+  };
 }
 
 /** The form as the engine takes it. An empty secret on an edit keeps the saved one. `autoName`: what
@@ -257,7 +323,7 @@ const BAIDU_SECRET = "SecretKey";
 /** Something under More options is not as the place presets it. */
 function optionsChanged(v: FormValue): boolean {
   const place = placeById(v.place);
-  const port = v.protocol === place.protocol ? place.port : DEFAULT_PORT[v.protocol];
+  const port = v.protocol === startProtocol(place) ? place.port : DEFAULT_PORT[v.protocol];
   return (
     v.port !== port ||
     v.insecureTls ||

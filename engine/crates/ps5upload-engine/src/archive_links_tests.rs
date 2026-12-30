@@ -148,13 +148,15 @@ async fn install(State(w): W, Json(b): Json<Value>) -> Json<Value> {
         path.unwrap().to_string()
     };
     let name = path.rsplit('/').next().unwrap().to_string();
-    let refused = in_place && w.refuses_in_place;
     let how = if in_place {
         "install in place"
     } else {
         "install"
     };
-    let end = if refused || w.bad.contains(&name) {
+    let end = if in_place && w.refuses_in_place {
+        // The PS5 never fetched it: it can't reach this computer.
+        json!({ "status": "x", "phase": "failed", "reason": "stream_unreachable", "hint": "no way back" })
+    } else if w.bad.contains(&name) {
         json!({ "status": "x", "phase": "failed", "reason": "no", "hint": "it broke" })
     } else {
         json!({ "status": "x", "phase": "done", "verdict": "installed" })
@@ -545,6 +547,19 @@ async fn run_zip(
     bend: bool,
     refuse: bool,
 ) -> Vec<String> {
+    run_zip_to(tag, names, how, bend, refuse, &[], "done").await
+}
+
+/// [`run_zip`] with packages whose install fails (`bad`), until the list is `end`.
+async fn run_zip_to(
+    tag: &str,
+    names: &[&str],
+    how: zip::CompressionMethod,
+    bend: bool,
+    refuse: bool,
+    bad: &[&str],
+    end: &str,
+) -> Vec<String> {
     let dir = scratch(tag);
     let path = zip_world(&dir, names, how);
     if bend {
@@ -558,11 +573,12 @@ async fn run_zip(
         folder: Some(dir.clone()),
         names: names.iter().map(|n| n.to_string()).collect(),
         refuses_in_place: refuse,
+        bad: bad.iter().map(|n| n.to_string()).collect(),
         ..World::default()
     }));
     let e = engine(&dir, &world, true);
     e.add(&["Set.zip"], true).await;
-    let list = e.state("done").await;
+    let list = e.state(end).await;
     let deleted = world.lock().unwrap().deleted.len();
     let unpacked = e.log().iter().any(|l| l.starts_with("unpack"));
     assert_eq!(
@@ -615,4 +631,74 @@ async fn anything_doubtful_is_unpacked_as_before() {
     let log = run_zip("ip-refused", &one, stored, false, true).await;
     assert_eq!(log[1], "install in place game.pkg");
     assert_eq!(log[2..], unpacked("game.pkg")[1..]);
+}
+
+/// An install from the archive that failed for any other reason is the PS5's business (it may
+/// have fetched the package, or still be at it): nothing is unpacked and installed after it.
+#[tokio::test]
+async fn an_install_from_the_archive_that_failed_is_not_tried_a_second_way() {
+    let stored = zip::CompressionMethod::Stored;
+    let one = ["in/game.pkg"];
+    let log = run_zip_to(
+        "ip-failed",
+        &one,
+        stored,
+        false,
+        false,
+        &["game.pkg"],
+        "failed",
+    )
+    .await;
+    assert_eq!(log, ["get Set.zip", "install in place game.pkg"]);
+}
+
+/// The engine stops while the PS5 installs from the archive: the next one does not start it again,
+/// neither from the archive nor unpacked.
+#[tokio::test]
+async fn a_restart_never_installs_from_the_archive_twice() {
+    let dir = scratch("ip-restart");
+    zip_world(&dir, &["in/game.pkg"], zip::CompressionMethod::Stored);
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: vec!["in/game.pkg".to_string()],
+        hold_jobs: true,
+        ..World::default()
+    }));
+    let (d, w) = (dir.clone(), world.clone());
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let e = engine(&d, &w, true);
+            e.add(&["Set.zip"], true).await;
+            e.until(|_| e.log().len() == 2).await;
+            assert_eq!(e.log()[1], "install in place game.pkg");
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+    })
+    .await
+    .unwrap();
+    world.lock().unwrap().hold_jobs = false;
+    let later = engine(&dir, &world, true);
+    let list = later.state("failed").await;
+    assert_eq!(later.log().len(), 2, "nothing was started again: {list}");
+    assert!(world.lock().unwrap().deleted.is_empty());
+}
+
+/// One archive of a list stopped by itself: the list is not "done".
+#[tokio::test]
+async fn a_list_whose_archive_was_cancelled_is_not_done() {
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().hold_jobs = true;
+    let e = engine(&scratch("unit-cancel"), &world, true);
+    e.add(&PARTS, true).await;
+    let list = e
+        .until(|l| e.log().len() == 3 && l["units"][0]["status"] == "running")
+        .await;
+    let unit = list["units"][0]["id"].as_str().unwrap().to_string();
+    let cancelled = e.act(&list, "cancel", json!({ "item": unit })).await;
+    assert_eq!(cancelled, StatusCode::OK);
+    e.until(|l| l["active"] == false).await;
+    let list = e.list().await;
+    assert_eq!(list["units"][0]["status"], "cancelled", "{list}");
+    assert_eq!(list["state"], "cancelled", "{list}");
 }

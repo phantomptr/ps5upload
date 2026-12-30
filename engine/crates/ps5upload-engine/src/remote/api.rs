@@ -677,7 +677,23 @@ pub(crate) async fn test_form(r: &Remote, body: ConnectionBody) -> Response {
         Err(resp) => return *resp,
     };
     let secret = form_secret(r, id.as_deref(), &conn, secret);
+    let conn = with_saved_host_key(r, id.as_deref(), conn);
     try_connection(r, &conn, &secret).await
+}
+
+/// The form of a saved connection is tried with the server key that was accepted for it, while it
+/// still points at that server (the rule of [`form_secret`]). Without it every try of an SFTP
+/// connection being edited asked to accept its key again, and accepting could not end that.
+fn with_saved_host_key(r: &Remote, id: Option<&str>, mut conn: Connection) -> Connection {
+    if conn.host_key.is_none() {
+        conn.host_key = id
+            .and_then(|id| r.store.get(id))
+            .filter(|(saved, _)| {
+                super::store::same_machine(saved, &conn) && saved.port == conn.port
+            })
+            .and_then(|(saved, _)| saved.host_key);
+    }
+    conn
 }
 
 /// Saved connections (SMB shares, FTP, SFTP, WebDAV) for a bug report: protocol, server and share

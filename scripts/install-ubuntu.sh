@@ -42,7 +42,14 @@ APT_DEPS=(
   unzip
   pkg-config
   python3
-  xxd
+  xxd              # the helper's Makefile embeds files with it
+  # The system's own clang with its libclang: bindgen (the desktop app's JPEG XR decoder)
+  # needs a matching pair, which the versioned LLVM below is not by itself.
+  clang
+  libclang-dev
+  # For the AppImage that `make dist-linux` makes.
+  patchelf
+  libfuse2
   # LLVM 23 toolchain — required by the PS5 SDK's `prospero-clang` wrapper,
   # which dispatches into `${llvm-bindir}/clang` + `${llvm-bindir}/ld.lld`.
   # SDK v0.50 supports llvm 16–23; we pin to 22, the major CI builds

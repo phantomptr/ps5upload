@@ -94,6 +94,19 @@ export function ServersSection() {
   const [services, setServices] = useState<CloudService[]>([]);
   const keyInput = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  /** Counts the forms shown: what comes back for one that was closed or replaced is dropped. */
+  const shown = useRef(0);
+  useEffect(
+    () => () => {
+      shown.current++;
+    },
+    [],
+  );
+  /** Whether the form shown now is still the one this was asked for. */
+  const sameForm = () => {
+    const n = shown.current;
+    return () => shown.current === n;
+  };
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -118,6 +131,8 @@ export function ServersSection() {
   }, [loaded, check]);
 
   const openForm = useCallback((c: Connection | null) => {
+    shown.current++;
+    setBusy(false);
     setEditing(c ? c.id : "");
     setPicking(!c);
     setSigningIn(null);
@@ -158,49 +173,63 @@ export function ServersSection() {
   };
 
   const close = () => {
+    shown.current++;
+    setBusy(false);
     setEditing(null);
     setPicking(false);
     setSigningIn(null);
   };
 
-  const onSave = async () => {
+  /** Saves the form; then signs in (a cloud drive), or closes and opens a new place's folders. */
+  const saveForm = async (still: () => boolean) => {
+    const { connection, secret } = request();
+    const added = !editing;
+    const saved = await save(editing || null, connection, secret);
+    if (!still()) return;
+    if (isCloud(saved.protocol)) {
+      // Only its name or start folder changed: the sign-in stands.
+      if (!added && saved.cloud?.sign_in === "ok") return close();
+      setEditing(saved.id);
+      setSigningIn(saved.id);
+      return;
+    }
+    close();
+    void check(saved.id);
+    if (added) browse(saved);
+  };
+
+  /** Runs one step of the form, for as long as that form is shown. */
+  const withForm = async (step: (still: () => boolean) => Promise<void>) => {
+    const still = sameForm();
     setBusy(true);
     try {
-      const { connection, secret } = request();
-      const saved = await save(editing || null, connection, secret);
-      if (isCloud(saved.protocol)) {
-        setEditing(saved.id);
-        setSigningIn(saved.id);
-        return;
-      }
-      const added = !editing;
-      close();
-      void check(saved.id);
-      if (added) browse(saved);
+      await step(still);
     } catch (e) {
-      setTestResult(asResult(e));
+      if (still()) setTestResult(asResult(e));
     } finally {
-      setBusy(false);
+      if (still()) setBusy(false);
     }
   };
 
-  /** One press: try it, and keep it when it works. */
-  const onConnect = async () => {
-    // A cloud drive is tried by signing in, which needs it saved.
-    if (isCloud(form.protocol)) return onSave();
-    setBusy(true);
-    try {
-      const r = await remoteApi.test(formBody());
-      setTestResult(r);
-      if (r.ok) await onSave();
-    } catch (e) {
-      setTestResult(asResult(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  /** Save anyway: kept although the try failed. */
+  const onSave = () => withForm(saveForm);
+
+  /** One press: try it, and keep it when it works. Cancel meanwhile keeps nothing. */
+  const onConnect = () =>
+    withForm(async (still) => {
+      // A cloud drive is tried by signing in, which needs it saved.
+      if (!isCloud(form.protocol)) {
+        const r = await remoteApi.test(formBody());
+        if (!still()) return;
+        setTestResult(r);
+        if (!r.ok) return;
+      }
+      await saveForm(still);
+    });
 
   const signIn = (c: Connection) => {
+    shown.current++;
+    setBusy(false);
     setPicking(false);
     setForm(formOf(c));
     setTestResult(null);
@@ -217,21 +246,25 @@ export function ServersSection() {
     }
   };
 
-  /** Trusting a server's key needs a saved connection to keep it on. */
-  const onAcceptHostKey = async (fingerprint: string) => {
-    setBusy(true);
-    try {
+  /** Trusting a server's key: it is kept on the saved connection, so the form is saved first, as it
+   *  is typed now (an edit too: the key belongs to the address in the form). */
+  const onAcceptHostKey = (fingerprint: string) =>
+    withForm(async (still) => {
       const { connection, secret } = request();
-      const id = editing || (await save(null, connection, secret)).id;
-      setEditing(id);
-      await remoteApi.acceptHostKey(id, fingerprint);
-      setTestResult(await remoteApi.test(id));
-    } catch (e) {
-      setTestResult(asResult(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+      const added = !editing;
+      const saved = await save(editing || null, connection, secret);
+      if (!still()) return;
+      setEditing(saved.id);
+      await remoteApi.acceptHostKey(saved.id, fingerprint);
+      const r = await remoteApi.test(saved.id);
+      // The list's copy has no key yet.
+      void load().catch(() => {});
+      if (!still()) return;
+      if (!r.ok) return setTestResult(r);
+      close();
+      void check(saved.id);
+      if (added) browse(saved);
+    });
 
   const onListShares = async () => {
     try {

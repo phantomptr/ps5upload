@@ -57,6 +57,22 @@ ifeq ($(shell uname -s),Darwin)
   export LLVM_CONFIG
 endif
 
+# The desktop app's JPEG XR decoder is bound with bindgen, which needs libclang and the clang it
+# belongs to. With several LLVM versions installed (the PS5 SDK wants a newer one than the
+# system's) it can load one version's libclang and read another's headers, and the build then
+# fails with "no field ... on type tagPKImageDecode". On Linux the system's own pair is named,
+# unless the environment already says which.
+ifeq ($(shell uname -s),Linux)
+  ifndef LIBCLANG_PATH
+    SYSTEM_LIBCLANG := $(shell sh scripts/system-libclang.sh)
+    ifneq ($(SYSTEM_LIBCLANG),)
+      export LIBCLANG_PATH := $(SYSTEM_LIBCLANG)
+      CLANG_PATH ?= $(patsubst %/lib,%/bin/clang,$(SYSTEM_LIBCLANG))
+      export CLANG_PATH
+    endif
+  endif
+endif
+
 PAYLOAD_DIR := payload
 PAYLOAD_ELF := $(PAYLOAD_DIR)/ps5upload.elf
 # The PS5Upload installer daemon (our own; :9115, FW 11+ pkg installs).

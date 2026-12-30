@@ -1716,9 +1716,10 @@ build it. The commands for each system are in the README:
 
 1. **Get the source** with `git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git`,
    then `git checkout v<version>` for a released version.
-2. **Install the tools** once: `.\scripts\install-windows.ps1` in an administrator PowerShell on Windows,
-   `make install-macos` on a Mac, `make install-ubuntu` on Ubuntu, Debian or WSL2. The scripts are short
-   text files: read them before you run them.
+2. **Install the tools** once: `make install-macos` on a Mac, `make install-ubuntu` on Ubuntu, Debian or
+   WSL2. On Windows, in a PowerShell opened as administrator, run
+   `Set-ExecutionPolicy -Scope Process Bypass -Force` and then `.\scripts\install-windows.ps1`. The
+   scripts are short text files: read them before you run them.
 3. **Tell it where the PS5 SDK is**: `export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"`.
 4. **Build**: `make dist-win`, `make dist-mac` (`make dist-mac-x64` for an Intel Mac) or
    `make dist-linux`. The finished app is under `client/src-tauri/target/`, in `release/bundle`.

@@ -471,7 +471,7 @@ git submodule update --init --recursive
 
 | System | Run | It installs |
 |---|---|---|
-| **Windows 11** | `.\scripts\install-windows.ps1` in PowerShell, opened as administrator | Node.js, Rust, Visual Studio 2022 Build Tools (C++), WebView2, 7-Zip, LLVM, the PS5 Payload SDK. For the `make` commands below also GNU Make: `winget install ezwinports.make`, and a Git Bash window |
+| **Windows 11** | In PowerShell, opened as administrator: `Set-ExecutionPolicy -Scope Process Bypass -Force`, then `.\scripts\install-windows.ps1` | Node.js, Rust, Visual Studio 2022 Build Tools (C++), WebView2, 7-Zip, LLVM, the PS5 Payload SDK. For the `make` commands below also GNU Make: `winget install ezwinports.make`, and a Git Bash window |
 | **macOS** | `make install-macos` | Xcode's command line tools, Homebrew, Node.js, LLVM, Rust, the PS5 Payload SDK |
 | **Ubuntu, Debian, WSL2** | `make install-ubuntu` | the Tauri libraries through `apt`, Node.js 26, Rust, the PS5 Payload SDK |
 

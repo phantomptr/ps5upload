@@ -17,7 +17,10 @@ const services = [
   { id: "dropbox", name: "Dropbox", available: false, key: "none", sign_in: "paste", app_folder: false },
 ];
 
-async function open(page: Page, o: { lang?: string; connections?: unknown[]; test?: () => unknown } = {}) {
+async function open(
+  page: Page,
+  o: { lang?: string; connections?: unknown[]; test?: (body: { id?: string }) => unknown } = {},
+) {
   const calls: string[] = [];
   const tested: string[] = [];
   let polls = 0;
@@ -25,14 +28,19 @@ async function open(page: Page, o: { lang?: string; connections?: unknown[]; tes
     window.localStorage.setItem("ps5upload.host", "192.168.1.100");
     if (lang) window.localStorage.setItem("ps5upload.lang", lang);
   }, o.lang);
-  await routeEngine(page, (path, req) => {
+  await routeEngine(page, async (path, req) => {
     const method = req.method();
     if (path.startsWith("/api/remote")) calls.push(`${method} ${path}`);
     if (path === "/api/version") return { version: "14.0.21", caps: {} };
     if (path === "/api/remote/cloud") return { services };
     if (path === "/api/remote/connections" && method === "GET") return { connections: o.connections ?? saved };
     if (path === "/api/remote/connections") return { ...saved[0], id: "new", ...req.postDataJSON().connection };
-    if (path === "/api/remote/test") return o.test?.() ?? { ok: true };
+    if (path === "/api/remote/test") return (await o.test?.(req.postDataJSON())) ?? { ok: true };
+    if (/^\/api\/remote\/connections\/[^/]+$/.test(path) && method === "PUT") {
+      const id = path.split("/").at(-1)!;
+      const all = (o.connections ?? saved) as { id: string }[];
+      return { ...all.find((c) => c.id === id), ...req.postDataJSON().connection, id };
+    }
     if (/\/test$/.test(path)) {
       tested.push(path.split("/").at(-2)!);
       return { ok: true };
@@ -91,6 +99,79 @@ test("a try that failed says why, saves nothing by itself, and can be saved anyw
   expect(calls).not.toContain("POST /api/remote/connections");
   await page.getByRole("button", { name: "Save anyway" }).click();
   await expect.poll(() => calls.includes("POST /api/remote/connections")).toBe(true);
+});
+
+test("an SFTP server's key is accepted once: the connection is saved, tried and opened", async ({ page }) => {
+  let accepted = false;
+  const { calls, tested } = await open(page, {
+    // Until its key is accepted, a try of the form ends at the key.
+    test: () => (accepted ? { ok: true } : { ok: false, error: "Sign-in failed: unknown host key", host_key: "SHA256:abc" }),
+  });
+  page.on("request", (r) => {
+    if (r.url().endsWith("/host-key")) accepted = true;
+  });
+  await page.getByRole("button", { name: "Add a place" }).first().click();
+  await page.getByTestId("place-sftp").click();
+  await page.getByLabel("Server address").fill("10.0.0.9");
+  await page.getByTestId("conn-connect").click();
+  await expect(page.getByText("SHA256:abc")).toBeVisible();
+  await page.getByRole("button", { name: "Accept" }).click();
+  // Saved with what was typed, the key kept on it, tried as saved, and its folders shown.
+  await expect(page.getByRole("dialog").getByText("Games", { exact: true })).toBeVisible();
+  const wrote = calls.filter((c) => !c.startsWith("GET") && !c.endsWith("/list"));
+  expect(wrote.slice(-4)).toEqual([
+    "POST /api/remote/test",
+    "POST /api/remote/connections",
+    "POST /api/remote/connections/new/host-key",
+    "POST /api/remote/connections/new/test",
+  ]);
+  expect(tested.at(-1)).toBe("new");
+  await expect(page.getByTestId("conn-connect")).toHaveCount(0);
+});
+
+test("editing a server whose key is asked for again keeps the edit", async ({ page }) => {
+  const sftp = { ...base, id: "box", name: "Box", protocol: "sftp", host: "10.0.0.7", port: 22, host_key: "SHA256:old" };
+  const { calls } = await open(page, {
+    connections: [sftp],
+    test: () => ({ ok: false, error: "Sign-in failed: unknown host key", host_key: "SHA256:new" }),
+  });
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  await page.getByLabel("Server address").fill("10.0.0.8");
+  await page.getByTestId("conn-connect").click();
+  await page.getByRole("button", { name: "Accept" }).click();
+  await expect(page.getByTestId("conn-connect")).toHaveCount(0);
+  // The new address is saved before its key is kept on it.
+  const wrote = calls.filter((c) => !c.startsWith("GET"));
+  expect(wrote.slice(-4)).toEqual([
+    "POST /api/remote/test",
+    "PUT /api/remote/connections/box",
+    "POST /api/remote/connections/box/host-key",
+    "POST /api/remote/connections/box/test",
+  ]);
+});
+
+test("Cancel while a server is being tried keeps nothing", async ({ page }) => {
+  let answer: (v: unknown) => void = () => {};
+  const { calls } = await open(page, { test: () => new Promise((r) => (answer = r)) });
+  await page.getByRole("button", { name: "Add a place" }).first().click();
+  await page.getByTestId("place-nas").click();
+  await page.getByLabel("Server address").fill("10.0.0.9");
+  await page.getByLabel("Share", { exact: true }).fill("games");
+  await page.getByTestId("conn-connect").click();
+  await expect.poll(() => calls.includes("POST /api/remote/test")).toBe(true);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  // The NAS answers at last: nobody is waiting for it any more.
+  answer({ ok: true });
+  await page.waitForTimeout(500);
+  expect(calls).not.toContain("POST /api/remote/connections");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // And the next form is not held up by the old one.
+  await page.getByRole("button", { name: "Add a place" }).first().click();
+  await page.getByTestId("place-nas").click();
+  await page.getByLabel("Server address").fill("10.0.0.9");
+  await page.getByLabel("Share", { exact: true }).fill("games");
+  await expect(page.getByTestId("conn-connect")).toBeEnabled();
 });
 
 test("a cloud drive that is signed out says so, and signs in again on the service's page", async ({ page }) => {

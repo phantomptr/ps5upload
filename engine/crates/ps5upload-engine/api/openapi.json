@@ -10189,6 +10189,24 @@
         ],
         "type": "object"
       },
+      "Lately": {
+        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`].",
+        "properties": {
+          "bytes_per_sec": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reading": {
+            "description": "Reading the package on this computer took most of the time. When it did not, the PS5 was\nwaited for, which the network and its drive can both be the reason of.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bytes_per_sec",
+          "reading"
+        ],
+        "type": "object"
+      },
       "LaunchReq": {
         "properties": {
           "host": {
@@ -11398,6 +11416,17 @@
       },
       "Metrics": {
         "properties": {
+          "lately": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lately"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`])."
+          },
           "phase_ms": {
             "additionalProperties": {
               "minimum": 0,

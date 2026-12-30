@@ -53,6 +53,8 @@ const RETRY_TICKS: u32 = 30;
 /// How often an unpack that lost its job is picked up again.
 const RESUMES: u32 = 5;
 /// The console's own package library: internal storage, which its installer reads in place.
+/// An install from the archive that the PS5 never fetched, because it can't reach this computer.
+const NOT_REACHED: &str = "not_reached";
 const LIBRARY: &str = "/user/data/ps5upload/pkg_library";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,7 +273,9 @@ impl List {
             "needs_password"
         } else if any(Status::Failed) || self.code.is_some() {
             "failed"
-        } else if self.stopped || !any(Status::Done) {
+        // One archive stopped by itself (in the list, or its item taken off the queue) is no "done"
+        // either: its packages were not installed.
+        } else if self.stopped || any(Status::Cancelled) || !any(Status::Done) {
             "cancelled"
         } else {
             "done"
@@ -837,9 +841,10 @@ impl Driver {
             self.check_packages(unit).await?;
         }
         match self.install_all(unit).await {
-            // The PS5 may not reach this computer, or not take the package that way: unpacked to
-            // its own drive it needs neither.
-            Err(Halt::Failed(_, why)) if self.snapshot(unit)?.in_place => {
+            // The PS5 could not reach this computer, so it fetched nothing: unpacked to its own
+            // drive the package needs no way back. Any other end stays as it is: an install that
+            // was interrupted or stalled may still be the PS5's, and is never started twice here.
+            Err(Halt::Failed(NOT_REACHED, why)) if self.snapshot(unit)?.in_place => {
                 crate::log_info!(
                     "archive links: installing from the archive did not work ({why}); unpacking it"
                 );
@@ -1333,8 +1338,18 @@ impl Driver {
                 Some("done") => (Status::Unverified, said("hint")),
                 _ => (Status::Failed, said("error")),
             };
+            let not_reached = u.in_place
+                && status == Status::Failed
+                && matches!(
+                    end["code"].as_str(),
+                    Some("stream_unreachable" | "stream_proxy")
+                );
+            let why = message.clone().unwrap_or_default();
             self.set_package(unit, at, status, message);
             self.links.save().await;
+            if not_reached {
+                return Err(Halt::Failed(NOT_REACHED, why));
+            }
         }
         let u = self.snapshot(unit)?;
         if let Some(bad) = u.packages.iter().find(|p| p.status == Status::Failed) {

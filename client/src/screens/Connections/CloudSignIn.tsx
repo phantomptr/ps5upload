@@ -12,6 +12,8 @@ import { useTr } from "../../state/lang";
 import { QrCode } from "../Play/PhonePads";
 
 const POLL_MS = 2000;
+/** A sign-in the engine no longer has. */
+const ENDED: SignIn = { status: "expired", code: "expired", error: "The sign-in is no longer waiting." };
 
 export function CloudSignInView({
   service,
@@ -164,7 +166,8 @@ export function CloudSignIn({ id, service, onDone }: { id: string; service: stri
     const t = setInterval(() => {
       // A missed answer is asked for again: the sign-in goes on in the engine.
       remoteApi.signInStatus(id).then(
-        (s) => !gone && setState(s),
+        // None any more (the engine started again, or another page ended it): over, start again.
+        (s) => !gone && setState(s.status === "none" ? ENDED : s),
         () => {},
       );
     }, POLL_MS);
