@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, RotateCcw } from "lucide-react";
 
-import { remoteApi, type SignIn } from "../../api/remote";
+import { RemoteApiError, remoteApi, type SignIn } from "../../api/remote";
 import { Button, Input } from "../../components";
 import { Spinner } from "../../components/Spinner";
 import { openExternalUrl } from "../../lib/openExternalUrl";
@@ -14,6 +14,18 @@ import { QrCode } from "../Play/PhonePads";
 const POLL_MS = 2000;
 /** A sign-in the engine no longer has. */
 const ENDED: SignIn = { status: "expired", code: "expired", error: "The sign-in is no longer waiting." };
+
+/** A start or a finish the engine refused, as a sign-in that failed: with the engine's code, which
+ *  the app has its own words for, and its hint. */
+export function failedSignIn(e: unknown): SignIn {
+  const refused = e instanceof RemoteApiError ? e : null;
+  return {
+    status: "failed",
+    code: refused?.code ?? "io",
+    error: e instanceof Error ? e.message : String(e),
+    ...(refused?.hint ? { hint: refused.hint } : {}),
+  };
+}
 
 export function CloudSignInView({
   service,
@@ -47,16 +59,21 @@ export function CloudSignInView({
           : tr("cloud_signed_in", undefined, "Signed in")}
       </p>
     );
-  if (state.status !== "waiting")
+  if (state.status !== "waiting") {
+    // The app's words for a place that does not answer are about a server of one's own ("check the
+    // address, and that it is turned on"): for a cloud drive the engine's say what it was.
+    const said = state.code === "not_reachable" ? null : remoteErrorText(state, tr);
     return (
       <div className="space-y-2" role="alert">
-        <p className="text-sm text-[var(--color-bad)]">{remoteErrorText(state, tr) ?? state.error}</p>
+        <p className="text-sm text-[var(--color-bad)]">{said ?? state.error}</p>
+        {state.hint && <p className="text-xs text-[var(--color-muted)]">{state.hint}</p>}
         <Button variant="secondary" size="sm" onClick={onRetry} loading={busy}>
           <RotateCcw size={14} />
           {tr("cloud_sign_in_again", undefined, "Sign in again")}
         </Button>
       </div>
     );
+  }
   return (
     <div className="space-y-3" data-testid="cloud-sign-in">
       <p className="text-sm">
@@ -127,12 +144,6 @@ export function CloudSignIn({ id, service, onDone }: { id: string; service: stri
     doneRef.current = onDone;
     trRef.current = tr;
   });
-  const failed = (e: unknown): SignIn => ({
-    status: "failed",
-    code: "io",
-    error: e instanceof Error ? e.message : String(e),
-  });
-
   const start = useCallback(async () => {
     setBusy(true);
     try {
@@ -140,10 +151,15 @@ export function CloudSignIn({ id, service, onDone }: { id: string; service: stri
         await remoteApi.startSignIn(
           id,
           trRef.current("cloud_tab_done", undefined, "Signed in. You can close this tab and go back to PS5Upload."),
+          trRef.current(
+            "cloud_tab_failed",
+            undefined,
+            "The sign-in was not completed. You can close this tab and go back to PS5Upload.",
+          ),
         ),
       );
     } catch (e) {
-      setState(failed(e));
+      setState(failedSignIn(e));
     } finally {
       setBusy(false);
     }
@@ -194,7 +210,7 @@ export function CloudSignIn({ id, service, onDone }: { id: string; service: stri
         setBusy(true);
         remoteApi
           .finishSignIn(id, pasted)
-          .then(setState, (e) => setState(failed(e)))
+          .then(setState, (e) => setState(failedSignIn(e)))
           .finally(() => setBusy(false));
       }}
     />

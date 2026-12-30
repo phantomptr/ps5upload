@@ -426,6 +426,7 @@ export function ServersSection() {
                 testResult={testResult}
                 busy={busy}
                 hasSavedSecret={!!current?.has_secret}
+                savedUser={current && isCloud(current.protocol) ? current.user : null}
                 savedFromRoot={current ? !!current.from_root : null}
                 onConnect={() => void onConnect()}
                 onSave={() => void onSave()}

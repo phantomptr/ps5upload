@@ -4111,6 +4111,7 @@ cloud_paste_address: "Jika halaman terakhir tidak terbuka, salin alamatnya lalu 
 cloud_paste_go: "Lanjutkan",
 cloud_waiting: "Menunggu Anda masuk…",
 cloud_tab_done: "Sudah masuk. Anda bisa menutup tab ini dan kembali ke PS5Upload.",
+cloud_tab_failed: "Proses masuk tidak selesai. Anda bisa menutup tab ini dan kembali ke PS5Upload.",
 "pkg.slow_source": "Instalasi ini berjalan pada {speed}. Yang menahannya adalah pembacaan paket di komputer ini, bukan jaringan. Dari SSD internal lebih cepat.",
 "pkg.slow_hundred": "Instalasi ini berjalan pada {speed}, batas yang bisa dibawa koneksi 100 Mbit. Biasanya penyebabnya kabel (pakai Cat5e atau lebih baik) atau port lama di router. Di Wi-Fi bisa jadi sinyalnya.",
 conn_insecure_tls: "Terima sertifikat yang ditandatangani sendiri",

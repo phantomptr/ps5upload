@@ -4339,6 +4339,7 @@ cloud_paste_address: "Jeśli ostatnia strona się nie otworzy, skopiuj jej adres
 cloud_paste_go: "Kontynuuj",
 cloud_waiting: "Czekam, aż się zalogujesz…",
 cloud_tab_done: "Zalogowano. Możesz zamknąć tę kartę i wrócić do PS5Upload.",
+cloud_tab_failed: "Logowanie nie zostało ukończone. Możesz zamknąć tę kartę i wrócić do PS5Upload.",
 "pkg.slow_source": "Ta instalacja idzie z prędkością {speed}. Spowalnia ją odczyt pakietu na tym komputerze, a nie sieć. Z wewnętrznego SSD jest szybciej.",
 "pkg.slow_hundred": "Ta instalacja idzie z prędkością {speed}: więcej nie przeniesie połączenie 100 Mbit. Najczęściej to kabel (użyj Cat5e lub lepszego) albo stary port w routerze. Przy Wi-Fi może to być sygnał.",
 conn_insecure_tls: "Akceptuj certyfikat z własnym podpisem",

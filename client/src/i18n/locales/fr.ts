@@ -4117,6 +4117,7 @@ cloud_paste_address: "Si la dernière page ne s'ouvre pas, copiez son adresse et
 cloud_paste_go: "Continuer",
 cloud_waiting: "En attente de votre connexion…",
 cloud_tab_done: "Connecté. Vous pouvez fermer cet onglet et revenir à PS5Upload.",
+cloud_tab_failed: "La connexion n'a pas abouti. Vous pouvez fermer cet onglet et revenir à PS5Upload.",
 "pkg.slow_source": "Cette installation avance à {speed}. C'est la lecture du paquet sur cet ordinateur qui la freine, pas le réseau. Depuis un SSD interne, elle est plus rapide.",
 "pkg.slow_hundred": "Cette installation avance à {speed} : c'est tout ce qu'une connexion 100 Mbit peut transporter. Le plus souvent, c'est le câble (prenez du Cat5e ou mieux) ou un ancien port du routeur. En Wi-Fi, cela peut être le signal.",
 conn_insecure_tls: "Accepter un certificat auto-signé",

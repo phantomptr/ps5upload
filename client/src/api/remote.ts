@@ -52,7 +52,13 @@ export type SignIn =
       expires_in: number;
     }
   | { status: "done"; account: string | null }
-  | { status: "denied" | "expired" | "failed"; code: RemoteErrorCode; error: string };
+  | {
+      status: "denied" | "expired" | "failed";
+      code: RemoteErrorCode;
+      error: string;
+      /** What to do about it, where the engine has a word on that. Missing from an older engine. */
+      hint?: string | null;
+    };
 
 /** What went wrong, for the UI's own words; `error` says the same in English. */
 export type RemoteErrorCode =
@@ -118,6 +124,7 @@ export interface Connection {
 export interface ConnectionInput {
   name: string;
   protocol: Protocol;
+  /** The server's address. A cloud drive has none: empty, or left out. */
   host: string;
   port: number;
   share?: string;
@@ -231,9 +238,9 @@ export const remoteApi = {
     return (await call<{ services?: CloudService[] }>("GET", "/cloud")).services ?? [];
   },
   /** Starts a sign-in on a saved cloud connection, in the place of one under way. `doneText` is what
-   *  the browser's tab says at the end. */
-  startSignIn(id: string, doneText?: string): Promise<SignIn> {
-    return call("POST", `${idPath(id)}/sign-in`, { done_text: doneText ?? "" });
+   *  the browser's tab says at the end, `failedText` what it says when the sign-in was not completed. */
+  startSignIn(id: string, doneText?: string, failedText?: string): Promise<SignIn> {
+    return call("POST", `${idPath(id)}/sign-in`, { done_text: doneText ?? "", failed_text: failedText ?? "" });
   },
   signInStatus(id: string): Promise<SignIn> {
     return call("GET", `${idPath(id)}/sign-in`);

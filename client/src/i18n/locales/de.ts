@@ -4125,6 +4125,7 @@ cloud_paste_address: "Falls sich die letzte Seite nicht öffnet, kopiere ihre Ad
 cloud_paste_go: "Weiter",
 cloud_waiting: "Warten auf deine Anmeldung…",
 cloud_tab_done: "Angemeldet. Du kannst diesen Tab schließen und zu PS5Upload zurückkehren.",
+cloud_tab_failed: "Die Anmeldung wurde nicht abgeschlossen. Du kannst diesen Tab schließen und zu PS5Upload zurückkehren.",
 "pkg.slow_source": "Diese Installation läuft mit {speed}. Gebremst wird sie vom Lesen des Pakets auf diesem Computer, nicht vom Netzwerk. Von einer internen SSD geht es schneller.",
 "pkg.slow_hundred": "Diese Installation läuft mit {speed}: Mehr schafft eine 100-Mbit-Verbindung nicht. Meist liegt es am Kabel (nimm Cat5e oder besser) oder an einem alten Anschluss am Router. Bei WLAN kann es am Signal liegen.",
 conn_insecure_tls: "Selbstsigniertes Zertifikat akzeptieren",

@@ -4109,6 +4109,7 @@ cloud_paste_address: "Son sayfa açılmazsa adresini kopyalayıp buraya yapışt
 cloud_paste_go: "Devam",
 cloud_waiting: "Oturum açmanız bekleniyor…",
 cloud_tab_done: "Oturum açıldı. Bu sekmeyi kapatıp PS5Upload'a dönebilirsiniz.",
+cloud_tab_failed: "Oturum açma tamamlanmadı. Bu sekmeyi kapatıp PS5Upload'a dönebilirsiniz.",
 "pkg.slow_source": "Bu kurulum {speed} hızında ilerliyor. Onu yavaşlatan ağ değil, paketin bu bilgisayarda okunması. Dahili SSD'den daha hızlı olur.",
 "pkg.slow_hundred": "Bu kurulum {speed} hızında ilerliyor; 100 Mbit bir bağlantı bundan fazlasını taşıyamaz. Çoğu zaman neden kablodur (Cat5e veya daha iyisini kullanın) ya da yönlendiricideki eski bir porttur. Wi-Fi'de sinyal olabilir.",
 conn_insecure_tls: "Kendinden imzalı sertifikayı kabul et",

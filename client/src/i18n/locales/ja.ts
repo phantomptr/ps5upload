@@ -4120,6 +4120,7 @@ cloud_paste_address: "最後のページが開かない場合は、そのアド�
 cloud_paste_go: "続行",
 cloud_waiting: "サインインを待っています…",
 cloud_tab_done: "サインインしました。このタブを閉じて PS5Upload に戻ってください。",
+cloud_tab_failed: "サインインは完了しませんでした。このタブを閉じて PS5Upload に戻ってください。",
 "pkg.slow_source": "このインストールの速度は{speed}です。遅い原因はネットワークではなく、このパソコンでのパッケージの読み込みです。内蔵SSDからだと速くなります。",
 "pkg.slow_hundred": "このインストールの速度は{speed}で、100 Mbit接続の上限です。多くの場合、原因はケーブル(Cat5e以上を使ってください)かルーターの古いポートです。Wi-Fiでは電波のこともあります。",
 conn_insecure_tls: "自己署名証明書を受け入れる",

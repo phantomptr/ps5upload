@@ -300,6 +300,8 @@ export interface ConnectionFormProps {
   busy: boolean;
   /** Editing a connection whose password or key is already saved. */
   hasSavedSecret: boolean;
+  /** Editing a cloud drive: the client ID its saved secret and sign-in belong to. */
+  savedUser?: string | null;
   /** Editing: whether the saved connection browses the whole server (null for a new one). */
   savedFromRoot?: boolean | null;
   /** The cloud drive this form is for, as the engine describes it. */
@@ -352,9 +354,12 @@ export function ConnectionFormView(p: ConnectionFormProps) {
   const tidyOnBlur = () => {
     if (tidy !== v) p.onChange(tidy);
   };
+  // A cloud drive's secret belongs to its client ID: with another ID typed, the saved one is another
+  // app's, and the engine drops it.
+  const secretKept = p.hasSavedSecret && (p.savedUser == null || v.user.trim() === p.savedUser);
   const canConnect = cloud
     ? (p.service?.key === "none" || !!v.user.trim()) &&
-      (p.service?.key !== "id_and_secret" || !!v.clientSecret.trim() || p.hasSavedSecret) &&
+      (p.service?.key !== "id_and_secret" || !!v.clientSecret.trim() || secretKept) &&
       (!p.service?.app_folder || !!v.share.trim())
     : !!tidy.host.trim() && (v.protocol !== "smb" || !!tidy.share.trim());
   // The server has no share by that name: said in the user's language, naming the share tried.
@@ -409,9 +414,7 @@ export function ConnectionFormView(p: ConnectionFormProps) {
                 type="password"
                 autoComplete="off"
                 value={v.clientSecret}
-                placeholder={
-                  p.hasSavedSecret ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""
-                }
+                placeholder={secretKept ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""}
                 onChange={(e) => set({ clientSecret: e.target.value })}
               />
             )}

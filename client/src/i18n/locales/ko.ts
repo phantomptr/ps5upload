@@ -4118,6 +4118,7 @@ cloud_paste_address: "마지막 페이지가 열리지 않으면 주소를 복�
 cloud_paste_go: "계속",
 cloud_waiting: "로그인을 기다리는 중…",
 cloud_tab_done: "로그인되었습니다. 이 탭을 닫고 PS5Upload로 돌아가세요.",
+cloud_tab_failed: "로그인이 완료되지 않았습니다. 이 탭을 닫고 PS5Upload로 돌아가세요.",
 "pkg.slow_source": "이 설치는 {speed}로 진행 중입니다. 네트워크가 아니라 이 컴퓨터에서 패키지를 읽는 속도가 느린 것입니다. 내장 SSD에서는 더 빠릅니다.",
 "pkg.slow_hundred": "이 설치는 {speed}로 진행 중이며, 100 Mbit 연결의 한계입니다. 대개 케이블(Cat5e 이상 사용)이나 공유기의 오래된 포트가 원인입니다. Wi-Fi에서는 신호 때문일 수 있습니다.",
 conn_insecure_tls: "자체 서명 인증서 허용",

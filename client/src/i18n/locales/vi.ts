@@ -4104,6 +4104,7 @@ cloud_paste_address: "Nếu trang cuối không mở được, hãy sao chép đ
 cloud_paste_go: "Tiếp tục",
 cloud_waiting: "Đang chờ bạn đăng nhập…",
 cloud_tab_done: "Đã đăng nhập. Bạn có thể đóng thẻ này và quay lại PS5Upload.",
+cloud_tab_failed: "Chưa đăng nhập xong. Bạn có thể đóng thẻ này và quay lại PS5Upload.",
 "pkg.slow_source": "Lượt cài đặt này chạy ở {speed}. Việc đọc gói trên máy tính này làm chậm, không phải mạng. Đọc từ SSD trong máy sẽ nhanh hơn.",
 "pkg.slow_hundred": "Lượt cài đặt này chạy ở {speed}, là mức tối đa của kết nối 100 Mbit. Thường là do cáp (hãy dùng Cat5e trở lên) hoặc cổng cũ trên router. Với Wi-Fi thì có thể do tín hiệu.",
 conn_insecure_tls: "Chấp nhận chứng chỉ tự ký",

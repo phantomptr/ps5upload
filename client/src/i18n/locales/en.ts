@@ -4800,6 +4800,7 @@ conn_user_agent_hint: "Leave blank to use the default: ps5upload. Applies only t
   cloud_paste_go: "Continue",
   cloud_waiting: "Waiting for you to sign in…",
   cloud_tab_done: "Signed in. You can close this tab and go back to PS5Upload.",
+  cloud_tab_failed: "The sign-in was not completed. You can close this tab and go back to PS5Upload.",
   "pkg.slow_source": "This install runs at {speed}. Reading the package on this computer is what holds it back, not the network. From an internal SSD it goes faster.",
   "pkg.slow_hundred": "This install runs at {speed}, which is all a 100 Mbit connection can carry. Most often it is the cable (use Cat5e or better) or an old port on the router. On Wi-Fi it can be the signal.",
 conn_insecure_tls: "Accept a self-signed certificate",

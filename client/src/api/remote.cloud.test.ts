@@ -18,8 +18,12 @@ afterEach(() => engineFetch.mockReset());
 describe("cloud drives", () => {
   it("asks the engine's sign-in routes", async () => {
     answer(200, { status: "waiting" });
-    await remoteApi.startSignIn("d/1", "Done");
-    expect(asked()).toEqual(["POST", "/connections/d%2F1/sign-in", { done_text: "Done" }]);
+    await remoteApi.startSignIn("d/1", "Done", "Not done");
+    expect(asked()).toEqual([
+      "POST",
+      "/connections/d%2F1/sign-in",
+      { done_text: "Done", failed_text: "Not done" },
+    ]);
     answer(200, { status: "none" });
     await remoteApi.signInStatus("d");
     expect(asked()).toEqual(["GET", "/connections/d/sign-in", undefined]);

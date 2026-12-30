@@ -4056,6 +4056,7 @@ cloud_paste_address: "如果最後一個頁面打不開，請複製它的位址�
 cloud_paste_go: "繼續",
 cloud_waiting: "正在等待你登入…",
 cloud_tab_done: "已登入。你可以關閉此分頁，回到 PS5Upload。",
+cloud_tab_failed: "登入未完成。你可以關閉此分頁，回到 PS5Upload。",
 "pkg.slow_source": "此安裝的速度為 {speed}。拖慢它的是在這台電腦上讀取安裝包，而不是網路。從內建 SSD 讀取會更快。",
 "pkg.slow_hundred": "此安裝的速度為 {speed}，這已是 100 Mbit 連線的上限。多半是網路線（請用 Cat5e 或更好的）或路由器的舊連接埠造成的。使用 Wi-Fi 時也可能是訊號問題。",
 conn_insecure_tls: "接受自我簽署憑證",

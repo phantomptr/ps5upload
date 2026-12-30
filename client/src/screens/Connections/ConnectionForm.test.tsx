@@ -210,6 +210,26 @@ describe("connection form", () => {
     });
   });
 
+  it("counts a saved secret only for the client ID it was saved with", () => {
+    const service = { id: "gdrive", name: "Google Drive", available: true, key: "id_and_secret", sign_in: "browser", app_folder: false } as const;
+    const saved = { ...formForPlace(placeById("gdrive")), name: "Drive", user: "id-1" };
+    const edit = { service, hasSavedSecret: true, savedUser: "id-1" };
+    const kept = "Saved — leave empty to keep it";
+    // The same app: its secret stays, and need not be typed again.
+    expect(disabledButton(html(saved, edit), "Sign in")).toBe(false);
+    expect(html(saved, edit)).toContain(kept);
+    expect(disabledButton(html({ ...saved, user: " id-1 " }, edit), "Sign in")).toBe(false);
+    // Another client ID is another app: the engine drops the saved secret with the ID, so it is asked for.
+    const other = html({ ...saved, user: "id-2" }, edit);
+    expect(disabledButton(other, "Sign in")).toBe(true);
+    expect(other).not.toContain(kept);
+    expect(disabledButton(html({ ...saved, user: "id-2", clientSecret: "its-own" }, edit), "Sign in")).toBe(false);
+    // A key of one part (OneDrive) has no secret to ask for.
+    const onedrive = { ...service, id: "onedrive", key: "id" } as const;
+    const one = { ...formForPlace(placeById("onedrive")), user: "id-2" };
+    expect(disabledButton(html(one, { service: onedrive, hasSavedSecret: false, savedUser: "id-1" }), "Sign in")).toBe(false);
+  });
+
   it("takes a whole web address apart", () => {
     const next = { ...formForPlace(placeById("nextcloud")), host: "https://cloud.example.com", user: "ann" };
     expect(toRequest(next).connection).toMatchObject({

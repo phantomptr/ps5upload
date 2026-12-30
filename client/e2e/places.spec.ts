@@ -187,6 +187,51 @@ test("a cloud drive that is signed out says so, and signs in again on the servic
   await expect(page.getByTestId("cloud-sign-in")).toHaveCount(0, { timeout: 10_000 });
 });
 
+test("another client ID for a cloud drive asks for that key's secret", async ({ page }) => {
+  const drive = { ...saved[2], user: "id-1", cloud: { sign_in: "ok", account: "ann@example.com" } };
+  await open(page, { connections: [drive] });
+  const sent: { client_secret?: string; connection: { user: string } }[] = [];
+  page.on("request", (r) => r.method() === "PUT" && sent.push(r.postDataJSON()));
+  await page.getByRole("button", { name: "More actions" }).first().click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  const secret = page.getByLabel("Client secret");
+  // The saved key: its secret stays, and need not be typed again.
+  await expect(secret).toHaveAttribute("placeholder", /Saved/);
+  await expect(page.getByTestId("conn-connect")).toBeEnabled();
+  // Another ID is another key: the secret saved for the first one is not its secret.
+  await page.getByLabel("Client ID").fill("id-2");
+  await expect(secret).toHaveAttribute("placeholder", "");
+  await expect(page.getByTestId("conn-connect")).toBeDisabled();
+  await secret.fill("its-own");
+  await page.getByTestId("conn-connect").click();
+  await expect.poll(() => sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ client_secret: "its-own", connection: { user: "id-2" } });
+});
+
+test("a cloud sign-in that cannot start says why in the app's words, or what to check", async ({ page }) => {
+  await open(page);
+  let refusal: { status: number; body: unknown } = {
+    status: 400,
+    body: { error: "Google Drive needs your app's client secret first", code: "key_missing" },
+  };
+  await page.route("**/api/remote/connections/gd/sign-in", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: refusal.status, contentType: "application/json", body: JSON.stringify(refusal.body) })
+      : route.fallback(),
+  );
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("The key was not accepted");
+  // Not reached: "check the address, and that it is turned on" is no help with a cloud drive.
+  refusal = {
+    status: 502,
+    body: { error: "Can't reach Google Drive", code: "not_reachable", hint: "Check this computer's internet connection." },
+  };
+  await page.getByRole("button", { name: "Sign in again" }).click();
+  await expect(page.getByRole("alert")).toContainText("Can't reach Google Drive");
+  await expect(page.getByRole("alert")).toContainText("Check this computer's internet connection.");
+  await expect(page.getByRole("alert")).not.toContainText("Check the address");
+});
+
 test("the folder list of a server can be read again from the server itself", async ({ page }) => {
   const asked: unknown[] = [];
   await open(page);

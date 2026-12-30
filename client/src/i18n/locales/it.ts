@@ -4056,6 +4056,7 @@ cloud_paste_address: "Se l'ultima pagina non si apre, copia il suo indirizzo e i
 cloud_paste_go: "Continua",
 cloud_waiting: "In attesa del tuo accesso…",
 cloud_tab_done: "Accesso effettuato. Puoi chiudere questa scheda e tornare a PS5Upload.",
+cloud_tab_failed: "L'accesso non è stato completato. Puoi chiudere questa scheda e tornare a PS5Upload.",
 "pkg.slow_source": "Questa installazione va a {speed}. A rallentarla è la lettura del pacchetto su questo computer, non la rete. Da un SSD interno è più veloce.",
 "pkg.slow_hundred": "Questa installazione va a {speed}: è tutto ciò che una connessione da 100 Mbit può trasportare. Di solito è il cavo (usa Cat5e o superiore) o una vecchia porta del router. Con il Wi-Fi può essere il segnale.",
 conn_insecure_tls: "Accetta un certificato autofirmato",
