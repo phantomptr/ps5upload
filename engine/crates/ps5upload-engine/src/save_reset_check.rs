@@ -657,6 +657,7 @@ mod tests {
         let now = Some(Listed {
             mtime: e.mtime,
             size: e.size,
+            fingerprint: 0,
         });
         Measured { entry: e, now }
     }
@@ -864,6 +865,7 @@ mod tests {
         let was = Listed {
             mtime: backed_up + 86_400,
             size: 7,
+            fingerprint: 0,
         };
         // The save's time is a day after the backup's (the PS5's clock is far ahead), and the
         // PS5 is said to be a year behind: it is the save the backup noted, so it is backed up.
@@ -877,6 +879,7 @@ mod tests {
         let earlier = Listed {
             mtime: backed_up - 3600,
             size: 7,
+            fingerprint: 0,
         };
         assert_eq!(
             state_of(e(earlier.mtime, 7), &seen, 0, &says(earlier)).state,
@@ -896,6 +899,36 @@ mod tests {
         );
     }
 
+    /// A game with two save images, backed up. Then the PS5's clock is set back an hour and the
+    /// older image is saved to again: the newest time among the files and their sizes are what
+    /// the backup noted, and the backup is the later one by either clock. Every file's own time
+    /// is in what the backup noted, so the save is still told as changed.
+    #[test]
+    fn a_save_written_after_the_clock_was_set_back_is_not_called_backed_up() {
+        let image = |name: &str, mtime: i64| json!({ "name": name, "kind": "file", "size": 64, "mtime": mtime });
+        let backed_up = at("2026-12-01_200000");
+        let then = vec![
+            image("sdimg_slot1", backed_up - 600),
+            image("sdimg_slot2", backed_up - 7200),
+        ];
+        // Half an hour after the backup, by a clock an hour back.
+        let later = vec![
+            image("sdimg_slot1", backed_up - 600),
+            image("sdimg_slot2", backed_up - 1800),
+        ];
+        let was = about::listed_of(&then);
+        let tree = one_backup("2026-12-01_200000");
+        let note_at = |rel: &str| Note::Server(rel.to_string());
+        let seen = seen_in(&|r| tree.list(r), Some(HERE), NOW, &note_at);
+        let state = |files: &Vec<Value>| {
+            let listed = save(T, 1, backed_up - 600);
+            let saves = measured(vec![listed], &|_| Ok(files.clone())).unwrap();
+            rows(&saves, &seen, 0, &|_| Some(was))[0].state
+        };
+        assert_eq!(state(&then), State::Ok);
+        assert_eq!(state(&later), State::Old);
+    }
+
     /// At most two notes are read for a save: its newest backup's, and that of its newest backup
     /// with a copy for other PS5s when that is an older one.
     #[test]
@@ -907,7 +940,11 @@ mod tests {
         }
         let note_at = |rel: &str| Note::Server(rel.to_string());
         let seen = seen_in(&|r| tree.list(r), Some(HERE), NOW, &note_at);
-        let was = Listed { mtime: 5, size: 1 };
+        let was = Listed {
+            mtime: 5,
+            size: 1,
+            fingerprint: 0,
+        };
         let read = Cell::new(Vec::new());
         let says = |note: &Note| {
             let mut all = read.take();
@@ -925,7 +962,11 @@ mod tests {
         let asked = Cell::new(0);
         let other = |_: &Note| {
             asked.set(asked.get() + 1);
-            Some(Listed { mtime: 4, size: 1 })
+            Some(Listed {
+                mtime: 4,
+                size: 1,
+                fingerprint: 0,
+            })
         };
         assert_eq!(state_of(save(T, 1, 5), &seen, 0, &other).state, State::Old);
         assert_eq!(asked.get(), 1);
@@ -938,7 +979,13 @@ mod tests {
         let seen = seen_in(&|r| tree.list(r), Some(HERE), NOW, &no_note);
         assert_eq!(state_of(save(T, 1, 0), &seen, 0, &silent).state, State::Old);
         // Nor by a note that says "time 0" too.
-        let zero = |_: &Note| Some(Listed { mtime: 0, size: 1 });
+        let zero = |_: &Note| {
+            Some(Listed {
+                mtime: 0,
+                size: 1,
+                fingerprint: 0,
+            })
+        };
         assert_eq!(state_of(save(T, 1, 0), &seen, 0, &zero).state, State::Old);
         let unmeasured = Measured {
             entry: save(T, 1, 5),
@@ -966,13 +1013,7 @@ mod tests {
         };
         let got = measured(vec![save(T, 1, 100)], &files).unwrap();
         assert_eq!(got[0].entry.mtime, 200);
-        assert_eq!(
-            got[0].now,
-            Some(Listed {
-                mtime: 200,
-                size: 100
-            })
-        );
+        assert_eq!(got[0].now.map(|l| (l.mtime, l.size)), Some((200, 100)));
         // A helper that says it right is believed: its time counts when it is the later one.
         let got = measured(vec![save(T, 1, 300)], &files).unwrap();
         assert_eq!((got[0].entry.mtime, got[0].now.unwrap().mtime), (300, 200));
@@ -1006,7 +1047,14 @@ mod tests {
         emulator.kind = crate::emulator_saves::KIND.into();
         emulator.size = 9;
         let got = measured(vec![emulator], &|_| panic!("listed")).unwrap();
-        assert_eq!(got[0].now, Some(Listed { mtime: 5, size: 9 }));
+        assert_eq!(
+            got[0].now,
+            Some(Listed {
+                mtime: 5,
+                size: 9,
+                fingerprint: 0
+            })
+        );
     }
 
     #[test]
@@ -1074,6 +1122,7 @@ mod tests {
         let was = Listed {
             mtime: named - 1800,
             size: 1,
+            fingerprint: 0,
         };
         let row = state_of(save(T, 1, was.mtime), &seen, 0, &|_| Some(was));
         assert_eq!(row.state, State::Ok);
@@ -1206,6 +1255,7 @@ mod tests {
             let was = Listed {
                 mtime: 1_798_000_000,
                 size: 4096,
+                fingerprint: 0,
             };
             let noted = about::About {
                 user: Some(1),

@@ -64351,7 +64351,7 @@
     },
     "/api/save-backup/export": {
       "post": {
-        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends, and opens on any PS5.",
+        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends: the save's own files, not sealed.",
         "requestBody": {
           "content": {
             "application/json": {

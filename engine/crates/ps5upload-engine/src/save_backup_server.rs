@@ -120,8 +120,8 @@ pub struct ServerSettings {
     /// By user: a game's new folder is `<TITLE> - <game>` when the console names the game.
     #[serde(default)]
     pub game_names: bool,
-    /// By user: each backup of a PS5 save also leaves a decrypted copy (one that opens on any
-    /// PS5) in the user's Decrypted folder on the server, `keep` of them.
+    /// By user: each backup of a PS5 save also leaves a decrypted copy (the save's own files, not
+    /// sealed) in the user's Decrypted folder on the server, `keep` of them.
     #[serde(default)]
     pub decrypted_copy: bool,
     /// Folders on the PS5 backed up with the saves (#899): a port's or an emulator's saves kept in
@@ -1194,9 +1194,13 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
             );
             persist(&g);
         }
-        // A decrypted copy beside it, when asked for: never a reason the backup failed.
+        // A decrypted copy beside it, when asked for: never a reason the backup failed. None
+        // with a helper that writes a read save back: every backup would rewrite the save.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-            let r = export_decrypted(host, entry, Some((file, s.keep)));
+            let r = crate::save_openable::with_reading_helper(
+                || local::helper_reads_only(host),
+                || export_decrypted(host, entry, Some((file, s.keep))),
+            );
             if let Err(e) = &r {
                 crate::log_warn!(
                     "save backup to server: decrypted copy of {} on {host}: {e}",

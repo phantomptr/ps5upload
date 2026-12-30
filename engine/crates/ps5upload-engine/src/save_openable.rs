@@ -71,6 +71,23 @@ pub fn cannot(entry: &SaveEntry) -> Result<(), String> {
 /// Why no openable copy is made with a helper that can't read a save without writing it back.
 pub const OLD_HELPER: &str = "the helper on the PS5 is an older version that can't read a save without writing it back. Send the helper again, then back up again.";
 
+/// Runs `make`, which opens a save only to read it, when the helper closes such a save without
+/// writing it back (`reads_only`: `save_backup::helper_reads_only`). A helper from before 13.1.22
+/// writes it back over the real save: it gets no save to open, and the error says what to do
+/// ([`OLD_HELPER`]). One that can't be asked is not taken for one that reads only.
+///
+/// For the copies the app makes by itself, with a backup. A save the person opens (Copy to…, a
+/// file for a friend) is opened as ever.
+pub fn with_reading_helper<T>(
+    reads_only: impl FnOnce() -> Result<bool, String>,
+    make: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match reads_only()? {
+        true => make(),
+        false => Err(OLD_HELPER.to_string()),
+    }
+}
+
 /// Makes the openable copy of a backup the person asked for, with `make`, when the setting has
 /// them on. None: switched off, or an emulator's save, whose backup is plain files already.
 /// Whatever goes wrong is in the answer, never a failure of the backup.
@@ -88,12 +105,7 @@ pub fn asked(
     if !on || layout::platform_of(entry).is_none() {
         return None;
     }
-    let r = cannot(entry)
-        .and_then(|()| match reads_only()? {
-            true => Ok(()),
-            false => Err(OLD_HELPER.to_string()),
-        })
-        .and_then(|()| make());
+    let r = cannot(entry).and_then(|()| with_reading_helper(reads_only, make));
     if let Err(e) = &r {
         crate::log_warn!("save backup: no openable copy of {}: {e}", entry.title_id);
     }
@@ -403,6 +415,27 @@ mod tests {
             (gone.made, gone.why.as_deref()),
             (false, Some("not answering"))
         );
+        // The decrypted copies automatic backups make go the same way: with such a helper each
+        // backup of a changed save rewrote that save on the PS5.
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            Ok::<_, String>("copy.zip".to_string())
+        };
+        assert_eq!(
+            with_reading_helper(|| Ok(false), make),
+            Err(OLD_HELPER.to_string())
+        );
+        assert_eq!(
+            with_reading_helper(|| Err("not answering".into()), make),
+            Err("not answering".to_string())
+        );
+        assert_eq!(made.get(), 0);
+        assert_eq!(
+            with_reading_helper(|| Ok(true), make),
+            Ok("copy.zip".to_string())
+        );
+        assert_eq!(made.get(), 1);
     }
 
     /// One that is not there is no error (most backups from before have none). One that is there

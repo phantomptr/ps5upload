@@ -1955,6 +1955,7 @@ mod tests {
             Some(crate::save_about::Listed {
                 mtime: e.mtime + touched,
                 size: e.size,
+                fingerprint: 0,
             })
         }
         fn note(
@@ -3210,6 +3211,7 @@ mod tests {
         let before = crate::save_about::Listed {
             mtime: game.mtime,
             size: game.size,
+            fingerprint: 0,
         };
         assert_eq!(crate::save_about::listed_in(&note), Some(before));
         assert_ne!(c.listed(HOST, &game), Some(before));

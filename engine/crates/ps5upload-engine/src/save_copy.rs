@@ -4205,8 +4205,8 @@ mod tests {
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 
-    /// A backup made on another PS5 goes ahead like one made here: a save image opens on any
-    /// console (#809).
+    /// A backup made on another PS5 goes ahead like one made here: an image made on one PS5
+    /// opened on another (both on FW 13.60, #809).
     #[test]
     fn a_backup_from_another_ps5_goes_ahead() {
         let tmp = make_temp_dir("restoretest").unwrap();

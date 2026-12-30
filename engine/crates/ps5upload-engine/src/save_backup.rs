@@ -1335,14 +1335,14 @@ pub(crate) fn wants_decrypted(decrypted_copy: bool, arrange: Arrange, entry: &Sa
 
 // ── which PS5 a backup was made on ──────────────────────────────────────
 //
-// A PS5 save image opens on any console (a save made on one PS5 mounted on another, FW 13.60,
-// #809); whose it is is data inside it (the account and user in its param.sfo) and the console's
-// save database. A user on another console is another user, so a backup made elsewhere would not
-// load as this user's if it were put in place as it is. From 10.6.0 a backup notes the PS5 it was
-// made on (its Remote Play host-id, the console's MAC) in the zip's comment; a plain restore of
-// one made on another is not put in place as it is but goes the way Restore to another user does
-// (`restore_zip_any_user`). Older backups, and consoles that don't say (Remote Play off), are
-// unknown and never refused.
+// A PS5 save image made on one console opened on another (both on FW 13.60, #809); between two
+// firmwares nobody has tried. Whose it is is data inside it (the account and user in its
+// param.sfo) and the console's save database. A user on another console is another user, so a
+// backup made elsewhere would not load as this user's if it were put in place as it is. From
+// 10.6.0 a backup notes the PS5 it was made on (its Remote Play host-id, the console's MAC) in
+// the zip's comment; a plain restore of one made on another is not put in place as it is but
+// goes the way Restore to another user does (`restore_zip_any_user`). Older backups, and consoles
+// that don't say (Remote Play off), are unknown and never refused.
 
 /// The message for a backup made on another PS5.
 pub(crate) const OTHER_CONSOLE_ERROR: &str = "This backup was made on another PS5, so it can't be put back as it is: it would not load as this user's. In Save Data, use Restore to this PS5… beside it, which makes it theirs.";
@@ -1969,10 +1969,14 @@ fn local_run(
             dests.push(d);
         }
         let mut on_verified = |host: &str, entry: &SaveEntry, place: Place, file: &str| {
-            // And a decrypted copy, when asked for; never a reason the backup failed.
+            // And a decrypted copy, when asked for; never a reason the backup failed. None with
+            // a helper that writes a read save back: every backup would rewrite the save.
             if place == Place::Local && wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-                let r =
-                    export_decrypted_local(host, entry, &s.dir, s.arrange(), Some((file, s.keep)));
+                let with = Some((file, s.keep));
+                let r = crate::save_openable::with_reading_helper(
+                    || helper_reads_only(host),
+                    || export_decrypted_local(host, entry, &s.dir, s.arrange(), with),
+                );
                 if let Err(e) = &r {
                     crate::log_warn!(
                         "save backup: decrypted copy of {} on {host}: {e}",
@@ -3943,6 +3947,10 @@ fn backup_file_name(zip: &Path, title_id: &str, from: Option<u32>) -> String {
     format!("{title_id}_user{:08x}_restored.zip", from.unwrap_or(0))
 }
 
+/// Copies the openable copy at a path on a drive of the PS5 to a path here (as
+/// `save_openable::fetch`).
+type FetchOpenable<'a> = &'a dyn Fn(&str, &Path) -> Result<Option<PathBuf>, String>;
+
 /// Runs `run` with a way to get the openable copy that is at `on_console` (a path on a drive of
 /// the PS5; None: there is none to fetch), which `fetch` copies to a path here. It goes into a
 /// folder of its own that is gone again after `run`: beside the backup it stayed for good, and
@@ -3950,7 +3958,7 @@ fn backup_file_name(zip: &Path, title_id: &str, from: Option<u32>) -> String {
 fn with_fetched_openable<T>(
     title_id: &str,
     on_console: Option<&str>,
-    fetch: &dyn Fn(&str, &Path) -> Result<Option<PathBuf>, String>,
+    fetch: FetchOpenable<'_>,
     run: impl FnOnce(Option<GetOpenable<'_>>) -> T,
 ) -> T {
     let Some(on_console) = on_console else {
@@ -4079,7 +4087,7 @@ pub struct ExportBody {
 /// `POST /api/save-backup/export` `{addr, folder, to}` (#886) — "Save as a file for a friend or
 /// another PS5" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder
 /// (`to: "local"`) or of the network-share backups' folder (`"server"`): `{ok, path, file}`. The
-/// file is the one `/api/save-backup/share` sends, and opens on any PS5.
+/// file is the one `/api/save-backup/share` sends: the save's own files, not sealed.
 pub async fn post_export(Json(b): Json<ExportBody>) -> Response {
     let r = tokio::task::spawn_blocking(move || {
         let host = b.addr.trim().to_string();
@@ -4962,6 +4970,30 @@ mod tests {
         let none = with_fetched_openable("PPSA01234", None, &fetch, |get| get.is_none());
         assert!(none);
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// The app asks for a backup's note with the save's folder, so the note can say what the
+    /// save is now. Only a save folder of that game is ever listed for it.
+    #[test]
+    fn a_note_looks_only_into_the_games_own_save_folder() {
+        let own = "/user/home/1a2b3c4d/savedata_prospero/PPSA01234";
+        let asked = note_entry("PPSA01234", 0x1a2b_3c4d, &format!(" {own}/ "));
+        assert_eq!(asked.path, own);
+        assert_eq!(layout::platform_of(&asked), Some(Platform::Ps5));
+        assert_eq!((asked.user_id as u32, asked.mtime), (0x1a2b_3c4d, 0));
+        for other in [
+            "",
+            "/data",
+            "/mnt/usb0/PPSA01234",
+            "/user/home/1a2b3c4d/savedata_prospero/PPSA09999",
+            "/user/home/1a2b3c4d/savedata_prospero/../../../data/PPSA01234",
+        ] {
+            let e = note_entry("PPSA01234", 1, other);
+            assert_eq!(e.path, "", "{other}");
+            // Nothing is listed for it: it has no time, so the note says nothing of the save.
+            let never = |_: &str| panic!("listed {other}");
+            assert_eq!(crate::save_about::measure(&never, &e), Ok(None));
+        }
     }
 
     /// A backup notes the PS5 it was made on; one from another is refused, unknown never.

@@ -9,11 +9,11 @@
 //! and ignores the rest, and lists no file that is not a `.zip`. A backup without any of it is
 //! read as always. The openable copy, which goes to other people, carries none of it.
 //!
-//! From 14.0.21 it also says what the save was when the backup was made ([`Listed`]): its time
-//! and size as the PS5 listed them a moment before it was read. "Is this save backed up as it is
-//! now" (`save_reset_check`) is then asked of the PS5 alone: the same time and size, or not. A
-//! backup's own time is this computer's clock, a save's the PS5's, and comparing the two called a
-//! save backed up that had changed since.
+//! From 14.0.21 it also says what the save was when the backup was made ([`Listed`]): its files
+//! as the PS5 listed them a moment before it was read. "Is this save backed up as it is now"
+//! (`save_reset_check`) is then asked of the PS5 alone: the same files, or not. A backup's own
+//! time is this computer's clock, a save's the PS5's, and comparing the two called a save backed
+//! up that had changed since.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -34,13 +34,23 @@ const FILE_END: &str = ".about.json";
 
 /// What a save is at one moment: the newest time among its files and their sizes together, as
 /// the PS5 lists its folder (an emulator's save: as its saves are listed, which the engine
-/// measures the same way). Two that are equal are the same save. Both are the PS5's own: nothing
-/// here is compared with a clock.
+/// measures the same way). Two that are equal are the same save. All of it is the PS5's own:
+/// nothing here is compared with a clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     /// Unix seconds, by the PS5's clock.
     pub mtime: i64,
     pub size: i64,
+    /// Every file's name, size and time, as one number. The newest time and the sizes together
+    /// don't tell every change: a game with several save images that writes to an older one
+    /// after the PS5's clock was set back leaves both as they were. 0 where the files are not
+    /// listed one by one (an emulator's save).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fingerprint: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// [`Listed`] of the folder whose entries are `files` (one `list-dir` answer, every page): its
@@ -48,15 +58,32 @@ pub struct Listed {
 /// is. A helper from before 13.1.41 gives a save the time of its folder, which stays when a game
 /// rewrites its image in place.
 pub fn listed_of(files: &[Value]) -> Listed {
-    let files = files
+    let number = |f: &Value, key: &str| f.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let mut files: Vec<(&str, i64, i64)> = files
         .iter()
-        .filter(|f| f.get("kind").and_then(Value::as_str) != Some("dir"));
+        .filter(|f| f.get("kind").and_then(Value::as_str) != Some("dir"))
+        .map(|f| {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or_default();
+            (name, number(f, "size"), number(f, "mtime"))
+        })
+        .collect();
+    // The same whatever order the PS5 lists them in.
+    files.sort_unstable();
     let (mut mtime, mut size) = (0i64, 0i64);
-    for f in files {
-        mtime = mtime.max(f.get("mtime").and_then(Value::as_i64).unwrap_or(0));
-        size = size.saturating_add(f.get("size").and_then(Value::as_i64).unwrap_or(0));
+    let mut all = blake3::Hasher::new();
+    for (name, bytes, time) in files {
+        mtime = mtime.max(time);
+        size = size.saturating_add(bytes);
+        all.update(format!("{name}\0{bytes}\0{time}\n").as_bytes());
     }
-    Listed { mtime, size }
+    // 48 bits: a number every reader of the note's JSON keeps whole.
+    let mut fingerprint = [0u8; 8];
+    fingerprint[..6].copy_from_slice(&all.finalize().as_bytes()[..6]);
+    Listed {
+        mtime,
+        size,
+        fingerprint: u64::from_le_bytes(fingerprint),
+    }
 }
 
 /// What the save `entry` is now, with `list` answering a folder's whole listing: for a PS5 or PS4
@@ -71,6 +98,7 @@ pub fn measure(
         None => Listed {
             mtime: entry.mtime,
             size: entry.size,
+            fingerprint: 0,
         },
     };
     Ok((listed.mtime > 0).then_some(listed))
@@ -256,6 +284,7 @@ mod tests {
     const WAS: Listed = Listed {
         mtime: 1_798_653_571,
         size: 4096,
+        fingerprint: 0,
     };
 
     fn entry(kind: &str, mtime: i64, size: i64) -> SaveEntry {
@@ -301,11 +330,9 @@ mod tests {
             json!({ "name": "sdimg_sce_bu_sce_sdmemory", "kind": "file", "size": 30, "mtime": 150 }),
             json!({ "name": "sce_sys", "kind": "dir", "size": 9, "mtime": 900 }),
         ];
-        let want = Listed {
-            mtime: 200,
-            size: 100,
-        };
-        assert_eq!(listed_of(&files), want);
+        let want = listed_of(&files);
+        assert_eq!((want.mtime, want.size), (200, 100));
+        assert_ne!(want.fingerprint, 0);
         let asked = std::cell::RefCell::new(Vec::new());
         let list = |path: &str| {
             asked.borrow_mut().push(path.to_string());
@@ -326,7 +353,11 @@ mod tests {
         let never = |_: &str| panic!("listed");
         assert_eq!(
             measure(&never, &emulator),
-            Ok(Some(Listed { mtime: 5, size: 9 }))
+            Ok(Some(Listed {
+                mtime: 5,
+                size: 9,
+                fingerprint: 0
+            }))
         );
         assert_eq!(
             measure(&never, &entry(crate::emulator_saves::KIND, 0, 9)),
@@ -338,6 +369,36 @@ mod tests {
             Ok(None)
         );
         assert!(measure(&|_| Err("gone".into()), &entry("ps5", 100, 1)).is_err());
+    }
+
+    /// The newest time and the sizes together don't tell every change. A game with several save
+    /// images writes to an older one after the PS5's clock was set back: the newest time stays,
+    /// and an image keeps its size. Every file's own time is in what a save is, so that is seen.
+    #[test]
+    fn a_file_written_while_the_clock_was_set_back_makes_another_save() {
+        let file = |name: &str, mtime: i64| json!({ "name": name, "kind": "file", "size": 64, "mtime": mtime });
+        let before = listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot2", 1000)]);
+        // Slot 2 saved again, by a clock an hour back: still older than slot 1.
+        let after = listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot2", 1500)]);
+        assert_eq!((before.mtime, before.size), (after.mtime, after.size));
+        assert_ne!(before, after);
+        // The same files are the same save, in whatever order the PS5 lists them and whatever
+        // folders are beside them.
+        let again = listed_of(&[
+            json!({ "name": "sce_sys", "kind": "dir", "size": 1, "mtime": 9000 }),
+            file("sdimg_slot2", 1000),
+            file("sdimg_slot1", 2000),
+        ]);
+        assert_eq!(before, again);
+        // A slot's name counts too: one removed and one added of the same size and time.
+        assert_ne!(
+            before,
+            listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot3", 1000)])
+        );
+        // It goes through the note as it is, and a note without one reads as before.
+        let note = about().with(Some(before)).note();
+        assert_eq!(listed_in(&note_in(&note).unwrap()), Some(before));
+        assert!(!about().note().contains("fingerprint"));
     }
 
     fn zip_with(dir: &Path, note: &str) -> PathBuf {
