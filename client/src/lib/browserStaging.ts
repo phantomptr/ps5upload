@@ -125,12 +125,8 @@ function load(): Record<string, Staged> {
   }
 }
 
-/** Remembers a staged copy, by the path the rest of the app knows it by. */
-export function noteStaged(upload: BrowserPkgUpload, now = Date.now()): void {
-  noteAllStaged([upload], now);
-}
-
-/** Many at once: one write, however many files were dropped. */
+/** Remembers staged copies, by the paths the rest of the app knows them by: one write, however
+ *  many files were dropped. */
 export function noteAllStaged(uploads: readonly BrowserPkgUpload[], now = Date.now()): void {
   const all = load();
   for (const u of uploads) all[u.path] = { uploadId: u.uploadId, at: now, held: false };
