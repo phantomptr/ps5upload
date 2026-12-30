@@ -20,15 +20,12 @@ vi.mock("../api/links", () => ({
   pkgConsoleProbe: vi.fn(),
 }));
 vi.mock("../api/ps5", () => ({}));
-vi.mock("./tasks", () => ({
-  useTaskStore: {
-    getState: () => ({
-      registerTask: () => "t1",
-      updateTask: () => {},
-      finishTask: () => {},
-    }),
-  },
+const tasks = vi.hoisted(() => ({
+  registerTask: vi.fn((_: Record<string, unknown>) => "t1"),
+  updateTask: vi.fn(),
+  finishTask: vi.fn(),
 }));
+vi.mock("./tasks", () => ({ useTaskStore: { getState: () => tasks } }));
 vi.mock("./pkgLibrary", () => ({
   pkgLibraryStore: () => ({ getState: () => ({}) }),
 }));
@@ -308,6 +305,64 @@ describe("archive parts from download links", () => {
     expect(at(A)?.error).toContain("part 2 of 3");
     expect(w.log).not.toContain("start https://x/a.part3.rar");
     expect(mod.listRarPackages).not.toHaveBeenCalled();
+  });
+
+  // #1430: "Nothing running" while the parts were downloading.
+  it("is one task from the first part to the last, named after the file and not the link", async () => {
+    mod.listRarPackages.mockResolvedValue({ packages: [] });
+    const read: Record<string, number> = {};
+    const w = linkWorld({
+      start: async (url) => {
+        const name = new URL(url).pathname.slice(1);
+        return { download_id: name, path: `C:\\dl\\${name}`, total: 100 };
+      },
+      status: async (id) => {
+        read[id] = (read[id] ?? 0) + 1;
+        return { written: 40, total: 100, done: read[id] > 1, cancelled: false, error: null };
+      },
+    });
+    await downloadArchiveParts(
+      A,
+      ["https://x/a.part1.rar?token=secret", "https://x/a.part2.rar?token=secret"],
+      false,
+      w.deps,
+    );
+    expect(tasks.registerTask).toHaveBeenCalledTimes(1);
+    expect(tasks.registerTask.mock.calls[0][0]).toMatchObject({
+      kind: "download",
+      label: "Packages from a.part1.rar",
+      consoleId: A,
+      status: "running",
+      control: { owner: "archive-download", host: A },
+    });
+    expect(tasks.updateTask.mock.calls).toEqual([
+      ["t1", { detail: "Downloading file 1 of 2 to this computer…", progress: { current: 40, total: 100, unit: "bytes" } }],
+      ["t1", { detail: "Downloading file 2 of 2 to this computer…", progress: { current: 40, total: 100, unit: "bytes" } }],
+    ]);
+    expect(tasks.finishTask.mock.calls).toEqual([["t1", "done", {}]]);
+    expect(JSON.stringify(Object.values(tasks).map((f) => f.mock.calls))).not.toContain("secret");
+  });
+
+  it("ends its task as failed or cancelled, with the reason", async () => {
+    const failing = linkWorld({
+      status: async () => ({ done: false, error: "no space left" }),
+    });
+    await downloadArchiveParts(A, ["https://x/a.part1.rar"], false, failing.deps);
+    expect(tasks.finishTask.mock.calls).toEqual([
+      ["t1", "failed", { detail: expect.stringContaining("no space left") }],
+    ]);
+    tasks.finishTask.mockClear();
+    const stopping = linkWorld({
+      status: async () => ({ written: 1, total: 100, done: false }),
+      sleep: async () => stopArchiveDownload(A),
+    });
+    await downloadArchiveParts(A, ["https://x/a.part1.rar"], false, stopping.deps);
+    expect(tasks.finishTask.mock.calls).toEqual([["t1", "cancelled", {}]]);
+    tasks.finishTask.mockClear();
+    await downloadArchiveParts(A, ["https://x/a.part2.rar"], false, linkWorld().deps);
+    expect(tasks.finishTask.mock.calls).toEqual([
+      ["t1", "failed", { detail: expect.stringContaining("first part") }],
+    ]);
   });
 
   it("can be stopped: the part being fetched is cancelled and nothing is opened", async () => {

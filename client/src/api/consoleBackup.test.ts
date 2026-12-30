@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupsInBackup, LEAVE_OUT, matchUser, restoreUsers, usersWithSaves, type BackupManifest } from "./consoleBackup";
+import { groupsInBackup, hasTrophies, LEAVE_OUT, matchUser, restoreUsers, usersWithSaves, type BackupManifest } from "./consoleBackup";
 
 const manifest: BackupManifest = {
   format: 1,
@@ -23,6 +23,15 @@ const manifest: BackupManifest = {
 describe("what a backup holds", () => {
   it("offers only groups with something in them", () => {
     expect(groupsInBackup(manifest)).toEqual(["saves", "settings"]);
+  });
+  it("says that trophies are there, and doesn't offer to put them back", () => {
+    const folders = [{ path: "/user/home/1a2b3c4d/trophy2", bytes: 1, files: 1 }];
+    const withTrophies: BackupManifest = {
+      ...manifest,
+      groups: [...manifest.groups, { id: "trophies", bytes: 1, items: 1, folders }],
+    };
+    expect(groupsInBackup(withTrophies)).toEqual(["saves", "settings"]);
+    expect([hasTrophies(withTrophies), hasTrophies(manifest)]).toEqual([true, false]);
   });
   it("names each user with saves once", () => {
     expect(usersWithSaves(manifest)).toEqual([

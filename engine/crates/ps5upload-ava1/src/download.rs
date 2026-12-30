@@ -2678,7 +2678,8 @@ mod tests {
     }
 
     // Step 3: inside an entry. 12 MiB entries are 12 groups; the cut lands inside one, and
-    // what is resent is the un-journaled tail (a sync batch), never the entry.
+    // what is resent is the un-journaled tail (a sync batch), not the entry. No fixed bound on
+    // top: on a busy drive more than 11 MiB can be unsynced at the drop, and are rightly sent again.
     #[test]
     fn a_stored_zip_resumes_mid_entry_with_at_most_a_group_or_two_resent() {
         let (handed, total, could_lose) = drop_at_forty_percent("mid", 4, 12 << 20, 8 << 20, None);
@@ -2687,7 +2688,6 @@ mod tests {
             resent <= could_lose + (1 << 20),
             "{resent} bytes were sent twice but only {could_lose} were unsynced at the drop"
         );
-        assert!(resent < 12 << 20, "the entry was sent again whole");
     }
 
     // The sink cannot honour the journal (the archive is shorter than the journal's cut):

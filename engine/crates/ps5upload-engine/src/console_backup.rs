@@ -11,6 +11,9 @@
 //! usually goes back with [`save_copy::restore_to_user`], which needs that user's own save of the
 //! game to put it in. A save with nowhere to go yet is reported, and restoring again later is safe.
 //!
+//! Trophies are copied and not put back: the files name the account they belong to, and what a PS5
+//! does with a set that comes back has not been tried on one. So [`restorable`] leaves them out.
+//!
 //! Everything else goes over the engine's own transfer routes, as `save_backup` does: one transfer
 //! path to trust. One run at a time. A folder that fails is noted and the rest carry on.
 
@@ -46,8 +49,16 @@ pub const GROUP_CAPTURES: &str = "captures";
 pub const GROUP_SETTINGS: &str = "settings";
 pub const GROUP_HOMEBREW: &str = "homebrew";
 pub const GROUP_OTHER: &str = "other";
+pub const GROUP_TROPHIES: &str = "trophies";
 
 const CAPTURES_DIR: &str = "/user/av_contents";
+
+const HOME: &str = "/user/home";
+/// What a user has earned, in `/user/home/<user>`: PS5 games' sets (`trophies_api`), and PS4
+/// games', which are encrypted and copied as they are.
+const TROPHY_FOLDERS: &[&str] = &["trophy2", "trophy"];
+const NO_TROPHY_RESTORE: &str =
+    "Trophies can't be put back yet: it hasn't been tested on a PS5. They stay in the backup.";
 
 /// Payloads' own folders in `/data`, kept apart from what takes real room.
 const SETTINGS_FOLDERS: &[&str] = &[
@@ -265,6 +276,51 @@ fn run_over(result: &Result<(), String>) -> Option<String> {
     }
 }
 
+/// The pauses before a save or folder is copied again when the PS5 stopped answering, in seconds:
+/// a link that breaks every few seconds is back at once, and a helper sent a moment ago gets its
+/// minute.
+const TRY_AGAIN_S: &[u64] = &[1, 2, 5, 10, 20, 30];
+
+/// Copies one item (`copy`), again after a pause while the PS5 is not answering. `away`: the item
+/// before this one waited in vain, so this one gets one try, or a PS5 that is off would cost a
+/// minute for every save. Anything else that goes wrong, rest mode and a cancel are not waited for.
+fn when_it_answers<T>(
+    pauses: &[u64],
+    away: &mut bool,
+    pause: &dyn Fn(u64) -> Result<(), String>,
+    mut copy: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut pauses = pauses.iter();
+    loop {
+        let e = match copy() {
+            Ok(v) => {
+                *away = false;
+                return Ok(v);
+            }
+            Err(e) => e,
+        };
+        if run_over(&Err(e.clone())).is_some() || !crate::save_backup_pass::console_gone(&e) {
+            return Err(e);
+        }
+        match pauses.next() {
+            Some(s) if !*away => pause(*s)?,
+            _ => {
+                *away = true;
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// Waits `seconds`, or until the run is cancelled.
+fn pause(seconds: u64) -> Result<(), String> {
+    for _ in 0..seconds * 4 {
+        stopped()?;
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    stopped()
+}
+
 /// The console's own copies in a user's save folder, which it manages itself, aren't anyone's game.
 pub fn is_a_game_save(title_id: &str) -> bool {
     !title_id.starts_with("sce_")
@@ -406,9 +462,39 @@ fn data_folders(host: &str) -> Result<Vec<(String, &'static str)>, String> {
     Ok(out)
 }
 
+/// The trophy folders of every user. `list` lists a console folder.
+fn trophy_folders(
+    list: &dyn Fn(&str) -> Result<Vec<Value>, String>,
+) -> Result<Vec<(String, &'static str)>, String> {
+    let dirs = |path: &str| -> Result<Vec<String>, String> {
+        Ok(list(path)
+            .map_err(|e| format!("{path} could not be listed: {e}"))?
+            .iter()
+            .filter(|e| e.get("kind").and_then(Value::as_str) == Some("dir"))
+            .filter_map(|e| e.get("name").and_then(Value::as_str).map(str::to_string))
+            .collect())
+    };
+    let mut out = Vec::new();
+    for user in dirs(HOME)? {
+        if user.len() != 8 || !user.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let home = format!("{HOME}/{user}");
+        for name in dirs(&home)? {
+            if TROPHY_FOLDERS.contains(&name.as_str()) {
+                out.push((format!("{home}/{name}"), GROUP_TROPHIES));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn scan(host: &str) -> Result<(), String> {
     let mut wanted: Vec<(String, &'static str)> = vec![(CAPTURES_DIR.to_string(), GROUP_CAPTURES)];
     wanted.extend(data_folders(host)?);
+    // Only their size is asked here; a backup says so when they can't be read.
+    wanted.extend(trophy_folders(&|p| folder_entries(host, p)).unwrap_or_default());
     update(|s| s.steps = wanted.len() as u32 + 1);
 
     let saves = game_saves(host).unwrap_or_default();
@@ -419,6 +505,7 @@ fn scan(host: &str) -> Result<(), String> {
         GROUP_SETTINGS,
         GROUP_HOMEBREW,
         GROUP_OTHER,
+        GROUP_TROPHIES,
     ] {
         groups.insert(
             id,
@@ -477,7 +564,15 @@ pub fn local_path(root: &Path, console_path: &str) -> Option<PathBuf> {
     Some(root.join(FILES_DIR).join(rel))
 }
 
-/// A path a backup may put things in on the console: only what a backup can hold.
+/// Whether a console path in a backup is a user's trophies.
+fn is_trophies(console_path: &str) -> bool {
+    console_path
+        .strip_prefix(HOME)
+        .and_then(|p| p.rsplit('/').next())
+        .is_some_and(|name| TROPHY_FOLDERS.contains(&name))
+}
+
+/// A path a backup may put things in on the console: only what a backup can hold and a PS5 takes.
 pub fn restorable(console_path: &str) -> bool {
     if console_path.contains('\\') || console_path.split('/').any(|p| p == "..") {
         return false;
@@ -552,7 +647,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
 
     let has = |g: &str| wanted.iter().any(|w| w == g);
     let saves: Vec<SaveEntry> = if has(GROUP_SAVES) {
-        game_saves(host)?
+        when_it_answers(TRY_AGAIN_S, &mut false, &pause, || game_saves(host))?
     } else {
         Vec::new()
     };
@@ -564,7 +659,22 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         .iter()
         .any(|g| has(g))
     {
-        folders.extend(data_folders(host)?.into_iter().filter(|(_, g)| has(g)));
+        let found = when_it_answers(TRY_AGAIN_S, &mut false, &pause, || data_folders(host))?;
+        folders.extend(found.into_iter().filter(|(_, g)| has(g)));
+    }
+
+    let mut no_trophies = None;
+    if has(GROUP_TROPHIES) {
+        // One group that can't be listed doesn't cost the person the rest.
+        match when_it_answers(TRY_AGAIN_S, &mut false, &pause, || {
+            trophy_folders(&|p| folder_entries(host, p))
+        }) {
+            Ok(found) => folders.extend(found),
+            Err(e) => match run_over(&Err(e.clone())) {
+                Some(why) => return Err(why),
+                None => no_trophies = Some(e),
+            },
+        }
     }
 
     let mut m = Manifest {
@@ -576,12 +686,16 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         users: users_of(host),
         ..Manifest::default()
     };
+    if let Some(e) = no_trophies {
+        note(&mut m, GROUP_TROPHIES, HOME, Err(e), &[]);
+    }
     write_manifest(&root, &m)?;
     update(|s| s.steps = (saves.len() + folders.len()) as u32);
 
     let saves_dir = root.join(SAVES_DIR);
     let saves_dir_s = saves_dir.to_string_lossy().into_owned();
     let mut step = 0;
+    let mut away = false;
     for entry in &saves {
         stopped()?;
         step += 1;
@@ -591,7 +705,12 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.bytes = 0;
             s.total_bytes = 0;
         });
-        let made = back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(()));
+        let made = when_it_answers(TRY_AGAIN_S, &mut away, &pause, || {
+            save_backup::stoppable(
+                || stopped().is_err(),
+                || back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(())),
+            )
+        });
         let result = match made {
             Ok(zip) => {
                 m.saves.push(SavedGame {
@@ -623,7 +742,10 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.bytes = 0;
             s.total_bytes = 0;
         });
-        let (result, changing) = match copy_down(host, &root, path) {
+        let copied = when_it_answers(TRY_AGAIN_S, &mut away, &pause, || {
+            copy_down(host, &root, path)
+        });
+        let (result, changing) = match copied {
             Ok(changing) => (Ok(()), changing),
             Err(e) => (Err(e), Vec::new()),
         };
@@ -665,7 +787,9 @@ fn copy_down(host: &str, root: &Path, path: &str) -> Result<Vec<String>, String>
             _ => changing.push(file),
         }
     }
-    prune(&local);
+    if !is_trophies(path) {
+        prune(&local);
+    }
     Ok(changing)
 }
 
@@ -906,6 +1030,9 @@ fn restore(
 }
 
 fn copy_up(host: &str, root: &Path, path: &str) -> Result<(), String> {
+    if is_trophies(path) {
+        return Err(NO_TROPHY_RESTORE.into());
+    }
     if !restorable(path) {
         return Err("This backup names a folder the app won't write to.".into());
     }
@@ -1103,6 +1230,54 @@ mod tests {
     }
 
     #[test]
+    fn every_users_trophies_are_found_and_never_put_back() {
+        let dir = |n: &str| json!({ "name": n, "kind": "dir" });
+        let file = |n: &str| json!({ "name": n, "kind": "file" });
+        let list = |path: &str| match path {
+            "/user/home" => Ok(vec![
+                dir("1a2b3c4d"),
+                dir("10000000"),
+                dir(".."),
+                dir("shared"),
+                file("deadbeef"),
+            ]),
+            "/user/home/1a2b3c4d" => Ok(vec![
+                dir("savedata_prospero"),
+                dir("trophy2"),
+                dir("trophy"),
+                file("trophy2.old"),
+            ]),
+            "/user/home/10000000" => Ok(vec![dir("np"), file("trophy2")]),
+            other => panic!("listed {other}"),
+        };
+        let found = trophy_folders(&list).unwrap();
+        let paths: Vec<&str> = found.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["/user/home/1a2b3c4d/trophy", "/user/home/1a2b3c4d/trophy2"]
+        );
+        assert!(found.iter().all(|(_, g)| *g == GROUP_TROPHIES));
+
+        // A user who can't be read is said, not left out in silence.
+        let e = trophy_folders(&|p| match p {
+            "/user/home" => list(p),
+            _ => Err("no".into()),
+        })
+        .unwrap_err();
+        assert!(e.contains("/user/home/1a2b3c4d"), "{e}");
+
+        for p in paths {
+            assert!(local_path(Path::new("/b"), p).is_some());
+            assert!(!restorable(p));
+            assert_eq!(
+                copy_up("nowhere", Path::new("/b"), p),
+                Err(NO_TROPHY_RESTORE.into())
+            );
+        }
+        assert!(!is_trophies("/data/trophy2") && !is_trophies("/user/home/1a2b3c4d/savedata"));
+    }
+
+    #[test]
     fn a_saves_zip_is_found_wherever_a_backup_keeps_it() {
         let root = std::env::temp_dir().join(format!("ps5upload-cb-{}", uuid::Uuid::new_v4()));
         let file = "CUSA90021_user10000001_20261226-120000.zip";
@@ -1255,6 +1430,55 @@ mod tests {
         assert_eq!(run_over(&Err(CANCELLED.into())).as_deref(), Some(CANCELLED));
         assert_eq!(run_over(&Err("no such file".into())), None);
         assert_eq!(run_over(&Ok(())), None);
+    }
+
+    /// Over a link that broke every 4 s the backup of the whole console ended after two breaks, one
+    /// save of four done: the others failed at once while the PS5 was not answering for a moment.
+    #[test]
+    fn a_ps5_that_does_not_answer_for_a_moment_is_waited_for() {
+        use ps5upload_ava1::console::HELPER_STARTING_MESSAGE;
+        let waited = std::cell::RefCell::new(Vec::new());
+        let pause = |s: u64| {
+            waited.borrow_mut().push(s);
+            Ok(())
+        };
+        let run = |away: &mut bool, answers: &[Result<u8, &str>]| {
+            waited.borrow_mut().clear();
+            let mut left = answers.iter();
+            let r = when_it_answers(&[1, 2, 5], away, &pause, || {
+                left.next()
+                    .expect("asked too often")
+                    .map_err(str::to_string)
+            });
+            (r, left.len())
+        };
+        let gone = format!("helper_not_ava1: {HELPER_STARTING_MESSAGE}");
+        let mut away = false;
+        assert_eq!(
+            run(&mut away, &[Err(&gone), Err("connection reset"), Ok(7)]),
+            (Ok(7), 0)
+        );
+        assert_eq!(*waited.borrow(), [1, 2]);
+
+        // What waiting can't change is said at once.
+        for e in ["no such file", CANCELLED, "The PS5 is in rest mode."] {
+            assert_eq!(run(&mut away, &[Err(e), Ok(7)]), (Err(e.into()), 1));
+            assert!(waited.borrow().is_empty() && !away);
+        }
+
+        // Waited for in vain once: the next items get one try each, until one goes through.
+        let down = [Err(gone.as_str()); 4];
+        assert_eq!(run(&mut away, &down), (Err(gone.clone()), 0));
+        assert_eq!((waited.borrow().len(), away), (3, true));
+        assert_eq!(run(&mut away, &down), (Err(gone.clone()), 3));
+        assert_eq!(run(&mut away, &[Ok(1)]), (Ok(1), 0));
+        assert_eq!(run(&mut away, &[Err(&gone), Ok(2)]), (Ok(2), 0));
+
+        // Stopped while it waits.
+        let r = when_it_answers(&[1], &mut false, &|_| Err(CANCELLED.into()), || {
+            Err::<(), _>(gone.clone())
+        });
+        assert_eq!(r, Err(CANCELLED.into()));
     }
 
     #[test]

@@ -3329,8 +3329,16 @@ Open a PS5 game under **Games**: when it is installed on the connected PS5 and h
 **Trophies** card lists them with their grade, what was earned and when. With several PS5 users you
 choose whose. A hidden trophy shows its name only after **Show it anyway**.
 
-It only looks: the app can't unlock, change or move trophies. There is no card for PS4 games (the
+This card only looks: the app can't unlock, change or move trophies. There is no card for PS4 games (the
 PS5 keeps their progress encrypted), or before a game was started once on that PS5.
+
+**Q: Can I back up my trophies?**
+Yes, to keep them: under **Backup & Restore › Back up**, tick **Trophies**. For every user, the PS5's
+own trophy files are copied, for PS5 games and for PS4 games. Nothing on the PS5 changes. PS4 games'
+files are encrypted; they are copied as they are, and the app can't show what is in them.
+
+The app can't put them back yet. That hasn't been tested on a PS5, so a restore leaves them in the
+backup folder and says so. The files hold the ID of the account they belong to: don't share them.
 
 **Q: What can I do in Save Data?**
 Save Data shows one row per game and user, with a line saying when it was last backed up. What

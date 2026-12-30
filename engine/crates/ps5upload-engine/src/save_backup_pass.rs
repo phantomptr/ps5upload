@@ -100,6 +100,8 @@ pub(crate) fn console_gone(e: &str) -> bool {
         "not answering",
         "did not answer",
         "didn't answer",
+        // Its helper is on its way, or was moments ago (`console::HELPER_STARTING_MESSAGE`).
+        "does not answer yet",
         "rest mode",
         "timed out",
         "connection refused",
@@ -108,6 +110,11 @@ pub(crate) fn console_gone(e: &str) -> bool {
         "no route to host",
         "host is down",
         "broken pipe",
+        // AVA1's own words for a session that broke (`Ava1Error::Lost`, `Closed`, `Io`), the last
+        // one in front of the system's, which Windows says in the person's language.
+        "connection lost",
+        "connection closed",
+        "network: ",
     ]
     .iter()
     .any(|k| l.contains(k))
@@ -805,13 +812,22 @@ impl Ctx<'_, '_> {
                 match &folder {
                     Some(path) => folders::leaf_of(path).and_then(|leaf| {
                         let _ = std::fs::remove_dir_all(tmp.join(&leaf));
-                        self.console.read_folder(host, path, tmp)?;
+                        let flag = Arc::clone(&cancel);
+                        local::stoppable(
+                            move || flag.load(Ordering::SeqCst),
+                            || self.console.read_folder(host, path, tmp),
+                        )?;
                         let id = folder_at.as_ref().map(|(id, _)| id.as_str());
                         folders::zip_copy(tmp, &leaf, &zip, path, id)
                     }),
                     None => {
                         let _ = std::fs::remove_dir_all(tmp.join(&entry.title_id));
-                        self.console.read_save(host, entry, tmp).and_then(|()| {
+                        let flag = Arc::clone(&cancel);
+                        let read = local::stoppable(
+                            move || flag.load(Ordering::SeqCst),
+                            || self.console.read_save(host, entry, tmp),
+                        );
+                        read.and_then(|()| {
                             let note = self.console.note(host, entry.user_id as u32);
                             zip_folder_noted(tmp, &entry.title_id, &zip, &note)
                                 .map_err(|e| format!("zip: {e:#}"))
@@ -821,6 +837,10 @@ impl Ctx<'_, '_> {
             };
             match read {
                 Ok(()) => break,
+                Err(e) if e == local::STOPPED && cancel.load(Ordering::SeqCst) => {
+                    run.step(i, Step::Waiting);
+                    return End::Cancelled;
+                }
                 Err(e) if console_gone(&e) => {
                     run.step(i, Step::Waiting);
                     match self.retry.read.get(tries) {

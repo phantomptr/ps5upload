@@ -36,6 +36,27 @@ test("the checklist shows what each group takes", async ({ page }) => {
   await page.screenshot({ path: "../output/playwright/console-backup.png", fullPage: true });
 });
 
+test("trophies can be kept, and say that they can't be put back yet", async ({ page }) => {
+  await seedConsole(page);
+  let asked: unknown;
+  await routeEngine(page, (path, req) => {
+    if (path === "/api/console-backup/backup") asked = req?.postDataJSON?.();
+    return path === "/api/console-backup/status"
+      ? status({ groups: [{ id: "trophies", bytes: 2_000_000, items: 12, folders: [{ path: "/user/home/1a2b3c4d/trophy2", bytes: 2_000_000, files: 12 }] }] })
+      : {};
+  });
+  await page.goto("/console-backup", { waitUntil: "domcontentloaded" });
+  const row = page.getByTestId("cb-group-trophies");
+  await expect(row).toContainText(/2(\.\d+)? ?MB|1\.\d+ ?MiB/, { timeout: 30_000 });
+  await expect(page.getByText("can only save them for now")).toBeVisible();
+  const box = page.getByRole("checkbox", { name: /^Trophies/ });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await expect(box).toBeChecked();
+  expect(asked).toBeUndefined();
+  await page.screenshot({ path: "../output/playwright/console-backup-trophies.png", fullPage: true });
+});
+
 test("a save waiting on its game is told apart from a failure", async ({ page }) => {
   await seedConsole(page);
   await routeEngine(page, (path) =>
