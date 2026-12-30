@@ -18,6 +18,10 @@ const PROTOCOL: Record<Connection["protocol"], string> = {
   webdav: "WebDAV",
   webdavs: "WebDAV (HTTPS)",
   nfs: "NFS",
+  gdrive: "Google Drive",
+  onedrive: "OneDrive",
+  baidu: "Baidu Pan",
+  dropbox: "Dropbox",
 };
 
 export function ServersCardView(props: {

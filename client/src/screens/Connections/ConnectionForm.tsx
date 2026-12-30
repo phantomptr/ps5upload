@@ -36,6 +36,10 @@ export const DEFAULT_PORT: Record<Protocol, number> = {
   webdav: 80,
   webdavs: 443,
   nfs: 2049,
+  gdrive: 443,
+  onedrive: 443,
+  baidu: 443,
+  dropbox: 443,
 };
 
 /** The protocols whose paths can start at the server's "/" or at the sign-in folder. */
