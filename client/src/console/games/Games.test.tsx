@@ -154,6 +154,11 @@ describe("Games section", () => {
     const plain = html({ ask: { kind: "uninstall", game: folder, source: null } });
     expect(plain).toContain(t("cw_games_confirm_uninstall_registered"));
     expect(plain).not.toContain(t("cw_games_uninstall_delete_folder"));
+    // Its package is on a drive too (#1416): that goes, so nothing "stays where it is".
+    const both = html({ ask: { kind: "uninstall", game: folder, source: "package_installed" } });
+    expect(both).toContain(t("cw_games_confirm_uninstall_pkg"));
+    expect(both).not.toContain(t("cw_games_confirm_uninstall_registered"));
+    expect(both).not.toContain(t("cw_games_uninstall_delete_folder"));
   });
 
   it("explains launch and uninstall refusals", () => {

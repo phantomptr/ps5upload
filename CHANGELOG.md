@@ -7,6 +7,7 @@ What's new in ps5upload, written for humans.
 ## Unreleased
 
 - **Uninstalling a game that was installed from a package really removes it (#1416).** When the same game had been added from a folder before, the app only took the icon away and the package kept its full size on the drive. Now the package goes too, the PS5 is checked for it afterwards, and the question before says so. Not tried on a real PS5.
+- **Minion says what really goes when you uninstall such a game (#1416).** On the PS5's own page too, a game that was added from a folder and also installed from a package is now removed with its package. Before, the page said that the files stay, and offered to delete the folder instead. Not tried on a real PS5.
 - **Game files in Baidu cloud storage, through OpenList or AList.** Those programs show cloud storage as a WebDAV server, and Baidu gives large files only to an app with a certain name, so downloads failed. PS5Upload now uses that name by itself, on the computer and in Minion. For other servers you can set the name (User-Agent) per connection. Not tried with a real Baidu account. Thanks to jianku789.
 - **Minion: more WebDAV downloads at once, and a longer wait for the installer.** Both are in Minion's settings. The longer wait helps with very large games. Thanks to jianku789.
 - **Remote Play with keyboard and mouse on Windows: Esc no longer brings up the menu bar or holds the mouse back (#1414).** After Esc in full screen, the menu bar came with every movement, and the view could only be turned as far as the Windows cursor could go.

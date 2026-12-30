@@ -87,6 +87,26 @@ describe("planSource", () => {
     expect(await planSource("PPSA00001", gone.fn, gone.walk)).toBeNull();
   });
 
+  it("registered from a folder and installed from a package (#1416): the package, on any of its drives", async () => {
+    const tree = { "/mnt/usb0/Game": [{ name: "eboot.bin", kind: "file", size: 1000 }] };
+    for (const root of ["", "/mnt/ext1"]) {
+      const c = consoleWith(tree, { "/api/volumes": { volumes: [{ path: "/mnt/usb0" }, { path: "/mnt/ext1" }] } });
+      const both = (async (route: string, body?: object) => {
+        const path = (body as { path?: string } | undefined)?.path;
+        if (route === "/api/fs/stat" && path === `${root}/user/app/PPSA00001/app.pkg`) return { kind: "file", size: 5 };
+        return (c.fn as (r: string, b?: object) => Promise<unknown>)(route, body);
+      }) as unknown as CallFn;
+      expect(await planSource("PPSA00001", both, c.walk), root).toBe("package_installed");
+    }
+    // A drive that can't be read is no proof of a package: the folder is still offered.
+    const c = consoleWith(tree);
+    const unread = (async (route: string, body?: object) => {
+      if (route === "/api/fs/stat" && (body as { path: string }).path.endsWith("/app.pkg")) throw new ApiError(500, "io_error");
+      return (c.fn as (r: string, b?: object) => Promise<unknown>)(route, body);
+    }) as unknown as CallFn;
+    expect(await planSource("PPSA00001", unread, c.walk)).toMatchObject({ kind: "folder", path: "/mnt/usb0/Game" });
+  });
+
   it("Cancel stops the folder walk at once, not at its time limit", async () => {
     // A deep folder: every folder holds another one.
     const read: string[] = [];
