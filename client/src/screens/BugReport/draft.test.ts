@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearDraft, defaultDraft, loadDraft, MIN_DESCRIPTION, platformFromHost, rangeStart, RANGE_MS, saveDraft, whatIsMissing } from "./draft";
+import { clearDraft, defaultDraft, detectPlatform, loadDraft, MIN_DESCRIPTION, PLATFORMS, platformFromHost, rangeStart, RANGE_MS, saveDraft, whatIsMissing } from "./draft";
 
 const mem = new Map<string, string>();
 beforeEach(() => {
@@ -99,6 +99,18 @@ describe("platformFromHost", () => {
     expect(platformFromHost({ os: "linux", arch: "aarch64" })).toBe("Linux (ARM64)");
     expect(platformFromHost({ os: "android", arch: "aarch64" })).toBe("Android");
     expect(platformFromHost({ os: "freebsd", arch: "x86_64" })).toBeNull();
+  });
+});
+
+describe("a PlayStation Portal (#1358)", () => {
+  it("is chosen by itself, and stays so once the app says its OS is Android", () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Linux; Android 13; Bengal for arm64 Build/7.3.0-20261002.r1-rel; wv) Chrome/109.0.5414.123",
+    });
+    expect(PLATFORMS).toContain("PlayStation Portal");
+    expect(detectPlatform(true)).toBe("PlayStation Portal");
+    expect(platformFromHost({ os: "android", arch: "aarch64" })).toBe("PlayStation Portal");
+    vi.unstubAllGlobals();
   });
 });
 

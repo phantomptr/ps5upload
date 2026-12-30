@@ -14,6 +14,7 @@ What's new in ps5upload, written for humans.
 - **Web UI: drop folders on the Upload screen, not only files (#1423).** Drop files, folders or a mix anywhere on the page; folders keep their subfolders. **Folder from this device…** picks a folder, in browsers that can. If one file fails or you cancel, nothing of that copy stays on the server. If the server has too little space, it now says so before the first file. Empty folders are left out, and the page tells you. Not tried on a real PS5.
 - **PlayStation Portal: the on-screen controller also goes away after an update (#1358).** Older versions saved it as on, and that setting stayed. It is now dropped once on a Portal. If you switch it on again, it stays on. Not tried on a real Portal.
 - **PlayStation Portal: no more "Connect a controller" in a friend's room (#1358).** The Portal has its own controller, so the hint is gone there. The PS buttons stay: we can't be sure that the Portal's own PS button reaches the friend's PS5. Not tried on a real Portal.
+- **Bug Report: "PlayStation Portal" is in the Platform list (#1358).** On a Portal it's already chosen.
 
 ## 14.0.18
 
