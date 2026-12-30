@@ -10,7 +10,9 @@
 //!   and the last one's start and end), saved remote connections, the mesh, the game frame rate
 //!   reader (what the console's frame count answered, #865), saves (the last restore of a backup:
 //!   which way it went, the two firmwares, how it ended; the last check before a reset, in
-//!   numbers). Built to be posted in
+//!   numbers), the lists of download links (each list's state, counts and last steps: never a
+//!   link, and no file's name but a package's), how many archive passwords are saved. Built to be
+//!   posted in
 //!   public: never a stream, pairing, invite or resume key, a passcode, a password, a user name,
 //!   or the full address of a stream destination.
 
@@ -231,6 +233,8 @@ pub(crate) fn features_json() -> Value {
             "last_restore": crate::save_copy::diag_summary(),
             "last_reset_check": crate::save_reset_check::diag_summary(),
         }),
+        "archive_links": crate::archive_links::diag_summary(),
+        "archive_passwords": crate::archive_passwords::diag_summary(),
     })
 }
 
@@ -326,6 +330,8 @@ mod tests {
             "game_fps",
             "helper_send_silence",
             "saves",
+            "archive_links",
+            "archive_passwords",
             "log_levels",
             "host",
         ] {

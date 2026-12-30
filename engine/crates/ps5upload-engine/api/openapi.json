@@ -12912,6 +12912,10 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "remember": {
+            "description": "Save it with the archive passwords as well (`/api/archive-passwords`).",
+            "type": "boolean"
           }
         },
         "required": [
@@ -21588,6 +21592,24 @@
         ],
         "type": "object"
       },
+      "engine.archive_passwords.AddBody": {
+        "properties": {
+          "archive_path": {
+            "description": "The archive the password was typed for (its first part, on the engine's computer).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "engine.automations.Input": {
         "description": "The fields the settings send, each optional when changing one.",
         "properties": {
@@ -24580,7 +24602,7 @@
     },
     "/api/archive-links/{id}/password": {
       "post": {
-        "description": "POST /api/archive-links/{id}/password {password} — for the RARs of the list that ask for one.",
+        "description": "POST /api/archive-links/{id}/password {password, remember?} — for the RARs of the list that ask\nfor one. With `remember` the password is also saved with the archive passwords, for the next\narchive that needs it: unless every archive that asked says for certain that it is not its own\n(the list then asks again, as for any wrong password). The answer does not say whether it was.",
         "parameters": [
           {
             "in": "path",
@@ -24750,9 +24772,181 @@
         }
       }
     },
+    "/api/archive-passwords": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords — takes all of them out. Answers the (empty) list, with\n`removed`: how many there were.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes all of them out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "description": "GET /api/archive-passwords — the saved archive passwords, never one of them itself:\n`{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`. `length` is in\ncharacters; `ends_with` is the last one, from six characters on. `kept`: false when they are\nnot written down and end with the engine (it has no key to seal them with).",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The saved archive passwords, never one of them itself: `{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "description": "POST /api/archive-passwords {password, archive_path?} — saves a password (at most 256 bytes;\n50 are kept). Answers the list as `GET` does, with `id` and `added` (false: it was saved\nalready). With `archive_path`, the RAR it was typed for: a password that archive says for\ncertain is not its own is refused (422 `rar_password_wrong`) and not saved; an archive that\ncannot check a password leaves it as typed. 409 `archive_passwords_full` at the limit.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.archive_passwords.AddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {},
+                    "id": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Saves a password (at most 256 bytes; 50 are kept)",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/archive-passwords/{id}": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords/{id} — takes one out. Answers the list, with `removed: true`;\n404 `no_such_password` when there is none of that id.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes one out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/archive/entries": {
       "post": {
-        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`.",
+        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -62498,7 +62692,7 @@
     },
     "/api/rar/inspect": {
       "post": {
-        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted).",
+        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted). Without a\n`password`, a saved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -62549,7 +62743,7 @@
     },
     "/api/rar/packages": {
       "post": {
-        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there.",
+        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -70432,7 +70626,7 @@
     },
     "/api/transfer/rar": {
       "post": {
-        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model.",
+        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model. Without a `password`, a\nsaved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -71734,6 +71928,9 @@
     },
     {
       "name": "archive-links"
+    },
+    {
+      "name": "archive-passwords"
     },
     {
       "name": "at-work"

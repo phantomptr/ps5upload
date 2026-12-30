@@ -331,6 +331,10 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/archive-links/{id}/password"),
     ("POST", "/api/archive-links/{id}/remove"),
     ("POST", "/api/archive-links/{id}/retry"),
+    ("DELETE", "/api/archive-passwords"),
+    ("GET", "/api/archive-passwords"),
+    ("POST", "/api/archive-passwords"),
+    ("DELETE", "/api/archive-passwords/{id}"),
     ("POST", "/api/archive/entries"),
     ("GET", "/api/at-work"),
     ("GET", "/api/automations"),
@@ -1196,6 +1200,10 @@ mod tests {
             "pub fn router(",
         )));
         routes.extend(routes_in(function(
+            include_str!("../archive_passwords.rs"),
+            "pub fn router(",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../ops.rs"),
             "pub(crate) fn router(",
         )));
@@ -1249,6 +1257,7 @@ mod tests {
             "pkg_install::host_router",
             "queue_api::router",
             "archive_links::router",
+            "archive_passwords::router",
             "remote_download::router",
         ]);
         assert_eq!(merged, known);

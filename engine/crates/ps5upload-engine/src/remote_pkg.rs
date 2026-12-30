@@ -1984,7 +1984,7 @@ impl RemoteSource {
 /// The host of `url` for a log line, and nothing else of it: not the `user:password@` before
 /// it, nor a path or query (a link with no path kept its `?token=…` when the host was cut out
 /// of the text by hand).
-fn log_host(url: &str) -> String {
+pub(crate) fn log_host(url: &str) -> String {
     url.parse::<axum::http::Uri>()
         .ok()
         .and_then(|u| u.host().map(str::to_string))

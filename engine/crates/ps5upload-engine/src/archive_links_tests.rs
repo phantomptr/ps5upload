@@ -70,6 +70,10 @@ struct World {
     made: Vec<String>,
     /// The console's other drives, each with its free bytes.
     drives: Vec<(String, u64)>,
+    /// How often an archive was opened without its password, or with another one.
+    locked_out: usize,
+    /// The passwords the unpacks were asked with.
+    unpacked_with: Vec<Value>,
 }
 
 type W = State<Arc<Mutex<World>>>;
@@ -123,6 +127,7 @@ async fn download_cancel(State(w): W, Json(b): Json<Value>) -> Json<Value> {
 async fn packages(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>) {
     let want = w.lock().unwrap().password.clone();
     if want.is_some() && b["password"].as_str() != want.as_deref() {
+        w.lock().unwrap().locked_out += 1;
         let e = json!({ "error": "rar_password_required" });
         return (StatusCode::BAD_REQUEST, Json(e));
     }
@@ -162,7 +167,14 @@ async fn unpack(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     let mut w = w.lock().unwrap();
     let archive = b["archive_path"].as_str().or(b["zip_path"].as_str());
     let what = format!("unpack {}", archive.unwrap());
-    Json(json!({ "job_id": job(&mut w, what, json!({ "status": "done" })) }))
+    w.unpacked_with.push(b["password"].clone());
+    let end = if w.password.is_some() && b["password"].as_str() != w.password.as_deref() {
+        w.locked_out += 1;
+        json!({ "status": "failed", "error": "rar_password_wrong" })
+    } else {
+        json!({ "status": "done" })
+    };
+    Json(json!({ "job_id": job(&mut w, what, end) }))
 }
 
 /// The title a scripted package is of, and whether it is an update: from its name.
@@ -277,6 +289,9 @@ struct Engine {
     app: Router,
     world: Arc<Mutex<World>>,
     on: Arc<AtomicBool>,
+    /// The archive passwords this engine has saved.
+    saved: crate::archive_passwords::Saved,
+    links: ArchiveLinks,
 }
 
 /// An engine whose files are in `dir`.
@@ -285,6 +300,8 @@ fn engine(dir: &std::path::Path, world: &Arc<Mutex<World>>, on: bool) -> Engine 
     let queue = QueueState::for_test(Some(dir.join("engine-queue.json")), on.clone(), FAST);
     let links = ArchiveLinks::new(Some(dir.join("archive-links.json")), queue.clone());
     queue.set_links(links.clone());
+    let saved = crate::archive_passwords::Saved::new(Some(dir.join("archive-passwords.json")));
+    links.set_passwords(saved.clone());
     let app = Router::new()
         .route("/api/pkg/remote/download/start", post(download_start))
         .route("/api/pkg/remote/download/status", get(download_status))
@@ -302,13 +319,16 @@ fn engine(dir: &std::path::Path, world: &Arc<Mutex<World>>, on: bool) -> Engine 
         .route("/api/ps5/fs/delete", post(delete))
         .with_state(world.clone())
         .merge(queue_api::router(queue.clone()))
-        .merge(router(links.clone()));
+        .merge(router(links.clone()))
+        .merge(crate::archive_passwords::router(saved.clone()));
     queue.attach(app.clone(), Default::default());
     links.start();
     Engine {
         app,
         world: world.clone(),
         on,
+        saved,
+        links,
     }
 }
 
@@ -1421,4 +1441,445 @@ async fn a_cancelled_archives_waiting_install_does_not_run_after_a_restart() {
         .filter(installs)
         .count();
     assert_eq!(left, 0, "{queue}");
+}
+
+// ─── Saved archive passwords (#1436) ─────────────────────────────────────────
+
+/// RAR's own password-protected archives (`payload/extractor/tests/fixtures`), put where the
+/// scripted download lands: the list reads the real file to find its password.
+fn locked_archive(dir: &std::path::Path, fixture: &str, name: &str) {
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../payload/extractor/tests/fixtures")
+        .join(fixture);
+    std::fs::copy(&from, dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", from.display()));
+}
+
+const PW5: &str = "pässwörd RAR5";
+const PW4: &str = "this is a long RAR 4 password, 46 characters!!";
+
+fn unrar_built() -> bool {
+    let built = ps5upload_core::rar_helper::helper_path().is_file();
+    if !built {
+        eprintln!("skipped: the ps5upload-unrar helper is not built");
+    }
+    built
+}
+
+/// Nothing an engine wrote, and nothing it answers, has `secret` in it.
+async fn nowhere(e: &Engine, dir: &std::path::Path, secret: &str) {
+    for file in std::fs::read_dir(dir).unwrap().flatten() {
+        if file.path().extension().is_some_and(|x| x == "json") {
+            let text = std::fs::read_to_string(file.path()).unwrap();
+            assert!(!text.contains(secret), "{}: {text}", file.path().display());
+        }
+    }
+    for path in ["/api/archive-links", "/api/queue", "/api/archive-passwords"] {
+        let answer = e.send(Method::GET, path, json!({})).await.1;
+        assert!(!answer.to_string().contains(secret), "{path}: {answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_password_opens_a_locked_archive_and_nobody_is_asked() {
+    if !unrar_built() {
+        return;
+    }
+    // Names encrypted and only the data: RAR 5 both.
+    for fixture in ["pw-rar5-headers.rar", "pw-rar5-data.rar"] {
+        let dir = scratch("saved");
+        locked_archive(&dir, fixture, "Locked.rar");
+        let world: Arc<Mutex<World>> = Default::default();
+        world.lock().unwrap().password = Some(PW5.to_string());
+        world.lock().unwrap().folder = Some(dir.clone());
+        let e = engine(&dir, &world, true);
+        for password in ["not this one", PW4, PW5, "nor this"] {
+            e.saved.add(password).unwrap();
+        }
+        e.add(&["Locked.rar"], true).await;
+        let list = e.state("done").await;
+        let at = dir.join("Locked.rar").to_string_lossy().into_owned();
+        assert_eq!(
+            e.log(),
+            [
+                "get Locked.rar".to_string(),
+                format!("unpack {at}"),
+                "install b-game.pkg".to_string(),
+                "install a-update.pkg".to_string(),
+            ],
+            "{fixture}: {list}"
+        );
+        {
+            let w = world.lock().unwrap();
+            assert_eq!(
+                w.locked_out, 0,
+                "{fixture}: it was opened without its password"
+            );
+            assert_eq!(w.unpacked_with, [json!(PW5)], "{fixture}");
+        }
+        nowhere(&e, &dir, PW5).await;
+        nowhere(&e, &dir, "pässw").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saved_passwords_that_do_not_open_the_archive_leave_it_asking_as_before() {
+    if !unrar_built() {
+        return;
+    }
+    let dir = scratch("unsaved");
+    locked_archive(&dir, "pw-rar4-headers.rar", "Old.rar");
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().password = Some(PW4.to_string());
+    world.lock().unwrap().folder = Some(dir.clone());
+    let e = engine(&dir, &world, true);
+    e.saved.add("not this one").unwrap();
+    e.saved.add(PW5).unwrap();
+    let list = e.add(&["Old.rar"], true).await;
+    let asks = e.state("needs_password").await;
+    assert_eq!(asks["units"][0]["code"], "rar_password_required");
+    assert_eq!(e.log(), ["get Old.rar"]);
+    // A wrong one, with the tick: the archive refuses it, so it is not saved, and the list asks
+    // again.
+    let typo = json!({ "password": "this is a typo", "remember": true });
+    assert_eq!(e.act(&list, "password", typo).await, StatusCode::OK);
+    e.until(|l| l["state"] == "needs_password" && l["active"] == false)
+        .await;
+    assert_eq!(e.saved.count(), 2);
+    // The right one without the tick is used and not saved.
+    let dir2 = scratch("unsaved-2");
+    locked_archive(&dir2, "pw-rar4-headers.rar", "Old.rar");
+    let world2: Arc<Mutex<World>> = Default::default();
+    world2.lock().unwrap().password = Some(PW4.to_string());
+    world2.lock().unwrap().folder = Some(dir2.clone());
+    let other = engine(&dir2, &world2, true);
+    other.saved.add("not this one").unwrap();
+    let list2 = other.add(&["Old.rar"], true).await;
+    other.state("needs_password").await;
+    other
+        .act(&list2, "password", json!({ "password": PW4 }))
+        .await;
+    other.state("done").await;
+    assert_eq!(other.saved.count(), 1);
+    // With the tick it is saved, and the list goes on with it.
+    let right = json!({ "password": PW4, "remember": true });
+    assert_eq!(e.act(&list, "password", right).await, StatusCode::OK);
+    e.state("done").await;
+    assert_eq!(e.saved.count(), 3);
+    assert_eq!(world.lock().unwrap().unpacked_with, [json!(PW4)]);
+    nowhere(&e, &dir, PW4).await;
+    nowhere(&e, &dir, "typo").await;
+    // The next list with that archive asks nobody.
+    let before = world.lock().unwrap().locked_out;
+    let next = scratch("unsaved-3");
+    locked_archive(&next, "pw-rar4-headers.rar", "Old.rar");
+    std::fs::copy(
+        dir.join("archive-passwords.json"),
+        next.join("archive-passwords.json"),
+    )
+    .unwrap();
+    std::fs::copy(dir.join("connections.key"), next.join("connections.key")).unwrap();
+    world.lock().unwrap().folder = Some(next.clone());
+    world.lock().unwrap().log.clear();
+    let later = engine(&next, &world, true);
+    assert_eq!(later.saved.count(), 3);
+    later.add(&["Old.rar"], true).await;
+    later.state("done").await;
+    assert_eq!(world.lock().unwrap().locked_out, before);
+}
+
+/// With nothing saved the archive is not read for a password at all: the list goes its old way.
+#[tokio::test]
+async fn with_nothing_saved_a_list_reads_no_archive_for_its_password() {
+    let dir = scratch("nothing-saved");
+    // No archive at all where the download lands: reading it would fail.
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().folder = Some(dir.join("nowhere"));
+    let e = engine(&dir, &world, true);
+    e.add(&["G.rar"], true).await;
+    e.state("done").await;
+    assert_eq!(e.log().len(), 4);
+}
+
+// ─── What a bug report has of a list ─────────────────────────────────────────
+
+/// The steps a list wrote, as a bug report has them, and the same lines in the engine's log.
+fn steps_of(e: &Engine) -> (Value, Vec<String>, Vec<crate::engine_log::LogEntry>) {
+    let summary = e.links.summary();
+    let list = &summary["lists"][0];
+    let steps: Vec<String> = list["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["step"].as_str().unwrap().to_string())
+        .collect();
+    let tag = format!("links[{}]", list["id"].as_str().unwrap());
+    let logged = crate::engine_log::tail_since(0)
+        .into_iter()
+        .filter(|l| l.msg.starts_with(&tag))
+        .collect();
+    (summary, steps, logged)
+}
+
+/// A list that could not install from the archive and then failed an install: the log says why
+/// at each step, a bug report has the same steps, and neither has anything of the link but its
+/// host, nor the archive's name.
+#[tokio::test]
+async fn a_list_that_failed_says_at_which_step_and_why_without_its_link() {
+    let dir = scratch("steps");
+    let names = ["in/a-update.pkg", "in/b-game.pkg"];
+    zip_world(&dir, &names, zip::CompressionMethod::Deflated);
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: names.iter().map(|n| n.to_string()).collect(),
+        bad: vec!["b-game.pkg".to_string()],
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    e.add(&["Set.zip"], true).await;
+    e.state("failed").await;
+    let (summary, steps, logged) = steps_of(&e);
+    let has = |words: &str| steps.iter().any(|s| s.contains(words));
+    // The download: its host, never the link.
+    assert!(
+        has("download 1 of 1: starts from files.example (try 1 of 3)"),
+        "{steps:#?}"
+    );
+    assert!(has("download 1 of 1: done: 5 of 10 bytes"), "{steps:#?}");
+    assert!(
+        has("1 new archive(s), 0 new package(s) of their own"),
+        "{steps:#?}"
+    );
+    assert!(
+        has("archive 1 (zip): lists 2 package file(s), 200 bytes"),
+        "{steps:#?}"
+    );
+    // Why it is not installed from where it lies.
+    assert!(
+        has("archive 1 (zip): unpacks first: a-update.pkg: compressed"),
+        "{steps:#?}"
+    );
+    assert!(has("archive 1 (zip): unpack to internal storage is on the PS5's queue (upload_zip, 200 bytes)"), "{steps:#?}");
+    assert!(has("archive 1 (zip): unpacked to the PS5"), "{steps:#?}");
+    assert!(
+        has("archive 1 (zip): 2 package(s) read on the PS5: b-game.pkg: game CUSA00001 01.00; a-update.pkg: update CUSA00001 01.00"),
+        "{steps:#?}"
+    );
+    // The install that failed, with what it ended as and why; and what did not run for it.
+    assert!(
+        has("b-game.pkg: install is on the PS5's queue (from the PS5)"),
+        "{steps:#?}"
+    );
+    assert!(
+        has("b-game.pkg: not installed (failed, no): it broke"),
+        "{steps:#?}"
+    );
+    assert!(
+        has("a-update.pkg: not installed: its game CUSA00001 did not install"),
+        "{steps:#?}"
+    );
+    assert!(
+        has("archive 1 (zip): failed at \"install\" (not_installed): it broke"),
+        "{steps:#?}"
+    );
+    assert!(has("nothing more to do by itself: failed"), "{steps:#?}");
+    // The same lines are in the engine's log, as installs are, and what failed is a warning.
+    let line = |words: &str| logged.iter().find(|l| l.msg.contains(words));
+    let why = line("unpacks first: a-update.pkg: compressed").expect("in the log");
+    assert_eq!((why.cat, why.level), ("install", "info"));
+    let failed = line("b-game.pkg: not installed (failed, no)").expect("in the log");
+    assert_eq!((failed.cat, failed.level), ("install", "warn"));
+    // Nothing of the link but its host, no archive name, no folder named after it.
+    let all = format!(
+        "{summary} {}",
+        logged
+            .iter()
+            .map(|l| l.msg.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    for secret in [
+        "S3CRET",
+        "token=",
+        "https://",
+        "files.example/",
+        "Set.zip",
+        "zip_Set",
+    ] {
+        assert!(!all.contains(secret), "{secret} in {all}");
+    }
+    // What the report has of the list itself: states, counts, the words it failed with.
+    let list = &summary["lists"][0];
+    assert_eq!(list["state"], "failed");
+    assert_eq!(list["links"]["done"], 1);
+    let unit = &list["units"][0];
+    assert_eq!(
+        (
+            &unit["kind"],
+            &unit["why"],
+            &unit["in_place"],
+            &unit["unpacked"]
+        ),
+        (
+            &json!("zip"),
+            &json!("not_installed"),
+            &json!(false),
+            &json!(true)
+        )
+    );
+    assert_eq!(unit["packages"][0]["name"], "b-game.pkg");
+    assert_eq!(unit["packages"][0]["status"], "failed");
+    for field in [
+        "\"code\"",
+        "\"password\"",
+        "\"url\"",
+        "\"token\"",
+        "\"key\"",
+    ] {
+        assert!(!summary.to_string().contains(field), "{field} in {summary}");
+    }
+}
+
+/// The reason is said for each way an archive can't be installed from where it lies, and for
+/// the way it can.
+#[tokio::test]
+async fn why_an_archive_is_or_is_not_installed_from_where_it_lies_is_said() {
+    let (stored, packed) = (
+        zip::CompressionMethod::Stored,
+        zip::CompressionMethod::Deflated,
+    );
+    for (tag, names, how, bend, said) in [
+        (
+            "why-stored",
+            ["in/game.pkg"],
+            stored,
+            false,
+            "installs from the archive: every package is only stored there",
+        ),
+        (
+            "why-packed",
+            ["in/game.pkg"],
+            packed,
+            false,
+            "unpacks first: game.pkg: compressed",
+        ),
+        (
+            "why-bent",
+            ["in/game.pkg"],
+            stored,
+            true,
+            "unpacks first: game.pkg: its checksum differs from the archive's",
+        ),
+        (
+            "why-part",
+            ["in/Game_0.pkg"],
+            stored,
+            false,
+            "unpacks first: Game_0.pkg is a part of a package in parts",
+        ),
+    ] {
+        let dir = scratch(tag);
+        let path = zip_world(&dir, &names, how);
+        if bend {
+            let mut b = std::fs::read(&path).unwrap();
+            let at = b.len() / 2;
+            b[at] ^= 0xff;
+            std::fs::write(&path, b).unwrap();
+        }
+        let world = Arc::new(Mutex::new(World {
+            folder: Some(dir.clone()),
+            names: names.iter().map(|n| n.to_string()).collect(),
+            ..World::default()
+        }));
+        let e = engine(&dir, &world, true);
+        e.add(&["Set.zip"], true).await;
+        e.state("done").await;
+        let (_, steps, _) = steps_of(&e);
+        assert!(steps.iter().any(|s| s.contains(said)), "{tag}: {steps:#?}");
+    }
+    // The PS5 could not fetch it from the archive: said, and then why it is unpacked.
+    let dir = scratch("why-refused");
+    zip_world(&dir, &["in/game.pkg"], stored);
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: vec!["in/game.pkg".to_string()],
+        refuses_in_place: true,
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    e.add(&["Set.zip"], true).await;
+    e.state("done").await;
+    let (_, steps, _) = steps_of(&e);
+    let has = |words: &str| steps.iter().any(|s| s.contains(words));
+    assert!(has("game.pkg: refused (stream_unreachable): the PS5 fetched nothing: put back, to be unpacked"), "{steps:#?}");
+    assert!(
+        has("the PS5 could not fetch a package from the archive (no way back): unpacks it instead"),
+        "{steps:#?}"
+    );
+    assert!(
+        has("every package installed: the unpacked copy was deleted from the PS5"),
+        "{steps:#?}"
+    );
+}
+
+/// The wait for the PS5 is one step when it starts and one when it ends, however long it lasts;
+/// a cancel, a retry and what a restart found are steps too.
+#[tokio::test]
+async fn the_wait_for_the_ps5_a_cancel_a_retry_and_a_restart_are_steps() {
+    let dir = scratch("steps-wait");
+    let world: Arc<Mutex<World>> = Default::default();
+    let e = engine(&dir, &world, false);
+    let list = e.add(&PARTS, true).await;
+    e.state("waiting_console").await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    e.on.store(true, Ordering::SeqCst);
+    e.state("done").await;
+    let (_, steps, _) = steps_of(&e);
+    let count = |words: &str| steps.iter().filter(|s| s.contains(words)).count();
+    assert_eq!(count("waits for the PS5"), 1, "{steps:#?}");
+    assert_eq!(count("the PS5 answers again"), 1, "{steps:#?}");
+    assert_eq!(
+        count("added for 192.0.2.77: 2 link(s), install=true, unpacks to internal storage"),
+        1,
+        "{steps:#?}"
+    );
+    e.act(&list, "retry", json!({})).await;
+    e.act(&list, "cancel", json!({})).await;
+    e.until(|l| l["active"] == false).await;
+    let (_, steps, _) = steps_of(&e);
+    assert!(
+        steps.iter().any(|s| s.starts_with("retry: the whole list")),
+        "{steps:#?}"
+    );
+    assert!(
+        steps.iter().any(|s| s == "cancel: the whole list"),
+        "{steps:#?}"
+    );
+    // No more than the last forty are kept.
+    assert!(steps.len() <= 40, "{}", steps.len());
+    // A restart: what it found is the list's first step afterwards.
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().hold_downloads = true;
+    let dir = scratch("steps-restart");
+    let (d, w) = (dir.clone(), world.clone());
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let e = engine(&d, &w, true);
+            e.add(&PARTS, true).await;
+            e.until(|l| l["links"][0]["status"] == "running" && l["links"][0]["path"].is_string())
+                .await;
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+    })
+    .await
+    .unwrap();
+    world.lock().unwrap().hold_downloads = false;
+    let later = engine(&dir, &world, true);
+    later.state("done").await;
+    let (_, steps, _) = steps_of(&later);
+    assert!(
+        steps[0]
+            .starts_with("after a restart: 1 that ran go on, 0 that someone stopped stay stopped"),
+        "{steps:#?}"
+    );
 }
