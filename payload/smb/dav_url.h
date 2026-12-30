@@ -10,6 +10,7 @@
 #define DAV_URL_HOST_MAX 256u
 #define DAV_URL_EINVAL (-1)
 #define DAV_URL_ETOOLONG (-2)
+#define DAV_URL_ENOMEM (-3)
 
 typedef struct {
     int https;
@@ -27,7 +28,8 @@ enum {
     DAV_URL_FOLLOW = 1,
     DAV_URL_REDIRECT_BAD = -1,
     DAV_URL_REDIRECT_TOO_LONG = -2,
-    DAV_URL_REDIRECT_DOWNGRADE = -3
+    DAV_URL_REDIRECT_DOWNGRADE = -3,
+    DAV_URL_REDIRECT_NOMEM = -4
 };
 
 #define DAV_URL_MAX_REDIRECTS 10u
@@ -43,11 +45,16 @@ int dav_origin_host_header(const dav_origin_t *origin, char *out, size_t cap);
 /* Make a URL from an already-normalized origin and an origin-form target. */
 int dav_url_init(dav_url_t *out, const dav_origin_t *origin, const char *target);
 
+/* A dav_url_t is 8 KiB: keep it off small stacks (a thread's default stack on the PS5 is 64 KiB).
+ * The two functions below work in a heap copy of that size, freed before they return;
+ * DAV_URL_ENOMEM / DAV_URL_REDIRECT_NOMEM when there is no memory for it. */
+
 /* Resolve an HTTP Location reference against a URL (RFC 3986 section 5).
  * Supported references are absolute http/https URLs, scheme-relative URLs,
  * absolute paths, relative paths and query/fragment references.  Userinfo is
  * rejected.  A fragment is removed; path dot segments are normalized; all
- * other path/query bytes are copied verbatim.  out may alias base. */
+ * other path/query bytes are copied verbatim.  out may alias base, and is left
+ * as it was on an error. */
 int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out);
 
 /* Decide whether an HTTP status is a followable redirect (301, 302, 303,

@@ -1,6 +1,7 @@
 #include "dav_url.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int lower_ascii(int c) {
@@ -233,41 +234,44 @@ static int remove_dot_segments(char *path) {
     return w ? 0 : DAV_URL_EINVAL;
 }
 
-static int build_target(dav_url_t *out, const dav_origin_t *origin,
-                        const char *path, size_t path_len,
-                        const char *query, size_t query_len) {
-    char work[DAV_URL_MAX];
+/* The URL of `origin` with the path `pre` + `path` (dot segments removed) and `query` into *out.
+ * Written straight into *out, which holds none of the inputs: a target is 8 KiB, and nothing of
+ * that size goes on a stack here (a stream install's reader thread resolves redirects). On an
+ * error *out is left half written. */
+static int build_into(dav_url_t *out, const dav_origin_t *origin, const char *pre, size_t pre_len,
+                      const char *path, size_t path_len, const char *query, size_t query_len) {
     size_t final_len;
-    if (!path_len) {
+    if (!pre_len && !path_len) {
         path = "/";
         path_len = 1;
     }
-    if (path_len >= sizeof work || query_len >= DAV_URL_MAX) return DAV_URL_ETOOLONG;
+    if (pre_len >= DAV_URL_MAX || path_len >= DAV_URL_MAX || pre_len + path_len >= DAV_URL_MAX ||
+        query_len >= DAV_URL_MAX)
+        return DAV_URL_ETOOLONG;
     if (query_len && (!query || query[0] != '?')) return DAV_URL_EINVAL;
-    if (path[0] != '/') return DAV_URL_EINVAL;
-    memcpy(work, path, path_len);
-    work[path_len] = '\0';
-    if (remove_dot_segments(work)) return DAV_URL_EINVAL;
-    final_len = strlen(work);
-    if (final_len > DAV_URL_MAX - 1u - query_len) return DAV_URL_ETOOLONG;
+    if ((pre_len ? pre[0] : path[0]) != '/') return DAV_URL_EINVAL;
     memset(out, 0, sizeof *out);
     out->origin = *origin;
-    memcpy(out->target, work, final_len);
+    if (pre_len) memcpy(out->target, pre, pre_len);
+    if (path_len) memcpy(out->target + pre_len, path, path_len);
+    out->target[pre_len + path_len] = '\0';
+    if (remove_dot_segments(out->target)) return DAV_URL_EINVAL;
+    final_len = strlen(out->target);
+    if (final_len > DAV_URL_MAX - 1u - query_len) return DAV_URL_ETOOLONG;
     if (query_len) memcpy(out->target + final_len, query, query_len);
     out->target[final_len + query_len] = '\0';
     return 0;
 }
 
-int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out) {
+/* dav_url_resolve into an *out that is not `base` (and holds nothing of `location`). */
+static int resolve_into(const dav_url_t *base, const char *location, dav_url_t *out) {
     const char *s = location, *q = NULL;
     const char *base_path, *base_query;
     size_t len = 0, base_path_len;
     size_t pos = 0, path_len, query_len = 0, i;
     int authority = 0, rc;
     dav_origin_t origin;
-    dav_url_t next;
 
-    if (!base || !location || !out) return DAV_URL_EINVAL;
     while (s[len] && s[len] != '#') len++;
     for (i = 0; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
@@ -276,7 +280,7 @@ int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out)
     /* A fragment-only (or empty) reference names the current resource.  The
      * request path and query stay byte-for-byte unchanged. */
     if (!len) {
-        if (out != base) *out = *base;
+        *out = *base;
         return base->target[0] == '/' ? 0 : DAV_URL_EINVAL;
     }
 
@@ -306,20 +310,20 @@ int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out)
         while (end < len && s[end] != '/' && s[end] != '?') end++;
         rc = parse_authority(s + pos, end - pos, origin.https, &origin);
         if (rc) return rc;
-        if (end == len) return build_target(out, &origin, "/", 1, NULL, 0);
-        if (s[end] == '?') return build_target(out, &origin, "/", 1, s + end, len - end);
+        if (end == len) return build_into(out, &origin, NULL, 0, "/", 1, NULL, 0);
+        if (s[end] == '?') return build_into(out, &origin, NULL, 0, "/", 1, s + end, len - end);
         q = memchr(s + end, '?', len - end);
         path_len = q ? (size_t)(q - (s + end)) : len - end;
         query_len = q ? len - (size_t)(q - s) : 0;
-        return build_target(out, &origin, s + end, path_len, q, query_len);
+        return build_into(out, &origin, NULL, 0, s + end, path_len, q, query_len);
     }
 
-    if (s[0] == '?') return build_target(out, &origin, base_path, base_path_len, s, len);
+    if (s[0] == '?') return build_into(out, &origin, NULL, 0, base_path, base_path_len, s, len);
     if (s[0] == '/') {
         q = memchr(s, '?', len);
         path_len = q ? (size_t)(q - s) : len;
         query_len = q ? len - (size_t)(q - s) : 0;
-        return build_target(out, &origin, s, path_len, q, query_len);
+        return build_into(out, &origin, NULL, 0, s, path_len, q, query_len);
     }
 
     /* Non-empty relative path: merge with the base's directory. */
@@ -327,39 +331,46 @@ int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out)
     path_len = q ? (size_t)(q - s) : len;
     if (!path_len) return DAV_URL_EINVAL;
     {
-        char merged[DAV_URL_MAX];
         size_t prefix_len = 0;
         for (i = 0; i < base_path_len; i++) if (base_path[i] == '/') prefix_len = i + 1;
-        if (!prefix_len) prefix_len = 1;
-        if (prefix_len + path_len >= sizeof merged) return DAV_URL_ETOOLONG;
-        if (prefix_len == 1 && (!base_path_len || base_path[0] != '/')) {
-            merged[0] = '/';
-        } else {
-            memcpy(merged, base_path, prefix_len);
-        }
-        memcpy(merged + prefix_len, s, path_len);
-        merged[prefix_len + path_len] = '\0';
         query_len = q ? len - (size_t)(q - s) : 0;
-        rc = build_target(&next, &origin, merged, prefix_len + path_len, q, query_len);
+        /* a base path with no slash in it (never one this module made): "/" stands for its folder */
+        if (!prefix_len) return build_into(out, &origin, "/", 1, s, path_len, q, query_len);
+        return build_into(out, &origin, base_path, prefix_len, s, path_len, q, query_len);
     }
-    if (rc) return rc;
-    *out = next;
-    return 0;
+}
+
+int dav_url_resolve(const dav_url_t *base, const char *location, dav_url_t *out) {
+    dav_url_t *next;
+    int rc;
+    if (!base || !location || !out) return DAV_URL_EINVAL;
+    /* `out` may be `base`, and stays as it was on an error: resolved beside them, then copied. */
+    next = malloc(sizeof *next);
+    if (!next) return DAV_URL_ENOMEM;
+    rc = resolve_into(base, location, next);
+    if (rc == 0) *out = *next;
+    free(next);
+    return rc;
 }
 
 int dav_url_redirect(const dav_url_t *from, int status, const char *location, dav_url_t *out) {
-    dav_url_t next;
+    dav_url_t *next;
     int rc;
     if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
         return DAV_URL_NOT_REDIRECT;
     if (!from || !location || !location[0] || !out) return DAV_URL_REDIRECT_BAD;
-    rc = dav_url_resolve(from, location, &next);
-    if (rc == DAV_URL_EINVAL) return DAV_URL_REDIRECT_BAD;
-    if (rc == DAV_URL_ETOOLONG) return DAV_URL_REDIRECT_TOO_LONG;
-    if (rc) return DAV_URL_REDIRECT_BAD;
-    if (from->origin.https && !next.origin.https) return DAV_URL_REDIRECT_DOWNGRADE;
-    *out = next;
-    return DAV_URL_FOLLOW;
+    next = malloc(sizeof *next);
+    if (!next) return DAV_URL_REDIRECT_NOMEM;
+    rc = resolve_into(from, location, next);
+    if (rc == DAV_URL_ETOOLONG) rc = DAV_URL_REDIRECT_TOO_LONG;
+    else if (rc) rc = DAV_URL_REDIRECT_BAD;
+    else if (from->origin.https && !next->origin.https) rc = DAV_URL_REDIRECT_DOWNGRADE;
+    else {
+        *out = *next;
+        rc = DAV_URL_FOLLOW;
+    }
+    free(next);
+    return rc;
 }
 
 int dav_url_method_may_cross_origin(const char *method) {

@@ -1291,12 +1291,17 @@ test-payload: payload check-elfldr
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest
 	@echo "✓ MLSD, Unix and Windows listings from real servers, passive replies, FEAT and PWD read right; random lines are refused safely"
 	@$(MAKE) --no-print-directory $(BEARSSL_HOST_LIB)
-	@echo "Running TLS fingerprint and certificate-name self-test and fuzz loop (host build, ASan + UBSan)..."
+	@echo "Running the rule for where a WebDAV redirect may lead (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/smb -o $(SELFTEST_DIR)/ps5upload-net-scope-selftest $(PAYLOAD_DIR)/tests/net_scope_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-net-scope-selftest
+	@echo "Running TLS fingerprint, certificate-name and connection address self-test and fuzz loop (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
-		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-DNIO_SELFTEST -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
 	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "✓ a redirect never connects to loopback, and from a server on the internet never to an address at home, whichever address of a name it is"
 	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
@@ -1321,6 +1326,25 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-auth-selftest
 	@echo "✓ HTTP answers, WebDAV listings from real servers and Digest sign-in (RFC vectors) read right; random input is refused safely"
+	@echo "Running WebDAV redirect URL self-test and fuzz loop (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-o $(SELFTEST_DIR)/ps5upload-dav-url-selftest $(PAYLOAD_DIR)/tests/dav_url_selftest.c $(PAYLOAD_DIR)/smb/dav_url.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dav-url-selftest
+	@echo "Running WebDAV User-Agent self-test (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-user-agent-selftest $(PAYLOAD_DIR)/tests/user_agent_selftest.c $(PAYLOAD_DIR)/smb/smbd_json.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-user-agent-selftest
+	@echo "Running the WebDAV client against fake servers (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-DNIO_SELFTEST -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc -I$(PAYLOAD_DIR)/third_party/yxml \
+		-o $(SELFTEST_DIR)/ps5upload-davfs-selftest $(PAYLOAD_DIR)/tests/davfs_selftest.c $(PAYLOAD_DIR)/smb/davfs.c \
+		$(PAYLOAD_DIR)/smb/dav_url.c $(PAYLOAD_DIR)/smb/dav_xml.c $(PAYLOAD_DIR)/smb/http_auth.c $(PAYLOAD_DIR)/smb/nio.c \
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/src/http1.c $(SELFTEST_DIR)/yxml-asan.o $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-davfs-selftest
+	@echo "✓ a read a WebDAV server sends on arrives whole and never reaches loopback or, from the internet, the home network; a folder that moved says where instead of listing as empty"
+	@echo "Checking the WebDAV client's stack frames (the PS5 build's compiler and flags)..."
+	@$(MAKE) --no-print-directory -C $(PAYLOAD_DIR)/smb frame-check
 	@echo "Running game library scan self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \

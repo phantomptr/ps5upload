@@ -164,6 +164,22 @@ static void test_rfc3986(void) {
     check_url(&alias, 0, 80, "a", "/b/g?x=a%2Fb");
     CHECK(!dav_url_resolve(&alias, "..", &alias));
     check_url(&alias, 0, 80, "a", "/");
+
+    /* A reference that does not resolve leaves `out` as it was, also when it is the base: the
+     * resolving is done beside them (on the heap: a URL is 8 KiB, too much for a small stack). */
+    alias = base;
+    CHECK(dav_url_resolve(&alias, "ftp://host/x", &alias) == DAV_URL_EINVAL);
+    check_url(&alias, 0, 80, "a", rfc_base_target);
+    CHECK(dav_url_resolve(&alias, "http://a:0/", &alias) == DAV_URL_EINVAL);
+    check_url(&alias, 0, 80, "a", rfc_base_target);
+    memset(&out, 0x5a, sizeof out);
+    CHECK(dav_url_resolve(&base, "//user@host/x", &out) == DAV_URL_EINVAL);
+    CHECK((unsigned char)out.target[0] == 0x5a && (unsigned char)out.origin.host[0] == 0x5a);
+    alias = base;
+    CHECK(dav_url_redirect(&alias, 302, "ftp://host/x", &alias) == DAV_URL_REDIRECT_BAD);
+    check_url(&alias, 0, 80, "a", rfc_base_target);
+    CHECK(dav_url_redirect(&alias, 200, "/elsewhere", &alias) == DAV_URL_NOT_REDIRECT);
+    check_url(&alias, 0, 80, "a", rfc_base_target);
 }
 
 static void test_signed_and_cross_origin(void) {

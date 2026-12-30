@@ -18,6 +18,7 @@
 
 #include "bearssl.h"
 #include "dl_roots.h"
+#include "net_scope.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -193,8 +194,13 @@ struct nio {
     int eof;      /* the peer closed TCP */
     int resumed;
     int tls_err;  /* BearSSL engine error for diagnostics (BR_ERR_OK when none) */
+    int home;     /* connected to an address at home (net_scope_home) */
     tls_t *tls;
 };
+
+#ifdef NIO_SELFTEST
+int (*nio_selftest_stand_in)(uint16_t port, net_addr_t *as, int *own);
+#endif
 
 static long long now_ms(void) {
     struct timeval tv;
@@ -296,35 +302,120 @@ static int connect_addr(nio_t *c, const struct sockaddr *sa, socklen_t sl) {
     return soerr == ETIMEDOUT ? XE_TIMEOUT : XE_UNREACHABLE;
 }
 
-int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel) {
-    struct addrinfo hints, *res = NULL, *a;
-    char ps[8];
-    nio_t *c;
-    int rc = XE_UNREACHABLE, tries = 0;
-    *out = NULL;
-    c = calloc(1, sizeof *c);
-    if (!c) return XE_NOMEM;
-    c->fd = -1;
-    c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000;
-    c->cancel = cancel;
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICSERV;
-    snprintf(ps, sizeof ps, "%u", (unsigned)port);
-    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) {
-        free(c);
-        return XE_UNREACHABLE;
+/* ---- where a connection may be made to (net_scope.h) ---- */
+
+/* The IP address (and port, host order) in a socket address. 0, or -1 for another family. */
+static int addr_of(const struct sockaddr *sa, socklen_t sl, net_addr_t *out, uint16_t *port) {
+    memset(out, 0, sizeof *out);
+    if (sa->sa_family == AF_INET && sl >= (socklen_t)sizeof(struct sockaddr_in)) {
+        struct sockaddr_in in;
+        memcpy(&in, sa, sizeof in);
+        memcpy(out->a, &in.sin_addr, 4);
+        *port = ntohs(in.sin_port);
+        return 0;
     }
+    if (sa->sa_family == AF_INET6 && sl >= (socklen_t)sizeof(struct sockaddr_in6)) {
+        struct sockaddr_in6 in6;
+        memcpy(&in6, sa, sizeof in6);
+        out->v6 = 1;
+        memcpy(out->a, &in6.sin6_addr, 16);
+        *port = ntohs(in6.sin6_port);
+        return 0;
+    }
+    return -1;
+}
+
+int nio_self(const nio_t *c) {
+    struct sockaddr_storage here, there;
+    socklen_t hl = sizeof here, tl = sizeof there;
+    net_addr_t a, b;
+    uint16_t pa, pb;
+    if (c->fd < 0) return 0;
+    if (getsockname(c->fd, (struct sockaddr *)&here, &hl) != 0) return 0;
+    if (getpeername(c->fd, (struct sockaddr *)&there, &tl) != 0) return 0;
+    if (addr_of((const struct sockaddr *)&here, hl, &a, &pa) != 0) return 0;
+    if (addr_of((const struct sockaddr *)&there, tl, &b, &pb) != 0) return 0;
+    return net_addr_same(&a, &b);
+}
+
+/* Ends a connection that must not be used with a reset, not a FIN: to a program that reads until
+ * the end of its input (the console's ELF loader), a FIN says "that was all of it". */
+static void drop_reset(nio_t *c) {
+    struct linger lg;
+    lg.l_onoff = 1;
+    lg.l_linger = 0;
+    (void)setsockopt(c->fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+    close(c->fd);
+    c->fd = -1;
+}
+
+/* Connects `c` to the first address of `res` that answers, trying at most four. An address `reach`
+ * does not allow is never tried, and is not one of the four; *turned (may be NULL) counts them. */
+static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach, int *turned) {
+    const struct addrinfo *a;
+    int rc = XE_UNREACHABLE, tries = 0, no = 0;
+    int home = reach == NIO_TO_HOME;
     for (a = res; a && tries < 4; a = a->ai_next) {
-        if (a->ai_family != AF_INET && a->ai_family != AF_INET6) continue;
+        net_addr_t to;
+        net_scope_t sc = NET_SCOPE_PUBLIC;
+        uint16_t port = 0;
+        int known, stood = 0, stood_own = 0, own = 0;
+        if ((a->ai_family != AF_INET && a->ai_family != AF_INET6) || !a->ai_addr) continue;
+        known = addr_of(a->ai_addr, a->ai_addrlen, &to, &port) == 0;
+        if (known) {
+#ifdef NIO_SELFTEST
+            if (nio_selftest_stand_in && net_scope_of(&to) == NET_SCOPE_LOOPBACK)
+                stood = nio_selftest_stand_in(port, &to, &stood_own);
+#endif
+            sc = net_scope_of(&to);
+        }
+        /* an address that cannot be read cannot be judged: tried for the saved server only */
+        if (reach != NIO_TO_ANY && (!known || !net_hop_allowed(sc, 0, home))) {
+            no++;
+            continue;
+        }
         tries++;
         rc = connect_addr(c, a->ai_addr, a->ai_addrlen);
-        if (rc == 0 || rc == XE_CANCELLED) break;
+        if (rc == 0) {
+            /* Whether a public address is this console's own shows only now: both ends of the
+             * connection have it. Nothing has been sent yet. */
+            if (stood) own = stood_own;
+            else if (known && sc == NET_SCOPE_PUBLIC) own = nio_self(c);
+            if (reach != NIO_TO_ANY && !net_hop_allowed(sc, own, home)) {
+                drop_reset(c);
+                no++;
+                rc = XE_UNREACHABLE;
+                continue;
+            }
+            c->home = known && net_scope_home(sc, own);
+            break;
+        }
+        if (rc == XE_CANCELLED) break;
         if (c->fd >= 0) close(c->fd);
         c->fd = -1;
     }
-    freeaddrinfo(res);
+    if (turned) *turned = no;
+    return rc;
+}
+
+static nio_t *nio_new(int timeout_ms, const volatile int *cancel) {
+    nio_t *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    c->fd = -1;
+    c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000;
+    c->cancel = cancel;
+    return c;
+}
+
+int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, const volatile int *cancel,
+                      nio_reach_t reach, int *turned) {
+    nio_t *c;
+    int rc;
+    *out = NULL;
+    if (turned) *turned = 0;
+    c = nio_new(timeout_ms, cancel);
+    if (!c) return XE_NOMEM;
+    rc = connect_list(c, res, reach, turned);
     if (rc != 0) {
         nio_close(c);
         return rc;
@@ -332,6 +423,30 @@ int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, co
     *out = c;
     return 0;
 }
+
+int nio_connect_to(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel,
+                   nio_reach_t reach, int *turned) {
+    struct addrinfo hints, *res = NULL;
+    char ps[8];
+    int rc;
+    *out = NULL;
+    if (turned) *turned = 0;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    snprintf(ps, sizeof ps, "%u", (unsigned)port);
+    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) return XE_UNREACHABLE;
+    rc = nio_connect_addrs(out, res, timeout_ms, cancel, reach, turned);
+    freeaddrinfo(res);
+    return rc;
+}
+
+int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel) {
+    return nio_connect_to(out, host, port, timeout_ms, cancel, NIO_TO_ANY, NULL);
+}
+
+int nio_home(const nio_t *c) { return c->home; }
 
 int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs_cert_t *cert) {
     unsigned char seed[32];

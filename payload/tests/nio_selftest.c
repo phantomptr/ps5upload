@@ -1,7 +1,16 @@
 /* Host self-test for the pure parts of payload/smb/nio.c: base64, the certificate fingerprint (the
  * desktop app's "SHA256:<base64 no pad>" of the DER, engine remote/host_key.rs), and the names and
  * expiry read from a certificate for the trust prompt; then a fuzz loop over mutated certificates
- * (ASan + UBSan under `make test-payload`). */
+ * (ASan + UBSan under `make test-payload`).
+ *
+ * And which addresses a connection may be made to (nio_connect_to, net_scope.h): the rule is
+ * applied to every address a name leads to, as it is about to be connected to. Everything here
+ * listens on 127.0.0.1; built with NIO_SELFTEST, a listener can stand for a server on the internet
+ * or at home (nio_selftest_stand_in). */
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -211,6 +220,232 @@ static void test_public_rejects_self_signed(void) {
     close(ls);
 }
 
+/* ---- where a connection may be made to ---- */
+
+/* A listener on 127.0.0.1 (a port the system picks): its descriptor, or -1. */
+static int listen_local(uint16_t *port) {
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    int one = 1, ls = socket(AF_INET, SOCK_STREAM, 0);
+    if (ls < 0) return -1;
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    (void)setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof sa) != 0 || listen(ls, 8) != 0 ||
+        getsockname(ls, (struct sockaddr *)&sa, &len) != 0 || fcntl(ls, F_SETFL, O_NONBLOCK) != 0) {
+        close(ls);
+        return -1;
+    }
+    *port = ntohs(sa.sin_port);
+    return ls;
+}
+
+/* A connection waiting on the listener, taken off it: its descriptor, or -1 when there is none.
+ * One that was made is there by the time connect() returned, so nothing is waited for. */
+static int waiting(int ls) { return accept(ls, NULL, NULL); }
+
+/* The listeners that stand for another address, by port (0: unused). */
+static struct {
+    uint16_t port;
+    const char *as;
+    int own;
+} g_stand[4];
+
+static int stand_in(uint16_t port, net_addr_t *as, int *own) {
+    size_t i;
+    for (i = 0; i < sizeof g_stand / sizeof g_stand[0]; i++) {
+        if (!g_stand[i].port || g_stand[i].port != port) continue;
+        memset(as, 0, sizeof *as);
+        if (strchr(g_stand[i].as, ':')) {
+            as->v6 = 1;
+            if (inet_pton(AF_INET6, g_stand[i].as, as->a) != 1) return 0;
+        } else if (inet_pton(AF_INET, g_stand[i].as, as->a) != 1) {
+            return 0;
+        }
+        *own = g_stand[i].own;
+        return 1;
+    }
+    return 0;
+}
+
+/* A resolver's answer of two IPv4 addresses on 127.0.0.1, in this order. */
+static void two_addresses(struct addrinfo ai[2], struct sockaddr_in sa[2], uint16_t first, uint16_t second) {
+    int i;
+    memset(ai, 0, 2 * sizeof ai[0]);
+    memset(sa, 0, 2 * sizeof sa[0]);
+    for (i = 0; i < 2; i++) {
+        sa[i].sin_family = AF_INET;
+        sa[i].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        sa[i].sin_port = htons(i == 0 ? first : second);
+        ai[i].ai_family = AF_INET;
+        ai[i].ai_socktype = SOCK_STREAM;
+        ai[i].ai_addr = (struct sockaddr *)&sa[i];
+        ai[i].ai_addrlen = sizeof sa[i];
+    }
+    ai[0].ai_next = &ai[1];
+}
+
+static void test_reach(void) {
+    static const char *const loopback_names[] = {"127.0.0.1", "localhost", "127.1", "2130706433", "0x7f.0.0.1",
+                                                 "::ffff:127.0.0.1"};
+    uint16_t lp = 0, pub = 0, nas = 0, mine = 0, gone = 0;
+    int ll = listen_local(&lp), lpub = listen_local(&pub), lnas = listen_local(&nas), lmine = listen_local(&mine);
+    int lgone = listen_local(&gone), turned = -1, fd, rc;
+    nio_t *c = NULL;
+    size_t i;
+    CHECK(ll >= 0 && lpub >= 0 && lnas >= 0 && lmine >= 0 && lgone >= 0);
+    if (ll < 0 || lpub < 0 || lnas < 0 || lmine < 0 || lgone < 0) return;
+    close(lgone); /* a server that does not answer: its port refuses at once */
+    g_stand[0].port = pub;
+    g_stand[0].as = "203.0.113.9"; /* a server on the internet */
+    g_stand[1].port = nas;
+    g_stand[1].as = "192.168.1.20"; /* a NAS at home */
+    g_stand[2].port = mine;
+    g_stand[2].as = "198.51.100.7"; /* the console's own address on the internet */
+    g_stand[2].own = 1;
+    g_stand[3].port = gone;
+    g_stand[3].as = "203.0.113.10";
+    nio_selftest_stand_in = stand_in;
+
+    /* The saved server itself is not judged: it is the address the person typed. */
+    CHECK(nio_connect(&c, "127.0.0.1", lp, 2000, NULL) == 0);
+    if (c) {
+        CHECK(nio_home(c) == 1); /* loopback is at home */
+        CHECK(nio_self(c) == 1); /* both ends are 127.0.0.1 */
+        nio_close(c);
+        c = NULL;
+    }
+    fd = waiting(ll);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+
+    /* A redirect never leads to loopback, from a server at home or on the internet, however the
+     * address is written and whatever name leads to it. No connection is even started. */
+    for (i = 0; i < sizeof loopback_names / sizeof loopback_names[0]; i++) {
+        nio_reach_t reach;
+        for (reach = NIO_TO_PUBLIC; reach <= NIO_TO_HOME; reach++) {
+            turned = -1;
+            rc = nio_connect_to(&c, loopback_names[i], lp, 2000, NULL, reach, &turned);
+            if (rc == 0 || c) fprintf(stderr, "  connected to %s as a redirect (reach %d)\n", loopback_names[i], (int)reach);
+            CHECK(rc != 0 && c == NULL);
+            if (c) {
+                nio_close(c);
+                c = NULL;
+            }
+            fd = waiting(ll);
+            CHECK(fd < 0);
+            if (fd >= 0) close(fd);
+        }
+    }
+    /* where the name did resolve, the rule is what turned it away */
+    turned = -1;
+    CHECK(nio_connect_to(&c, "127.0.0.1", lp, 2000, NULL, NIO_TO_HOME, &turned) == XE_UNREACHABLE && turned == 1);
+    turned = -1;
+    CHECK(nio_connect_to(&c, "localhost", lp, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned >= 1);
+
+    /* A server on the internet: reached from either kind of server, and it is not at home. */
+    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 0);
+    if (c) {
+        CHECK(nio_home(c) == 0);
+        nio_close(c);
+        c = NULL;
+    }
+    CHECK(nio_connect_to(&c, "127.0.0.1", pub, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned == 0);
+    if (c) nio_close(c);
+    c = NULL;
+    while ((fd = waiting(lpub)) >= 0) close(fd);
+
+    /* A NAS at home: only from a server at home. */
+    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned == 1);
+    CHECK(c == NULL);
+    fd = waiting(lnas);
+    CHECK(fd < 0);
+    if (fd >= 0) close(fd);
+    CHECK(nio_connect_to(&c, "127.0.0.1", nas, 2000, NULL, NIO_TO_HOME, &turned) == 0 && turned == 0);
+    if (c) {
+        CHECK(nio_home(c) == 1);
+        nio_close(c);
+        c = NULL;
+    }
+    fd = waiting(lnas);
+    CHECK(fd >= 0);
+    if (fd >= 0) close(fd);
+
+    /* The console's own address on the internet. That it is the console's own shows only once the
+     * connection is made (both ends have it): it is dropped at once with nothing sent, by a reset
+     * (to the console's loader, an ordinary close would mean "that was all of it"). */
+    CHECK(nio_connect_to(&c, "127.0.0.1", mine, 2000, NULL, NIO_TO_PUBLIC, &turned) == XE_UNREACHABLE && turned == 1);
+    CHECK(c == NULL);
+    fd = waiting(lmine);
+    if (fd >= 0) { /* the system may also have thrown the reset connection away before it was taken */
+        char b[8];
+        struct pollfd pf = {fd, POLLIN, 0};
+        ssize_t n = -1;
+        errno = 0;
+        if (poll(&pf, 1, 2000) > 0) n = recv(fd, b, sizeof b, 0);
+        CHECK(n < 0 && errno == ECONNRESET); /* never a byte, and not an ordinary end */
+        close(fd);
+    }
+    CHECK(nio_connect_to(&c, "127.0.0.1", mine, 2000, NULL, NIO_TO_HOME, &turned) == 0);
+    if (c) {
+        CHECK(nio_home(c) == 1); /* the console's own address is at home */
+        nio_close(c);
+        c = NULL;
+    }
+    while ((fd = waiting(lmine)) >= 0) close(fd);
+
+    /* A name with a public and a loopback address, in both orders: the public one is connected to,
+     * the loopback one never is. */
+    {
+        struct addrinfo ai[2];
+        struct sockaddr_in sa[2];
+        two_addresses(ai, sa, pub, lp);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 0);
+        if (c) nio_close(c);
+        c = NULL;
+        two_addresses(ai, sa, lp, pub);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) == 0 && turned == 1);
+        if (c) nio_close(c);
+        c = NULL;
+        fd = waiting(ll);
+        CHECK(fd < 0);
+        if (fd >= 0) close(fd);
+        while ((fd = waiting(lpub)) >= 0) close(fd);
+        /* its public address does not answer: the loopback one is still not tried instead */
+        two_addresses(ai, sa, gone, lp);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned == 1);
+        CHECK(c == NULL);
+        two_addresses(ai, sa, gone, lp);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_HOME, &turned) != 0 && turned == 1);
+        CHECK(c == NULL);
+        fd = waiting(ll);
+        CHECK(fd < 0);
+        if (fd >= 0) close(fd);
+        /* a public and a home address, from a server on the internet: the home one is left alone */
+        two_addresses(ai, sa, gone, nas);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_PUBLIC, &turned) != 0 && turned == 1);
+        CHECK(c == NULL);
+        fd = waiting(lnas);
+        CHECK(fd < 0);
+        if (fd >= 0) close(fd);
+        /* the saved server: every address is tried, as before */
+        two_addresses(ai, sa, gone, lp);
+        CHECK(nio_connect_addrs(&c, ai, 2000, NULL, NIO_TO_ANY, &turned) == 0 && turned == 0);
+        if (c) nio_close(c);
+        c = NULL;
+        fd = waiting(ll);
+        CHECK(fd >= 0);
+        if (fd >= 0) close(fd);
+    }
+    nio_selftest_stand_in = NULL;
+    memset(g_stand, 0, sizeof g_stand);
+    close(ll);
+    close(lpub);
+    close(lnas);
+    close(lmine);
+}
+
 int main(void) {
     char out[RFS_FP_MAX], b64[64], subj[128], iss[128];
     int64_t na;
@@ -229,6 +464,7 @@ int main(void) {
     CHECK(nio_cert_info(CERT, 10, subj, sizeof subj, iss, sizeof iss, &na) == -1 && !subj[0] && na == 0);
     test_public_requires_hostname();
     test_public_rejects_self_signed();
+    test_reach();
     for (k = 0; k < 200000 && !failures; k++) {
         size_t n = sizeof CERT, i;
         memcpy(buf, CERT, n);
