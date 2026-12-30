@@ -812,13 +812,22 @@ impl Ctx<'_, '_> {
                 match &folder {
                     Some(path) => folders::leaf_of(path).and_then(|leaf| {
                         let _ = std::fs::remove_dir_all(tmp.join(&leaf));
-                        self.console.read_folder(host, path, tmp)?;
+                        let flag = Arc::clone(&cancel);
+                        local::stoppable(
+                            move || flag.load(Ordering::SeqCst),
+                            || self.console.read_folder(host, path, tmp),
+                        )?;
                         let id = folder_at.as_ref().map(|(id, _)| id.as_str());
                         folders::zip_copy(tmp, &leaf, &zip, path, id)
                     }),
                     None => {
                         let _ = std::fs::remove_dir_all(tmp.join(&entry.title_id));
-                        self.console.read_save(host, entry, tmp).and_then(|()| {
+                        let flag = Arc::clone(&cancel);
+                        let read = local::stoppable(
+                            move || flag.load(Ordering::SeqCst),
+                            || self.console.read_save(host, entry, tmp),
+                        );
+                        read.and_then(|()| {
                             let note = self.console.note(host, entry.user_id as u32);
                             zip_folder_noted(tmp, &entry.title_id, &zip, &note)
                                 .map_err(|e| format!("zip: {e:#}"))
@@ -828,6 +837,10 @@ impl Ctx<'_, '_> {
             };
             match read {
                 Ok(()) => break,
+                Err(e) if e == local::STOPPED && cancel.load(Ordering::SeqCst) => {
+                    run.step(i, Step::Waiting);
+                    return End::Cancelled;
+                }
                 Err(e) if console_gone(&e) => {
                     run.step(i, Step::Waiting);
                     match self.retry.read.get(tries) {

@@ -588,21 +588,84 @@ pub(crate) fn until_still(
     Ok(changed)
 }
 
+type Stop = std::rc::Rc<dyn Fn() -> bool>;
+
+thread_local! {
+    /// Whether the person stopped what this thread copies ([`stoppable`]).
+    static STOP: std::cell::RefCell<Option<Stop>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What a transfer that was ended by [`stoppable`]'s `stop` fails with.
+pub(crate) const STOPPED: &str = "cancelled";
+
+/// How long a stopped transfer gets to end, so that nothing writes into a folder being removed.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// Runs `copy` (an operation is one thread, [`save_op`]) so that a transfer it waits for is ended
+/// once `stop` says so, with the error [`STOPPED`]. A transfer waits for a PS5 that is off, so
+/// without this a Stop did nothing until the PS5 was back. For copies FROM the console only: a
+/// save that is written to one must not be cut off half-way.
+pub(crate) fn stoppable<T>(stop: impl Fn() -> bool + 'static, copy: impl FnOnce() -> T) -> T {
+    struct Before(Option<Stop>);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            let was = self.0.take();
+            STOP.with(|s| *s.borrow_mut() = was);
+        }
+    }
+    let _before = Before(STOP.with(|s| s.borrow_mut().replace(std::rc::Rc::new(stop))));
+    copy()
+}
+
+fn stop_asked() -> bool {
+    let stop = STOP.with(|s| s.borrow().clone());
+    stop.is_some_and(|stop| stop())
+}
+
 /// Waits for a transfer job to finish; the job as it ended.
 fn finished_job(job_id: &str) -> Result<Value, String> {
+    wait_for_job(
+        &|| get(&format!("/api/jobs/{job_id}")),
+        &|| {
+            let _ = post(&format!("/api/jobs/{job_id}/cancel"), json!({}));
+        },
+        Duration::from_millis(500),
+        STOP_GRACE,
+    )
+}
+
+fn wait_for_job(
+    look: &dyn Fn() -> Result<Value, String>,
+    cancel: &dyn Fn(),
+    pause: Duration,
+    grace: Duration,
+) -> Result<Value, String> {
+    let mut stopped: Option<std::time::Instant> = None;
     loop {
-        let v = get(&format!("/api/jobs/{job_id}"))?;
-        match v.get("status").and_then(Value::as_str) {
-            Some("done") => return Ok(v),
-            Some("failed") => {
-                return Err(v
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("transfer failed")
-                    .to_string())
-            }
-            _ => std::thread::sleep(Duration::from_millis(500)),
+        if stopped.is_none() && stop_asked() {
+            cancel();
+            stopped = Some(std::time::Instant::now());
         }
+        let v = match look() {
+            Err(_) if stopped.is_some() => return Err(STOPPED.into()),
+            v => v?,
+        };
+        let status = v.get("status").and_then(Value::as_str);
+        let ended = matches!(status, Some("done" | "failed" | "cancelled"));
+        if let Some(at) = stopped {
+            if ended || at.elapsed() >= grace {
+                return Err(STOPPED.into());
+            }
+        } else if status == Some("done") {
+            return Ok(v);
+        } else if ended {
+            return Err(v
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("transfer failed")
+                .to_string());
+        }
+        std::thread::sleep(pause);
     }
 }
 
@@ -3885,6 +3948,48 @@ mod still_tests {
             (Ok(vec!["b".into()]), 3)
         );
         assert_eq!(run(&[Ok(&["a"]), Err("gone")]), (Err("gone".into()), 2));
+    }
+
+    /// The PS5 lost its power while a save was copied: the transfer waits for it, and a Stop has to
+    /// end the wait all the same.
+    #[test]
+    fn a_stop_ends_the_wait_for_a_transfer_that_never_ends() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let ms = Duration::from_millis;
+        let running = || Ok(json!({ "status": "running" }));
+        let pressed = Rc::new(Cell::new(false));
+        let (looks, cancels) = (Cell::new(0), Cell::new(0));
+        let look = || {
+            looks.set(looks.get() + 1);
+            pressed.set(looks.get() >= 3);
+            match cancels.get() {
+                0 => running(),
+                _ => Ok(json!({ "status": "failed", "error": "transfer_cancelled" })),
+            }
+        };
+        let cancel = || cancels.set(cancels.get() + 1);
+        let p = pressed.clone();
+        let r = stoppable(
+            move || p.get(),
+            || wait_for_job(&look, &cancel, ms(1), ms(5000)),
+        );
+        assert_eq!((r, cancels.get()), (Err(STOPPED.into()), 1));
+
+        // One that doesn't end when told to is not waited for without end, and asked once.
+        cancels.set(0);
+        let r = stoppable(|| true, || wait_for_job(&running, &cancel, ms(1), ms(20)));
+        assert_eq!((r, cancels.get()), (Err(STOPPED.into()), 1));
+
+        // Outside, nothing is stopped: another copy on this thread runs to its end.
+        assert!(!stop_asked());
+        let done = || Ok(json!({ "status": "done" }));
+        assert!(wait_for_job(&done, &|| panic!("cancelled"), ms(1), ms(1)).is_ok());
+        for status in ["failed", "cancelled"] {
+            let ended = || Ok(json!({ "status": status, "error": "why" }));
+            let r = wait_for_job(&ended, &|| panic!("cancelled"), ms(1), ms(1));
+            assert_eq!(r, Err("why".into()));
+        }
     }
 
     #[test]

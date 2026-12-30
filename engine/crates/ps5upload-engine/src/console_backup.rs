@@ -706,7 +706,10 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
             s.total_bytes = 0;
         });
         let made = when_it_answers(TRY_AGAIN_S, &mut away, &pause, || {
-            back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(()))
+            save_backup::stoppable(
+                || stopped().is_err(),
+                || back_up_one(host, entry, &saves_dir_s, KEEP_ALL, None, &|| Ok(())),
+            )
         });
         let result = match made {
             Ok(zip) => {
