@@ -962,6 +962,107 @@ else owns, the engine names the folder, its own UID:GID and the folder's owner. 
 in the compose file to the folder's owner (`ls -ln` shows the numbers), or run
 `chown -R 65532:65532 <host folder>`. `PS5UPLOAD_DATA_DIR` does not fix this.
 
+**Q: How do I run PS5Upload on a NAS (fnOS, Synology, QNAP, Unraid, ZSpace, UGREEN)?**
+With Docker and a compose file. Any NAS that runs Docker containers for its own processor type
+(64-bit Intel, AMD or ARM) should do.
+
+**1. The compose file.** Make a folder on the NAS, and in it a file named `compose.yaml`:
+
+```yaml
+services:
+  ps5upload:
+    image: ghcr.io/phantomptr/ps5upload-engine-webui:latest
+    container_name: ps5upload
+    restart: unless-stopped
+    network_mode: host
+    # user: "1000:1000"                    # optional, see step 2
+    environment:
+      PS5UPLOAD_ALLOW_IP: "192.168.1.0/24" # your home network
+      PS5UPLOAD_BROWSE_ROOTS: "/pkgs"
+    volumes:
+      - ps5upload-data:/data
+      - ./ps5:/pkgs:ro                     # your packages and game folders
+
+volumes:
+  ps5upload-data:
+```
+
+Change `192.168.1.0/24` to your own network: if the NAS is `192.168.31.5`, write
+`192.168.31.0/24`. Then create a project from this file in your NAS's Docker app (on QNAP:
+**Container Station → Applications → Create**), or run `docker compose up -d` in the folder over
+SSH.
+
+**2. Folder permissions.** PS5Upload must be able to read the folder with your packages and to
+write to `/data`, where it keeps the key it pairs with.
+- Without a `user:` line it runs as user 65532. The `ps5upload-data` volume above fits that, and
+  your package folder must be readable for everyone.
+- Or set `user:` to the owner of your package folder: `ls -ln` in that folder shows both numbers.
+  Decide before the first start. If you change it later, `/data` still belongs to the old user:
+  the page then says that PS5Upload can't write to its data folder, and pairing fails. Run this
+  once, with your own two numbers, and restart the container:
+
+```sh
+docker run --rm --user 0 --volumes-from ps5upload alpine chown -R 1000:1000 /data/.ps5upload
+```
+
+**3. Open the page.** In a browser on the same network: `http://<the NAS's address>:19113/`. Add
+your PS5 under **Connection** and press **Send helper**.
+
+**4. Update.** In the folder with the compose file, run `docker compose pull && docker compose up -d`,
+or let your NAS's Docker app pull the newest image and create the container again. The volume
+keeps your settings. Then press **Send helper** again, so the PS5 gets the new helper too.
+
+**There is no password.** Whoever can open the page can install, delete and read files on your
+PS5. Keep it on your home network: no port forwarding on the router, and no public address through
+the NAS maker's remote access.
+
+**Q: 如何在 NAS（飞牛 fnOS、群晖、威联通、Unraid、极空间、绿联）上运行 PS5Upload？**
+用 Docker 和一个 compose 文件。只要 NAS 能运行 Docker 容器（64 位 Intel、AMD 或 ARM 处理器），一般都可以。
+
+**1. compose 文件。** 在 NAS 上新建一个文件夹，在里面创建 `compose.yaml`：
+
+```yaml
+services:
+  ps5upload:
+    image: ghcr.io/phantomptr/ps5upload-engine-webui:latest
+    container_name: ps5upload
+    restart: unless-stopped
+    network_mode: host
+    # user: "1000:1000"                    # 可选，见第 2 步
+    environment:
+      PS5UPLOAD_ALLOW_IP: "192.168.1.0/24" # 你的家庭网络
+      PS5UPLOAD_BROWSE_ROOTS: "/pkgs"
+    volumes:
+      - ps5upload-data:/data
+      - ./ps5:/pkgs:ro                     # 存放安装包和游戏的文件夹
+
+volumes:
+  ps5upload-data:
+```
+
+把 `192.168.1.0/24` 改成你自己的网段：如果 NAS 的地址是 `192.168.31.5`，就写 `192.168.31.0/24`。
+然后在 NAS 的 Docker 应用里用这个文件创建项目（威联通：**Container Station → Applications → Create**），
+或者通过 SSH 在该文件夹中运行 `docker compose up -d`。
+
+**2. 文件夹权限。** PS5Upload 需要能读取存放安装包的文件夹，并能写入 `/data`，配对用的密钥就保存在那里。
+- 不写 `user:` 时，它以用户 65532 运行。上面的 `ps5upload-data` 卷可以直接使用，但安装包文件夹必须允许所有用户读取。
+- 也可以把 `user:` 设为安装包文件夹的所有者：在该文件夹中运行 `ls -ln` 可以看到这两个数字。请在第一次启动之前决定。
+  如果以后再改，`/data` 仍属于原来的用户：页面会提示 PS5Upload 无法写入数据文件夹，配对也会失败。
+  这时运行一次下面的命令（换成你自己的两个数字），然后重启容器：
+
+```sh
+docker run --rm --user 0 --volumes-from ps5upload alpine chown -R 1000:1000 /data/.ps5upload
+```
+
+**3. 打开页面。** 在同一网络的浏览器中打开 `http://<NAS 的地址>:19113/`。在**连接**页面添加 PS5，然后点击**发送助手**。
+
+**4. 更新。** 在 compose 文件所在的文件夹运行 `docker compose pull && docker compose up -d`，
+或者在 NAS 的 Docker 应用里拉取最新镜像并重新创建容器。设置保存在卷里，不会丢失。
+更新后请再发送一次助手，这样 PS5 上的助手也会更新。
+
+**没有密码。** 能打开这个页面的人，都可以在你的 PS5 上安装、删除和读取文件。请只在家庭网络中使用：
+不要在路由器上做端口转发，也不要通过 NAS 厂商的远程访问功能把它公开到互联网。
+
 **Q: Docker says "Read-only file system" (os error 30) when I make a package or image.**
 The package is written into the Output folder, or next to the source when that is chosen, and
 that folder is mounted into the container read-only. Folder permissions on the host don't change

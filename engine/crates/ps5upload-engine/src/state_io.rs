@@ -92,6 +92,133 @@ pub fn describe(what: &str, path: &Path, err: &io::Error) -> String {
     format!("{what}: cannot write {dir}: {who}{theirs}. To fix: {fix}. ({err})")
 }
 
+/// The folder a path inside the container is mounted from, out of `/proc/self/mountinfo`: the
+/// longest mount point `dir` is in. `None` when only the root is.
+fn mount_of(mountinfo: &str, dir: &Path) -> Option<std::path::PathBuf> {
+    mountinfo
+        .lines()
+        .filter_map(|l| l.split(' ').nth(4))
+        .map(|m| std::path::PathBuf::from(m.replace("\\040", " ")))
+        .filter(|m| m != Path::new("/") && dir.starts_with(m))
+        .max_by_key(|m| m.as_os_str().len())
+}
+
+/// One command, run on the server, that gives a folder of the container to the engine's user. It
+/// works for a named volume, which has no folder of its own to `chown`, and for a mounted one.
+fn docker_command(dir: &Path, exists: bool, mount: Option<&Path>, user: (u32, u32)) -> String {
+    // A folder the engine could not even make: the one it is mounted in is what needs a new owner.
+    let (flag, target) = if exists {
+        ("-R ", dir)
+    } else {
+        ("", mount.unwrap_or(dir))
+    };
+    format!(
+        "docker run --rm --user 0 --volumes-from ps5upload alpine chown {flag}{}:{} '{}'",
+        user.0,
+        user.1,
+        target.display()
+    )
+}
+
+/// Why the engine keeps nothing: its data folder does not take writes. Without it there is no
+/// pairing key either, so no PS5 can be paired.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct DataFolderProblem {
+    pub dir: String,
+    /// `uid:gid` of the folder, or of the nearest one above it that exists.
+    pub owner: Option<String>,
+    /// `uid:gid` the engine runs as.
+    pub user: Option<String>,
+    pub error: String,
+    /// In a container: the command that repairs it.
+    pub command: Option<String>,
+    /// The folder can be written by now, but the engine started without it and still has no key.
+    pub restart: bool,
+}
+
+impl DataFolderProblem {
+    fn new(
+        dir: &Path,
+        err: Option<&io::Error>,
+        ids: Option<(u32, u32)>,
+        owner: Option<(u32, u32)>,
+        in_container: bool,
+        mount: Option<&Path>,
+    ) -> Self {
+        let show = |(u, g): (u32, u32)| format!("{u}:{g}");
+        let denied = err.is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        DataFolderProblem {
+            dir: dir.display().to_string(),
+            owner: owner.map(show),
+            user: ids.map(show),
+            error: err.map(io::Error::to_string).unwrap_or_default(),
+            command: ids
+                .filter(|_| in_container && denied)
+                .map(|ids| docker_command(dir, dir.exists(), mount, ids)),
+            restart: err.is_none(),
+        }
+    }
+
+    /// The whole story in one line, for the log and an API caller.
+    pub fn message(&self) -> String {
+        if self.restart {
+            return format!(
+                "PS5Upload started without its data folder {}, so it has no pairing key. The \
+                 folder can be written now: restart PS5Upload.",
+                self.dir
+            );
+        }
+        let owner = self.owner.as_deref().unwrap_or("unknown");
+        let user = self.user.as_deref().unwrap_or("unknown");
+        let fix = match &self.command {
+            Some(command) => format!(
+                "on the server, run `{command}` (ps5upload is the container's name), or set \
+                 `user: \"{owner}\"` in the compose file; then restart the container"
+            ),
+            None => "give that user write access to the folder, then restart PS5Upload".to_string(),
+        };
+        format!(
+            "The data folder {} cannot be written to: it is owned by {owner} and PS5Upload runs \
+             as {user}. Pairing with a PS5, settings and the queue cannot be kept. To fix: {fix}. \
+             ({})",
+            self.dir, self.error
+        )
+    }
+}
+
+/// What is wrong with the data folder now, if anything. Writes a small file there to find out.
+pub(crate) fn data_folder_problem() -> Option<DataFolderProblem> {
+    data_folder_check(|| ps5upload_ava1::pool().has_identity())
+}
+
+fn data_folder_check(has_key: impl FnOnce() -> bool) -> Option<DataFolderProblem> {
+    let dir = ps5upload_core::state_dir::state_dir()?;
+    let err = probe_write(&dir).err();
+    if err.is_none() && has_key() {
+        return None;
+    }
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    Some(DataFolderProblem::new(
+        &dir,
+        err.as_ref(),
+        process_ids(),
+        owner_of(&dir),
+        crate::pkg_install::in_container(),
+        mount_of(&mounts, &dir).as_deref(),
+    ))
+}
+
+/// GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being
+/// `{dir, owner?, user?, error, command?, restart}` (owner and user as `uid:gid`; `command` repairs
+/// it in Docker; `restart` when only a restart is missing). The app shows it on every screen.
+pub(crate) async fn data_folder_handler() -> axum::Json<serde_json::Value> {
+    let problem = tokio::task::spawn_blocking(data_folder_problem)
+        .await
+        .ok()
+        .flatten();
+    axum::Json(serde_json::json!({ "ok": problem.is_none(), "problem": problem }))
+}
+
 /// What to do about a folder the engine's user cannot use. In a container that is a `chown` on the
 /// host folder mounted there (the images run as 65532:65532 unless `user:` says otherwise), the
 /// step a ZimaOS user had to find by hand.
@@ -156,15 +283,14 @@ pub fn startup_folder_problems() -> Vec<String> {
     let ids = process_ids();
     let in_container = crate::pkg_install::in_container();
     let mut out = Vec::new();
-    let mut write_dirs: Vec<(&str, std::path::PathBuf)> = Vec::new();
-    if let Some(d) = ps5upload_core::state_dir::state_dir() {
-        write_dirs.push(("The engine's data folder", d));
+    // The key is not looked at yet: it is made after this, once older data has been moved over.
+    if let Some(problem) = data_folder_check(|| true) {
+        out.push(problem.message());
     }
-    if let Some(s) = std::env::var_os("PS5UPLOAD_STAGING_DIR").filter(|v| !v.is_empty()) {
-        write_dirs.push(("The staging folder (PS5UPLOAD_STAGING_DIR)", s.into()));
-    }
-    for (what, dir) in write_dirs {
+    if let Some(dir) = std::env::var_os("PS5UPLOAD_STAGING_DIR").filter(|v| !v.is_empty()) {
+        let dir = std::path::PathBuf::from(dir);
         if let Err(e) = probe_write(&dir) {
+            let what = "The staging folder (PS5UPLOAD_STAGING_DIR)";
             out.push(folder_message(what, &dir, true, &e, ids, in_container));
         }
     }
@@ -212,6 +338,76 @@ mod tests {
             "{left:?}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A named volume first used without `user:` belongs to 65532, and the container then runs as
+    /// 1000 (or the other way round): no key, so every pairing failed without saying why.
+    #[test]
+    fn an_unwritable_data_folder_names_the_folder_both_users_and_the_command() {
+        let e = io::Error::from(io::ErrorKind::PermissionDenied);
+        let mount = Path::new("/data");
+        let made = |dir: &Path, container| {
+            DataFolderProblem::new(
+                dir,
+                Some(&e),
+                Some((1000, 1000)),
+                Some((65532, 65532)),
+                container,
+                Some(mount),
+            )
+        };
+        let existing = crate::test_tmp::temp_path(format!("ps5u-owned-{}", std::process::id()));
+        std::fs::create_dir_all(&existing).unwrap();
+        let p = made(&existing, true);
+        let _ = std::fs::remove_dir_all(&existing);
+        let command = p.command.clone().unwrap();
+        assert!(
+            command.contains("--volumes-from ps5upload")
+                && command.contains(&format!("chown -R 1000:1000 '{}'", existing.display())),
+            "{command}"
+        );
+        let m = p.message();
+        for part in [
+            "owned by 65532:65532",
+            "runs as 1000:1000",
+            "user: \"65532:65532\"",
+            &command,
+        ] {
+            assert!(m.contains(part), "{part}: {m}");
+        }
+        // The engine could not even make it: the mounted folder is what has the wrong owner.
+        let missing = made(Path::new("/data/.ps5upload-not-there"), true);
+        assert!(missing
+            .command
+            .unwrap()
+            .ends_with("chown 1000:1000 '/data'"));
+        let outside = made(Path::new("/srv/state"), false);
+        assert!(outside.command.is_none() && !outside.message().contains("docker"));
+    }
+
+    #[test]
+    fn a_folder_repaired_while_the_engine_runs_asks_for_a_restart() {
+        let p = DataFolderProblem::new(
+            Path::new("/data/.ps5upload"),
+            None,
+            Some((1000, 1000)),
+            Some((1000, 1000)),
+            true,
+            None,
+        );
+        assert!(p.restart && p.command.is_none());
+        assert!(p.message().contains("restart PS5Upload"));
+    }
+
+    #[test]
+    fn the_mount_a_folder_is_in_is_the_nearest_one() {
+        let info = "1 0 0:1 / / rw - overlay o rw\n\
+                    2 1 0:2 / /data rw - ext4 /dev/a rw\n\
+                    3 1 0:3 / /data/my\\040games rw - ext4 /dev/b rw\n";
+        let of = |d: &str| mount_of(info, Path::new(d));
+        assert_eq!(of("/data/.ps5upload"), Some("/data".into()));
+        assert_eq!(of("/data/my games/x"), Some("/data/my games".into()));
+        assert_eq!(of("/database"), None);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import StatusBar from "./StatusBar";
 import SessionBanner from "./SessionBanner";
 import RemotePlayBanner from "./RemotePlayBanner";
 import EngineDownBanner from "./EngineDownBanner";
+import DataFolderBanner from "./DataFolderBanner";
 import MovedConsoleBanner from "./MovedConsoleBanner";
 import { useMovedConsoleWatch } from "../state/movedConsole";
 import LinkDropBanner from "./LinkDropBanner";
@@ -2002,6 +2003,7 @@ export default function AppShell() {
         <MovedConsoleBanner />
         <LinkDropBanner />
         <EngineDownBanner />
+        <DataFolderBanner />
         <AndroidLocalNetworkBanner />
         <AndroidStorageAccessBanner />
         <TvModeReturnBar />

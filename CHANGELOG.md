@@ -19,6 +19,7 @@ What's new in ps5upload, written for humans.
 - **See what each game really takes up.** **Clean Up › Show games by size** now shows each installed game's parts with their sizes: the game, its update, its add-ons, saves, screenshots and clips. A game that runs from a folder can be measured there, only when you ask. It is an overview: open a game to remove something. Not tried on a real PS5.
 - **Google Drive, OneDrive and Baidu Pan as sources.** Add your drive under **Shared Folders**, sign in on the service's own page, and pick games and packages from it as from a NAS. PS5Upload only reads: it never writes, renames or deletes anything there. You need a key of your own from the service, and the FAQ says how to get one and what each service limits. It also works when the engine runs in Docker or on another computer. Tested with stand-ins only; not tried with real accounts yet, and not tried on a real PS5.
 - **Links that can't be opened no longer leave a sign-in's code in the app's log.** Only the page's address is written down now, without what comes after the question mark.
+- **Docker on a NAS: when PS5Upload can't write to its data folder, it says so.** Pairing with the PS5 then failed with a message that didn't help. Now the page, the pairing window and the log name the folder, who owns it, and the command that repairs it. This happens when the container is started as a different user than before. New in the FAQ, in English and Chinese: PS5Upload on a NAS. 中文：数据文件夹无法写入时，页面会直接说明原因和解决方法；常见问题中新增了在 NAS 上运行的中文说明。
 
 
 ## 14.0.20

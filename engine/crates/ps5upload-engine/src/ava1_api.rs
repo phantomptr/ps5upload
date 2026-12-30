@@ -153,10 +153,30 @@ pub async fn identity_handler(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> Res
         }
         None => (
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({ "error": "no AVA1 identity (the engine has no data directory)" })),
+            Json(no_key_body(crate::state_io::data_folder_problem())),
         )
             .into_response(),
     }
+}
+
+/// What a caller is told when this engine has no key of its own: every pairing fails until its data
+/// folder can be written, and the bare I/O error named neither the folder's owner nor a way out.
+fn no_key_body(problem: Option<crate::state_io::DataFolderProblem>) -> serde_json::Value {
+    let error = problem.as_ref().map_or_else(
+        || "no pairing key: the engine has no data folder (set PS5UPLOAD_DATA_DIR)".to_string(),
+        |p| p.message(),
+    );
+    serde_json::json!({
+        "state": "none", "error": error, "code": "data_folder", "data_folder": problem,
+    })
+}
+
+/// [`no_key_body`] as the answer to a pairing request, when there is no key.
+fn no_key_answer() -> Option<Response> {
+    (!ps5upload_ava1::pool().has_identity()).then(|| {
+        let body = no_key_body(crate::state_io::data_folder_problem());
+        (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
+    })
 }
 
 /// The pairing dialog's view of a console, as the JSON the client keys on:
@@ -227,6 +247,9 @@ pub async fn pairing_start_handler(
     let Some(addr) = crate::required_console_addr(req.addr) else {
         return crate::missing_console_addr();
     };
+    if let Some(answer) = no_key_answer() {
+        return answer;
+    }
     let (code, body) = pairing_body(ps5upload_ava1::pool().pairing_status(&addr).await);
     (code, Json(body)).into_response()
 }
@@ -429,6 +452,14 @@ mod tests {
         ] {
             assert_eq!(same_host_id(known, said), None);
         }
+    }
+
+    #[test]
+    fn without_a_key_a_pairing_says_why_and_what_to_do() {
+        let b = super::no_key_body(None);
+        assert_eq!(b["code"], "data_folder");
+        assert_eq!(b["state"], "none");
+        assert!(b["error"].as_str().unwrap().contains("PS5UPLOAD_DATA_DIR"));
     }
 
     #[test]

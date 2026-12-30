@@ -388,6 +388,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/consoles"),
     ("PUT", "/api/consoles"),
     ("PATCH", "/api/consoles/settings"),
+    ("GET", "/api/data-folder"),
     ("GET", "/api/debug/crash"),
     ("GET", "/api/diag/features"),
     ("GET", "/api/diag/log-level"),

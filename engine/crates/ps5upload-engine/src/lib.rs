@@ -14966,6 +14966,7 @@ fn build_app_and_mcp(
             ),
         )
         .route("/api/activity/label", post(activity::label_handler))
+        .route("/api/data-folder", get(state_io::data_folder_handler))
         .route("/api/alerts", get(alerts::get_list).post(alerts::post_add))
         .route(
             "/api/alerts/{id}",
@@ -16527,8 +16528,9 @@ pub async fn run_cli() {
     }
     // A mounted folder the engine's user cannot write (or read) fails later as a vague error in
     // whatever touched it first. Name it, the user, and the fix, at startup.
+    // In the engine's own log as well, so a bug report has it.
     for problem in state_io::startup_folder_problems() {
-        eprintln!("[ps5upload-engine] WARNING: {problem}");
+        crate::log_warn!("{problem}");
     }
     let allow_raw = std::env::var("PS5UPLOAD_ALLOW_IP").unwrap_or_default();
     let allow_ips = parse_allow_ips(&allow_raw);

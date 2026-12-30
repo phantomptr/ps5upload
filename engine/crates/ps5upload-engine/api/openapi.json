@@ -24918,6 +24918,10 @@
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
           },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
+          },
           "default": {
             "$ref": "#/components/responses/Error",
             "description": "Any other failure, in the same shape."
@@ -27256,6 +27260,44 @@
             "required": true
           },
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/data-folder": {
+      "get": {
+        "description": "GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being\n`{dir, owner?, user?, error, command?, restart}` (owner and user as `uid:gid`; `command` repairs\nit in Docker; `restart` when only a restart is missing). The app shows it on every screen.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "problem": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "data-folder"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
         }
       }
     },
@@ -70723,6 +70765,9 @@
     {
       "description": "Which consoles exist and whether they answer.",
       "name": "consoles"
+    },
+    {
+      "name": "data-folder"
     },
     {
       "description": "The engine itself: version, events, logs, spec.",
