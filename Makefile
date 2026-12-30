@@ -1169,6 +1169,12 @@ test-payload: payload check-elfldr
 		-o $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest \
 		$(PAYLOAD_DIR)/tests/unregister_outcome_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest
+	@echo "Running install wait self-test (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-install-wait-selftest \
+		$(PAYLOAD_DIR)/tests/install_wait_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-wait-selftest
+	@echo "✓ the wait for the installer's answer renews the install lock as it goes, and a Stop ends it"
 	@echo "Running folder re-bind self-test (host build, #1084)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest \
