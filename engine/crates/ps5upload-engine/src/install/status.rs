@@ -143,7 +143,8 @@ pub struct Metrics {
     #[serde(default)]
     pub throughput_mbps: f64,
     /// While a package streams from this computer: how fast it went lately, and whether reading it
-    /// here was what took the time ([`super::serve_log::Lately`]).
+    /// here was what took the time ([`super::serve_log::Lately`]). Only of a stretch in which the
+    /// PS5 took data evenly; absent while no cause can be named, and once the stream is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lately: Option<super::serve_log::Lately>,
     #[serde(default)]

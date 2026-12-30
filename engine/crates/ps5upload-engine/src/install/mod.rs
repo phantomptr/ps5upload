@@ -2994,14 +2994,15 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // How long the PS5 prepared a streamed package and where that time went (#1098), at info so
     // a bug report always has it.
     if let (Ok(ic::InstallReply::Accepted { .. }), Some(sid)) = (&reply, &session_id) {
+        let answered = std::time::Instant::now();
         crate::log_at!(
             Info,
             "install",
             "{tag}: {}",
             serve_log::prepare_line(
                 deliver_started,
-                std::time::Instant::now(),
-                state.serve_log.pace(sid),
+                answered,
+                state.serve_log.pace(sid, answered)
             )
         );
     }
@@ -3149,7 +3150,6 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
     let mut pace_window = serve_log::PaceWindow::default();
-    let mut lately = None;
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
     // The PS5 stopped asking in the middle of the package (#1060): said once, with what it asked
     // for last and the drives' space, while it lasts. Never ends the install by itself.
@@ -3213,14 +3213,13 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 last_grow = std::time::Instant::now();
             }
             last_covered = covered;
-            if let Some((_, pace)) = session_id
+            // What the last stretch said, until the next one is over: a stretch that names no
+            // cause takes the note back, as does a PS5 that stopped asking.
+            let now = std::time::Instant::now();
+            let pace = session_id
                 .as_ref()
-                .and_then(|sid| state.serve_log.pace(sid))
-            {
-                if let Some(l) = pace_window.observe(std::time::Instant::now(), pace) {
-                    lately = Some(l);
-                }
-            }
+                .and_then(|sid| state.serve_log.pace(sid, now));
+            let lately = pace.and_then(|(_, pace)| pace_window.observe(now, pace));
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
                 s.metrics.lately = lately;
@@ -3279,6 +3278,8 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     if header_quiet.is_quiet() {
         state.jobs.update(&job, |s| s.waiting = None);
     }
+    // The package no longer streams: how fast it went lately is not how it goes now.
+    state.jobs.update(&job, |s| s.metrics.lately = None);
     // A stall because the file behind the link changed fails with that reason. It is a stall all
     // the same for the session below: a 410 would still make the console delete its download.
     let link_changed = delivery == DeliveryProgress::Stalled && origin_changed();
