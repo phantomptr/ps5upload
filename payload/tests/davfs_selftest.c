@@ -13,7 +13,9 @@
  * home sending a read to another address at home works; a folder's listing and the share's own
  * folder are not followed to another place (the person is told the address instead of seeing an
  * empty folder), while the redirect that only adds a folder's slash is; a redirect loop ends; one
- * log line per pair of servers, however many blocks are read, and a count at the end. */
+ * log line per pair of servers, however many blocks are read, and a count at the end; several
+ * reads in flight at once (the worker threads a faster copy and a stream install use) follow a
+ * redirect together, and are refused together. */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -691,6 +693,77 @@ static void home_share_reads(void) {
     CHECK(logged("followed and 0 refused on this connection") == 1, "the count is logged when the share closes");
 }
 
+/* Several reads of one file in flight at once, as a faster copy and a stream install make them:
+ * every one follows the redirect on its own worker thread. `want`: 0 for a file that must arrive
+ * whole, else the answer every read must end with. */
+static void window_reads(xfs_t *fs, const char *path, int want) {
+    enum { N = 10, PIECE = 32 * 1024 }; /* nine whole pieces and the file's last 12,301 bytes */
+    static uint8_t bufs[N][PIECE];
+    xread_t r[N];
+    void *fh = NULL;
+    int i, queued = 0, rc = fs->ops->open_read(fs, path, &fh);
+    CHECK(rc == 0 && fh, "%s opens (rc %d)", path, rc);
+    if (rc != 0) return;
+    CHECK(fs->ops->read_window(fs) > 0, "the share reads with a window");
+    memset(r, 0, sizeof r);
+    while (queued < N) {
+        xread_t *x = &r[queued];
+        x->buf = bufs[queued];
+        x->len = PIECE;
+        x->off = (uint64_t)queued * PIECE;
+        rc = fs->ops->read_start(fs, fh, x);
+        if (rc == 0) {
+            queued++;
+        } else if (rc == 1) {
+            CHECK(fs->ops->read_wait(fs) == 0, "a read in flight comes in"); /* as many out as the share takes */
+        } else {
+            CHECK(0, "a read is queued (rc %d)", rc);
+            break;
+        }
+    }
+    for (;;) {
+        int left = 0;
+        for (i = 0; i < queued; i++) left += !r[i].done;
+        if (!left) break;
+        CHECK(fs->ops->read_wait(fs) == 0, "the reads come in");
+    }
+    for (i = 0; i < queued; i++) {
+        if (want != 0) {
+            CHECK(r[i].got == want, "read %d of %s ends refused (%lld)", i, path, r[i].got);
+        } else {
+            uint64_t k, off = (uint64_t)i * PIECE, n = off + PIECE <= FILE_SIZE ? PIECE : FILE_SIZE - off;
+            int same = r[i].got == (long long)n;
+            for (k = 0; same && k < n; k++) same = bufs[i][k] == file_byte(off + k);
+            CHECK(same, "read %d of %s is the file's bytes (%lld of %llu)", i, path, r[i].got, (unsigned long long)n);
+        }
+    }
+    fs->ops->close(fs, fh);
+}
+
+static void reads_in_flight(void) {
+    xfs_t fs;
+    char detail[200], pair[64];
+    int rc;
+    /* a NAS at home hands every read on to a server on the internet */
+    stand(SAVED, NULL, 0);
+    stand(OTHER, INTERNET, 0);
+    counts_clear();
+    rc = share_open(&fs, "dav", "alice", detail, sizeof detail);
+    CHECK(rc == 0, "the share opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    window_reads(&fs, "out.bin", 0);
+    CHECK(saw(OTHER, "GET", "/store/out?tok=1", NULL) == 10, "each read went to the other server (%d)",
+          saw(OTHER, "GET", "/store/out?tok=1", NULL));
+    CHECK(!saw_any_auth(OTHER), "none of them with the share's sign-in");
+    snprintf(pair, sizeof pair, "-> 127.0.0.1:%u (hop", (unsigned)g_srv[OTHER].port);
+    CHECK(logged(pair) == 1, "one log line for all of them (%d)", logged(pair));
+    /* and every one of them is turned away from loopback */
+    window_reads(&fs, "lo.bin", XE_IO);
+    CHECK(conns(LOOP) == 0, "loopback was never connected to by any of them (%d)", conns(LOOP));
+    CHECK(logged("refused (") == 1, "with one log line (%d)", logged("refused ("));
+    davfs_close(&fs);
+}
+
 /* Nothing a server sends leads to this machine's own loopback: the console's installer listens
  * there with no key, and the path of the request would be the server's to choose. */
 static void never_to_loopback(const char *who, const char *saved_as) {
@@ -869,6 +942,7 @@ int main(void) {
     nio_selftest_stand_in = stand_in;
 
     home_share_reads();
+    reads_in_flight();
     never_to_loopback("a share at home", NULL);
     never_to_loopback("a share at a private address", AT_HOME);
     never_to_loopback("a share on the internet", INTERNET);
