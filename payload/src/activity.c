@@ -1358,12 +1358,17 @@ static int sessions_cursor(const char *s, long long *before, int *limit) {
  * which a bug report copies): counts, the days it reaches from and to, and the FORM of a date. Never a
  * game, a user or a time of day. */
 
-/* A date's form: every digit as a 9, the rest as it is ("9999-99-99 99:99:99.999"). */
+/* A date's form and nothing of what it says: every digit as a 9 and every letter as an a (T and Z,
+ * which a date is written with, stay), the signs between them as they are
+ * ("9999-99-99 99:99:99.999"). */
 static void session_form(const char *date, char *out, size_t cap) {
     size_t n = 0;
     for (; date[n] && n + 1 < cap; n++) {
         char c = date[n];
-        out[n] = session_digit(c) ? '9' : (c == '"' || c == '\\') ? '?' : c;
+        if (session_digit(c)) c = '9';
+        else if (c == '"' || c == '\\') c = '?';
+        else if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && c != 'T' && c != 'Z') c = 'a';
+        out[n] = c;
     }
     out[n] = '\0';
 }

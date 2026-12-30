@@ -704,6 +704,22 @@ static void test_play_sessions(void) {
                           "days ? to ?; date like \"9999999999999\", session id of 0 digits, 4 user columns\n") != NULL,
               "a day in a form not read here is a question mark, and the form is said: digits, never the date");
         check(!strstr(log, "17576"), "the date itself is not in the log");
+        {
+            /* The forms a date is told in, never what it says. */
+            static const char *const forms[][2] = {
+                {"2026-09-11T18:22:05.123Z", "9999-99-99T99:99:99.999Z"},
+                {"Fri Sep 11 2026 18:22", "aaa aaa 99 9999 99:99"},
+                {"11.09.2026 \"x\\", "99.99.9999 ?a?"},
+                {"", ""},
+            };
+            int told = 0;
+            for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+                char form[SESSIONS_DATE_MAX + 1];
+                session_form(forms[i][0], form, sizeof(form));
+                if (strcmp(form, forms[i][1]) == 0) told++;
+            }
+            check(told == 4, "a date's form keeps its signs, and no digit or word of it");
+        }
 
         make_sl2_db(ACTIVITY_SL2_DB);
         atomic_store(&g_sessions_facts_us, 0);
