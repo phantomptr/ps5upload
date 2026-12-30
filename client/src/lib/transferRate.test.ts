@@ -39,6 +39,35 @@ describe("trackRate", () => {
     }
   });
 
+  it("steps: a count read every five seconds shows one steady speed and time left (#1017)", () => {
+    const total = 90_000 * MiB;
+    // Opened at any moment within a step: 100 MiB/s that arrives as 500 MiB every 5 s.
+    for (const phase of [0, 1, 2, 3, 4]) {
+      const t = newRateTracker();
+      const seen: { rate: number; end: number }[] = [];
+      for (let s = 0; s <= 60; s++) {
+        const v = trackRate(t, s * 1000, Math.floor((s + phase) / 5) * 500 * MiB, total);
+        if (s >= 11) seen.push({ rate: v.bytesPerSec / MiB, end: v.etaSeconds! });
+      }
+      for (const v of seen) {
+        expect(v.rate).toBeCloseTo(100);
+        expect(v.end).toBeGreaterThan(800);
+        expect(v.end).toBeLessThan(900);
+      }
+    }
+  });
+
+  it("steps: the speed falls once the next step is overdue", () => {
+    const t = newRateTracker();
+    const total = 90_000 * MiB;
+    for (let s = 0; s <= 20; s++) trackRate(t, s * 1000, Math.floor(s / 5) * 500 * MiB, total);
+    expect(trackRate(t, 27_000, 2000 * MiB, total).bytesPerSec).toBeCloseTo(100 * MiB);
+    const late = trackRate(t, 32_000, 2000 * MiB, total);
+    expect(late.stalled).toBe(false);
+    expect(late.bytesPerSec).toBeLessThan(80 * MiB);
+    expect(trackRate(t, 20_000 + STALL_MS, 2000 * MiB, total).stalled).toBe(true);
+  });
+
   it("stalled: nothing for STALL_MS with bytes still to come hides speed and time left", () => {
     const t = newRateTracker();
     const total = 100 * MiB;

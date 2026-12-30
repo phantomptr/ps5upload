@@ -8,7 +8,7 @@ vi.mock("../api", async (importOriginal) => {
 
 import { call } from "../api";
 import { t } from "../strings";
-import { addToQueue, cancelOnConsole, cancelQueued, installTaken, itemFor, linePosition, moveToTop, parseQueue, queueChanged, queueNow, setPaused, stopsOnConsole, watchQueue, type Queue, type QueueItem } from "./queue";
+import { addToQueue, applyProgress, cancelOnConsole, cancelQueued, installTaken, itemFor, keepNewer, linePosition, moveToTop, parseQueue, queueChanged, queueNow, rateId, setPaused, stopsOnConsole, watchQueue, type Queue, type QueueItem } from "./queue";
 import { itemLine, queueActionError, QueueView, ROWS, shownRows } from "./QueueList";
 import { ApiError } from "../api";
 import { shareQueueKey, sheetActions, smbSheetActions } from "../files/Files";
@@ -54,6 +54,25 @@ describe("the console's queue (#982)", () => {
     expect(q.items[0].replace).toBe(false);
     expect(parseQueue({ items: [{ id: 5, kind: "install", state: "pending", src: "/data/b.pkg", replace: true }] }).items[0].replace).toBe(true);
     expect(parseQueue(null)).toEqual({ paused: false, reason: "", items: [] });
+  });
+
+  it("the feed's progress of the running job moves its item; a read a moment behind does not take it back (#1017)", () => {
+    const job = "ab".repeat(16);
+    const q = queue([item({ id: 1, kind: "install", state: "running", job, bytes_done: 100, bytes_total: 1000 }), item({ id: 2 })]);
+    const news = (data: Record<string, unknown>) => ({ events: [{ seq: 1, at: 0, kind: "task.progress", data }] });
+    const moved = applyProgress(q, news({ id: job.toUpperCase(), bytes_done: 400, bytes_total: 1000 }));
+    expect(moved.items.map((i) => i.bytes_done)).toEqual([400, 0]);
+    // Another job, an older count, other news: the same queue, nothing drawn again.
+    expect(applyProgress(moved, news({ id: "cd".repeat(16), bytes_done: 900 }))).toBe(moved);
+    expect(applyProgress(moved, news({ id: job, bytes_done: 300 }))).toBe(moved);
+    expect(applyProgress(moved, { resync: true })).toBe(moved);
+    const read = queue([item({ id: 1, kind: "install", state: "running", job, bytes_done: 350, bytes_total: 1000 }), item({ id: 2 })]);
+    expect(keepNewer(moved, read).items[0].bytes_done).toBe(400);
+    // The next step's job counts from its own start.
+    expect(keepNewer(moved, queue([item({ id: 1, state: "running", job: "ef".repeat(16), bytes_done: 5 })])).items[0].bytes_done).toBe(5);
+    // Tasks keeps the same job's speed under its id.
+    expect(rateId(q.items[0])).toBe(job);
+    expect(rateId(item({ id: 7 }))).toBe("q:7");
   });
 
   it("keeps the queue it has while the helper says only the running item moved (#1388)", () => {

@@ -12,7 +12,7 @@ import { onNavAction } from "../nav";
 import type { SectionContext } from "../sections";
 import { t } from "../strings";
 import { RateLine } from "../ui/rate";
-import { addToQueue, cancelQueued, dismissQueued, fetchQueue, installTaken, itemFor, queueChanged, stopsOnConsole, unfinished, useQueue, type Queue } from "../queue/queue";
+import { addToQueue, cancelQueued, dismissQueued, fetchQueue, installTaken, itemFor, queueChanged, rateId, stopsOnConsole, unfinished, useQueue, type Queue } from "../queue/queue";
 import { useTitlesReload } from "../sync/titles";
 import { ConsoleStopButton, itemLine } from "../queue/QueueList";
 import { Modal } from "../ui/Modal";
@@ -309,7 +309,7 @@ function PartRow({
           <span className={`cw-libpart-meta${item.state === "failed" ? " cw-field-error" : ""}`} role="status" data-queue-state={item.state}>
             {itemLine(p.queue, item)}
             {item.state === "running" && !item.cancel ? (
-              <RateLine id={item.job ? `q:${item.job}` : `q:${item.id}`} done={item.bytes_done} total={item.bytes_total} elapsedS={item.elapsed_s} prefix=" · " />
+              <RateLine id={rateId(item)} done={item.bytes_done} total={item.bytes_total} elapsedS={item.elapsed_s} prefix=" · " />
             ) : null}
           </span>
         ) : null}
@@ -868,7 +868,7 @@ export function InstallNow({ queue, keys }: { queue: Queue; keys?: readonly stri
           <div className="cw-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
             <div className="cw-bar-fill" style={{ width: `${pct}%` }} />
           </div>
-          <RateLine id={item.job ? `q:${item.job}` : `q:${item.id}`} done={item.bytes_done} total={item.bytes_total} elapsedS={item.elapsed_s} />
+          <RateLine id={rateId(item)} done={item.bytes_done} total={item.bytes_total} elapsedS={item.elapsed_s} />
         </div>
       ) : null}
     </div>

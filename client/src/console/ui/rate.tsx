@@ -3,7 +3,8 @@
  * the app's own computation (lib/transferRate.ts), so a copy reads the same here as in the app.
  *
  * Trackers live at module level, by job: going from Home to Files and back keeps a job's speed
- * window. A line re-reads every second on its own, so a copy that stops reporting shows the speed
+ * window, and Home's task row, its queue row and the banner on Games, which read the same job from
+ * different lists, show one speed (#1017). A line re-reads every second on its own, so a copy that stops reporting shows the speed
  * fall and then "Stalled" even when nothing new comes in.
  */
 import { useEffect, useState } from "react";
@@ -26,8 +27,15 @@ export function rateText(v: RateView | null | undefined, elapsedS?: number | nul
 interface Kept {
   t: RateTracker;
   seenAt: number;
+  /** The newest count, whichever list brought it. */
+  done: number;
+  /** Since when every list has been behind it. */
+  behindAt: number | null;
 }
 const kept = new Map<string, Kept>();
+/** One list is read later than another, so its count is a moment behind and says nothing new. Only
+ *  when all of them stay behind this long did the job start over. */
+export const BEHIND_MS = 8000;
 /** A tracker no line has read for this long is forgotten. */
 const FORGET_MS = 10 * 60_000;
 
@@ -36,11 +44,16 @@ export function trackJob(id: string, now: number, done: number, total: number): 
   let k = kept.get(id);
   if (!k) {
     for (const [key, v] of kept) if (now - v.seenAt > FORGET_MS) kept.delete(key);
-    k = { t: newRateTracker(), seenAt: now };
+    k = { t: newRateTracker(), seenAt: now, done, behindAt: null };
     kept.set(id, k);
   }
   k.seenAt = now;
-  return trackRate(k.t, now, done, total);
+  if (done < k.done) k.behindAt ??= now;
+  if (!(done < k.done) || now - k.behindAt! >= BEHIND_MS) {
+    k.done = done;
+    k.behindAt = null;
+  }
+  return trackRate(k.t, now, k.done, total);
 }
 
 /** Tests: forget every tracker. */

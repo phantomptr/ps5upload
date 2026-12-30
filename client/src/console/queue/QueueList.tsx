@@ -20,6 +20,7 @@ import {
   installTaken,
   linePosition,
   moveToTop,
+  rateId,
   setPaused,
   stopsOnConsole,
   unfinished,
@@ -153,7 +154,7 @@ function QueueRow({ q, i, onError }: { q: Queue; i: QueueItem; onError: (e: unkn
           <div className="cw-task-sub">{itemLine(q, i)}</div>
           {running && !i.cancel ? (
             <div className="cw-task-sub">
-              <RateLine id={i.job ? `q:${i.job}` : `q:${i.id}`} done={i.bytes_done} total={i.bytes_total} elapsedS={i.elapsed_s} />
+              <RateLine id={rateId(i)} done={i.bytes_done} total={i.bytes_total} elapsedS={i.elapsed_s} />
             </div>
           ) : null}
           {i.state === "done" && i.note ? (
