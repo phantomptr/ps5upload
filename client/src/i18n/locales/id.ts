@@ -12394,6 +12394,7 @@ backup_restore_partial: "{count} berkas dipulihkan; {missed} tidak dapat dipulih
 "cs_add_home_docker": "PS5Upload berjalan di Docker di sini, dan kontainernya tidak bisa melihat jaringan rumah Anda. Jalankan dengan jaringan host, atau ketik alamat PS5 di bawah.",
 "cs_add_home_none_v2": "Tidak ada yang ditemukan di jaringan rumah. Apakah PS5 menyala dan di jaringan ini? PS5 yang Remote Play-nya dimatikan di pengaturan tidak bisa ditemukan dengan cara ini: ketik alamatnya di bawah.",
 "cs_add_first_run_v2": "Mari cari PS5 Anda. Nyalakan, dan biarkan di jaringan yang sama dengan perangkat ini.",
+"cs_first_steps_link": "Baru di sini? Baca langkah-langkah pertama",
 "cs_add_moved": "Ada di daftar Anda, sekarang di alamat baru",
 "cs_add_update_address": "Perbarui alamat",
 "look_for_console_asleep": "PS5 ada di alamatnya, dalam mode istirahat.",

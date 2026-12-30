@@ -36,6 +36,7 @@ import { useHelperUpdatePromptStore } from "../../state/helperUpdatePrompt";
 import { PS5StartedTasks } from "../../components/PS5StartedTasks";
 import { useTr } from "../../state/lang";
 import { ThanksButton } from "../../components/SupportButton";
+import { FirstStepsLink } from "../../components/FirstStepsLink";
 import { ServersCard } from "./ServersCard";
 import { HealthCard } from "./HealthCard";
 import { LowSpaceCard } from "./LowSpaceCard";
@@ -352,6 +353,7 @@ export default function HomeScreen() {
                     className="me-3 shrink-0 text-[var(--color-muted)] rtl:rotate-180"
                   />
                 </Link>
+                {now.state === "none" ? <FirstStepsLink className="mt-2 ps-5" /> : null}
               </div>
 
               <div className="relative mt-5">

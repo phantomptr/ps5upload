@@ -12393,6 +12393,7 @@ backup_restore_partial: "{count} Dateien wiederhergestellt; {missed} konnten nic
 "cs_add_home_docker": "PS5Upload läuft hier in Docker, und der Container sieht dein Heimnetz nicht. Starte ihn mit Host-Netzwerk oder gib unten die Adresse der PS5 ein.",
 "cs_add_home_none_v2": "Im Heimnetz nichts gefunden. Ist die PS5 an und in diesem Netzwerk? Eine PS5, bei der Remote Play in den Einstellungen aus ist, lässt sich so nicht finden: Gib ihre Adresse unten ein.",
 "cs_add_first_run_v2": "Finden wir deine PS5. Schalte sie ein und lass sie im selben Netzwerk wie dieses Gerät.",
+"cs_first_steps_link": "Neu hier? Lies die ersten Schritte",
 "cs_add_moved": "In deiner Liste, jetzt an einer neuen Adresse",
 "cs_add_update_address": "Adresse aktualisieren",
 "look_for_console_asleep": "Sie ist an ihrer Adresse, im Ruhemodus.",

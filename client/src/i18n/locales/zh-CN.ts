@@ -12345,6 +12345,7 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "cs_add_home_docker": "PS5Upload 在这里运行于 Docker 中，容器看不到你的家庭网络。请用主机网络启动它，或在下方输入 PS5 的地址。",
 "cs_add_home_none_v2": "在家庭网络中没有找到。PS5 已开机并在此网络中吗？在设置中关闭了遥控操作的 PS5 无法用这种方式找到：请在下方输入它的地址。",
 "cs_add_first_run_v2": "来找你的 PS5。请将它开机，并与这台设备保持在同一网络中。",
+"cs_first_steps_link": "第一次使用？阅读入门步骤",
 "cs_add_moved": "已在你的列表中，现在地址变了",
 "cs_add_update_address": "更新地址",
 "look_for_console_asleep": "它在原地址，处于待机模式。",

@@ -12400,6 +12400,7 @@ backup_restore_partial: "{count} fichiers restaurés ; {missed} n'ont pas pu êt
 "cs_add_home_docker": "PS5Upload tourne ici dans Docker, et son conteneur ne voit pas votre réseau domestique. Démarrez-le avec le réseau de l'hôte, ou saisissez l'adresse de la PS5 ci-dessous.",
 "cs_add_home_none_v2": "Rien trouvé sur le réseau domestique. La PS5 est-elle allumée et sur ce réseau ? Une PS5 dont la Lecture à distance est désactivée dans ses paramètres ne peut pas être trouvée ainsi : saisissez son adresse ci-dessous.",
 "cs_add_first_run_v2": "Cherchons votre PS5. Allumez-la et gardez-la sur le même réseau que cet appareil.",
+"cs_first_steps_link": "Nouveau ici ? Lisez les premiers pas",
 "cs_add_moved": "Dans votre liste, à une nouvelle adresse",
 "cs_add_update_address": "Mettre à jour l'adresse",
 "look_for_console_asleep": "Elle est à son adresse, en mode repos.",

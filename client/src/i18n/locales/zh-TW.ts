@@ -12339,6 +12339,7 @@ backup_restore_partial: "已還原 {count} 個檔案；{missed} 個無法還原"
 "cs_add_home_docker": "PS5Upload 在這裡執行於 Docker 中，容器看不到你的家用網路。請用主機網路啟動它，或在下方輸入 PS5 的位址。",
 "cs_add_home_none_v2": "在家用網路中沒有找到。PS5 已開機並在此網路中嗎？在設定中關閉了遙控遊玩的 PS5 無法用這種方式找到：請在下方輸入它的位址。",
 "cs_add_first_run_v2": "來找你的 PS5。請將它開機，並與這台裝置保持在同一網路中。",
+"cs_first_steps_link": "第一次使用？閱讀入門步驟",
 "cs_add_moved": "已在你的清單中，現在位址變了",
 "cs_add_update_address": "更新位址",
 "look_for_console_asleep": "它在原位址，處於待命模式。",

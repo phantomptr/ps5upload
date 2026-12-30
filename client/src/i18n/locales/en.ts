@@ -12728,6 +12728,7 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "cs_add_home_docker": "PS5Upload runs in Docker here, and its container can't see your home network. Start it with host networking, or type the PS5's address below.",
 "cs_add_home_none_v2": "Nothing found on the home network. Is the PS5 on, and on this network? One with Remote Play turned off in its settings can't be found this way: type its address below.",
 "cs_add_first_run_v2": "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
+"cs_first_steps_link": "New here? Read the first steps",
 "cs_add_moved": "On your list, at a new address now",
 "cs_add_update_address": "Update address",
 "look_for_console_asleep": "It is at its address, in rest mode.",

@@ -12677,6 +12677,7 @@ backup_restore_partial: "{count} fájl visszaállítva; {missed} nem állíthat�
 "cs_add_home_docker": "A PS5Upload itt Dockerben fut, és a konténere nem látja az otthoni hálózatodat. Indítsd a gazdagép hálózatával, vagy írd be lent a PS5 címét.",
 "cs_add_home_none_v2": "Nincs találat az otthoni hálózaton. Be van kapcsolva a PS5, és ezen a hálózaton van? Az olyan PS5, amelynek a beállításaiban ki van kapcsolva a Távoli játék, így nem található meg: írd be lent a címét.",
 "cs_add_first_run_v2": "Keressük meg a PS5-ödet. Kapcsold be, és maradjon ugyanazon a hálózaton, mint ez az eszköz.",
+"cs_first_steps_link": "Új vagy itt? Olvasd el az első lépéseket",
 "cs_add_moved": "A listádon van, most új címen",
 "cs_add_update_address": "Cím frissítése",
 "look_for_console_asleep": "A saját címén van, pihenő módban.",

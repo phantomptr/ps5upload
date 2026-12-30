@@ -12401,6 +12401,7 @@ backup_restore_partial: "{count}개 파일을 복원했습니다. {missed}개는
 "cs_add_home_docker": "여기서는 PS5Upload가 Docker에서 실행되며 컨테이너에서 홈 네트워크가 보이지 않습니다. 호스트 네트워크로 시작하거나 아래에 PS5 주소를 입력하세요.",
 "cs_add_home_none_v2": "홈 네트워크에서 아무것도 찾지 못했습니다. PS5가 켜져 있고 이 네트워크에 있나요? 설정에서 리모트 플레이가 꺼진 PS5는 이 방법으로 찾을 수 없습니다. 아래에 주소를 입력하세요.",
 "cs_add_first_run_v2": "PS5를 찾아보겠습니다. PS5를 켜고 이 기기와 같은 네트워크에 두세요.",
+"cs_first_steps_link": "처음이신가요? 첫 단계를 읽어 보세요",
 "cs_add_moved": "목록에 있음, 주소가 바뀌었습니다",
 "cs_add_update_address": "주소 업데이트",
 "look_for_console_asleep": "원래 주소에 있으며 휴식 모드입니다.",

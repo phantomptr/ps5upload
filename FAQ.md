@@ -80,21 +80,29 @@ how to start it). From there, the steps below take you to your first game.
    PS5 helps, but Wi-Fi works.
 2. **Start the loader on the PS5** (the way your jailbreak does it). Do this after every PS5
    restart: payloads are gone after a restart.
-3. **Add your PS5:** on a computer, **Connection › Add a PS5 › Scan**; on a phone, the same from
-   **More › Connection**. No PS5 found? Type its address under **Or type its address** (on the
-   PS5: **Settings › Network › View Connection Status**). Phone and PS5 must be on the same
-   network.
-4. **Send the helper:** the PS5's card says **Finish setting up**; press **Check**, then **Send
+3. **Use the same network:** connect the computer or phone and the PS5 to the same router. A guest
+   Wi-Fi or a VPN often keeps them apart.
+4. **Add your PS5:** on a computer, **Connection › Add a PS5 › Scan**; on a phone, the same from
+   **More › Connection**. No PS5 found? Type its address under **Or type its address**. The PS5
+   shows it in **Settings › Network › View Connection Status**, as **IPv4 Address**.
+5. **Send the helper:** the PS5's card says **Finish setting up**; press **Check**, then **Send
    helper**. The card says **Ready for uploads** when it's done, and the `helper` dot at the bottom
-   turns green. For a first setup, **Open setup wizard** on the card sends the other payloads you
-   pick too, in the right order.
-5. **Your first upload:** open **Upload & Install**, drop or choose a game folder or package, pick
-   the drive and press **Start**. PS5Upload checks the free space before it sends anything.
-6. **Play it:** the game shows on the PS5's home screen; in PS5Upload, **Games** lists it with its
+   turns green. In the computer app, **Open setup wizard** (on the card, under **Other ways**) also
+   sends the other payloads you pick, in the right order.
+6. **Your first game:** open **Upload & Install**, drop or choose a game folder or package, pick
+   the drive and press **Upload** (for a package, **Install**). PS5Upload checks the free space
+   before it sends anything.
+7. **Play it:** the game shows on the PS5's home screen; in PS5Upload, **Games** lists it with its
    actions.
+8. **Turn on save backups:** open **Save Data**, then **Backup settings › Automatic backups**. Press
+   **Choose folder**, tick **Back up changed saves automatically**, and check that your PS5 is on
+   under **Consoles to back up**.
 
 **Q: The first steps don't work. What now?**
-- **Nothing found, or "Port 9021 is not open":** the loader isn't running. Start it on the PS5
+- **Nothing found, or the PS5 doesn't answer:** is it on, not in rest mode, and on the same network?
+  Turn off a VPN, leave a guest Wi-Fi, and compare the address with the one the PS5 shows: it can
+  change after a restart. Then press **Check**.
+- **"Port 9021 is not open":** the loader isn't running. Start it on the PS5
   again, then **Check**. On Android 17, allow **nearby devices** for PS5Upload (see Android).
 - **Send helper fails or the dot stays red:** wait a few seconds after starting the loader, then
   press **Send helper** once. Sending it again and again while one is starting doesn't help.
@@ -167,11 +175,11 @@ Install** shows both ways side by side, and says when Kraken Mount is running on
 3. Open **Connection** and press **Add a PS5**. **Scan** finds it on your home network; or type
    its IP under **Or type its address**. Its card then shows **Finish setting up**: **Check**,
    then **Send helper**.
-4. First time? **Open setup wizard** on the card runs **Set up your PS5**: it sends the kstuff and
+4. First time? In the computer app, **Open setup wizard** (on the card, under **Other ways**) runs **Set up your PS5**: it sends the kstuff and
    ShadowMount+ files you choose (get them from their project pages), then the helper, in order.
    If something already loads kstuff, send only ps5upload.
 5. Wait for the card to say **Ready for uploads** (the `helper` dot at the bottom turns green).
-6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Start**. The
+6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Upload**. The
    free-space check runs before anything is sent.
 7. Open **Games** to see it, and open the game for its actions (**On the PS5's drives** on its
    page). A `.pkg` goes in the same drop zone: press **Install** on its card. If it will not launch, see "My uploaded game won't launch".

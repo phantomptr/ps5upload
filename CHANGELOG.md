@@ -15,6 +15,7 @@ What's new in ps5upload, written for humans.
 - **A slow stream install says why, where that is certain.** The package's row tells you when reading it on this computer holds it back, or when it runs at the limit of a 100 Mbit connection, which is most often the cable.
 - **A job no longer fails when the connection drops just as it starts.** If the PS5 answered a moment ago, PS5Upload waits up to 10 seconds for it to come back.
 - **Hide Play and Rooms, and put your pinned screens in order (#1431).** Play and Rooms can be hidden from the sidebar, or pinned, like the other screens; hidden ones stay in **More**. **Edit** beside **Pinned** in the sidebar shows arrows to move a screen up or down, by touch and with the keyboard too; dragging works as before. Bug Report and Thanks & Support are now below Pinned. If you hid Play in a version before 10.0, it is hidden again: bring it back from More.
+- **New to PS5Upload? The first steps are one click away (#1238).** Home and **Add a PS5** link to them while no PS5 is set up. The steps in the FAQ now also cover using the same network, finding the PS5's address, what to do when nothing answers, and turning on save backups.
 
 
 ## 14.0.20

@@ -12622,6 +12622,7 @@ backup_restore_partial: "Przywrócone pliki: {count}; nie udało się przywróci
 "cs_add_home_docker": "PS5Upload działa tu w Dockerze, a jego kontener nie widzi sieci domowej. Uruchom go z siecią hosta albo wpisz poniżej adres PS5.",
 "cs_add_home_none_v2": "Nic nie znaleziono w sieci domowej. Czy PS5 jest włączona i w tej sieci? Konsoli z wyłączoną w ustawieniach Grą zdalną nie da się tak znaleźć: wpisz jej adres poniżej.",
 "cs_add_first_run_v2": "Znajdźmy twoją PS5. Włącz ją i pozostaw w tej samej sieci co to urządzenie.",
+"cs_first_steps_link": "Pierwszy raz? Przeczytaj, od czego zacząć",
 "cs_add_moved": "Na twojej liście, teraz pod nowym adresem",
 "cs_add_update_address": "Zaktualizuj adres",
 "look_for_console_asleep": "Jest pod swoim adresem, w trybie spoczynku.",

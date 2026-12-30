@@ -12392,6 +12392,7 @@ backup_restore_partial: "{count} dosya geri yüklendi; {missed} dosya geri yükl
 "cs_add_home_docker": "PS5Upload burada Docker'da çalışıyor ve kapsayıcısı ev ağınızı göremiyor. Ana makine ağıyla başlatın ya da PS5'in adresini aşağıya yazın.",
 "cs_add_home_none_v2": "Ev ağında bir şey bulunamadı. PS5 açık ve bu ağda mı? Ayarlarında Uzaktan Oynatma kapalı olan bir PS5 bu şekilde bulunamaz: adresini aşağıya yazın.",
 "cs_add_first_run_v2": "PS5'inizi bulalım. Açın ve bu cihazla aynı ağda tutun.",
+"cs_first_steps_link": "Burada yeni misiniz? İlk adımları okuyun",
 "cs_add_moved": "Listenizde, artık yeni bir adreste",
 "cs_add_update_address": "Adresi güncelle",
 "look_for_console_asleep": "Kendi adresinde, dinlenme modunda.",

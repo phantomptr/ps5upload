@@ -12399,6 +12399,7 @@ backup_restore_partial: "{count} arquivos restaurados; {missed} não puderam ser
 "cs_add_home_docker": "O PS5Upload roda aqui no Docker, e o contêiner não enxerga sua rede doméstica. Inicie-o com a rede do host ou digite o endereço do PS5 abaixo.",
 "cs_add_home_none_v2": "Nada encontrado na rede doméstica. O PS5 está ligado e nesta rede? Um PS5 com o Uso Remoto desativado nas configurações não pode ser encontrado assim: digite o endereço dele abaixo.",
 "cs_add_first_run_v2": "Vamos encontrar seu PS5. Ligue-o e mantenha-o na mesma rede deste dispositivo.",
+"cs_first_steps_link": "Novo por aqui? Leia os primeiros passos",
 "cs_add_moved": "Na sua lista, agora em um novo endereço",
 "cs_add_update_address": "Atualizar endereço",
 "look_for_console_asleep": "Ele está no endereço dele, no modo de repouso.",

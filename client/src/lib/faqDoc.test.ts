@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import faqText from "virtual:doc/faq";
 
+import en from "../i18n/locales/en";
+
+import { FIRST_STEPS_FAQ_ITEM } from "../components/FirstStepsLink";
 import { faqItemUrl, parseFaq, plainText, searchFaq, slugOf } from "./faqDoc";
 
 const MD = `# FAQ
@@ -91,6 +94,19 @@ describe("parseFaq", () => {
     const d = parseFaq("## Disclaimer\n\nUse at your own risk.\n");
     expect(d.topics[0].items).toEqual([]);
     expect(d.topics[0].intro).toContain("Use at your own risk.");
+  });
+});
+
+describe("the app's link to the first steps (#1238)", () => {
+  it("opens an answer the FAQ has, which names the app's own labels", () => {
+    const item = parseFaq(faqText).topics.flatMap((t) => t.items).find((i) => i.id === FIRST_STEPS_FAQ_ITEM);
+    const catalogue = en as Record<string, string>;
+    for (const key of [
+      "cs_add_title", "cs_add_scan", "cs_add_type_title", "cs_setup_title", "connection_check", "connection_send_send",
+      "cs_setup_ready", "connection_first_run_nudge_action", "send_title_v2", "upload_now", "v5_tab_games",
+      "saves", "saves_setup_fold", "saves_auto_title", "saves_auto_folder", "saves_auto_enable", "saves_auto_consoles",
+    ])
+      expect(item?.answer.replace(/\s+/g, " "), key).toContain(catalogue[key]);
   });
 });
 

@@ -20,6 +20,7 @@ import { consoleIdentity, sameConsole } from "../../../api/ava1";
 import { compareWithSaved, type SameVerdict } from "../../../lib/movedConsole";
 import { cleanConsoleAddress, hostOf, isConsoleAddress } from "../../../lib/addr";
 import { humanizeCaught } from "../../../lib/humanizeError";
+import { FirstStepsLink } from "../../../components/FirstStepsLink";
 import { JoinFriendsOnly } from "../../Play/NoPs5";
 import { tvNavActive } from "../../../lib/tvNav";
 import { AddressChoiceDialog, type AddressChoice } from "../useConsoleAddressCommit";
@@ -289,13 +290,16 @@ export function AddSheetView({
   return (
     <div className="flex flex-col gap-5 p-4 text-sm" data-testid="consoles-add">
       {firstRun ? (
-        <p className="text-[var(--color-muted)]">
-          {tr(
-            "cs_add_first_run_v2",
-            undefined,
-            "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
-          )}
-        </p>
+        <div>
+          <p className="text-[var(--color-muted)]">
+            {tr(
+              "cs_add_first_run_v2",
+              undefined,
+              "Let's find your PS5. Turn it on, and keep it on the same network as this device.",
+            )}
+          </p>
+          <FirstStepsLink />
+        </div>
       ) : null}
       {/* No PS5 at all: joining or watching a friend's room needs none (not on a TV: TvJoinCard). */}
       {firstRun && !tvNavActive() ? <JoinFriendsOnly testId="consoles-add-join" /> : null}

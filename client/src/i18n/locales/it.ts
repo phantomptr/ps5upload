@@ -12339,6 +12339,7 @@ backup_restore_partial: "{count} file ripristinati; impossibile ripristinarne {m
 "cs_add_home_docker": "PS5Upload qui gira in Docker e il suo contenitore non vede la tua rete di casa. Avvialo con la rete dell'host, oppure scrivi sotto l'indirizzo della PS5.",
 "cs_add_home_none_v2": "Nessun risultato sulla rete di casa. La PS5 è accesa e su questa rete? Una con la Riproduzione remota disattivata nelle impostazioni non si può trovare così: scrivi il suo indirizzo qui sotto.",
 "cs_add_first_run_v2": "Cerchiamo la tua PS5. Accendila e tienila sulla stessa rete di questo dispositivo.",
+"cs_first_steps_link": "È la prima volta? Leggi i primi passi",
 "cs_add_moved": "Nel tuo elenco, ora a un nuovo indirizzo",
 "cs_add_update_address": "Aggiorna indirizzo",
 "look_for_console_asleep": "È al suo indirizzo, in modalità riposo.",

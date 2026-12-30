@@ -12387,6 +12387,7 @@ backup_restore_partial: "Đã khôi phục {count} tệp; không thể khôi ph�
 "cs_add_home_docker": "PS5Upload đang chạy trong Docker và container không thấy mạng gia đình của bạn. Hãy chạy nó với mạng của máy chủ, hoặc nhập địa chỉ PS5 bên dưới.",
 "cs_add_home_none_v2": "Không tìm thấy gì trên mạng gia đình. PS5 có đang bật và ở mạng này không? Máy đã tắt Chơi từ xa trong cài đặt không thể tìm theo cách này: hãy nhập địa chỉ bên dưới.",
 "cs_add_first_run_v2": "Hãy tìm PS5 của bạn. Bật máy và giữ máy cùng mạng với thiết bị này.",
+"cs_first_steps_link": "Mới dùng lần đầu? Đọc các bước đầu tiên",
 "cs_add_moved": "Có trong danh sách của bạn, giờ ở địa chỉ mới",
 "cs_add_update_address": "Cập nhật địa chỉ",
 "look_for_console_asleep": "Máy ở đúng địa chỉ, đang ở chế độ nghỉ.",
