@@ -100,6 +100,113 @@ fn read_limits(
         .timeout_per_read(Some(REQUEST_TIMEOUT))
 }
 
+/// Whether a read that the server sent on to `ip` may go there. `origin`: the addresses the
+/// connection's own server answered at; `near`: that server is on this computer or a private
+/// network itself.
+///
+/// The server the person named is theirs to name. Where it sends a read on to is the server's
+/// choice: never this computer, the unspecified or a link-local address (where clouds answer with
+/// credentials), and from a server out on the internet no machine of the home network either. A
+/// server at home that sends on to another address at home is normal (OpenList and AList do).
+fn redirect_allowed(ip: std::net::IpAddr, origin: &[std::net::IpAddr], near: bool) -> bool {
+    use std::net::IpAddr;
+    let ip = ip.to_canonical();
+    // The same machine under another name.
+    if origin.iter().any(|o| o.to_canonical() == ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            let shared = v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64;
+            !(v4.is_loopback()
+                || v4.is_unspecified()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || (!near && (v4.is_private() || shared)))
+        }
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (first & 0xffc0) == 0xfe80
+                || (!near && (first & 0xfe00) == 0xfc00))
+        }
+    }
+}
+
+/// Whether `ip` is this computer or a private network.
+fn is_near(ip: std::net::IpAddr) -> bool {
+    !redirect_allowed(ip, &[], false)
+}
+
+/// Name resolution for the reads, which follow redirects: every hop that leaves the connection's
+/// own server is held to [`redirect_allowed`]. At this level it also covers a name that resolves
+/// differently the second time.
+#[derive(Debug)]
+struct RedirectGuard {
+    inner: ureq::unversioned::resolver::DefaultResolver,
+    /// The connection's own host, lower case, without brackets or port.
+    host: String,
+    /// The addresses it answered at so far.
+    origin: std::sync::Mutex<Vec<std::net::IpAddr>>,
+}
+
+impl RedirectGuard {
+    fn new(host: &str) -> Self {
+        Self {
+            inner: Default::default(),
+            host: host.trim_matches(['[', ']']).to_ascii_lowercase(),
+            origin: Default::default(),
+        }
+    }
+}
+
+impl ureq::unversioned::resolver::Resolver for RedirectGuard {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let found = self.inner.resolve(uri, config, timeout)?;
+        // Through a proxy this is the proxy's own address, which the operator chose.
+        if config.proxy().is_some() {
+            return Ok(found);
+        }
+        let host = uri.host().unwrap_or_default();
+        let mut origin = self.origin.lock().unwrap_or_else(|e| e.into_inner());
+        if host
+            .trim_matches(['[', ']'])
+            .eq_ignore_ascii_case(&self.host)
+        {
+            for addr in found.iter() {
+                if !origin.contains(&addr.ip()) {
+                    origin.push(addr.ip());
+                }
+            }
+            return Ok(found);
+        }
+        let near = origin.iter().any(|ip| is_near(*ip));
+        let mut kept = self.empty();
+        for addr in found
+            .iter()
+            .filter(|a| redirect_allowed(a.ip(), &origin, near))
+        {
+            kept.push(*addr);
+        }
+        if kept.is_empty() {
+            return Err(ureq::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "the server sent this read on to an address on this computer or the home \
+                 network, which is not followed",
+            )));
+        }
+        Ok(kept)
+    }
+}
+
 fn put_limits(
     b: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
 ) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
@@ -195,8 +302,10 @@ impl WebdavFs {
         };
         let mut fs = Self {
             // A pinned connection doesn't verify, so a redirect could lead reads anywhere.
-            agent: ureq::Agent::new_with_config(
+            agent: ureq::Agent::with_parts(
                 read_limits(builder(if pinned { 0 } else { 10 })).build(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                RedirectGuard::new(host),
             ),
             dav: timed(0),
             put: ureq::Agent::new_with_config(put_limits(builder(0)).build()),
@@ -1256,6 +1365,120 @@ mod tests {
     use super::*;
 
     /// A 206 for another range than the one asked is refused, not copied as if it were it.
+    /// Where a server may send a read on to: never this computer or a link-local address, and
+    /// from the internet no machine at home; at home, another machine at home is normal.
+    #[test]
+    fn a_read_is_not_sent_on_to_this_computer_or_from_outside_into_the_home_network() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let public = [ip("203.0.113.9")];
+        let home = [ip("192.168.1.5")];
+        for refused in [
+            "127.0.0.1",
+            "127.8.8.8",
+            "::1",
+            "0.0.0.0",
+            "::",
+            "169.254.169.254",
+            "fe80::1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(!redirect_allowed(ip(refused), &public, false), "{refused}");
+            assert!(
+                !redirect_allowed(ip(refused), &home, true),
+                "{refused} at home"
+            );
+        }
+        for inside in [
+            "10.0.0.1",
+            "172.16.5.5",
+            "192.168.86.100",
+            "100.64.0.7",
+            "fd00::5",
+            "::ffff:192.168.1.9",
+        ] {
+            assert!(
+                !redirect_allowed(ip(inside), &public, false),
+                "{inside} from outside"
+            );
+            assert!(
+                redirect_allowed(ip(inside), &home, true),
+                "{inside} at home"
+            );
+        }
+        for outside in [
+            "203.0.113.10",
+            "8.8.8.8",
+            "2001:db8::1",
+            "172.32.0.1",
+            "100.128.0.1",
+        ] {
+            assert!(redirect_allowed(ip(outside), &public, false), "{outside}");
+            assert!(redirect_allowed(ip(outside), &home, true), "{outside}");
+        }
+        // The same machine under another name is the server itself.
+        assert!(redirect_allowed(ip("127.0.0.1"), &[ip("127.0.0.1")], true));
+        assert!(redirect_allowed(ip("::ffff:192.168.1.5"), &home, false));
+        assert!(is_near(ip("127.0.0.1")) && is_near(ip("192.168.1.5")) && !is_near(ip("8.8.8.8")));
+    }
+
+    /// The whole way: a server on this computer sends a read on to another loopback address,
+    /// where something else listens. Nothing connects there, and the read says why.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_redirect_to_another_service_on_this_computer_is_not_followed() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let other = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+        let other_port = other.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        std::thread::spawn(move || {
+            for c in other.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                drop(c);
+            }
+        });
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut c in server.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let answer = if head.starts_with("PROPFIND") {
+                    let b = r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/g.pkg</D:href><D:propstat><D:prop><D:resourcetype/><D:getcontentlength>8</D:getcontentlength></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+                    format!("HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())
+                } else {
+                    format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2:{other_port}/install\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                };
+                let _ = c.write_all(answer.as_bytes());
+            }
+        });
+        let conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port,
+            share: String::new(),
+            user: String::new(),
+            start_path: "/dav".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        };
+        let fs = WebdavFs::connect(&conn, &Secret::None).await.unwrap();
+        let file = fs.open("/dav/g.pkg").await.unwrap();
+        let e = file.read_at(0, 8).await.unwrap_err().to_string();
+        assert!(e.contains("not followed"), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(hits.load(Ordering::SeqCst), 0, "something connected there");
+    }
+
     #[test]
     fn a_redirect_that_leaves_the_usual_port_out_is_on_the_same_server() {
         for (base, to, path) in [
