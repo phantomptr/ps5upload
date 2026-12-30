@@ -159,7 +159,12 @@ impl Origin {
 
     /// Whether a connection may go to `ip`. `own`: it is for the saved server itself (its host and
     /// its port); anything else is a hop the server chose, also its own name on another port.
-    fn allows(&self, ip: std::net::IpAddr, own: bool) -> bool {
+    /// `left_home`: this read already went through a server on the internet, so nothing on this
+    /// computer or the home network may follow, whoever sent it there (net_scope.h, the same rule).
+    fn allows(&self, ip: std::net::IpAddr, own: bool, left_home: bool) -> bool {
+        if left_home && is_near(ip) {
+            return false;
+        }
         let near = self.near();
         if !own {
             return redirect_allowed(ip, &self.first, near);
@@ -171,6 +176,16 @@ impl Origin {
         near || !is_near(ip) || self.first.iter().any(|o| o.to_canonical() == ip)
     }
 }
+
+thread_local! {
+    /// The read this thread is making was sent through a server on the internet. ureq makes every
+    /// hop of a call on the calling thread and asks the resolver for each, a kept connection too.
+    static LEFT_HOME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const REFUSED_HOP: &str =
+    "the server sent this read on to an address on this computer or the home \
+                           network, which is not followed";
 
 /// Name resolution for the reads, which follow redirects: every hop is held to [`Origin::allows`].
 /// At this level it also covers a name that resolves differently the second time.
@@ -216,12 +231,15 @@ impl ureq::unversioned::resolver::Resolver for RedirectGuard {
         if own && !origin.looked {
             origin.looked = true;
             origin.first = found.iter().map(|a| a.ip()).collect();
+            LEFT_HOME.set(LEFT_HOME.get() || found.iter().any(|a| !is_near(a.ip())));
             return Ok(found);
         }
         let mut kept = self.empty();
-        for addr in found.iter().filter(|a| origin.allows(a.ip(), own)) {
+        let left = LEFT_HOME.get();
+        for addr in found.iter().filter(|a| origin.allows(a.ip(), own, left)) {
             kept.push(*addr);
         }
+        LEFT_HOME.set(left || kept.iter().any(|a| !is_near(a.ip())));
         if kept.is_empty() {
             // Once for each host, and the host alone: the rest of the address can hold a sign-in.
             let to = host.to_ascii_lowercase();
@@ -236,8 +254,7 @@ impl ureq::unversioned::resolver::Resolver for RedirectGuard {
             }
             return Err(ureq::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "the server sent this read on to an address on this computer or the home \
-                 network, which is not followed",
+                REFUSED_HOP,
             )));
         }
         Ok(kept)
@@ -706,6 +723,10 @@ fn auth_reason(status: u16) -> String {
 
 fn map_err(host: &str, e: ureq::Error) -> RemoteError {
     let s = e.to_string();
+    // Asking again leads to the same place.
+    if s.contains(REFUSED_HOP) {
+        return RemoteError::Unsupported(format!("{host}: {REFUSED_HOP}"));
+    }
     let l = s.to_ascii_lowercase();
     if l.contains("certificate") || l.contains("tls") || l.contains("handshake") {
         RemoteError::Io(format!("{host}: {s}"))
@@ -1038,6 +1059,7 @@ impl RemoteFile for WebdavFile {
                 if let Some(a) = inner.auth.header("GET", &url) {
                     req = req.header("Authorization", a);
                 }
+                LEFT_HOME.set(false);
                 req.call().map_err(|e| map_err(&inner.host, e))
             };
             let mut resp = send()?;
@@ -1475,43 +1497,64 @@ mod tests {
         let both = at(&["203.0.113.9", "127.0.0.1"]);
         assert!(!both.near());
         for hop in ["127.0.0.1", "192.168.1.9", "10.0.0.1", "169.254.169.254"] {
-            assert!(!both.allows(ip(hop), false), "{hop} as another hop");
+            assert!(!both.allows(ip(hop), false, false), "{hop} as another hop");
         }
         // Its own name, later: what it had at first and anything out there, nothing near that is new.
-        assert!(both.allows(ip("203.0.113.9"), true) && both.allows(ip("203.0.113.77"), true));
         assert!(
-            both.allows(ip("127.0.0.1"), true),
+            both.allows(ip("203.0.113.9"), true, false)
+                && both.allows(ip("203.0.113.77"), true, false)
+        );
+        assert!(
+            both.allows(ip("127.0.0.1"), true, false),
             "it had that one at first"
         );
         let public = at(&["203.0.113.9"]);
         for later in ["127.0.0.1", "192.168.1.1", "::1", "fd00::1"] {
             assert!(
-                !public.allows(ip(later), true),
+                !public.allows(ip(later), true, false),
                 "{later} for its own name later"
             );
-            assert!(!public.allows(ip(later), false), "{later} as another hop");
+            assert!(
+                !public.allows(ip(later), false, false),
+                "{later} as another hop"
+            );
         }
         // A server at home stays free to move at home, and to send on to its own machine.
         let home = at(&["192.168.1.5"]);
         assert!(home.near());
         for near in ["192.168.1.6", "10.0.0.2", "192.168.1.5"] {
             assert!(
-                home.allows(ip(near), true) && home.allows(ip(near), false),
+                home.allows(ip(near), true, false) && home.allows(ip(near), false, false),
                 "{near}"
             );
         }
         assert!(
-            !home.allows(ip("127.0.0.1"), false),
+            !home.allows(ip("127.0.0.1"), false, false),
             "this computer is not the NAS"
         );
         let here = at(&["127.0.0.1", "::1"]);
-        assert!(here.allows(ip("127.0.0.1"), false) && here.allows(ip("::1"), false));
+        assert!(here.allows(ip("127.0.0.1"), false, false) && here.allows(ip("::1"), false, false));
         assert!(
-            !here.allows(ip("127.0.0.2"), false),
+            !here.allows(ip("127.0.0.2"), false, false),
             "another service on this computer"
         );
         // Nothing known yet: nothing near is let through.
-        assert!(!Origin::default().allows(ip("127.0.0.1"), false));
+        assert!(!Origin::default().allows(ip("127.0.0.1"), false, false));
+        // At home, out to the internet, and back: the last step is that server's, not the NAS's.
+        for back in [
+            "192.168.1.9",
+            "192.168.1.5",
+            "10.0.0.1",
+            "127.0.0.1",
+            "fd00::1",
+        ] {
+            assert!(
+                !home.allows(ip(back), false, true),
+                "{back} after the internet"
+            );
+            assert!(!home.allows(ip(back), true, true), "{back} by its own name");
+        }
+        assert!(home.allows(ip("203.0.113.9"), false, true));
     }
 
     /// The whole way: a server on this computer sends a read on to another loopback address,

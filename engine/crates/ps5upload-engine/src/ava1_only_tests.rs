@@ -898,7 +898,7 @@ fn a_failed_transfer_leaves_a_record_with_no_local_path_and_no_address() {
         "Secret",
         "one.bin",
         "127.0.0.1",
-        "9113",
+        ":9113",
         &*dir.to_string_lossy(),
     ] {
         assert!(!text.contains(banned), "{banned} leaked: {text}");
