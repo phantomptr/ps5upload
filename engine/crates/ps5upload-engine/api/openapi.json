@@ -32,14 +32,69 @@
               "null"
             ]
           },
+          "has_date": {
+            "description": "`play_sessions`: the log has a day for each session.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "more": {
+            "description": "`play_sessions`: older rows wait below `next`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "next": {
+            "description": "`play_sessions`: the last row this page looked at. The next page is `play_sessions:<next>`.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "not_games": {
+            "description": "`play_sessions`: rows of this page left out as the system's own apps and dialogs.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ActivityDbRow"
             },
             "type": "array"
           },
+          "sessions": {
+            "description": "`play_sessions` only: one page of the PS5's finished game sessions, newest first. None from\na helper that does not know the query (it answers the error `unknown query`).",
+            "items": {
+              "$ref": "#/components/schemas/PlaySession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "source": {
             "type": "string"
+          },
+          "unreadable": {
+            "description": "`play_sessions`: rows of this page left out because they are no session's.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user_columns": {
+            "description": "`play_sessions`: how many of the log's four user columns there are.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -13643,6 +13698,41 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PlaySession": {
+        "description": "One finished game session as the PS5's system log has it (`play_sessions`). Its day and its ids\nare the log's own text: the helper reads no date out of them.",
+        "properties": {
+          "app_session_id": {
+            "description": "The document's `appSessionId` (digits), which looks like the session's start. Empty when it\nhas none.",
+            "type": "string"
+          },
+          "created_date": {
+            "description": "The row's `created_date`: when the session ended. Empty when the log has no such column.",
+            "type": "string"
+          },
+          "fg_seconds": {
+            "description": "Seconds in the foreground.",
+            "type": "integer"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "users": {
+            "description": "`user_id0` to `user_id3` as the log has them: the PS5's users in the session.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title_id",
+          "created_date",
+          "app_session_id",
+          "fg_seconds",
+          "users"
+        ],
         "type": "object"
       },
       "PlayTotalReq": {
@@ -41097,7 +41187,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
         "parameters": [
           {
             "in": "query",
@@ -41130,6 +41220,30 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "The same start as a moment where the asker is (unix seconds): the year's first second in\ntheir time zone. `from` names a day (its UTC start), which is all the daily totals know; the\nPS5's sessions know the moment each ended and are counted from this one. Left out: `from`.",
+            "in": "query",
+            "name": "from_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The same for the end. Left out: `to`.",
+            "in": "query",
+            "name": "to_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -41138,9 +41252,17 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "by": {},
+                    "gaps": {},
                     "kept": {},
                     "since": {},
                     "titles": {
+                      "items": {
+                        "x-rust-type": "_"
+                      },
+                      "type": "array"
+                    },
+                    "users": {
                       "items": {
                         "x-rust-type": "_"
                       },

@@ -11,8 +11,9 @@
 //!   reader (what the console's frame count answered, #865), saves (the last restore of a backup:
 //!   which way it went, the two firmwares, how it ended; the last check before a reset, in
 //!   numbers), the lists of download links (each list's state, counts and last steps: never a
-//!   link, and no file's name but a package's), how many archive passwords are saved. Built to be
-//!   posted in
+//!   link, and no file's name but a package's), how many archive passwords are saved, and per PS5
+//!   how many of its finished game sessions are kept (#1433: counts and the first and last day,
+//!   never a game or a user). Built to be posted in
 //!   public: never a stream, pairing, invite or resume key, a passcode, a password, a user name,
 //!   or the full address of a stream destination.
 
@@ -235,6 +236,7 @@ pub(crate) fn features_json() -> Value {
         }),
         "archive_links": crate::archive_links::diag_summary(),
         "archive_passwords": crate::archive_passwords::diag_summary(),
+        "play_sessions": crate::play_sessions::diag_summary(),
     })
 }
 
@@ -332,6 +334,7 @@ mod tests {
             "saves",
             "archive_links",
             "archive_passwords",
+            "play_sessions",
             "log_levels",
             "host",
         ] {

@@ -390,6 +390,12 @@ pub(crate) fn auto_send_refusal(console: &str) -> Option<Refusal> {
     })
 }
 
+/// The firmware `console` last said it runs, when a status check or a hardware read has answered
+/// since the engine started. The console is not asked.
+pub(crate) fn known_firmware(console: &str) -> Option<String> {
+    book().consoles.get(&key(console))?.known.firmware.clone()
+}
+
 /// The hardware read answered: the firmware and model are noted (never the serial).
 pub(crate) fn note_hw(console: &str, hw: &ps5upload_core::hw::HwInfo) {
     let firmware =

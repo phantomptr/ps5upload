@@ -151,6 +151,7 @@ mod play_app;
 mod play_app_install;
 mod play_discovery;
 mod play_history;
+mod play_sessions;
 mod play_totals;
 mod pldmgr_api;
 mod profile_image;

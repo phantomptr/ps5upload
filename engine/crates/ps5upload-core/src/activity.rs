@@ -54,6 +54,27 @@ pub struct ActivityDbRow {
     pub log_seconds: Option<i64>,
 }
 
+/// One finished game session as the PS5's system log has it (`play_sessions`). Its day and its ids
+/// are the log's own text: the helper reads no date out of them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlaySession {
+    #[serde(default)]
+    pub title_id: String,
+    /// The row's `created_date`: when the session ended. Empty when the log has no such column.
+    #[serde(default)]
+    pub created_date: String,
+    /// The document's `appSessionId` (digits), which looks like the session's start. Empty when it
+    /// has none.
+    #[serde(default)]
+    pub app_session_id: String,
+    /// Seconds in the foreground.
+    #[serde(default)]
+    pub fg_seconds: i64,
+    /// `user_id0` to `user_id3` as the log has them: the PS5's users in the session.
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActivityDbQueryResponse {
     #[serde(default)]
@@ -62,6 +83,28 @@ pub struct ActivityDbQueryResponse {
     pub source: String,
     #[serde(default)]
     pub error: Option<String>,
+    /// `play_sessions` only: one page of the PS5's finished game sessions, newest first. None from
+    /// a helper that does not know the query (it answers the error `unknown query`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Vec<PlaySession>>,
+    /// `play_sessions`: the last row this page looked at. The next page is `play_sessions:<next>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+    /// `play_sessions`: older rows wait below `next`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<bool>,
+    /// `play_sessions`: rows of this page left out as the system's own apps and dialogs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_games: Option<u32>,
+    /// `play_sessions`: rows of this page left out because they are no session's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<u32>,
+    /// `play_sessions`: the log has a day for each session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_date: Option<bool>,
+    /// `play_sessions`: how many of the log's four user columns there are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_columns: Option<u32>,
 }
 
 fn send_recv(addr: &str, method: Method, label: &str, body: Option<&[u8]>) -> Result<Vec<u8>> {
@@ -176,6 +219,34 @@ mod tests {
         assert_eq!(resp.rows.len(), 2);
         assert_eq!(resp.source, "app_db");
         assert!(resp.error.is_none());
+    }
+
+    /// A page of `play_sessions` as the helper writes it (payload/tests/activity_json_selftest.c
+    /// pins the spellings there), and an older helper's answer to the same question.
+    #[test]
+    fn deserialize_play_sessions() {
+        let json = r#"{"sessions":[{"title_id":"PPSA01234","created_date":"2026-09-12 20:00:00.000",
+            "app_session_id":"63893217600000000","fg_seconds":3600,"users":["268435457","268435458","-1","-1"]},
+            {"title_id":"CUSA00900","created_date":"","app_session_id":"","fg_seconds":0,"users":[]}],
+            "next":14,"more":true,"not_games":2,"unreadable":1,"has_date":true,"user_columns":4,
+            "source":"sl2_log"}"#;
+        let resp: ActivityDbQueryResponse = serde_json::from_str(json).unwrap();
+        let sessions = resp.sessions.as_deref().unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].app_session_id, "63893217600000000");
+        assert_eq!(sessions[0].users, ["268435457", "268435458", "-1", "-1"]);
+        assert_eq!((resp.next, resp.more), (Some(14), Some(true)));
+        assert_eq!((resp.not_games, resp.unreadable), (Some(2), Some(1)));
+        assert_eq!((resp.has_date, resp.user_columns), (Some(true), Some(4)));
+
+        let older: ActivityDbQueryResponse =
+            serde_json::from_str(r#"{"rows":[],"source":"none","error":"unknown query"}"#).unwrap();
+        assert!(older.sessions.is_none());
+        // What the other queries answer is passed on without the new keys.
+        assert_eq!(
+            serde_json::to_string(&older).unwrap(),
+            r#"{"rows":[],"source":"none","error":"unknown query"}"#
+        );
     }
 
     #[test]
