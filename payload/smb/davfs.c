@@ -480,14 +480,16 @@ static int request_once(dav_t *d, const dav_url_t *url, nio_reach_t reach, int *
 typedef struct {
     dav_url_t cur;              /* the URL being asked */
     char location[DAV_URL_MAX]; /* where its answer sends the request */
-    char named[DAV_PATH_MAX];   /* that place's path, read as an href's is (dav_href_path) */
+    char asked[DAV_PATH_MAX];   /* the path being asked, read as an href's is (dav_href_path) */
+    char named[DAV_PATH_MAX];   /* and the path of the place the answer names */
 } hop_t;
 
 /* A request that must be answered where it was asked: a folder's listing (its entries are matched
  * against the folder's own path, and uploads, renames and deletes go to the path the share has)
- * and the share's own folder. A redirect that only adds the folder's slash is followed. One that
- * names another folder or another server is not, and this says where it led, so the person can
- * save that address: following it listed the folder as empty, and uploads to it failed. */
+ * and the share's own folder. A redirect that names that same folder on the saved server is
+ * followed (its slash added or left out). One that names another folder or another server is not,
+ * and this says where it led, so the person can save that address: following it listed the folder
+ * as empty, and uploads to it failed. */
 typedef struct {
     int moved;                          /* the request was refused for that */
     char server[DAV_URL_HOST_MAX + 24]; /* "https://nas.example:5006"; "" when it cannot be shown */
@@ -495,16 +497,24 @@ typedef struct {
                                          * show whole, or not text */
 } dav_moved_t;
 
-/* Whether `to` is the folder `stay` (a decoded path, as full_path makes it) on the saved server,
- * give or take its slash. `named` (DAV_PATH_MAX) gets to's path, read as an href's is. */
-static int stays(const dav_t *d, const dav_url_t *to, const char *stay, char *named) {
-    size_t pl = strcspn(to->target, "?");
+/* The requests that name a folder, which a server may want asked for with a slash at its end. */
+static int names_folder(const char *method) {
+    return !strcmp(method, "PROPFIND") || !strcmp(method, "MKCOL") || !strcmp(method, "DELETE") ||
+           !strcmp(method, "MOVE");
+}
+
+/* The path `u` names into `out` (DAV_PATH_MAX), read as an href's is: decoded, without the slash
+ * at its end ("" when it cannot be read). 1 when it was read and `u` has no query. *slash: the
+ * last byte of the path is a slash. */
+static int bare_path(const dav_url_t *u, char *out, int *slash) {
+    size_t n = strcspn(u->target, "?");
     int dir = 0;
-    if (dav_href_path(to->target, pl, named, DAV_PATH_MAX, &dir) != 0) {
-        named[0] = '\0';
+    *slash = n > 0 && u->target[n - 1] == '/';
+    if (dav_href_path(u->target, n, out, DAV_PATH_MAX, &dir) != 0) {
+        out[0] = '\0';
         return 0;
     }
-    return dav_origin_same(&to->origin, &d->origin) && to->target[pl] == '\0' && !strcmp(named, stay);
+    return u->target[n] == '\0';
 }
 
 static void moved_fill(dav_moved_t *mv, const dav_url_t *to, const char *named) {
@@ -590,11 +600,79 @@ static void redirect_log(const dav_origin_t *from, int code, int rc) {
              why);
 }
 
-/* GET is allowed to follow a redirect to another origin (without its credentials). Unsafe
+enum {
+    REDIR_NO = 0,     /* not followed */
+    REDIR_FOLLOW = 1, /* hp->cur is asked next */
+    REDIR_SLASH = 2,  /* hp->cur's path is asked next, on the saved server */
+};
+
+/* What the redirect in hp->location leads to: the answer (status `code`) of the server `from` to
+ * the request for hp->cur. REDIR_FOLLOW and REDIR_SLASH: hp->cur is now the URL the answer names.
+ * REDIR_NO: not followed (logged; `mv`, when given, says where it led). Or XE_NOMEM.
+ *
+ * GET is allowed to follow a redirect to another origin (without its credentials). Unsafe
  * methods stay on the configured origin so an MKCOL/DELETE/MOVE can never be replayed on a
  * different host and a MOVE's request-local Destination header cannot become stale across
  * origins. All methods preserve their method and fixed body on 301/302/307/308. A 303 is only
- * followed for GET/HEAD; in particular PROPFIND never turns into GET.
+ * followed for GET/HEAD; in particular PROPFIND never turns into GET. HTTPS never becomes HTTP.
+ *
+ * One answer is taken before any of that (REDIR_SLASH): the slash a server adds to a folder that
+ * was asked for without it. The request is asked again with the slash on the server it was sent
+ * to, whatever server the answer names: a server behind a proxy writes its own name, its own port
+ * or "http" there. That is how it was before redirects were followed (the Location's path was
+ * all that was read), and a share on such a server must go on opening. Only the saved server's
+ * own answer to a request that names a folder is read this way, and nothing is sent anywhere
+ * else for it.
+ *
+ * `stay` (a decoded path, or NULL) and `mv`: dav_moved_t. */
+static int redirect_next(dav_t *d, hop_t *hp, const dav_origin_t *from, int code, const char *method,
+                         const char *stay, dav_moved_t *mv) {
+    int a_slash = 0, n_slash = 0, a_bare, n_bare, r;
+    a_bare = names_folder(method) && dav_origin_same(from, &d->origin) && bare_path(&hp->cur, hp->asked, &a_slash);
+    r = dav_url_redirect(&hp->cur, code, hp->location, &hp->cur);
+    if (r == DAV_URL_REDIRECT_NOMEM) return XE_NOMEM;
+    if (r == DAV_URL_REDIRECT_DOWNGRADE) {
+        /* where it leads all the same: that may be no more than the folder's slash, and a
+         * listing that is not followed names the place */
+        int r2 = dav_url_resolve(&hp->cur, hp->location, &hp->cur);
+        if (r2 == DAV_URL_ENOMEM) return XE_NOMEM;
+        if (r2 != 0) {
+            redirect_log(from, code, r);
+            return REDIR_NO;
+        }
+    } else if (r != DAV_URL_FOLLOW) {
+        redirect_log(from, code, r);
+        return REDIR_NO;
+    }
+    n_bare = bare_path(&hp->cur, hp->named, &n_slash);
+    if (a_bare && n_bare && !a_slash && n_slash && !strcmp(hp->asked, hp->named)) return REDIR_SLASH;
+    if (r == DAV_URL_REDIRECT_DOWNGRADE) {
+        redirect_log(from, code, r);
+        if (stay && mv) moved_fill(mv, &hp->cur, hp->named);
+        return REDIR_NO;
+    }
+    if (!dav_origin_same(from, &hp->cur.origin) && !dav_url_method_may_cross_origin(method)) {
+        smbd_log("webdav redirect: %s %s:%u answered HTTP %d for %s:%u; cross-origin refused for this method", method,
+                 from->host, (unsigned)from->port, code, hp->cur.origin.host, (unsigned)hp->cur.origin.port);
+        return REDIR_NO;
+    }
+    if (stay && !(n_bare && dav_origin_same(&hp->cur.origin, &d->origin) && !strcmp(hp->named, stay))) {
+        if (mv) moved_fill(mv, &hp->cur, hp->named);
+        smbd_log("webdav redirect: %s %s:%u answered HTTP %d for another folder or server (%s:%u); a listing and "
+                 "the share's own folder are not followed there",
+                 method, from->host, (unsigned)from->port, code, hp->cur.origin.host, (unsigned)hp->cur.origin.port);
+        return REDIR_NO;
+    }
+    if (code == 303 && !dav_url_method_may_303(method)) {
+        smbd_log("webdav redirect: %s %s:%u answered HTTP 303; refusing to change the method to GET", method,
+                 from->host, (unsigned)from->port);
+        return REDIR_NO;
+    }
+    return REDIR_FOLLOW;
+}
+
+/* One request, with the redirects its answers name (redirect_next). 0 returns a busy connection
+ * whose body is unread (finish() it).
  *
  * Where a redirect may lead is net_scope.h's rule, applied to the address the next connection is
  * made to: a request that has left the saved server never goes to loopback, a link-local or a
@@ -618,7 +696,7 @@ static int request(dav_t *d, const char *method, const char *target, const char 
     }
     for (;;) {
         dconn_t *k;
-        int saved = dav_origin_same(&hp->cur.origin, &d->origin), turned = 0, r = 0;
+        int saved = dav_origin_same(&hp->cur.origin, &d->origin), turned = 0;
         nio_reach_t reach = saved ? NIO_TO_ANY : home ? NIO_TO_HOME : NIO_TO_PUBLIC;
         rc = request_once(d, &hp->cur, reach, &turned, method, extra, body, blen, &k, h, rh, hp->location, timeout_ms,
                           cert);
@@ -652,37 +730,20 @@ static int request(dav_t *d, const char *method, const char *target, const char 
         } else if (!rh->has_loc || rh->loc_long || rh->loc_multi) {
             smbd_log("webdav redirect: %s:%u answered HTTP %d without one unambiguous Location; not following",
                      from.host, (unsigned)from.port, code);
-        } else if ((r = dav_url_redirect(&hp->cur, code, hp->location, &hp->cur)) == DAV_URL_REDIRECT_NOMEM) {
-            rc = XE_NOMEM;
-        } else if (r != DAV_URL_FOLLOW) {
-            redirect_log(&from, code, r);
-            /* where it would have led, for the message */
-            if (stay && mv && r == DAV_URL_REDIRECT_DOWNGRADE &&
-                dav_url_resolve(&hp->cur, hp->location, &hp->cur) == 0) {
-                (void)stays(d, &hp->cur, stay, hp->named);
-                moved_fill(mv, &hp->cur, hp->named);
-            }
-        } else if (!dav_origin_same(&from, &hp->cur.origin) && !dav_url_method_may_cross_origin(method)) {
-            smbd_log("webdav redirect: %s %s:%u answered HTTP %d for %s:%u; cross-origin refused for this method",
-                     method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
-                     (unsigned)hp->cur.origin.port);
-        } else if (stay && !stays(d, &hp->cur, stay, hp->named)) {
-            if (mv) moved_fill(mv, &hp->cur, hp->named);
-            smbd_log("webdav redirect: %s %s:%u answered HTTP %d for another folder or server (%s:%u); a listing "
-                     "and the share's own folder are not followed there",
-                     method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
-                     (unsigned)hp->cur.origin.port);
-        } else if (code == 303 && !dav_url_method_may_303(method)) {
-            smbd_log("webdav redirect: %s %s:%u answered HTTP 303; refusing to change the method to GET",
-                     method, from.host, (unsigned)from.port);
         } else {
-            hops++;
-            if (redir_note(d, &from, &hp->cur.origin, 0))
-                smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u); more between these two are "
-                         "counted, not logged",
-                         method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
-                         (unsigned)hp->cur.origin.port, hops, DAV_URL_MAX_REDIRECTS);
-            continue;
+            int next = redirect_next(d, hp, &from, code, method, stay, mv);
+            if (next == REDIR_FOLLOW || next == REDIR_SLASH) {
+                hops++;
+                if (redir_note(d, &from, &hp->cur.origin, 0))
+                    smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u)%s; more between these two are "
+                             "counted, not logged",
+                             method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
+                             (unsigned)hp->cur.origin.port, hops, DAV_URL_MAX_REDIRECTS,
+                             next == REDIR_SLASH ? ": the folder's slash, asked again on the saved server" : "");
+                if (next == REDIR_SLASH) hp->cur.origin = d->origin;
+                continue;
+            }
+            if (next < 0) rc = next;
         }
         /* a redirect a listing or the share's own folder could not follow: the person is told */
         if (mv && rc == XE_IO) mv->moved = 1;
@@ -807,8 +868,9 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
     int rc, stay;
     if (depth == PF_QUOTA) depth = 0;
     /* A listing, and the share's own folder, are answered where they were asked (dav_moved_t): the
-     * entries below are matched against `full`, which is then the path that answered. Any other
-     * item may be answered from where the server keeps it (the one item it names is taken). */
+     * entries below are matched against `full`, which is then the path that answered (its slash
+     * apart). Any other item may be answered from where the server keeps it (the one item it names
+     * is taken). */
     stay = depth == 1 || !strcmp(full, d->root);
     target = target_of(full, depth == 1);
     if (!target) return XE_BAD_NAME;
@@ -961,9 +1023,10 @@ static void d_closedir(xfs_t *fs, void *dir) {
     if (dir) free_dir(dir);
 }
 
-/* A request whose status is all that matters. A same-origin redirect (including a collection's
- * trailing-slash redirect) is followed with the same method. Cross-origin redirects are refused
- * here; only the read-only operations in request() may leave the configured origin. */
+/* A request whose status is all that matters. A same-origin redirect is followed with the same
+ * method, and a collection's trailing-slash redirect is asked again here whatever server it names
+ * (redirect_next). Other cross-origin redirects are refused; only the read-only operations in
+ * request() may leave the configured origin. */
 static int simple(dav_t *d, const char *method, const char *target, const char *extra, int *code) {
     dconn_t *k;
     http1_head h;

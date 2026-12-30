@@ -12,7 +12,8 @@
  * internet to an address at home (or from a server a NAS at home sent the read on to); a NAS at
  * home sending a read to another address at home works; a folder's listing and the share's own
  * folder are not followed to another place (the person is told the address instead of seeing an
- * empty folder), while the redirect that only adds a folder's slash is; a redirect loop ends; one
+ * empty folder), while the redirect that only adds a folder's slash is, and is asked again on the
+ * saved server whatever server the answer names (a NAS behind a proxy); a redirect loop ends; one
  * log line per pair of servers, however many blocks are read, and a count at the end; several
  * reads in flight at once (the worker threads a faster copy and a stream install use) follow a
  * redirect together, and are refused together. */
@@ -126,7 +127,7 @@ typedef struct {
     int requests; /* requests read */
     req_t seen[SEEN_MAX];
     int nseen;
-    int fds[CONNS_MAX]; /* closed when the server stops: a number is never used twice meanwhile */
+    int fds[CONNS_MAX]; /* the connections still open (-1: ended) */
     pthread_t ths[CONNS_MAX];
     int nths;
 } srv_t;
@@ -253,6 +254,9 @@ static void serve_saved(int fd, const req_t *rq) {
         send_file(fd, rq);
     } else if (is(rq, "GET", "/dav/out.bin")) {
         redirect(fd, "302 Found", "http://127.0.0.1:%u/store/out?tok=1", p1);
+    } else if (is(rq, "GET", "/dav/slashed.bin")) {
+        /* a file's bytes kept on another server, at a path that differs by a slash */
+        redirect(fd, "302 Found", "http://127.0.0.1:%u/dav/slashed.bin/", p1);
     } else if (is(rq, "GET", "/dav/lo.bin")) {
         redirect(fd, "302 Found", "http://127.0.0.1:%u" INSTALL_PATH, p2);
     } else if (is(rq, "GET", "/dav/localhost.bin")) {
@@ -277,6 +281,12 @@ static void serve_saved(int fd, const req_t *rq) {
         n = xml_item(x, sizeof x, n, "/elsewhere/moved/", 1, 0);
         if (deep) n = xml_item(x, sizeof x, n, "/elsewhere/moved/inside.txt", 0, 9);
         multistatus(fd, x, n);
+    } else if (propfind && !strcmp(rq->target, "/dav/strip/")) {
+        redirect(fd, "308 Permanent Redirect", "/dav/strip"); /* this server wants its folders without the slash */
+    } else if (propfind && !strcmp(rq->target, "/dav/strip")) {
+        n = xml_item(x, sizeof x, n, "/dav/strip", 1, 0);
+        if (deep) n = xml_item(x, sizeof x, n, "/dav/strip/in.txt", 0, 4);
+        multistatus(fd, x, n);
     } else if (propfind && !strcmp(rq->target, "/dav/see-other/")) {
         redirect(fd, "303 See Other", "/dav/sub/");
     } else if (propfind && (!strcmp(rq->target, "/old") || !strcmp(rq->target, "/old/"))) {
@@ -287,6 +297,23 @@ static void serve_saved(int fd, const req_t *rq) {
         multistatus(fd, x, n);
     } else if (propfind && (!strcmp(rq->target, "/gone") || !strcmp(rq->target, "/gone/"))) {
         redirect(fd, "308 Permanent Redirect", "http://127.0.0.1:%u/dav/", p1); /* ... to another server */
+    } else if (propfind && (!strcmp(rq->target, "/proxied") || !strcmp(rq->target, "/proxied/sub"))) {
+        /* a folder asked for without its slash, by a server that writes another name for itself
+         * into the answer (it sits behind a proxy) */
+        redirect(fd, "301 Moved Permanently", "http://127.0.0.1:%u%s/", p1, rq->target);
+    } else if (propfind && !strcmp(rq->target, "/proxied/")) {
+        n = xml_item(x, sizeof x, n, "/proxied/", 1, 0);
+        if (deep) n = xml_item(x, sizeof x, n, "/proxied/game.pkg", 0, 77);
+        multistatus(fd, x, n);
+    } else if (propfind && !strcmp(rq->target, "/proxied/sub/")) {
+        n = xml_item(x, sizeof x, n, "/proxied/sub/", 1, 0);
+        multistatus(fd, x, n);
+    } else if (propfind && !strcmp(rq->target, "/proxied/spin/")) {
+        redirect(fd, "301 Moved Permanently", "/proxied/spin/"); /* to itself: nothing to add */
+    } else if (is(rq, "MKCOL", "/proxied/newdir")) {
+        redirect(fd, "301 Moved Permanently", "http://127.0.0.1:%u/proxied/newdir/", p1);
+    } else if (is(rq, "MKCOL", "/proxied/newdir/")) {
+        reply(fd, "201 Created", NULL, NULL, 0);
     } else if (is(rq, "MKCOL", "/dav/newdir")) {
         reply(fd, "201 Created", NULL, NULL, 0);
     } else if (is(rq, "MKCOL", "/dav/slashdir")) {
@@ -305,6 +332,8 @@ static void serve_other(int fd, const req_t *rq) {
     char x[600];
     size_t n = 0;
     if (is(rq, "GET", "/store/out?tok=1")) {
+        send_file(fd, rq);
+    } else if (is(rq, "GET", "/dav/slashed.bin/")) {
         send_file(fd, rq);
     } else if (is(rq, "GET", "/hop2")) {
         redirect(fd, "302 Found", "http://127.0.0.1:%u/final", (unsigned)g_srv[HOME2].port);
@@ -345,12 +374,13 @@ static void copy_value(char *out, size_t cap, const char *v) {
 typedef struct {
     srv_t *s;
     int fd;
+    int slot; /* in s->fds */
 } conn_arg_t;
 
 static void *conn_main(void *arg) {
     conn_arg_t *ca = arg;
     srv_t *s = ca->s;
-    int fd = ca->fd;
+    int fd = ca->fd, slot = ca->slot;
     char *buf = malloc(16384);
     size_t have = 0;
     free(ca);
@@ -401,7 +431,11 @@ static void *conn_main(void *arg) {
         have = 0; /* one request at a time: the client waits for each answer */
     }
     free(buf);
-    shutdown(fd, SHUT_RDWR); /* closed by srv_stop */
+    /* out of the list first: srv_stop never touches a number that may be somebody else's by then */
+    pthread_mutex_lock(&s->mu);
+    s->fds[slot] = -1;
+    pthread_mutex_unlock(&s->mu);
+    close(fd);
     return NULL;
 }
 
@@ -427,6 +461,7 @@ static void *accept_main(void *arg) {
         if (ca) {
             ca->s = s;
             ca->fd = fd;
+            ca->slot = s->nths;
             s->fds[s->nths] = fd;
             if (pthread_create(&s->ths[s->nths], NULL, conn_main, ca) == 0) {
                 s->nths++;
@@ -476,12 +511,10 @@ static void srv_stop(srv_t *s) {
     close(s->lfd);
     pthread_mutex_lock(&s->mu);
     n = s->nths;
+    for (i = 0; i < n; i++)
+        if (s->fds[i] >= 0) shutdown(s->fds[i], SHUT_RDWR); /* a connection the client kept: its thread ends */
     pthread_mutex_unlock(&s->mu);
-    for (i = 0; i < n; i++) {
-        shutdown(s->fds[i], SHUT_RDWR); /* a connection the client kept: its thread ends */
-        pthread_join(s->ths[i], NULL);
-        close(s->fds[i]);
-    }
+    for (i = 0; i < n; i++) pthread_join(s->ths[i], NULL);
 }
 
 static void counts_clear(void) {
@@ -869,10 +902,11 @@ static void home_addresses(void) {
     }
     davfs_close(&fs);
 
-    /* at home -> on the internet -> at home: the request left home, and does not come back in */
-    stand(SAVED, NULL, 0);
+    /* at home -> on the internet -> at home: the request left home, and does not come back in.
+     * (The same three servers with the one in the middle at home too are followed: above.) */
+    stand(SAVED, AT_HOME, 0);
     stand(OTHER, INTERNET, 0);
-    stand(HOME2, AT_HOME, 0);
+    stand(HOME2, AT_HOME2, 0);
     counts_clear();
     rc = share_open(&fs, "dav", NULL, detail, sizeof detail);
     CHECK(rc == 0, "a share at home opens (rc %d: %s)", rc, detail);
@@ -881,6 +915,15 @@ static void home_addresses(void) {
     CHECK(rc == XE_IO, "a server on the internet a NAS sent the read on to sends it back home: refused (%d)", rc);
     CHECK(saw(OTHER, "GET", "/hop2", NULL) >= 1, "the server on the internet was asked");
     CHECK(conns(HOME2) == 0, "the address at home was never connected to (%d)", conns(HOME2));
+    CHECK(logged("a server on the internet may not send the PS5") == 1, "and the log says why");
+    davfs_close(&fs);
+    /* the same when the share is reached at this machine's own loopback address */
+    stand(SAVED, NULL, 0);
+    counts_clear();
+    rc = share_open(&fs, "dav", NULL, detail, sizeof detail);
+    CHECK(rc == 0, "a share on this machine opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    CHECK(read_whole(&fs, "chain.bin") == XE_IO && conns(HOME2) == 0, "and its read does not come back in either");
     davfs_close(&fs);
 }
 
@@ -924,10 +967,69 @@ static void listings_stay(void) {
     CHECK(saw(SAVED, "PROPFIND", "/elsewhere/moved/", NULL) == 0, "and is not asked for there");
     /* what it is can still be asked: one item, taken from where the server keeps it */
     CHECK(fs.ops->stat(&fs, "moved", &st) == 0 && st.kind == XK_DIR, "though it is still seen to be a folder");
+    /* the same folder on the same server, named without its slash: that is no other place */
+    rc = list_names(&fs, "strip", names, sizeof names);
+    CHECK(rc == 0 && !strcmp(names, "in.txt"), "a folder the server names without its slash lists (rc %d, \"%s\")", rc,
+          names);
     /* a listing never becomes a GET */
     rc = list_names(&fs, "see-other", names, sizeof names);
     CHECK(rc == XE_IO, "a 303 for a listing is not followed (rc %d)", rc);
     CHECK(saw(SAVED, "GET", "/dav/sub/", NULL) == 0, "as a GET or at all");
+    davfs_close(&fs);
+}
+
+/* A folder asked for without its slash: the server answers with the slash added, and one behind a
+ * proxy writes its own name for itself into that answer. The folder is asked again on the saved
+ * server, as it always was; the name in the answer is never connected to. */
+static void folder_slash_from_another_name(void) {
+    xfs_t fs;
+    char detail[200], names[400];
+    xstat_t st;
+    int with_auth = 0, rc;
+    stand(SAVED, INTERNET, 0);
+    stand(OTHER, AT_HOME, 0); /* what the answer names would be an address at home */
+    counts_clear();
+    rc = share_open(&fs, "proxied", "alice", detail, sizeof detail);
+    CHECK(rc == 0, "a share whose server names itself differently opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    CHECK(saw(SAVED, "PROPFIND", "/proxied/", &with_auth) >= 1 && with_auth,
+          "its folder was asked again with the slash on the saved server, signed in");
+    CHECK(list_names(&fs, "", names, sizeof names) == 0 && !strcmp(names, "game.pkg"), "and lists (%s)", names);
+    CHECK(fs.ops->stat(&fs, "sub", &st) == 0 && st.kind == XK_DIR, "a folder in it is found the same way");
+    CHECK(fs.ops->mkdir(&fs, "newdir") == 0, "and one is made the same way");
+    CHECK(saw(SAVED, "MKCOL", "/proxied/newdir/", &with_auth) == 1 && with_auth, "on the saved server");
+    CHECK(conns(OTHER) == 0, "the name in the answers was never connected to (%d)", conns(OTHER));
+    CHECK(logged("the folder's slash, asked again on the saved server") == 1, "one log line says so (%d)",
+          logged("the folder's slash, asked again on the saved server"));
+    /* an answer that adds nothing is not that redirect, and it ends */
+    {
+        int before = requests(SAVED);
+        rc = list_names(&fs, "spin", names, sizeof names);
+        CHECK(rc == XE_IO, "a folder that redirects to itself does not list (rc %d)", rc);
+        CHECK(requests(SAVED) - before <= 11, "and is given up (%d requests)", requests(SAVED) - before);
+    }
+    davfs_close(&fs);
+
+    /* The slash is all that is taken from such an answer. The same server naming that other place
+     * for a file's bytes is an ordinary redirect, under the rule for addresses: here it leads
+     * from the internet to an address at home. */
+    counts_clear();
+    rc = share_open(&fs, "dav", NULL, detail, sizeof detail);
+    CHECK(rc == 0, "the share opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    CHECK(read_whole(&fs, "out.bin") == XE_IO && conns(OTHER) == 0, "a read is not sent there");
+    davfs_close(&fs);
+    /* ... and a read goes where its answer sends it, also when that differs by a slash only: the
+     * slash is asked again on the saved server for a folder, never for a file's bytes */
+    stand(OTHER, INTERNET2, 0);
+    counts_clear();
+    rc = share_open(&fs, "dav", "alice", detail, sizeof detail);
+    CHECK(rc == 0, "the share opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    CHECK(read_whole(&fs, "slashed.bin") == 0, "a read sent on to the same path with a slash arrives");
+    CHECK(saw(OTHER, "GET", "/dav/slashed.bin/", &with_auth) >= 1 && !with_auth,
+          "from the server it was sent on to, without the share's sign-in");
+    CHECK(saw(SAVED, "GET", "/dav/slashed.bin/", NULL) == 0, "and the saved server was not asked for it");
     davfs_close(&fs);
 }
 
@@ -948,6 +1050,7 @@ int main(void) {
     never_to_loopback("a share on the internet", INTERNET);
     home_addresses();
     listings_stay();
+    folder_slash_from_another_name();
 
     nio_selftest_stand_in = NULL;
     for (i = 0; i < NSRV; i++) srv_stop(&g_srv[i]);
