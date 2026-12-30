@@ -2,7 +2,7 @@
 //! renewed, the service's waits kept to.
 //!
 //! No error here carries an address or the transport's own words: both can hold a token or a
-//! pre-signed address.
+//! pre-signed address. The log is told what failed, never what was asked for ([`super::diag`]).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -13,7 +13,7 @@ use ureq::http::{HeaderMap, Uri};
 use super::super::pool::url_encode;
 use super::super::store::{Connection, Secret, Store, Tokens};
 use super::super::RemoteError;
-use super::{lock, Service, Shared};
+use super::{diag, lock, Service, Shared};
 
 pub(crate) fn cloud(code: &'static str, text: impl Into<String>) -> RemoteError {
     RemoteError::Cloud {
@@ -171,6 +171,9 @@ pub(crate) struct Request {
     /// Its address may be one without encryption. Only [`Account::direct`] says so, for what
     /// [`Account::unencrypted`] lets through.
     pub plain: bool,
+    /// What it is for, as the log and the bug report name a request that failed: `list`,
+    /// `address`, `read`...
+    pub doing: &'static str,
 }
 
 impl Request {
@@ -183,6 +186,7 @@ impl Request {
             want: Want::Json,
             arrived: None,
             plain: false,
+            doing: "ask",
         }
     }
 
@@ -208,9 +212,16 @@ impl Request {
         self
     }
 
+    /// Says what the request is for ([`Request::doing`]).
+    pub fn doing(mut self, what: &'static str) -> Self {
+        self.doing = what;
+        self
+    }
+
     pub fn bytes(mut self, offset: u64, len: u64, arrived: &Arc<AtomicU64>) -> Self {
         self.want = Want::Bytes { offset, len };
         self.arrived = Some(Arc::clone(arrived));
+        self.doing = "read";
         self.header("Range", format!("bytes={offset}-{}", offset + len - 1))
     }
 }
@@ -239,15 +250,24 @@ impl Reply {
         serde_json::from_slice(&self.body).unwrap_or_default()
     }
 
-    /// The entries of a folder's page. An answer without them is no empty folder.
-    pub fn list(&self, service: Service, key: &str) -> Result<serde_json::Value, RemoteError> {
+    /// The entries of a folder's page, under the name `key`. An answer without them is no empty
+    /// folder.
+    pub fn list(&self, a: &Account, key: &str) -> Result<serde_json::Value, RemoteError> {
         let body = self.json();
         if body[key].is_array() {
             return Ok(body);
         }
+        // What came instead says how a service answers another way than its pages describe.
+        let came = match &body {
+            serde_json::Value::Null => "the answer is not JSON".to_string(),
+            serde_json::Value::Object(_) => format!("the answer has no list `{key}`"),
+            _ => "the answer is JSON of another kind".to_string(),
+        };
+        let f = diag::Failed::new("list", "no_list").answered(self.status, None);
+        a.failed(true, "list failed", &f.because(&came), "", true);
         Err(RemoteError::Io(format!(
             "{} sent an answer that is no list of files",
-            service.name()
+            a.service.name()
         )))
     }
 
@@ -276,6 +296,14 @@ impl Reply {
             .then(|| self.header("location"))
             .flatten()
     }
+}
+
+/// What is done about an answer that is not what was asked for, as the log says it.
+enum Then<'a> {
+    /// Nothing: the request has failed. With what else there is to say of it.
+    Over(&'a str),
+    /// It goes on: how.
+    On(&'a str),
 }
 
 pub(crate) enum Verdict {
@@ -417,13 +445,20 @@ pub(crate) async fn send(service: Service, req: Request) -> Result<Reply, Remote
 /// The bytes of a ranged read, checked to be the ones asked for, of a file of the size it was
 /// opened with.
 pub(crate) fn ranged(
-    service: Service,
+    a: &Account,
     name: &str,
     size: u64,
     offset: u64,
     len: u64,
     reply: Reply,
 ) -> Result<Vec<u8>, RemoteError> {
+    let service = a.service;
+    // What was wrong with an answer, for the log: the errors below name the file, this does not.
+    let status = reply.status;
+    let odd = |what: &str| {
+        let f = diag::Failed::new("read", what).answered(status, None);
+        a.failed(true, "read failed", &f, "", true);
+    };
     let told = match reply.status {
         206 => {
             let range = reply
@@ -432,10 +467,11 @@ pub(crate) fn ranged(
             match range {
                 Some((start, total)) if start == offset => total,
                 _ => {
+                    odd("another_part");
                     return Err(RemoteError::Io(format!(
                         "{} answered with another part of {name}",
                         service.name()
-                    )))
+                    )));
                 }
             }
         }
@@ -443,24 +479,31 @@ pub(crate) fn ranged(
             .header("content-length")
             .and_then(|v| v.trim().parse().ok()),
         200 => {
+            odd("whole_file");
             return Err(RemoteError::Unsupported(format!(
                 "{} sent {name} from its start instead of the part that was asked for",
                 service.name()
-            )))
+            )));
         }
         s => {
+            // From 400 on it was said where the answer came (`not_served`).
+            if s < 400 {
+                odd("odd_status");
+            }
             return Err(RemoteError::Io(format!(
                 "{}: reading {name} failed (HTTP {s})",
                 service.name()
-            )))
+            )));
         }
     };
     if let Some(now) = told.filter(|n| *n != size) {
+        odd("size_changed");
         return Err(super::super::not_as_listed(name, now, size));
     }
     let mut body = reply.body;
     body.truncate(len as usize);
     if body.len() as u64 != len {
+        odd("cut_short");
         return Err(RemoteError::Io(format!(
             "{}: the connection ended in the middle of {name}",
             service.name()
@@ -538,6 +581,112 @@ impl Account {
         self.secret().0
     }
 
+    /// How the log names this drive: its service, and the random end of the saved connection's
+    /// ID, by which two drives of one service are told apart.
+    pub(crate) fn tag(&self) -> String {
+        match diag::mark(&self.id) {
+            Some(mark) => format!("remote {} #{mark}", self.service.id()),
+            None => format!("remote {}", self.service.id()),
+        }
+    }
+
+    /// One line of the log about this drive.
+    pub(crate) fn say(&self, warn: bool, text: &str) {
+        self.shared
+            .seen
+            .say(warn, format!("{}: {text}", self.tag()));
+    }
+
+    /// What must never come out of an answer into the log or the bug report: what the service
+    /// knows of this drive (its keys, its sign-in, whose it is, the app's name), and what the
+    /// request held (`held`).
+    pub(crate) fn unsaid(&self, held: &[&str]) -> Vec<String> {
+        let mut all = vec![self.client_id.clone(), self.app.clone()];
+        if let Some((_, secret)) = self.store.get(&self.id) {
+            all.extend(secret.sensitive().iter().map(|s| s.to_string()));
+            all.extend(secret.tokens().and_then(|t| t.account.clone()));
+        }
+        all.extend(held.iter().map(|h| h.to_string()));
+        all
+    }
+
+    /// The service's own word or number in `reply` ([`diag::said`]), with nothing of
+    /// [`Account::unsaid`] in it.
+    pub(crate) fn said(&self, reply: &Reply, held: &[&str]) -> Option<String> {
+        diag::said(reply, &self.unsaid(held))
+    }
+
+    /// Something did not go well: kept as the last error for the bug report, and written to the
+    /// log as `<head>: <code>, HTTP <status>, <the service's word><tail>`. `quiet`: the same
+    /// failure again within half a minute is counted and not written.
+    pub(crate) fn failed(
+        &self,
+        warn: bool,
+        head: &str,
+        f: &diag::Failed<'_>,
+        tail: &str,
+        quiet: bool,
+    ) {
+        self.shared.seen.failed(f);
+        let words = f.words();
+        let line = format!("{head}: {words}{tail}");
+        if !quiet {
+            return self.say(warn, &line);
+        }
+        // The same failure, whichever try it was and however long the wait it names; one that
+        // goes on and the one that ends it are not the same.
+        let rest: String = tail.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let key = format!("{warn} {} {words}{rest}", f.doing);
+        if let Some(line) = self.shared.seen.told(&key, diag::QUIET, line) {
+            self.say(warn, &line);
+        }
+    }
+
+    /// A step failed: said here when nothing below has told of it (`before` is
+    /// [`diag::Seen::failures`] when the step began). Only the error's code: its words can name
+    /// a file.
+    pub(crate) fn untold(&self, before: u64, doing: &'static str, e: &RemoteError) {
+        if self.shared.seen.failures() == before {
+            let f = diag::Failed::new(doing, e.code());
+            self.failed(true, &format!("{doing} failed"), &f, "", true);
+        }
+    }
+
+    /// An answer that is not what was asked for: a line in the log with what the service said,
+    /// and the last error the bug report shows.
+    fn note(
+        &self,
+        req: &Request,
+        token: &str,
+        sent: u32,
+        code: &str,
+        reply: &Reply,
+        then: Then<'_>,
+    ) {
+        let (over, then) = match then {
+            Then::Over(more) => (true, more),
+            Then::On(how) => (false, how),
+        };
+        // All the request held; the token went into its address or a header only when it was sent.
+        let mut held = diag::held(&req.body);
+        held.extend(req.headers.iter().map(|(_, value)| value.clone()));
+        let mut held: Vec<&str> = held.iter().map(String::as_str).collect();
+        held.extend([req.url.as_str(), token]);
+        let said = self.said(reply, &held);
+        let mut tail = String::new();
+        if let Some(seconds) = reply.retry_after() {
+            tail.push_str(&format!(", Retry-After {seconds} s"));
+        }
+        if !then.is_empty() {
+            tail.push_str(&format!("; {then}"));
+        }
+        let f = diag::Failed::new(req.doing, code).answered(reply.status, said.as_deref());
+        // A file that is gone is no trouble with the service.
+        let warn = over && code != "not_found";
+        let head = format!("{} failed (try {sent})", req.doing);
+        self.failed(warn, &head, &f, &tail, true);
+    }
+
     pub fn signed_in(&self) -> Result<Tokens, RemoteError> {
         match self.store.get(&self.id) {
             None => Err(RemoteError::UnknownConnection(self.id.clone())),
@@ -604,10 +753,24 @@ impl Account {
                 let kept = self
                     .store
                     .set_tokens(&self.id, Some(&old.refresh), Some(new), false)
-                    .map_err(|e| RemoteError::Unsupported(e.to_string()))?;
+                    .map_err(|e| {
+                        // Why is in the engine's own words for the file: not here.
+                        let f = diag::Failed::new("renew", "not_saved");
+                        self.failed(true, "renewing the sign-in failed", &f, "", true);
+                        RemoteError::Unsupported(e.to_string())
+                    })?;
                 if kept {
+                    // Counted when it comes again at once: with a clock that is wrong every token
+                    // looks old, and every request renews it.
+                    let renewed = format!("{}: the sign-in was renewed", self.tag());
+                    let seen = &self.shared.seen;
+                    if let Some(line) = seen.told("renewed", diag::QUIET, renewed) {
+                        seen.say(false, line);
+                    }
                     Ok(access)
                 } else {
+                    let changed = "the sign-in was renewed, but another one was saved meanwhile";
+                    self.say(false, &format!("{changed}: not kept"));
                     Err(self.ended())
                 }
             }
@@ -626,6 +789,14 @@ impl Account {
     /// A signed request to the service itself.
     pub async fn api(&self, req: Request) -> Result<Reply, RemoteError> {
         if !self.ends.owns(self.service, &req.url) {
+            // Where it leads says what the service does another way than its pages describe.
+            let f = diag::Failed::new(req.doing, "refused")
+                .because("the service pointed to a server that is not its own");
+            let tail = match diag::host_of(&req.url) {
+                Some(host) => format!("; the address leads to {host}"),
+                None => "; the address names no server".into(),
+            };
+            self.failed(true, &format!("{} failed", req.doing), &f, &tail, true);
             return Err(cloud(
                 "refused",
                 format!(
@@ -657,10 +828,25 @@ impl Account {
 
     /// A request to an address that needs no token, and gets none.
     pub async fn direct(&self, mut url: String, req: Request) -> Result<Reply, RemoteError> {
+        // Why the address was given up, and where it led.
+        let mut why = ("too_many_hops", None);
         for _ in 0..4 {
             let plain = !url.starts_with("https://");
+            let host = diag::host_of(&url);
             if plain && !self.unencrypted(&url) {
+                why = ("not_encrypted", host);
                 break;
+            }
+            // Said once for each: where the files of this drive come from, by the end of the
+            // host's name and never more of the address.
+            if let Some(host) = host.filter(|h| self.shared.seen.first(h)) {
+                match plain {
+                    true => self.say(
+                        true,
+                        &format!("files are read from {host}, without encryption"),
+                    ),
+                    false => self.say(false, &format!("files are read from {host}")),
+                }
             }
             let reply = self
                 .ask(
@@ -677,6 +863,13 @@ impl Account {
                 None => return Ok(reply),
             }
         }
+        let f = diag::Failed::new(req.doing, why.0);
+        let tail = match (why.0, why.1) {
+            (_, Some(host)) => format!("; the address leads to {host}"),
+            ("not_encrypted", None) => "; the address names no server".into(),
+            _ => String::new(),
+        };
+        self.failed(true, &format!("{} failed", req.doing), &f, &tail, true);
         Err(RemoteError::Io(format!(
             "{}: the file's address leads nowhere",
             self.service.name()
@@ -692,6 +885,7 @@ impl Account {
         // other servers at OneDrive and Baidu: Baidu's limit on requests must not end a download.
         let for_all = signed && !(self.service == Service::Baidu && req.want != Want::Json);
         let mut own_pause: Option<Instant> = None;
+        let mut sent = 0u32;
         loop {
             let hold = if for_all {
                 *lock(&self.shared.hold)
@@ -707,7 +901,22 @@ impl Account {
             } else {
                 String::new()
             };
-            let reply = send(self.service, r).await?;
+            sent += 1;
+            // Baidu counts what an app asks by the hour; a file's bytes come from elsewhere.
+            if for_all && self.service == Service::Baidu {
+                self.shared.seen.asked();
+            }
+            let reply = match send(self.service, r).await {
+                Ok(reply) => reply,
+                Err(e) => {
+                    // The words are this program's own (`send`): what broke, never the address.
+                    let words = e.to_string();
+                    let f = diag::Failed::new(req.doing, e.code()).because(&words);
+                    let head = format!("{} failed (try {sent})", req.doing);
+                    self.failed(true, &head, &f, "", true);
+                    return Err(e);
+                }
+            };
             let verdict = if signed {
                 drive.judge(&req, &reply)
             } else {
@@ -717,13 +926,38 @@ impl Account {
                     _ => Verdict::Fine,
                 }
             };
+            // Withdrawn, or refused with a new token as well: asking on would go on for ever.
+            let over = match verdict {
+                Verdict::Withdrawn => true,
+                Verdict::Stale => stale.is_some(),
+                _ => false,
+            };
             match verdict {
-                Verdict::Fine => return Ok(reply),
-                Verdict::Failed(e) => return Err(e),
-                Verdict::Withdrawn => return Err(self.forget(&token)),
-                // Refused with a new token as well: asking on would go on for ever.
-                Verdict::Stale if stale.is_some() => return Err(self.forget(&token)),
-                Verdict::Stale => stale = Some(token),
+                // Not what was asked for (an address that has run out, a file that may not be
+                // read), and the reader knows what to do about it.
+                Verdict::Fine if reply.status >= 400 => {
+                    let then = Then::On("left to the reader");
+                    self.note(&req, &token, sent, "not_served", &reply, then);
+                    return Ok(reply);
+                }
+                Verdict::Fine => {
+                    self.shared.seen.went_well();
+                    return Ok(reply);
+                }
+                Verdict::Failed(e) => {
+                    self.note(&req, &token, sent, e.code(), &reply, Then::Over(""));
+                    return Err(e);
+                }
+                Verdict::Withdrawn | Verdict::Stale if over => {
+                    // Said while the sign-in is still there to keep out of the line.
+                    self.note(&req, &token, sent, "signed_out", &reply, Then::Over(""));
+                    return Err(self.forget(&token));
+                }
+                Verdict::Withdrawn | Verdict::Stale => {
+                    let then = Then::On("renewing the sign-in");
+                    self.note(&req, &token, sent, "token_refused", &reply, then);
+                    stale = Some(token);
+                }
                 Verdict::Wait { seconds, limit } => {
                     tries += 1;
                     // Baidu: every request counts against the hour, so none is made again here.
@@ -738,7 +972,18 @@ impl Account {
                             own_pause = until;
                         }
                     }
+                    let why = if limit {
+                        "rate_limited"
+                    } else {
+                        "service_trouble"
+                    };
+                    let seconds = pause.as_nanos() / self.ends.second.as_nanos().max(1);
                     if ends_here {
+                        let then = match limit {
+                            true => format!("nothing is asked for {seconds} s"),
+                            false => String::new(),
+                        };
+                        self.note(&req, &token, sent, why, &reply, Then::Over(&then));
                         return Err(if limit {
                             self.limit_words(pause)
                         } else {
@@ -749,6 +994,8 @@ impl Account {
                             ))
                         });
                     }
+                    let then = format!("pausing {seconds} s");
+                    self.note(&req, &token, sent, why, &reply, Then::On(&then));
                 }
             }
         }

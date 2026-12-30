@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use super::super::RemoteError;
 use super::account::{cloud, query, ranged, Account, Reply, Request, Verdict, Want};
-use super::{lock, Drive, Item, OpenItem, Service};
+use super::diag::Failed;
+use super::{lock, Drive, Item, OpenItem};
 
 pub(crate) struct Baidu;
 
@@ -68,7 +69,11 @@ impl Drive for Baidu {
                 ])
             );
             let body = match a
-                .api(Request::get(url).header("User-Agent", USER_AGENT))
+                .api(
+                    Request::get(url)
+                        .header("User-Agent", USER_AGENT)
+                        .doing("list"),
+                )
                 .await
             {
                 Err(RemoteError::NotFound(_)) if path == "/" => {
@@ -81,7 +86,7 @@ impl Drive for Baidu {
                     ),
                     ))
                 }
-                r => r?.list(Service::Baidu, "list")?,
+                r => r?.list(a, "list")?,
             };
             let list = body["list"].as_array().cloned().unwrap_or_default();
             for f in &list {
@@ -109,7 +114,7 @@ impl Drive for Baidu {
         arrived: &Arc<AtomicU64>,
     ) -> Result<Vec<u8>, RemoteError> {
         let name = &file.item.name;
-        let done = |r| ranged(Service::Baidu, name, file.item.size, offset, len, r);
+        let done = |r| ranged(a, name, file.item.size, offset, len, r);
         let req = |url| {
             Request::get(url)
                 .header("User-Agent", USER_AGENT)
@@ -137,10 +142,23 @@ impl Drive for Baidu {
             }
             let code = errno_if_json(&reply);
             if (code == LINK_OVER || matches!(reply.status, 403 | 404 | 410)) && !fresh {
+                // An address that ran out before its time costs one of the hour's requests: with
+                // Baidu's number, where it gave one (a refusal by its status was said already).
+                if reply.status < 400 {
+                    let said = a.said(&reply, &[]);
+                    let f = Failed::new("read", "address_over");
+                    let f = f.answered(reply.status, said.as_deref());
+                    a.failed(false, "read failed", &f, "; asking for a new address", true);
+                }
                 continue;
             }
             if code != 0 {
-                return Err(words(code, true));
+                // Said by a file server, where no answer is judged: Baidu's number for the log.
+                let e = words(code, true);
+                let said = a.said(&reply, &[]);
+                let f = Failed::new("read", e.code()).answered(reply.status, said.as_deref());
+                a.failed(true, "read failed", &f, "", true);
+                return Err(e);
             }
             return done(reply);
         }
@@ -151,7 +169,11 @@ impl Drive for Baidu {
         // 基础网盘服务/获取用户信息/获取用户信息
         let url = format!("{}/nas?method=uinfo", a.ends.api);
         let body = a
-            .api(Request::get(url).header("User-Agent", USER_AGENT))
+            .api(
+                Request::get(url)
+                    .header("User-Agent", USER_AGENT)
+                    .doing("account"),
+            )
             .await?
             .json();
         Ok(["netdisk_name", "baidu_name"]
@@ -301,7 +323,11 @@ async fn link(a: &Account, file: &OpenItem, new: bool) -> Result<(String, bool),
         ])
     );
     let body = a
-        .api(Request::get(url).header("User-Agent", USER_AGENT))
+        .api(
+            Request::get(url)
+                .header("User-Agent", USER_AGENT)
+                .doing("address"),
+        )
         .await?
         .json();
     let mut links = lock(&a.shared.links);

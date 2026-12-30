@@ -483,7 +483,7 @@ pub(crate) async fn delete_connection(r: &Remote, id: &str) -> Response {
     let removed = r.store.remove(id);
     r.pool.invalidate(id);
     if let (Ok(()), Some((tokens, a))) = (&removed, signed_in) {
-        tokio::spawn(super::cloud::sign_in::revoke(a, tokens));
+        tokio::spawn(super::cloud::sign_in::revoke(a, tokens, "removed"));
     }
     match removed {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
@@ -559,8 +559,11 @@ pub(crate) async fn sign_out(r: &Remote, id: &str) -> Response {
     }
     r.store.forget_cloud(id);
     r.pool.invalidate(id);
-    if let Some(t) = tokens {
-        tokio::spawn(super::cloud::sign_in::revoke(a, t));
+    match tokens {
+        Some(t) => {
+            tokio::spawn(super::cloud::sign_in::revoke(a, t, "signed out"));
+        }
+        None => a.say(false, "signed out; there was no sign-in to end"),
     }
     match r.store.list().into_iter().find(|v| v.conn.id == id) {
         Some(v) => Json(v).into_response(),
@@ -694,26 +697,35 @@ fn with_saved_host_key(r: &Remote, id: Option<&str>, mut conn: Connection) -> Co
     conn
 }
 
-/// Saved connections (SMB shares, FTP, SFTP, WebDAV) for a bug report: protocol, server and share
-/// names, whether a user and a password are saved. Never the password, user name or paths.
+/// Saved connections (SMB shares, FTP, SFTP, WebDAV, cloud drives) for a bug report: protocol,
+/// server and share names, whether a user and a password are saved. Never the password, user name
+/// or paths.
 pub(crate) fn diag_summary() -> serde_json::Value {
     match global() {
-        Ok(r) => json!({
-            "connections": r.store.list().iter().map(|v| json!({
-                "protocol": v.conn.protocol,
-                "host": v.conn.host,
-                "port": v.conn.port,
-                // Baidu: the name the person gave their app.
-                "share": if v.cloud.is_some() { "" } else { v.conn.share.as_str() },
-                "has_user": !v.conn.user.is_empty(),
-                "has_secret": v.has_secret,
-                // Never whose it is.
-                "sign_in": v.cloud.as_ref().map(|c| c.sign_in),
-                "insecure_tls": v.conn.insecure_tls,
-            })).collect::<Vec<_>>(),
-        }),
+        Ok(r) => diag_of(&r),
         Err(e) => json!({ "error": e.to_string() }),
     }
+}
+
+pub(crate) fn diag_of(r: &Remote) -> serde_json::Value {
+    json!({
+        "connections": r.store.list().iter().map(|v| json!({
+            "protocol": v.conn.protocol,
+            "host": v.conn.host,
+            "port": v.conn.port,
+            // Baidu: the name the person gave their app.
+            "share": if v.cloud.is_some() { "" } else { v.conn.share.as_str() },
+            "has_user": !v.conn.user.is_empty(),
+            "has_secret": v.has_secret,
+            // Never whose it is.
+            "sign_in": v.cloud.as_ref().map(|c| c.sign_in),
+            // A cloud drive: what last failed and when it last answered, kept in memory only.
+            "cloud": v.conn.protocol.cloud().map(|service| {
+                super::cloud::last_state(&r.store, &v.conn.id, service)
+            }),
+            "insecure_tls": v.conn.insecure_tls,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 // ─── axum handlers over the engine's store ──────────────────────────────────

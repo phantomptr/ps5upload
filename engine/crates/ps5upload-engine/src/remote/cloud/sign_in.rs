@@ -12,6 +12,9 @@
 //! The port is its own listener, not a route of the engine: the engine's checks of `Host` and
 //! `Origin` stay as they are. It answers only `Host: 127.0.0.1:<port>`, takes only the sign-in with
 //! the right `state`, and closes with it.
+//!
+//! The log is told how a sign-in began and ended, with the service's own word for a refusal
+//! ([`super::diag`]): never a code, a `state`, a verifier, a token or an address.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,6 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use super::super::store::Tokens;
 use super::super::RemoteError;
 use super::account::{cloud, now, query, send, Account, Reply, Request};
+use super::diag::{self, Failed};
 use super::{lock, Service};
 
 /// Seconds a sign-in in the browser may take.
@@ -60,6 +64,8 @@ pub struct Attempt {
     /// Whether an address or a code may be pasted.
     paste: bool,
     ends_at: i64,
+    /// How the log names the drive it is for ([`Account::tag`]).
+    pub(crate) tag: String,
     // Never shown:
     state_param: String,
     verifier: String,
@@ -87,7 +93,7 @@ impl Attempt {
         *lock(&self.state) = State::Failed(status, e);
     }
 
-    fn waiting(&self) -> bool {
+    pub(crate) fn waiting(&self) -> bool {
         matches!(*lock(&self.state), State::Waiting) && now() < self.ends_at
     }
 
@@ -156,35 +162,111 @@ pub(crate) struct TabTexts<'a> {
     pub failed: &'a str,
 }
 
+/// How a sign-in's answer comes, as the log names it.
+fn how(service: Service) -> &'static str {
+    match service {
+        Service::Google => "loopback",
+        Service::OneDrive | Service::Baidu => "device code",
+        Service::Dropbox => "pasted",
+    }
+}
+
+/// Why a step of a sign-in failed: the error for the app, and for the log what the service
+/// answered.
+struct Why {
+    e: RemoteError,
+    status: Option<u16>,
+    /// The service's own word or number ([`Account::said`]).
+    said: Option<String>,
+    /// How a request broke on its way ([`Why::not_sent`]).
+    broke: Option<String>,
+    /// What else the log is told, in this program's own words.
+    more: String,
+}
+
+impl From<RemoteError> for Why {
+    fn from(e: RemoteError) -> Self {
+        Self {
+            e,
+            status: None,
+            said: None,
+            broke: None,
+            more: String::new(),
+        }
+    }
+}
+
+impl Why {
+    /// `e` is what `reply` came to. `held`: what the request held, which an answer can repeat.
+    fn answered(a: &Account, e: RemoteError, reply: &Reply, held: &[&str]) -> Self {
+        Self {
+            status: Some(reply.status),
+            said: a.said(reply, held),
+            ..e.into()
+        }
+    }
+
+    /// `e` is [`send`]'s: its words are this program's own, what broke and never the address.
+    fn not_sent(e: RemoteError) -> Self {
+        Self {
+            broke: Some(e.to_string()),
+            ..e.into()
+        }
+    }
+
+    /// Into the log and the bug report: the error's code, and of its words only [`send`]'s.
+    fn tell(&self, a: &Account, head: &str) {
+        let mut f = Failed::new("sign_in", self.e.code());
+        (f.status, f.said) = (self.status, self.said.as_deref());
+        f.detail = self.broke.as_deref();
+        a.failed(true, head, &f, &self.more, false);
+    }
+}
+
+/// The sign-in is over without one: for the app, the log and the bug report.
+fn fail(a: &Account, t: &Attempt, why: Why, how: &str) {
+    why.tell(a, &format!("sign-in failed ({how})"));
+    t.fail(why.e);
+}
+
 /// Starts a sign-in, in the place of one under way.
 pub(crate) async fn start(a: &Account, tab: TabTexts<'_>) -> Result<Value, RemoteError> {
     a.shared.stop_sign_in();
-    if a.client_id.is_empty() {
-        return Err(cloud(
-            "key_missing",
-            format!("{} needs your own client ID first", a.service.name()),
-        ));
-    }
-    // An app with a secret: the service takes no sign-in without it, and says so in words of
-    // its own only after the person has gone through its pages.
-    if a.service.has_client_secret() && a.client_secret().is_empty() {
-        return Err(cloud(
-            "key_missing",
-            match a.service {
-                Service::Baidu => "Baidu Pan needs your app's SecretKey first".to_string(),
-                other => format!("{} needs your app's client secret first", other.name()),
-            },
-        ));
-    }
-    let attempt = match a.service {
-        Service::Google | Service::Dropbox => browser(a, tab).await?,
-        Service::OneDrive | Service::Baidu => device(a).await?,
+    let how = how(a.service);
+    let attempt = match begin(a, tab).await {
+        Ok(attempt) => attempt,
+        Err(why) => {
+            why.tell(a, &format!("sign-in could not start ({how})"));
+            return Err(why.e);
+        }
     };
+    a.say(false, &format!("sign-in started ({how})"));
     let view = attempt.view();
     if let Some(other) = lock(&a.shared.attempt).replace(attempt) {
         other.stop();
     }
     Ok(view)
+}
+
+/// The first step of a sign-in: its page, or its code.
+async fn begin(a: &Account, tab: TabTexts<'_>) -> Result<Arc<Attempt>, Why> {
+    if a.client_id.is_empty() {
+        let needs = format!("{} needs your own client ID first", a.service.name());
+        return Err(cloud("key_missing", needs).into());
+    }
+    // An app with a secret: the service takes no sign-in without it, and says so in words of
+    // its own only after the person has gone through its pages.
+    if a.service.has_client_secret() && a.client_secret().is_empty() {
+        let needs = match a.service {
+            Service::Baidu => "Baidu Pan needs your app's SecretKey first".to_string(),
+            other => format!("{} needs your app's client secret first", other.name()),
+        };
+        return Err(cloud("key_missing", needs).into());
+    }
+    match a.service {
+        Service::Google | Service::Dropbox => Ok(browser(a, tab).await?),
+        Service::OneDrive | Service::Baidu => device(a).await,
+    }
 }
 
 // ── In the browser ──
@@ -223,6 +305,7 @@ async fn browser(a: &Account, tab: TabTexts<'_>) -> Result<Arc<Attempt>, RemoteE
         qr: String::new(),
         paste: true,
         ends_at: now() + BROWSER_TIME as i64,
+        tag: a.tag(),
         state_param,
         verifier,
         redirect,
@@ -241,8 +324,12 @@ async fn browser(a: &Account, tab: TabTexts<'_>) -> Result<Arc<Attempt>, RemoteE
             ),
         };
         let task = tokio::spawn(async move {
-            let all = wait_for_browser(a, t, listener, port, pages);
-            let _ = tokio::time::timeout(Duration::from_secs(BROWSER_TIME), all).await;
+            let all = wait_for_browser(a.clone(), Arc::clone(&t), listener, port, pages);
+            let waited = tokio::time::timeout(Duration::from_secs(BROWSER_TIME), all).await;
+            // Nobody came back, and nothing was pasted.
+            if waited.is_err() && !t.taken.load(Ordering::SeqCst) {
+                Why::from(expired()).tell(&a, "sign-in failed (loopback)");
+            }
         });
         *lock(&attempt.task) = Some(task.abort_handle());
     }
@@ -294,7 +381,7 @@ async fn wait_for_browser(
             Some(done) = open.join_next(), if !open.is_empty() => {
                 if let Ok(Some((answer, socket))) = done {
                     drop(listener);
-                    settle(&a, &t, answer).await;
+                    settle(&a, &t, answer, "loopback").await;
                     // The same answer pasted a moment earlier is being settled: its end is this
                     // tab's too.
                     while t.waiting() {
@@ -411,6 +498,20 @@ fn from_query(t: &Attempt, q: &str) -> Result<Answer, RemoteError> {
 
 /// The address the browser stopped at (or, for Dropbox, the code it shows), pasted by the person.
 pub(crate) async fn finish(a: &Account, pasted: &str) -> Result<Value, RemoteError> {
+    let taken = take_pasted(a, pasted).await;
+    // The sign-in itself goes on waiting, and nothing has failed: why what was pasted is no
+    // answer to it, by the error's code.
+    if let Err(e) = &taken {
+        let why = e.code();
+        a.say(
+            false,
+            &format!("sign-in: what was pasted is not taken: {why}"),
+        );
+    }
+    taken
+}
+
+async fn take_pasted(a: &Account, pasted: &str) -> Result<Value, RemoteError> {
     let t = lock(&a.shared.attempt).clone().filter(|t| t.paste);
     let Some(t) = t.filter(|t| t.waiting()) else {
         return Err(cloud(
@@ -433,18 +534,29 @@ pub(crate) async fn finish(a: &Account, pasted: &str) -> Result<Value, RemoteErr
     } else {
         from_query(&t, pasted.split_once('?').map_or("", |(_, q)| q))?
     };
-    settle(a, &t, answer).await;
+    settle(a, &t, answer, "pasted").await;
     Ok(t.view())
 }
 
-/// Turns the browser's answer into a sign-in, once.
-async fn settle(a: &Account, t: &Attempt, answer: Answer) {
+/// Turns the browser's answer into a sign-in, once. `how` it came: to the port, or pasted.
+async fn settle(a: &Account, t: &Attempt, answer: Answer, how: &str) {
     if t.taken.swap(true, Ordering::SeqCst) {
         return;
     }
+    // What this sign-in is made of, and an answer can repeat.
+    let made_of = [
+        t.state_param.as_str(),
+        t.verifier.as_str(),
+        t.redirect.as_str(),
+    ];
     let code = match answer {
         Ok(code) => code,
-        Err(_) => return t.fail(denied(a.service)),
+        // The service's word for it came with the browser, or with what was pasted.
+        Err(word) => {
+            let mut why = Why::from(denied(a.service));
+            why.said = diag::word(&word, &a.unsaid(&made_of)).map(str::to_string);
+            return fail(a, t, why, how);
+        }
     };
     let secret = a.client_secret();
     let mut fields = vec![
@@ -459,9 +571,11 @@ async fn settle(a: &Account, t: &Attempt, answer: Answer) {
     if !t.redirect.is_empty() {
         fields.push(("redirect_uri", &t.redirect));
     }
+    let mut held = made_of.to_vec();
+    held.push(&code);
     match send(a.service, Request::form(&a.ends.token, &fields)).await {
-        Ok(reply) => accept(a, t, &reply).await,
-        Err(e) => t.fail(e),
+        Ok(reply) => accept(a, t, &reply, how, &held).await,
+        Err(e) => fail(a, t, Why::not_sent(e), how),
     }
 }
 
@@ -472,15 +586,19 @@ fn denied(service: Service) -> RemoteError {
     )
 }
 
-/// Saves what a token request answered, or says why there is no sign-in.
-async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
+/// Saves what a token request answered, or says why there is no sign-in. `held`: what that
+/// request held.
+async fn accept(a: &Account, t: &Attempt, reply: &Reply, how: &str, held: &[&str]) {
     if t.stopped.load(Ordering::SeqCst) {
         return;
     }
     let body = reply.json();
     let tokens = match tokens_of(&body, None) {
         Some(tokens) => tokens,
-        None => return t.fail(token_error(a.service, reply)),
+        None => {
+            let why = Why::answered(a, token_error(a.service, reply), reply, held);
+            return fail(a, t, why, how);
+        }
     };
     // Google's page lets a person take a permission away one by one, and Baidu's has a box for the
     // drive. Without it Baidu answers every request with -6, as for a sign-in that is over
@@ -494,8 +612,16 @@ async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
         Service::Baidu => !has("basic") || scope.contains("netdisk"),
         Service::OneDrive | Service::Dropbox => true,
     };
+    // What the service says the sign-in allows, by the names it has for that: the one thing the
+    // log holds of an answer that went well.
+    let mut theirs = a.unsaid(held);
+    theirs.extend([tokens.access.clone(), tokens.refresh.clone()]);
+    let granted = match diag::allowed(scope, &theirs) {
+        names if names.is_empty() => "; the answer does not say what is allowed".to_string(),
+        names => format!("; allowed: {names}"),
+    };
     if !allowed {
-        return t.fail(cloud(
+        let mut why = Why::from(cloud(
             "permission_missing",
             format!(
                 "{} was not allowed for this sign-in. Start it again and leave the permission \
@@ -503,12 +629,21 @@ async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
                 a.service.name()
             ),
         ));
+        why.more = granted;
+        return fail(a, t, why, how);
     }
     let refresh = tokens.refresh.clone();
     match a.store.set_tokens(&a.id, None, Some(tokens), false) {
         Ok(true) => {}
-        Ok(false) => return t.fail(RemoteError::UnknownConnection(a.id.clone())),
-        Err(e) => return t.fail(RemoteError::Io(e.to_string())),
+        Ok(false) => {
+            return fail(
+                a,
+                t,
+                RemoteError::UnknownConnection(a.id.clone()).into(),
+                how,
+            )
+        }
+        Err(e) => return fail(a, t, RemoteError::Io(e.to_string()).into(), how),
     }
     // Only now: a folder listed in between was asked for with the sign-in before, and would
     // otherwise be kept for this one.
@@ -516,7 +651,7 @@ async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
     // The name is only for the eye: without it the sign-in is as good.
     let account = a.service.drive().whose(a).await.ok().flatten();
     if let Err(e) = a.signed_in() {
-        return t.fail(e);
+        return fail(a, t, e.into(), how);
     }
     if let (Some(name), Ok(now)) = (&account, a.signed_in()) {
         if now.refresh == refresh {
@@ -529,6 +664,7 @@ async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
                 .set_tokens(&a.id, Some(&refresh), Some(named), false);
         }
     }
+    a.say(false, &format!("sign-in done ({how}){granted}"));
     *lock(&t.state) = State::Done(account);
 }
 
@@ -600,7 +736,7 @@ fn token_error(service: Service, reply: &Reply) -> RemoteError {
 
 // ── With a code on another page ──
 
-async fn device(a: &Account) -> Result<Arc<Attempt>, RemoteError> {
+async fn device(a: &Account) -> Result<Arc<Attempt>, Why> {
     let baidu = a.service == Service::Baidu;
     let req = if baidu {
         Request::get(format!(
@@ -619,7 +755,7 @@ async fn device(a: &Account) -> Result<Arc<Attempt>, RemoteError> {
             &[("client_id", &a.client_id), ("scope", ONEDRIVE_SCOPE)],
         )
     };
-    let reply = send(a.service, req).await?;
+    let reply = send(a.service, req).await.map_err(Why::not_sent)?;
     let body = reply.json();
     let text = |k: &str| body[k].as_str().unwrap_or("").to_string();
     let (device_code, user_code) = (text("device_code"), text("user_code"));
@@ -628,12 +764,24 @@ async fn device(a: &Account) -> Result<Arc<Attempt>, RemoteError> {
     } else {
         text("verification_uri")
     };
-    if device_code.is_empty() || user_code.is_empty() || !url.starts_with("https://") {
-        return Err(token_error(a.service, &reply));
+    // What a code needs, and which of it the answer lacks: a service that names them another
+    // way than its pages say answers without an error.
+    let needs = [
+        ("no device_code", device_code.is_empty()),
+        ("no user_code", user_code.is_empty()),
+        ("no https page to enter it on", !url.starts_with("https://")),
+    ];
+    if needs.iter().any(|(_, lacks)| *lacks) {
+        let mut why = Why::answered(a, token_error(a.service, &reply), &reply, &[]);
+        let lacks: Vec<&str> = needs.iter().filter(|n| n.1).map(|n| n.0).collect();
+        why.more = format!("; the answer has {}", lacks.join(", "));
+        return Err(why);
     }
     let lasts = body["expires_in"].as_u64().unwrap_or(300).clamp(30, 3600);
     // Baidu's page: more than 5 seconds apart, and fewer questions than expires_in / interval.
     let every = body["interval"].as_u64().unwrap_or(5).clamp(5, 60) + u64::from(baidu);
+    let times = format!("the code is good for {lasts} s and asked about every {every} s");
+    a.say(false, &format!("sign-in: {times}"));
     let qr = if baidu {
         // The content Baidu's page gives for a QR code of one's own.
         format!(
@@ -650,6 +798,7 @@ async fn device(a: &Account) -> Result<Arc<Attempt>, RemoteError> {
         qr,
         paste: false,
         ends_at: now() + lasts as i64,
+        tag: a.tag(),
         state_param: String::new(),
         verifier: String::new(),
         redirect: String::new(),
@@ -666,12 +815,14 @@ async fn device(a: &Account) -> Result<Arc<Attempt>, RemoteError> {
 
 /// Asks for the token until the person has entered the code, refused, or let the time run out.
 async fn poll(a: &Account, t: &Attempt, device_code: &str, mut every: u64, lasts: u64) {
+    let how = how(a.service);
+    let held = [device_code, t.user_code.as_str()];
     let mut spent = 0;
     loop {
         tokio::time::sleep(a.ends.second * every as u32).await;
         spent += every;
         if spent >= lasts {
-            return t.fail(expired());
+            return fail(a, t, expired().into(), how);
         }
         let req = if a.service == Service::Baidu {
             // Baidu describes this request only as a GET.
@@ -697,15 +848,30 @@ async fn poll(a: &Account, t: &Attempt, device_code: &str, mut every: u64, lasts
             )
         };
         // Not reached this time: the code is still good.
-        let Ok(reply) = send(a.service, req).await else {
-            continue;
+        let reply = match send(a.service, req).await {
+            Ok(reply) => reply,
+            Err(e) => {
+                // The words are `send`'s own: what broke, never the address.
+                let words = e.to_string();
+                let f = Failed::new("sign_in", e.code()).because(&words);
+                let head = "sign-in: asking whether the code was entered failed";
+                a.failed(false, head, &f, "; asking again", true);
+                continue;
+            }
         };
         match reply.json()["error"].as_str() {
             Some("authorization_pending") => {}
             Some("slow_down") => every += 5,
-            Some("expired_token" | "code_expired") => return t.fail(expired()),
-            None if reply.status >= 500 || reply.status == 429 => every += 5,
-            _ => return accept(a, t, &reply).await,
+            Some("expired_token" | "code_expired") => {
+                return fail(a, t, Why::answered(a, expired(), &reply, &held), how);
+            }
+            None if reply.status >= 500 || reply.status == 429 => {
+                let f = Failed::new("sign_in", "service_trouble").answered(reply.status, None);
+                let head = "sign-in: asking whether the code was entered failed";
+                a.failed(false, head, &f, "; asking less often", true);
+                every += 5;
+            }
+            _ => return accept(a, t, &reply, how, &held).await,
         }
     }
 }
@@ -739,7 +905,14 @@ pub(crate) async fn refresh(a: &Account, old: &Tokens) -> Result<Tokens, Refused
         fields.push(("grant_type", "refresh_token"));
         Request::form(&a.ends.refresh, &fields)
     };
-    let reply = send(a.service, req).await.map_err(Refused::Other)?;
+    let head = "renewing the sign-in failed";
+    let reply = send(a.service, req).await.map_err(|e| {
+        // The words are `send`'s own: what broke, never the address.
+        let words = e.to_string();
+        let f = Failed::new("renew", e.code()).because(&words);
+        a.failed(true, head, &f, "", true);
+        Refused::Other(e)
+    })?;
     let body = reply.json();
     if reply.status < 300 {
         if let Some(t) = tokens_of(&body, Some(old)) {
@@ -753,34 +926,73 @@ pub(crate) async fn refresh(a: &Account, old: &Tokens) -> Result<Tokens, Refused
             reply.status
         )))
     };
-    if reply.status >= 500 || reply.status == 429 || body["errno"] == 20033 {
-        return Err(busy());
-    }
-    if a.service == Service::Baidu {
+    let refused = if reply.status >= 500 || reply.status == 429 || body["errno"] == 20033 {
+        busy()
+    } else if a.service == Service::Baidu {
         // "If the request fails, the old refresh token is no longer good": never try it again.
-        return Err(Refused::Ended);
-    }
-    match body["error"].as_str() {
-        Some("invalid_grant" | "interaction_required" | "consent_required") => Err(Refused::Ended),
-        Some("temporarily_unavailable") => Err(busy()),
-        _ => Err(Refused::Other(token_error(a.service, &reply))),
-    }
+        Refused::Ended
+    } else {
+        match body["error"].as_str() {
+            Some("invalid_grant" | "interaction_required" | "consent_required") => Refused::Ended,
+            Some("temporarily_unavailable") => busy(),
+            _ => Refused::Other(token_error(a.service, &reply)),
+        }
+    };
+    // What the service answered, and whether that ends the sign-in or only this try.
+    let (code, tail) = match &refused {
+        Refused::Ended => ("signed_out", "; the sign-in is over"),
+        // `busy`, of which the error's own code says nothing.
+        Refused::Other(RemoteError::Io(_)) => ("service_trouble", "; the sign-in is kept"),
+        Refused::Other(e) => (e.code(), "; the sign-in is kept"),
+    };
+    let said = a.said(&reply, &[&old.refresh, &old.access]);
+    let f = Failed::new("renew", code).answered(reply.status, said.as_deref());
+    a.failed(true, head, &f, tail, true);
+    Err(refused)
 }
 
 /// Tells the service that the sign-in is over, where it has a request for that. Already forgotten
-/// here, so an answer changes nothing.
-pub(crate) async fn revoke(a: Account, t: Tokens) {
+/// here, so an answer changes nothing. `done`: what was done here (`signed out`, `removed`), for
+/// the log.
+pub(crate) async fn revoke(a: Account, t: Tokens, done: &str) {
+    let name = a.service.name();
     let req = match a.service {
-        Service::Google if shared_at_google(&a, &t) => return,
+        Service::Google if shared_at_google(&a, &t) => {
+            let why = "another saved connection is signed in with a key of the same project, \
+                       and would be signed out with it";
+            return a.say(false, &format!("{done}; {name} was not told: {why}"));
+        }
         Service::Google => Request::form(&a.ends.revoke, &[("token", &t.refresh)]),
         Service::Dropbox => Request {
             method: "POST",
             ..Request::get(a.ends.revoke.clone())
         }
         .header("Authorization", format!("Bearer {}", t.access)),
-        Service::OneDrive | Service::Baidu => return,
+        Service::OneDrive | Service::Baidu => {
+            let why = "it has no request that ends a sign-in";
+            return a.say(false, &format!("{done}; {name} was not told: {why}"));
+        }
     };
-    let _ = send(a.service, req).await;
+    let head = format!("{done}; telling {name} failed");
+    match send(a.service, req).await {
+        Ok(reply) if reply.status < 300 => {
+            a.say(
+                false,
+                &format!("{done}; {name} was told to end the sign-in"),
+            );
+        }
+        Ok(reply) => {
+            let said = a.said(&reply, &[&t.refresh, &t.access]);
+            let f = Failed::new("sign_out", "refused").answered(reply.status, said.as_deref());
+            a.failed(true, &head, &f, "", false);
+        }
+        Err(e) => {
+            // The words are `send`'s own: what broke, never the address.
+            let words = e.to_string();
+            let f = Failed::new("sign_out", e.code()).because(&words);
+            a.failed(true, &head, &f, "", false);
+        }
+    }
 }
 
 /// Whether another saved connection is signed in to Google as the same person with a key of the

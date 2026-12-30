@@ -5459,6 +5459,11 @@ PS5Upload never writes, renames or deletes anything there. It uses each service'
 and a key that belongs to you, so you make a small "app" of your own at the service once. It has only
 been tested with stand-ins, not with real accounts yet: tell us if a step looks different.
 
+If a cloud drive doesn't work, make a bug report right after it (**Bug Report › Create report**): it
+says which step failed and what the service answered. What it holds about the drive has no password,
+nothing of your sign-in, and no names of your files, folders or account. Like every report, it can
+name the files you copied.
+
 *Google Drive*
 1. Open <https://console.cloud.google.com/auth/overview/personal> (Personal mode: only for your own
    Google account, no review, no warning page).
