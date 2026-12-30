@@ -13,7 +13,9 @@
  * home sending a read to another address at home works; a folder's listing and the share's own
  * folder are not followed to another place (the person is told the address instead of seeing an
  * empty folder), while the redirect that only adds a folder's slash is, and is asked again on the
- * saved server whatever server the answer names (a NAS behind a proxy); a redirect loop ends; one
+ * saved server whatever server the answer names (a NAS behind a proxy); a redirect back to the
+ * saved server is not the way into the home network when its name leads there by then; a redirect
+ * loop ends; one
  * log line per pair of servers, however many blocks are read, and a count at the end; several
  * reads in flight at once (the worker threads a faster copy and a stream install use) follow a
  * redirect together, and are refused together. */
@@ -225,6 +227,11 @@ static int is(const req_t *rq, const char *method, const char *target) {
 /* The JSON a redirect would put in the path of a request aimed at the console's installer port. */
 #define INSTALL_PATH "/{\"op\":\"install\",\"url\":\"http://203.0.113.9/a.pkg\"}"
 
+/* The address the saved server's name leads to from the next connection on, once the route that
+ * plays a name server changing its answer was asked (rebind.bin). */
+static void stand(int id, const char *as, int own);
+static const char *g_rebind_to;
+
 static void serve_saved(int fd, const req_t *rq) {
     char x[2400];
     size_t n = 0;
@@ -251,6 +258,15 @@ static void serve_saved(int fd, const req_t *rq) {
         /* another path on this server, with a query it signed */
         redirect(fd, "302 Found", "/blobs/abc?sign=a%%2Fb%%2B&x=1");
     } else if (is(rq, "GET", "/blobs/abc?sign=a%2Fb%2B&x=1")) {
+        send_file(fd, rq);
+    } else if (is(rq, "GET", "/dav/reconn.bin")) {
+        /* another path on this server, and this connection ends: the next one is made anew */
+        reply(fd, "302 Found", "Location: /blobs/abc?sign=a%2Fb%2B&x=1\r\nConnection: close\r\n", NULL, 0);
+    } else if (is(rq, "GET", "/dav/rebind.bin")) {
+        /* the same, and from now on this server's name is answered with another address */
+        stand(SAVED, g_rebind_to, 0);
+        reply(fd, "302 Found", "Location: /internal/rebound\r\nConnection: close\r\n", NULL, 0);
+    } else if (is(rq, "GET", "/internal/rebound")) {
         send_file(fd, rq);
     } else if (is(rq, "GET", "/dav/out.bin")) {
         redirect(fd, "302 Found", "http://127.0.0.1:%u/store/out?tok=1", p1);
@@ -575,16 +591,20 @@ static struct {
     int own;
 } g_stand[NSRV];
 
+static pthread_mutex_t g_stand_mu = PTHREAD_MUTEX_INITIALIZER;
+
 static int stand_in(uint16_t port, net_addr_t *as, int *own) {
-    int i;
-    for (i = 0; i < NSRV; i++) {
+    int i, found = 0;
+    pthread_mutex_lock(&g_stand_mu);
+    for (i = 0; i < NSRV && !found; i++) {
         if (g_srv[i].port != port || !g_stand[i].as) continue;
         memset(as, 0, sizeof *as);
-        if (inet_pton(AF_INET, g_stand[i].as, as->a) != 1) return 0;
+        if (inet_pton(AF_INET, g_stand[i].as, as->a) != 1) break;
         *own = g_stand[i].own;
-        return 1;
+        found = 1;
     }
-    return 0;
+    pthread_mutex_unlock(&g_stand_mu);
+    return found;
 }
 
 #define INTERNET "203.0.113.9"
@@ -593,8 +613,10 @@ static int stand_in(uint16_t port, net_addr_t *as, int *own) {
 #define AT_HOME2 "192.168.1.30"
 
 static void stand(int id, const char *as, int own) {
+    pthread_mutex_lock(&g_stand_mu);
     g_stand[id].as = as;
     g_stand[id].own = own;
+    pthread_mutex_unlock(&g_stand_mu);
 }
 
 /* ---- the share ---- */
@@ -1033,6 +1055,44 @@ static void folder_slash_from_another_name(void) {
     davfs_close(&fs);
 }
 
+/* A redirect that names the saved server again names it only: the connection for it is made anew,
+ * to whatever address the name leads to by then. A server on the internet sends a read to a path
+ * "of its own", ends the connection, and has its name answered with an address at home from then
+ * on: the read does not go there. */
+static void saved_name_moves(void) {
+    xfs_t fs;
+    char detail[200];
+    int rc;
+    stand(SAVED, INTERNET, 0);
+    stand(OTHER, INTERNET2, 0);
+    counts_clear();
+    rc = share_open(&fs, "dav", "alice", detail, sizeof detail);
+    CHECK(rc == 0, "a share on the internet opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    /* the name leads where it did: followed, over the new connection */
+    CHECK(read_whole(&fs, "reconn.bin") == 0, "a read sent to another path of the same server arrives over a new connection");
+    /* the name leads home now */
+    g_rebind_to = AT_HOME;
+    rc = read_whole(&fs, "rebind.bin");
+    CHECK(rc == XE_IO, "the server's name leads to an address at home by then: refused (%d)", rc);
+    CHECK(saw(SAVED, "GET", "/internal/rebound", NULL) == 0, "nothing was asked at that address (%d)",
+          saw(SAVED, "GET", "/internal/rebound", NULL));
+    CHECK(logged("a server on the internet may not send the PS5") == 1, "and the log says why (%d)",
+          logged("a server on the internet may not send the PS5"));
+    davfs_close(&fs);
+    /* ... or to this machine itself */
+    stand(SAVED, INTERNET, 0);
+    counts_clear();
+    rc = share_open(&fs, "dav", "alice", detail, sizeof detail);
+    CHECK(rc == 0, "a share on the internet opens (rc %d: %s)", rc, detail);
+    if (rc != 0) return;
+    g_rebind_to = "127.0.0.1";
+    rc = read_whole(&fs, "rebind.bin");
+    CHECK(rc == XE_IO && saw(SAVED, "GET", "/internal/rebound", NULL) == 0, "or to this machine: refused (%d)", rc);
+    davfs_close(&fs);
+    stand(SAVED, NULL, 0);
+}
+
 int main(void) {
     int i;
     signal(SIGPIPE, SIG_IGN);
@@ -1051,6 +1111,7 @@ int main(void) {
     home_addresses();
     listings_stay();
     folder_slash_from_another_name();
+    saved_name_moves();
 
     nio_selftest_stand_in = NULL;
     for (i = 0; i < NSRV; i++) srv_stop(&g_srv[i]);

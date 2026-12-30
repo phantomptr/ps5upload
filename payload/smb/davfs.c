@@ -677,7 +677,8 @@ static int redirect_next(dav_t *d, hop_t *hp, const dav_origin_t *from, int code
  * Where a redirect may lead is net_scope.h's rule, applied to the address the next connection is
  * made to: a request that has left the saved server never goes to loopback, a link-local or a
  * multicast address, and goes to an address at home (the console's own too) only while every
- * server it has been to, the saved one first, was itself at home.
+ * server it has been to, the saved one first, was itself at home. A redirect back to the saved
+ * server is held to the second half of that too.
  *
  * `stay` (a decoded path, or NULL) and `mv`: dav_moved_t. */
 static int request(dav_t *d, const char *method, const char *target, const char *extra, const void *body, size_t blen,
@@ -697,7 +698,11 @@ static int request(dav_t *d, const char *method, const char *target, const char 
     for (;;) {
         dconn_t *k;
         int saved = dav_origin_same(&hp->cur.origin, &d->origin), turned = 0;
-        nio_reach_t reach = saved ? NIO_TO_ANY : home ? NIO_TO_HOME : NIO_TO_PUBLIC;
+        /* The saved server, as the request was made, is not judged: it is the address the person
+         * typed. Named again by a redirect it is the same server by its name only, and a name can
+         * lead to another address at the next connection (whoever answers for the name decides):
+         * a request that is not at home then reaches a public address there, or nothing. */
+        nio_reach_t reach = saved && (!hops || home) ? NIO_TO_ANY : home ? NIO_TO_HOME : NIO_TO_PUBLIC;
         rc = request_once(d, &hp->cur, reach, &turned, method, extra, body, blen, &k, h, rh, hp->location, timeout_ms,
                           cert);
         if (rc != 0) {
