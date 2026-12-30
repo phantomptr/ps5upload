@@ -18,7 +18,11 @@ async function join(page: Page, { pad = false, always = false, picture = false }
     ({ pad, always }) => {
       window.localStorage.setItem("ps5upload.join.name", "Ben");
       window.localStorage.setItem("ps5upload.join.guided", "1");
-      if (always) window.localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ touchControls: "on" }));
+      if (always) {
+        window.localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ touchControls: "on" }));
+        // Chosen with this version: only one an older version saved is dropped.
+        window.localStorage.setItem("ps5upload.rp_portal_pad.v1", "1");
+      }
       const own = {
         id: "Wireless Controller (Vendor: 054c Product: 0ce6)",
         index: 0,

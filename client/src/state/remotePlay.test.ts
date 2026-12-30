@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as storage from "../lib/safeStorage";
 import { DEFAULT_RP_PREFS, LOWEST_AUDIO_BUFFER_MS, audioBufferFor, loadRpPrefs, soundToggle } from "./remotePlay";
@@ -122,5 +122,47 @@ describe("the Mute / Sound on button", () => {
     // The button shows "Sound on" there; flipping only `muted` left it silent for a press.
     expect(soundToggle({ muted: false, volume: 0 })).toEqual({ muted: false, volume: 1 });
     expect(soundToggle({ muted: true, volume: 0 })).toEqual({ muted: false, volume: 1 });
+  });
+});
+
+describe("the on-screen controller an older version saved as on (#1358)", () => {
+  const KEY = "ps5upload.rp_prefs.v1";
+  const PORTAL = "Mozilla/5.0 (Linux; Android 13; Bengal for arm64 Build/7.3.0-20261002.r1-rel; wv) Chrome/109.0.5414.123";
+  const PHONE = "Mozilla/5.0 (Linux; Android 16; Pixel 9 Build/BP2A.250605.031; wv) Chrome/140.0.0.0";
+
+  /** A device with these settings saved; `choose` is what Settings writes. */
+  function device(userAgent: string, saved: object | null) {
+    const kept = new Map<string, string>();
+    if (saved) kept.set(KEY, JSON.stringify(saved));
+    vi.stubGlobal("navigator", { userAgent });
+    vi.spyOn(storage, "safeGetItem").mockImplementation((k) => kept.get(k) ?? null);
+    vi.spyOn(storage, "safeSetItem").mockImplementation((k, v) => void kept.set(k, v));
+    return { choose: (v: "on" | "off") => kept.set(KEY, JSON.stringify({ ...loadRpPrefs(), touchControls: v })) };
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("is dropped once on a PlayStation Portal, the other settings kept", () => {
+    const portal = device(PORTAL, { touchControls: "on", res: "1280x720" });
+    expect(loadRpPrefs()).toMatchObject({ touchControls: "auto", res: "1280x720" });
+    portal.choose("on");
+    expect(loadRpPrefs().touchControls).toBe("on");
+    expect(loadRpPrefs().touchControls).toBe("on");
+  });
+
+  it("keeps an off, and the first choice on a new install", () => {
+    device(PORTAL, { touchControls: "off" });
+    expect(loadRpPrefs().touchControls).toBe("off");
+    const fresh = device(PORTAL, null);
+    expect(loadRpPrefs().touchControls).toBe("auto");
+    fresh.choose("on");
+    expect(loadRpPrefs().touchControls).toBe("on");
+  });
+
+  it("stays on every other device", () => {
+    device(PHONE, { touchControls: "on" });
+    expect(loadRpPrefs().touchControls).toBe("on");
   });
 });

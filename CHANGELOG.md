@@ -12,6 +12,7 @@ What's new in ps5upload, written for humans.
 - **PS5 Minion: one steady speed for an install, wherever you look (#1017).** The banner on Games jumped between about half and more than the real speed, and Tasks and Queue on Home showed other numbers. Now all three show the same speed and time left. Speeds elsewhere in the app are steadier too when progress comes in steps. Not tried on a real PS5.
 - **Add a PS5 › Scan no longer lists addresses where there is no PS5.** Some routers and proxies take every connection, so the scan showed many addresses as "possibly PS5" with "PS5Upload's helper answers". Now it says so only when the helper really answers. A PS5 whose helper is older or belongs to another device is still found. Tried with stand-ins on one computer; not tried on a real PS5.
 - **Web UI: drop folders on the Upload screen, not only files (#1423).** Drop files, folders or a mix anywhere on the page; folders keep their subfolders. **Folder from this device…** picks a folder, in browsers that can. If one file fails or you cancel, nothing of that copy stays on the server. If the server has too little space, it now says so before the first file. Empty folders are left out, and the page tells you. Not tried on a real PS5.
+- **PlayStation Portal: the on-screen controller also goes away after an update (#1358).** Older versions saved it as on, and that setting stayed. It is now dropped once on a Portal. If you switch it on again, it stays on. Not tried on a real Portal.
 
 ## 14.0.18
 
