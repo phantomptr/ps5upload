@@ -1781,6 +1781,56 @@ int unregister_title(const char *title_id, const char **err_reason_out,
     return unregister_title_ex(title_id, 0, err_reason_out, out);
 }
 
+/* sceAppInstUtilAppUnInstall in its window (the locks and the ShellCore authid); Sony's code. With
+ * `repeat`, again while Sony reports removing something. */
+static int sony_uninstall(const char *title_id, int repeat) {
+    pid_t mypid = getpid();
+    pthread_mutex_lock(&sony_api_lock);
+    /* 2.x kernel-RW-unify fix: the authid swap was previously done OUTSIDE
+     * sony_api_lock (save+swap before the lock, restore after the unlock),
+     * so it raced bgft.c's under-lock swaps and shellui/ptrace sensor-read
+     * swaps on the shared global kernel-RW window + process-global authid —
+     * a kernel-panic / stuck-authid hazard. Move the whole swap window
+     * inside sony_api_lock and hold kernel_rw_lock across it (innermost,
+     * taken after sony_api_lock) so it is mutually exclusive with every
+     * other kernel-RW swap. */
+    pthread_mutex_lock(&kernel_rw_lock);
+    uint64_t saved = kernel_get_ucred_authid(mypid);
+    if (saved != 0) {
+        (void)kernel_set_ucred_authid(mypid, PS5_SHELLCORE_AUTHID);
+    }
+    int unrc = g_reg.app_uninstall(title_id, NULL, NULL);
+    /* FW 13.x: a register through sceAppInstUtilAppInstallAll leaves two
+     * install records (measured on a 13.60 Pro: install times 2.2 s
+     * apart), and one uninstall removes one of them — the title leaves
+     * the list but its app.db rows stay behind. Repeat while Sony still
+     * reports removing something; the extra call on a gone title just
+     * fails. Only where AppInstallAll is the register path. */
+    if (unrc == 0 && repeat) {
+        for (int again = 0; again < 2; again++) {
+            usleep(SONY_API_POST_SLEEP_US);
+            if (g_reg.app_uninstall(title_id, NULL, NULL) != 0) break;
+        }
+    }
+    /* Restore the prior authid with retry-and-verify (3 attempts),
+     * matching authid.h's ps5_authid_release(). A single unverified
+     * set could silently fail and leave this pid holding the ShellCore
+     * authid — and a non-ShellCore pid carrying ShellCore authid is the
+     * exact kernel-watchdog hazard documented in main.c. The loop is
+     * inlined here (not calling ps5_authid_release) because the swap
+     * window must stay inside kernel_rw_lock. */
+    if (saved != 0) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            (void)kernel_set_ucred_authid(mypid, saved);
+            if (kernel_get_ucred_authid(mypid) == saved) break;
+        }
+    }
+    pthread_mutex_unlock(&kernel_rw_lock);
+    usleep(SONY_API_POST_SLEEP_US);
+    pthread_mutex_unlock(&sony_api_lock);
+    return unrc;
+}
+
 int unregister_title_ex(const char *title_id, int registration_only, const char **err_reason_out,
                         unregister_outcome_t *out) {
     OPS_IN_FLIGHT_SCOPE();
@@ -1879,52 +1929,9 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
          * of a Sony-managed install is rejected on FW 9.60+ and the tile
          * lingers. Best-effort restore; failure to restore is non-fatal
          * (the next Sony call re-swaps as needed). */
-        pid_t mypid = getpid();
-        pthread_mutex_lock(&sony_api_lock);
-        /* 2.x kernel-RW-unify fix: the authid swap was previously done OUTSIDE
-         * sony_api_lock (save+swap before the lock, restore after the unlock),
-         * so it raced bgft.c's under-lock swaps and shellui/ptrace sensor-read
-         * swaps on the shared global kernel-RW window + process-global authid —
-         * a kernel-panic / stuck-authid hazard. Move the whole swap window
-         * inside sony_api_lock and hold kernel_rw_lock across it (innermost,
-         * taken after sony_api_lock) so it is mutually exclusive with every
-         * other kernel-RW swap. */
-        pthread_mutex_lock(&kernel_rw_lock);
-        uint64_t saved = kernel_get_ucred_authid(mypid);
-        if (saved != 0) {
-            (void)kernel_set_ucred_authid(mypid, PS5_SHELLCORE_AUTHID);
-        }
-        int unrc = g_reg.app_uninstall(title_id, NULL, NULL);
+        int unrc = sony_uninstall(title_id, !g_reg.app_install_title_dir);
         out->api_called = 1;
         out->sony_rc = (uint32_t)unrc;
-        /* FW 13.x: a register through sceAppInstUtilAppInstallAll leaves two
-         * install records (measured on a 13.60 Pro: install times 2.2 s
-         * apart), and one uninstall removes one of them — the title leaves
-         * the list but its app.db rows stay behind. Repeat while Sony still
-         * reports removing something; the extra call on a gone title just
-         * fails. Only where AppInstallAll is the register path. */
-        if (unrc == 0 && !g_reg.app_install_title_dir) {
-            for (int again = 0; again < 2; again++) {
-                usleep(SONY_API_POST_SLEEP_US);
-                if (g_reg.app_uninstall(title_id, NULL, NULL) != 0) break;
-            }
-        }
-        /* Restore the prior authid with retry-and-verify (3 attempts),
-         * matching authid.h's ps5_authid_release(). A single unverified
-         * set could silently fail and leave this pid holding the ShellCore
-         * authid — and a non-ShellCore pid carrying ShellCore authid is the
-         * exact kernel-watchdog hazard documented in main.c. The loop is
-         * inlined here (not calling ps5_authid_release) because the swap
-         * window must stay inside kernel_rw_lock. */
-        if (saved != 0) {
-            for (int attempt = 0; attempt < 3; attempt++) {
-                (void)kernel_set_ucred_authid(mypid, saved);
-                if (kernel_get_ucred_authid(mypid) == saved) break;
-            }
-        }
-        pthread_mutex_unlock(&kernel_rw_lock);
-        usleep(SONY_API_POST_SLEEP_US);
-        pthread_mutex_unlock(&sony_api_lock);
         if (unrc != 0) {
             /* The title can survive in Settings -> Storage: `out` carries the
              * code so the caller reports a refusal instead of success (#476). */
@@ -1950,9 +1957,14 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
         struct timespec t0, now;
         clock_gettime(CLOCK_MONOTONIC, &t0);
         out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
-        for (int looks = 0;; looks++) {
+        for (int looks = 0, asked = 1;; looks++) {
             clock_gettime(CLOCK_MONOTONIC, &now);
             long long waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS && unregister_ask_again(out, package_left, asked)) {
+                asked++;
+                fprintf(stderr, "[register] uninstall %s: its package is still there, asking once more\n", title_id);
+                (void)sony_uninstall(title_id, 0);
+            }
             if (!unregister_wait_on(out, package_left, looks, waited)) break;
             usleep(UNREGISTER_SETTLE_STEP_MS * 1000u);
             out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);

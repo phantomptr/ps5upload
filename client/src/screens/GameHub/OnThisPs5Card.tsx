@@ -273,12 +273,15 @@ export function OnThisPs5Card({
     // gone: the image is deleted after the uninstall, as its row under "On the PS5's drives" does.
     let deleteImage: string | undefined;
     let choices: ReturnType<typeof uninstallChoices> = null;
+    // Registered from a folder once, and installed from a package as well (#1416): the package goes.
+    let packageToo = false;
     if (asksAboutSource(t, { kraken: krakenTitle, smp: smpTitle })) {
       setBusy("uninstall");
       const src = await appUninstallSource(probe.host, t.titleId);
       setBusy(null);
       if (probe.isStale()) return;
       choices = uninstallChoices(src, tr);
+      packageToo = src.reason === "package_installed";
       if (choices) {
         const picked = await choose({
           title: confirmTitle,
@@ -347,7 +350,7 @@ export function OnThisPs5Card({
               undefined,
               "ShadowMount+ put this game on the home screen from a disk image. This removes it from the home screen, but ShadowMount+ adds it back on its next scan while the image is in one of its scan folders. Delete or move the image to keep it off. The image is not deleted.",
             )
-          : t.origin === "registered"
+          : t.origin === "registered" && !packageToo
           ? tr(
               "installed_uninstall_confirm_registered",
               undefined,

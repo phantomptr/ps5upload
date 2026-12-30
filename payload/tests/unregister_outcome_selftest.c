@@ -131,12 +131,20 @@ int main(void) {
     p = (unregister_presence_t){.package = 1};
     assert(unregister_still_present(&p) && !unregister_presence_unverified(&p));
     {
-        /* Judged by it: the console's own install only. */
+        /* Judged by it: all but ShadowMount+'s. A folder registration can sit on top of a package
+         * install (#1416). */
         unregister_outcome_t pkg = {.api_called = 1, .still_present = 1};
         unregister_outcome_t folder = {.ours = 1, .api_called = 1, .still_present = 1};
         unregister_outcome_t image = {.smp = 1, .api_called = 1, .still_present = 1};
         assert(unregister_checks_package(&pkg));
-        assert(!unregister_checks_package(&folder) && !unregister_checks_package(&image));
+        assert(unregister_checks_package(&folder) && !unregister_checks_package(&image));
+        assert(unregister_ask_again(&folder, 1, 1) && !unregister_ask_again(&folder, 1, 2));
+        assert(!unregister_ask_again(&folder, 0, 1) && !unregister_ask_again(&pkg, 1, 1));
+        {
+            unregister_outcome_t refused = folder;
+            refused.sony_rc = 0x80B21B02u;
+            assert(!unregister_ask_again(&refused, 1, 1));
+        }
         assert(unregister_verdict(&pkg) == UNREGISTER_STILL_PRESENT);
 
         /* The wait: ten seconds of looks as before, twenty while the package is there, never more. */

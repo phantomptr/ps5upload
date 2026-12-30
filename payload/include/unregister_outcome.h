@@ -114,8 +114,8 @@ typedef struct {
     int appdb_row;   /* app.db has a row for the title */
     int appdb_icon_visible; /* app.db has a visible icon row: a home-screen tile */
     int package;     /* a package install's app.pkg is still on a drive (#1319): in no list, yet
-                      * the game's whole size. Never set for our own or ShadowMount+'s
-                      * registrations, which have none. */
+                      * the game's whole size. A folder registration has none, unless
+                      * the same game was installed from a package as well (#1416). */
 } unregister_presence_t;
 
 static const char *const UNREGISTER_APP_ROOTS[] = {
@@ -137,8 +137,18 @@ static inline int unregister_still_present(const unregister_presence_t *p) {
     return unregister_still_listed(p) || (p->appdb_known && p->appdb_icon_visible) || p->package;
 }
 
-/* Whether this uninstall is judged by the package too: the console's own install only. */
-static inline int unregister_checks_package(const unregister_outcome_t *o) { return !o->ours && !o->smp; }
+/* Whether this uninstall is judged by the package too: every one but ShadowMount+'s titles. Our
+ * mount.lnk is no proof that there is none (#1416): it can be left from a folder registration of a
+ * game that was installed from a package later. Such an uninstall took the icon away and called
+ * itself done, and the package kept the game's whole size. */
+static inline int unregister_checks_package(const unregister_outcome_t *o) { return !o->smp; }
+
+/* Whether Sony is asked once more while the package is still there: a title that was registered and
+ * installed has two install records, and one uninstall takes one of them (measured for AppInstallAll
+ * on 13.60, see sony_uninstall). Only when Sony accepted the first. */
+static inline int unregister_ask_again(const unregister_outcome_t *o, int package_left, int asked) {
+    return package_left && o->ours && o->api_called && o->sony_rc == 0 && asked < 2;
+}
 
 /* How long the title is given to go after Sony accepted: UNREGISTER_SETTLE_POLLS looks half a
  * second apart, and while its package is still on a drive up to UNREGISTER_PACKAGE_WAIT_MS in
@@ -147,6 +157,9 @@ static inline int unregister_checks_package(const unregister_outcome_t *o) { ret
 #define UNREGISTER_SETTLE_POLLS 20
 #define UNREGISTER_SETTLE_STEP_MS 500
 #define UNREGISTER_PACKAGE_WAIT_MS 20000
+/* Looks (half a second each) before that second question: a removal that works is mostly over by
+ * then, and one that still runs has nothing left for the second call to take. */
+#define UNREGISTER_ASK_AGAIN_LOOKS 6
 
 /* Whether to look again. `looks`: how many looks after the first were made; `waited_ms`: since then. */
 static inline int unregister_wait_on(const unregister_outcome_t *o, int package_left, int looks,
