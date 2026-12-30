@@ -379,6 +379,17 @@ static void test_redirect_policy(void) {
     CHECK(dav_url_redirect(&out, 302, "//files.example/dl?sig=a%2Fb", &out) == DAV_URL_FOLLOW);
     check_url(&out, 1, 443, "files.example", "/dl?sig=a%2Fb");
     CHECK(dav_url_redirect(&out, 302, "http://files.example/dl", &out) == DAV_URL_REDIRECT_DOWNGRADE);
+    /* ... and the URL it was asked about is as it was. davfs then reads where the answer leads all
+     * the same, resolving in place: a server behind a proxy answers a folder asked for without its
+     * slash with "http://<its inner name>/<the folder>/", and only that path is taken from it. */
+    check_url(&out, 1, 443, "files.example", "/dl?sig=a%2Fb");
+    {
+        dav_url_t at = out;
+        CHECK(dav_url_redirect(&at, 301, "http://inner.example:8080/dav/files/", &at) == DAV_URL_REDIRECT_DOWNGRADE);
+        check_url(&at, 1, 443, "files.example", "/dl?sig=a%2Fb");
+        CHECK(dav_url_resolve(&at, "http://inner.example:8080/dav/files/", &at) == 0);
+        check_url(&at, 0, 8080, "inner.example", "/dav/files/");
+    }
     CHECK(dav_url_redirect(&base, 302, "http://files.example:443/dl", &out) == DAV_URL_FOLLOW);
     check_url(&out, 0, 443, "files.example", "/dl");
     CHECK(dav_url_redirect(&base, 302, "https://files.example:443/dl", &out) == DAV_URL_FOLLOW);
