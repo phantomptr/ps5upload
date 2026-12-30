@@ -7,7 +7,10 @@
 //!
 //! An image does not say outside which game it is of. The title ID is taken from the names of the
 //! folders above it, the nearest one that has it; when none does, the person is asked, and nothing
-//! is guessed.
+//! is guessed. A folder's name and a person can both be wrong, and most games call their main
+//! image the same, so once the files are on the PS5 to be tried the save itself is asked: one that
+//! names another game is refused there, before the save of the game asked for is touched
+//! (`save_copy::restore_files_to_console`).
 
 use std::path::{Path, PathBuf};
 
@@ -241,7 +244,9 @@ pub struct RestoreBody {
 /// `POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save
 /// files in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened
 /// on the PS5 first, away from the saves, the save there now backed up first and put back if a
-/// step fails. The files are never changed. PS5 saves only.
+/// step fails. The files are never changed. PS5 saves only. Files that say they are of another
+/// game than `title_id` are refused with nothing changed; `game: {title_id, name}` in the answer
+/// is the game they name, when they name one.
 pub async fn post_restore(Json(b): Json<RestoreBody>) -> Response {
     save_copy::blocking(move || restore(&b), save_copy::done_json).await
 }
@@ -284,7 +289,7 @@ fn restore(b: &RestoreBody) -> Result<save_copy::Done, Failed> {
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            save_copy::restore_to_console(
+            save_copy::restore_files_to_console(
                 &save_copy::Live::new(host),
                 &title_id,
                 &file,
@@ -295,8 +300,12 @@ fn restore(b: &RestoreBody) -> Result<save_copy::Done, Failed> {
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     let d = r?;
     crate::log_info!(
-        "save backup: save files of {title_id} restored into {} on {host}",
-        d.to
+        "save backup: save files of {title_id} restored into {} on {host} (the save names {})",
+        d.to,
+        d.game.as_ref().map_or("no game".to_string(), |g| format!(
+            "{} {:?}",
+            g.title_id, g.name
+        ))
     );
     Ok(d)
 }

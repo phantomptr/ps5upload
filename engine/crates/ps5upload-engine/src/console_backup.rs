@@ -794,7 +794,8 @@ fn openable_copy(
         return Ok(None);
     };
     let mut over = None;
-    let openable = crate::save_openable::asked(on, entry, || {
+    let reads_only = || save_backup::helper_reads_only(host);
+    let openable = crate::save_openable::asked(on, entry, reads_only, || {
         let r = save_backup::stoppable(
             || stopped().is_err(),
             || {

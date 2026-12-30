@@ -437,6 +437,38 @@ pub(crate) fn save_to<T: Serialize>(path: &std::path::Path, value: &T) -> std::i
 
 const SETTINGS_FILE: &str = "save-backup.json";
 const DONE_FILE: &str = "save-backup-done.json";
+/// The person's own choice of `Settings::asked_openable`, in a file of its own. The setting came
+/// with 14.0.21: an app from before it rewrites the settings without it (after a downgrade), and
+/// read by this one again it was on, the default, whatever the person had chosen. No older app
+/// writes this file, so the choice in it outlives that.
+const OPENABLE_CHOICE_FILE: &str = "save-backup-openable.json";
+
+#[derive(Default, Serialize, Deserialize)]
+struct OpenableChoice {
+    /// None: never chosen.
+    #[serde(default)]
+    asked_openable: Option<bool>,
+}
+
+/// The settings in `file`, with `asked_openable` as the person last chose it (`choice`, the
+/// [`OPENABLE_CHOICE_FILE`]) when they ever did.
+fn load_settings(file: &Path, choice: &Path) -> Settings {
+    let mut s: Settings = load_from(file);
+    if let Some(on) = load_from::<OpenableChoice>(choice).asked_openable {
+        s.asked_openable = on;
+    }
+    s
+}
+
+/// Keeps the person's choice of `asked_openable` in `choice`.
+fn save_openable_choice(choice: &Path, on: bool) -> std::io::Result<()> {
+    save_to(
+        choice,
+        &OpenableChoice {
+            asked_openable: Some(on),
+        },
+    )
+}
 
 struct Shared {
     settings: Settings,
@@ -447,7 +479,9 @@ fn shared() -> &'static Mutex<Shared> {
     static S: OnceLock<Mutex<Shared>> = OnceLock::new();
     S.get_or_init(|| {
         Mutex::new(Shared {
-            settings: load(SETTINGS_FILE),
+            settings: state_dir()
+                .map(|d| load_settings(&d.join(SETTINGS_FILE), &d.join(OPENABLE_CHOICE_FILE)))
+                .unwrap_or_default(),
             status: Status::default(),
         })
     })
@@ -2322,7 +2356,8 @@ pub fn back_up_now(
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut openable_at = None;
-    let openable = crate::save_openable::asked(s.asked_openable, &entry, || {
+    let reads_only = || helper_reads_only(host);
+    let openable = crate::save_openable::asked(s.asked_openable, &entry, reads_only, || {
         if snap {
             return Err("the game is running".into());
         }
@@ -3463,10 +3498,27 @@ pub(crate) fn close_save(host: &str) -> Result<bool, String> {
 
 /// Whether a save is open on the console (one at a time); Err when it could not be asked.
 pub(crate) fn save_open_state(host: &str) -> Result<bool, String> {
+    save_open_image(host).map(|image| image.is_some())
+}
+
+/// The save image open on the console, None when none is; Err when it could not be asked.
+pub(crate) fn save_open_image(host: &str) -> Result<Option<String>, String> {
     let _busy = crate::helper_stop::try_enter(host)
         .ok_or_else(|| crate::helper_stop::STOPPING_MESSAGE.to_string())?;
     ps5upload_core::saves::save_open(host, "")
-        .map(|v| v.mounted)
+        .map(|v| v.mounted.then_some(v.image))
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Whether the helper on the console closes a save that was opened only to be read without
+/// writing anything back (#1186); Err when it could not be asked. A helper from 13.1.22 on does,
+/// and says `read_only` in every answer about the open save. An older one says nothing of it,
+/// ignores "read only" and writes the copy it opened back over the real save when it closes it.
+pub(crate) fn helper_reads_only(host: &str) -> Result<bool, String> {
+    let _busy = crate::helper_stop::try_enter(host)
+        .ok_or_else(|| crate::helper_stop::STOPPING_MESSAGE.to_string())?;
+    ps5upload_core::saves::save_open(host, "")
+        .map(|v| v.read_only.is_some())
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -3713,6 +3765,7 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     if let Some(d) = patch.asked_openable {
         next.asked_openable = d;
     }
+    let openable_chosen = patch.asked_openable;
     if let Some(f) = patch.folders {
         match crate::save_folders::folders_ok(&f) {
             Ok(f) => next.folders = f,
@@ -3745,6 +3798,11 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
     shared().lock().unwrap_or_else(|e| e.into_inner()).settings = next.clone();
     if let Err(e) = save(SETTINGS_FILE, &next) {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    if let (Some(on), Some(file)) = (openable_chosen, state_file(OPENABLE_CHOICE_FILE)) {
+        if let Err(e) = save_openable_choice(&file, on) {
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
     }
     // Switched on, or a console turned on while on: a pass now rather than one whole interval
     // later (up to a day). A pass already running makes this one a no-op.
@@ -3881,6 +3939,31 @@ fn backup_file_name(zip: &Path, title_id: &str, from: Option<u32>) -> String {
     format!("{title_id}_user{:08x}_restored.zip", from.unwrap_or(0))
 }
 
+/// Runs `run` with a way to get the openable copy that is at `on_console` (a path on a drive of
+/// the PS5; None: there is none to fetch), which `fetch` copies to a path here. It goes into a
+/// folder of its own that is gone again after `run`: beside the backup it stayed for good, and
+/// in a backup folder a `.zip` under a backup's name lists as one more backup.
+fn with_fetched_openable<T>(
+    title_id: &str,
+    on_console: Option<&str>,
+    fetch: &dyn Fn(&str, &Path) -> Result<Option<PathBuf>, String>,
+    run: impl FnOnce(Option<GetOpenable<'_>>) -> T,
+) -> T {
+    let Some(on_console) = on_console else {
+        return run(None);
+    };
+    let scratch = make_temp_dir(title_id);
+    let get = || match &scratch {
+        Ok(dir) => fetch(on_console, &dir.join("openable.zip")),
+        Err(e) => Err(e.clone()),
+    };
+    let out = run(Some(&get));
+    if let Ok(dir) = &scratch {
+        let _ = cleanup_temp_dir(&dir.to_string_lossy());
+    }
+    out
+}
+
 /// `POST /api/save-backup/restore-file` — puts a backup `.zip` from this computer back, with the
 /// refusals, the backup first and the putting back on failure of `restore`.
 pub async fn post_restore_file(Json(b): Json<RestoreFileBody>) -> Response {
@@ -3896,20 +3979,19 @@ pub async fn post_restore_file(Json(b): Json<RestoreFileBody>) -> Response {
         let host = b.addr.trim();
         let title_id = b.title_id.trim().to_ascii_uppercase();
         let beside = zip.parent().map(|d| d.join("before-restore"));
-        let get = b.openable.as_deref().map(|on_console| {
-            let to = zip.with_extension("openable.zip");
-            move || crate::save_openable::fetch(host, on_console, &to)
-        });
-        restore_file(
-            host,
-            &title_id,
-            &zip,
-            b.save_path.trim(),
-            b.user_id,
-            b.from_user,
-            beside,
-            get.as_ref().map(|g| g as GetOpenable<'_>),
-        )
+        let fetch = |on_console: &str, to: &Path| crate::save_openable::fetch(host, on_console, to);
+        with_fetched_openable(&title_id, b.openable.as_deref(), &fetch, |get| {
+            restore_file(
+                host,
+                &title_id,
+                &zip,
+                b.save_path.trim(),
+                b.user_id,
+                b.from_user,
+                beside,
+                get,
+            )
+        })
     })
     .await;
     match r {
@@ -4802,6 +4884,20 @@ mod tests {
         let off: Settings =
             serde_json::from_str(r#"{"decrypted_copy":false,"asked_openable":false}"#).unwrap();
         assert!(!off.asked_openable);
+        // Switched off, then an app from before the setting saved the settings (it writes what
+        // it knows, so `asked_openable` is gone from the file): still off after the update.
+        let tmp = make_temp_dir("choicetest").unwrap();
+        let (file, choice) = (tmp.join("save-backup.json"), tmp.join("choice.json"));
+        std::fs::write(&file, r#"{"enabled":true,"dir":"/b","keep":5}"#).unwrap();
+        assert!(load_settings(&file, &choice).asked_openable);
+        save_openable_choice(&choice, false).unwrap();
+        let kept = load_settings(&file, &choice);
+        assert!(!kept.asked_openable && kept.enabled);
+        // And on again, over a file that still says off.
+        std::fs::write(&file, r#"{"asked_openable":false}"#).unwrap();
+        save_openable_choice(&choice, true).unwrap();
+        assert!(load_settings(&file, &choice).asked_openable);
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
         let s: Settings =
             serde_json::from_str(r#"{"layout":"by_user","game_names":true,"decrypted_copy":true}"#)
                 .unwrap();
@@ -4814,6 +4910,38 @@ mod tests {
         );
         // Any other folder (a temporary one, a console backup's) stays by game.
         assert_eq!(arrangement_for("/somewhere/else"), Arrange::default());
+    }
+
+    /// The openable copy a restore fetches from a PS5 drive is gone again after the restore, and
+    /// is never put beside the backup: there it stayed for good, and in a backup folder a `.zip`
+    /// under the backup's name lists as one more backup of the game.
+    #[test]
+    fn a_fetched_openable_copy_never_stays_beside_the_backup() {
+        let tmp = make_temp_dir("fetchtest").unwrap();
+        let zip = tmp.join("PPSA01234_user00000001_2026-12-01_101500.zip");
+        std::fs::write(&zip, b"z").unwrap();
+        let at = std::cell::RefCell::new(None);
+        let fetch = |from: &str, to: &Path| {
+            assert_eq!(from, "/mnt/usb0/b/PPSA01234_decrypted.zip");
+            std::fs::write(to, b"copy").map_err(|e| e.to_string())?;
+            *at.borrow_mut() = Some(to.to_path_buf());
+            Ok(Some(to.to_path_buf()))
+        };
+        let from = Some("/mnt/usb0/b/PPSA01234_decrypted.zip");
+        let got = with_fetched_openable("PPSA01234", from, &fetch, |get| {
+            let copy = get.expect("a way to get it")().unwrap().unwrap();
+            assert_eq!(std::fs::read(&copy).unwrap(), b"copy");
+            copy
+        });
+        assert_eq!(at.borrow().as_ref(), Some(&got));
+        assert!(!got.exists(), "{} stayed", got.display());
+        assert!(!got.starts_with(&tmp), "{}", got.display());
+        let left: Vec<_> = std::fs::read_dir(&tmp).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+        // With none to fetch, nothing is asked for.
+        let none = with_fetched_openable("PPSA01234", None, &fetch, |get| get.is_none());
+        assert!(none);
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     }
 
     /// A backup notes the PS5 it was made on; one from another is refused, unknown never.

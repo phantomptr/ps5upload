@@ -1635,8 +1635,13 @@ pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), St
 }
 
 /// Copies the openable copy (`save_openable`) of the backup `file` off the server into the local
-/// file `dest`; None when there is none, or it does not come over whole.
-pub(crate) fn fetch_openable(title_id: &str, file: &str, dest: &Path) -> Option<PathBuf> {
+/// file `dest`; None when there is none, Err when there is one that does not come over whole (or
+/// the server can't be asked).
+pub(crate) fn fetch_openable(
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<Option<PathBuf>, String> {
     let s = settings();
     let got = rt().block_on(async {
         let (fs, folder) = open_target(&s.target).await?;
@@ -1645,7 +1650,7 @@ pub(crate) fn fetch_openable(title_id: &str, file: &str, dest: &Path) -> Option<
     if let Err(e) = &got {
         crate::log_warn!("save backup: the openable copy of {file} could not be fetched: {e}");
     }
-    got.ok()?.then(|| dest.to_path_buf())
+    got.map(|there| there.then(|| dest.to_path_buf()))
 }
 
 /// The openable copy of `file` in `folder` on the server, into `dest`; false when there is none.

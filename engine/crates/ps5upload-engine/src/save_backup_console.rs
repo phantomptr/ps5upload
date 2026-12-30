@@ -680,22 +680,25 @@ pub(crate) fn fetch_to(host: &str, title_id: &str, file: &str, dest: &Path) -> R
 }
 
 /// Copies the openable copy (`save_openable`) of the backup `file` off the chosen drive on `host`
-/// into the local file `dest`; None when there is none, or it does not come over whole.
+/// into the local file `dest`; None when there is none, Err when there is one that does not come
+/// over whole (or the drive the backup itself just came from can't be looked at any more).
 pub(crate) fn fetch_openable(
     host: &str,
     title_id: &str,
     file: &str,
     dest: &Path,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, String> {
     let c = Live(host);
-    let drive = drive_holding(&c, &chosen_drives(), title_id, file).ok()?;
-    let root = root_of(&drive).ok()?;
-    let found = layout::openable_of(&drive_list(&c, &root), title_id, file)?;
+    let drive = drive_holding(&c, &chosen_drives(), title_id, file)?;
+    let root = root_of(&drive)?;
+    let Some(found) = layout::openable_of(&drive_list(&c, &root), title_id, file) else {
+        return Ok(None);
+    };
     bring(&c, &layout::join(&root, &found.rel()), dest)
-        .map_err(|e| {
+        .map(Some)
+        .inspect_err(|e| {
             crate::log_warn!("save backup: the openable copy of {file} was not fetched: {e}")
         })
-        .ok()
 }
 
 /// Copies the console file `from` into the local file `dest`, and checks it reads back whole.
@@ -859,6 +862,9 @@ pub(crate) mod tests {
         pub(crate) no_hash: bool,
     }
 
+    /// What listing a folder that is not there answers.
+    pub(crate) const NO_SUCH_FOLDER: &str = "fs_list_dir_opendir_errno_2";
+
     pub(crate) fn vol(path: &str, from: &str) -> Volume {
         serde_json::from_value(json!({
             "path": path, "mount_from": from, "fs_type": "ufs",
@@ -900,7 +906,8 @@ pub(crate) mod tests {
                 }
             }
             if out.is_empty() {
-                return Err("no such folder".into());
+                // As the helper says it of a folder that is not there.
+                return Err(NO_SUCH_FOLDER.into());
             }
             Ok(out.into_iter().map(|(n, (d, s))| (n, d, s)).collect())
         }
