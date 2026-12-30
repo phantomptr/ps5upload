@@ -3893,6 +3893,40 @@ it adds up every session the PS5's log still has. Before 13.1.0 only the newest 
 read, so a game played for days could show a few hours (#1072); send the helper again after
 updating.
 
+**Q: How does the play time card count "my year"?**
+**Activity & Logs › Stats** shows your play time as a card you can save as a picture: all time, or
+one year. All time is the total the PS5 keeps for each game. That total does not say when you
+played, so a year is counted from one of two other things, whichever knows more of that year. The
+two are never added.
+
+* **The PS5's own log of game sessions.** The PS5 notes every finished session: the game, when it
+  ended, how long it was on screen, and which of its users were in it. From 14.0.21 PS5Upload reads
+  that log each time it reads the play time, and keeps the sessions on your computer, so they stay
+  when the PS5 drops them later. How far back the log reaches differs from PS5 to PS5. Send the
+  helper to the PS5 again after updating: an older helper cannot read the log.
+* **The totals, noted from day to day.** Each time PS5Upload reads the play time it notes every
+  game's total for that day. This begins on the day PS5Upload first read your PS5's play time.
+
+If what is known does not reach back to 1 January, the card says since when it counts, for example
+"since Sep 11, 2026". "With gaps" means the PS5 had already dropped some sessions before PS5Upload could
+read them (the app was not opened for a long time, for example), so some play after that day may be
+missing. Nothing is estimated. A session counts for the year in which it ended.
+
+When the sessions name more than one user of the PS5, a list above the card lets you pick **All
+users** or one of them. A session that two users played together counts for both. The saved
+picture never names a user.
+
+The sessions stay in PS5Upload's own data folder on your computer, for three years. Nothing is sent
+anywhere. A bug report only says how many sessions are kept, the first and the last day, and how
+many games and users they name: no game, no user and no list.
+
+A PS5 tells its ID only while **Remote Play** is turned on in its settings. Without the ID
+PS5Upload cannot tell two PS5s apart, so it keeps nothing of that PS5: the card then counts a year
+from what the PS5's log holds at that moment.
+
+Reading the PS5's session log has not been tried on a real PS5 yet. If your year stays empty with
+the current helper, a bug report shows us what your PS5's log looks like.
+
 **Q: What is the Cheats screen?**
 It applies memory patches to a **running** game. A watcher polls every few seconds for a game
 process, applies always-on patches and the ones you switched on once the game is ready for them,
