@@ -1655,15 +1655,37 @@ int register_appdb_has_title(const char *title_id) {
     return content_db_has_title(title_id);
 }
 
+/* How many entries `dir` holds, "." and ".." apart (counted to 4096 at most); -1 when it cannot
+ * be read. */
+static long dir_entry_count(const char *dir) {
+    DIR *d = opendir(dir);
+    long n = 0;
+    if (!d) return -1;
+    for (struct dirent *e; n < 4096 && (e = readdir(d)) != NULL;) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
 /* Whether `title_id`'s package is on the internal drive or an extended one (any /mnt/ext<n>, as the
- * engine looks: base_package_on_disk). */
-static int package_on_a_drive(const char *title_id) {
+ * engine looks: base_package_on_disk). What this look saw of it (its size, what it takes on the
+ * drive, the entries of its folder) goes into `watch`: unregister_watch_look. Reads only. */
+static int package_on_a_drive(const char *title_id, unregister_watch_t *watch) {
+    char dir[REG_MAX_PATH];
     char path[REG_MAX_PATH];
-    snprintf(path, sizeof(path), "/user/app/%s/app.pkg", title_id);
-    if (path_exists(path)) return 1;
-    for (int i = 0; i < 10; i++) {
-        snprintf(path, sizeof(path), "/mnt/ext%d/user/app/%s/app.pkg", i, title_id);
-        if (path_exists(path)) return 1;
+    for (int i = -1; i < 10; i++) {
+        struct stat st;
+        int n = i < 0 ? snprintf(dir, sizeof(dir), "/user/app/%s", title_id)
+                      : snprintf(dir, sizeof(dir), "/mnt/ext%d/user/app/%s", i, title_id);
+        if (n <= 0 || (size_t)n >= sizeof(dir)) continue;
+        n = snprintf(path, sizeof(path), "%s/app.pkg", dir);
+        if (n <= 0 || (size_t)n >= sizeof(path)) continue;
+        if (stat(path, &st) != 0) continue;
+        unregister_watch_look(watch, st.st_size > 0 ? (uint64_t)st.st_size : 0,
+                              st.st_blocks > 0 ? (uint64_t)st.st_blocks : 0, dir_entry_count(dir));
+        return 1;
     }
     return 0;
 }
@@ -1671,8 +1693,10 @@ static int package_on_a_drive(const char *title_id) {
 /* Whether the PC app's installed list would still show `title_id`, or the home screen still
  * draws it (see unregister_presence_t). `*unverified` is set when app.db could not be read and
  * nothing else showed the title: then it cannot be called gone. With `check_package`, a package
- * left on a drive counts too, and `*package_left` says so. */
-static int title_still_present(const char *title_id, int check_package, int *package_left, int *unverified) {
+ * left on a drive counts too. `*seen` is what this look found, and `watch` what the looks have
+ * seen of the package so far. */
+static int title_still_present(const char *title_id, int check_package, unregister_presence_t *seen,
+                               unregister_watch_t *watch, int *unverified) {
     unregister_presence_t p = {0};
     char path[REG_MAX_PATH];
     *unverified = 0;
@@ -1682,8 +1706,7 @@ static int title_still_present(const char *title_id, int check_package, int *pac
         snprintf(path, sizeof(path), "%s/%s", UNREGISTER_APP_ROOTS[i], title_id);
         if (path_exists(path)) p.app_dir = 1;
     }
-    if (check_package) p.package = package_on_a_drive(title_id);
-    *package_left = p.package;
+    if (check_package) p.package = package_on_a_drive(title_id, watch);
     if (!p.appmeta_dir) {
         /* Read whatever folders are left: the home screen draws app.db alone (#879). */
         content_db_presence_t db;
@@ -1695,6 +1718,7 @@ static int title_still_present(const char *title_id, int check_package, int *pac
                 fprintf(stderr, "[register] %s still in app.db: %s\n", title_id, db.where);
         }
     }
+    *seen = p;
     *unverified = unregister_presence_unverified(&p);
     return unregister_still_present(&p) || *unverified;
 }
@@ -1953,25 +1977,32 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
          * long: unregister_wait_on). No lock is held meanwhile: Sony's and the bind lock were given
          * back above. */
         const int check_package = unregister_checks_package(out);
-        int package_left = 0;
+        /* Registering goes through AppInstallAll on this firmware: the per-title call is not
+         * exported, and this one is. Only there is Sony asked a second time (unregister_ask_again). */
+        const int install_all = !g_reg.app_install_title_dir && g_reg.app_install_all != NULL;
+        unregister_presence_t seen = {0};
+        unregister_watch_t watch = {0};
         struct timespec t0, now;
         clock_gettime(CLOCK_MONOTONIC, &t0);
-        out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
+        out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
         for (int looks = 0, asked = 1;; looks++) {
             clock_gettime(CLOCK_MONOTONIC, &now);
             long long waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
-            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS && unregister_ask_again(out, package_left, asked)) {
+            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS &&
+                unregister_ask_again(out, seen.package, asked, install_all, seen.appdb_known && seen.appdb_row,
+                                     &watch)) {
                 asked++;
                 fprintf(stderr, "[register] uninstall %s: its package is still there, asking once more\n", title_id);
                 (void)sony_uninstall(title_id, 0);
             }
-            if (!unregister_wait_on(out, package_left, looks, waited)) break;
+            if (!unregister_wait_on(out, seen.package, looks, waited)) break;
             usleep(UNREGISTER_SETTLE_STEP_MS * 1000u);
-            out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
+            out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
         }
         if (out->still_present) {
-            fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X\n", title_id,
-                    package_left ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc);
+            fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X%s\n", title_id,
+                    seen.package ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc,
+                    seen.package && watch.going ? " (it was getting smaller: Sony is still removing it)" : "");
         }
     }
     return 0;

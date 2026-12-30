@@ -131,21 +131,95 @@ int main(void) {
     p = (unregister_presence_t){.package = 1};
     assert(unregister_still_present(&p) && !unregister_presence_unverified(&p));
     {
-        /* Judged by it: all but ShadowMount+'s. A folder registration can sit on top of a package
-         * install (#1416). */
+        /* Judged by it: every title. A folder registration can sit on top of a package install
+         * (#1416), and so can a ShadowMount+ one. */
         unregister_outcome_t pkg = {.api_called = 1, .still_present = 1};
         unregister_outcome_t folder = {.ours = 1, .api_called = 1, .still_present = 1};
         unregister_outcome_t image = {.smp = 1, .api_called = 1, .still_present = 1};
         assert(unregister_checks_package(&pkg));
-        assert(unregister_checks_package(&folder) && !unregister_checks_package(&image));
-        assert(unregister_ask_again(&folder, 1, 1) && !unregister_ask_again(&folder, 1, 2));
-        assert(!unregister_ask_again(&folder, 0, 1) && !unregister_ask_again(&pkg, 1, 1));
+        assert(unregister_checks_package(&folder) && unregister_checks_package(&image));
+
+        /* Sony is asked once more only where that was measured to be needed: registering goes
+         * through AppInstallAll on this firmware, app.db still has the title's row, and the
+         * package has not been seen going. */
+        unregister_watch_t still = {0};
+        unregister_watch_look(&still, 50000000000ull, 97656250, 3); /* the look after Sony's call */
+        unregister_watch_look(&still, 50000000000ull, 97656250, 3); /* and the ones after it: as it was */
+        assert(still.seen && !still.going);
+        assert(unregister_ask_again(&folder, 1, 1, 1, 1, &still));
+        assert(!unregister_ask_again(&folder, 1, 2, 1, 1, &still)); /* once */
+        assert(!unregister_ask_again(&folder, 0, 1, 1, 1, &still)); /* the package is gone */
+        assert(!unregister_ask_again(&pkg, 1, 1, 1, 1, &still));    /* never registered by us */
+        assert(!unregister_ask_again(&image, 1, 1, 1, 1, &still));  /* ShadowMount+'s: never */
+        /* Firmware with the per-title register call (9.60 and the like): nothing was measured
+         * there, and a large game takes minutes to go. Before, Sony was asked again on every
+         * firmware, three seconds into such a removal. */
+        assert(!unregister_ask_again(&folder, 1, 1, 0, 1, &still));
+        /* No row left in app.db, or app.db could not be read: nothing for a second call to take. */
+        assert(!unregister_ask_again(&folder, 1, 1, 1, 0, &still));
+        /* Never looked at, or no way to tell: not asked. */
+        {
+            unregister_watch_t none = {0};
+            assert(!unregister_ask_again(&folder, 1, 1, 1, 1, &none));
+            assert(!unregister_ask_again(&folder, 1, 1, 1, 1, NULL));
+        }
+        /* The package is going: Sony is removing it now, and is left to. */
+        {
+            unregister_watch_t shrinking = {0};
+            unregister_watch_look(&shrinking, 50000000000ull, 97656250, 3);
+            unregister_watch_look(&shrinking, 41000000000ull, 97656250, 3); /* the file is shorter */
+            assert(shrinking.going && !unregister_ask_again(&folder, 1, 1, 1, 1, &shrinking));
+            unregister_watch_look(&shrinking, 41000000000ull, 97656250, 3); /* a look with no change */
+            assert(shrinking.going && !unregister_ask_again(&folder, 1, 1, 1, 1, &shrinking)); /* for good */
+
+            unregister_watch_t freeing = {0};
+            unregister_watch_look(&freeing, 50000000000ull, 97656250, 3);
+            unregister_watch_look(&freeing, 50000000000ull, 60000000, 3); /* same length, fewer blocks */
+            assert(freeing.going && !unregister_ask_again(&folder, 1, 1, 1, 1, &freeing));
+
+            unregister_watch_t emptying = {0};
+            unregister_watch_look(&emptying, 50000000000ull, 97656250, 5);
+            unregister_watch_look(&emptying, 50000000000ull, 97656250, 4); /* a file beside it went */
+            assert(emptying.going && !unregister_ask_again(&folder, 1, 1, 1, 1, &emptying));
+
+            /* a folder that could not be read at one look says nothing either way */
+            unregister_watch_t unread = {0};
+            unregister_watch_look(&unread, 50000000000ull, 97656250, 5);
+            unregister_watch_look(&unread, 50000000000ull, 97656250, -1);
+            unregister_watch_look(&unread, 50000000000ull, 97656250, 5);
+            assert(!unread.going && unregister_ask_again(&folder, 1, 1, 1, 1, &unread));
+            /* a file that grew (something else is writing it) is not one that is going */
+            unregister_watch_t growing = {0};
+            unregister_watch_look(&growing, 1000, 8, 2);
+            unregister_watch_look(&growing, 2000, 16, 3);
+            assert(!growing.going);
+        }
         {
             unregister_outcome_t refused = folder;
             refused.sony_rc = 0x80B21B02u;
-            assert(!unregister_ask_again(&refused, 1, 1));
+            assert(!unregister_ask_again(&refused, 1, 1, 1, 1, &still));
+            unregister_outcome_t no_api = folder;
+            no_api.api_called = 0;
+            assert(!unregister_ask_again(&no_api, 1, 1, 1, 1, &still));
         }
         assert(unregister_verdict(&pkg) == UNREGISTER_STILL_PRESENT);
+
+        /* A ShadowMount+ title whose package Sony left on the drive: the outcome says it is still
+         * there, with whose title it is; never "removed". */
+        {
+            unregister_outcome_t left_image = {.smp = 1, .api_called = 1, .sony_rc = 0, .still_present = 1};
+            char big[1400], said[200];
+            snprintf(left_image.smp_image, sizeof left_image.smp_image, "%s", "/data/homebrew/DOOM.exfat");
+            assert(unregister_verdict(&left_image) == UNREGISTER_STILL_PRESENT);
+            assert(reply(&left_image, big, sizeof big) == 1);
+            assert(strcmp(big, "{\"sony_uninstall_rc\":0,\"still_present\":true,\"managed_by\":"
+                               "\"shadowmount\",\"image\":\"/data/homebrew/DOOM.exfat\"}") == 0);
+            unregister_toast(&left_image, "PPSA01234", said, sizeof said);
+            assert(strstr(said, "still on the console") != NULL && strstr(said, "Removed") == NULL);
+            /* its package counts as the title being there, whatever app.db says */
+            p = (unregister_presence_t){.appdb_known = 1, .package = 1};
+            assert(unregister_still_present(&p));
+        }
 
         /* The wait: ten seconds of looks as before, twenty while the package is there, never more. */
         assert(unregister_wait_on(&folder, 0, 19, 9500) && !unregister_wait_on(&folder, 0, 20, 10000));
