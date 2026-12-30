@@ -188,3 +188,12 @@ describe("remembered per device", () => {
     expect(readOtherPane()).toBeNull();
   });
 });
+
+describe("a cloud drive on the other side", () => {
+  it("is copied from, never copied or moved to", () => {
+    const place = { kind: "server", id: "gd" } as const;
+    expect(paneRoute(place, "ps5", "copy", false, true)).toEqual({ ok: true, via: "upload" });
+    for (const op of ["copy", "move"] as const)
+      expect(paneRoute(place, "other", op, false, true)).toEqual({ ok: false, block: "cloud-read-only" });
+  });
+});

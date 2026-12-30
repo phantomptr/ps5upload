@@ -11094,6 +11094,7 @@ payload_refused_outdated: "Este archivo es una versión antigua del payload, sus
 "two_panes_no_move_computer": "No se puede mover desde aquí: la app nunca borra archivos en este equipo.",
 "two_panes_no_move_app_computer": "No se puede mover desde aquí: la app nunca borra archivos en su equipo.",
 "two_panes_no_move_server": "No se puede mover desde aquí: la app no borra archivos en servidores guardados.",
+"two_panes_cloud_read_only": "Las unidades en la nube solo se leen: desde aquí no se pueden poner archivos en ellas.",
 "two_panes_replace_title": "¿Reemplazar lo que ya está?",
 "two_panes_replace_body": "Estos ya están en la carpeta de destino y se reemplazan:",
 "two_panes_replace_ok": "Reemplazar",

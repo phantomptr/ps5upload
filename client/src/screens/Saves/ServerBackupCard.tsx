@@ -8,6 +8,7 @@ import { displayPath, parseRemotePath } from "../../lib/remotePath";
 import { formatDate } from "../../lib/formatDate";
 import { formatBytes } from "../../lib/format";
 import { hostOf } from "../../lib/addr";
+import { takesFiles } from "../../lib/places";
 import { useConnectionsStore } from "../../state/connections";
 import { useRosterStore } from "../../state/roster";
 import { clampKeep, numberBoxLeft } from "../../state/autoSaveBackup";
@@ -149,7 +150,7 @@ export default function ServerBackupCard({
               label={tr("saves_server_server", undefined, "Server")}
               value={server}
               onChange={(e) => setServer(e.target.value)}
-              options={connections.map((c) => ({ value: c.id, label: c.name }))}
+              options={connections.filter(takesFiles).map((c) => ({ value: c.id, label: c.name }))}
             />
             <div className="mt-1 break-all font-mono text-xs">
               {target

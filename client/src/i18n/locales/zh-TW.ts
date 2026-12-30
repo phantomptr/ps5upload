@@ -11094,6 +11094,7 @@ payload_refused_outdated: "此檔案是該載荷的舊版本，已被新版本�
 "two_panes_no_move_computer": "無法從這裡移動：應用程式從不刪除這台電腦上的檔案。",
 "two_panes_no_move_app_computer": "無法從這裡移動：應用程式從不刪除其所在電腦上的檔案。",
 "two_panes_no_move_server": "無法從這裡移動：應用程式不會刪除已儲存伺服器上的檔案。",
+"two_panes_cloud_read_only": "雲端硬碟只能讀取：無法從這裡把檔案放進去。",
 "two_panes_replace_title": "取代已存在的內容？",
 "two_panes_replace_body": "以下項目已在目標資料夾中，將被取代：",
 "two_panes_replace_ok": "取代",

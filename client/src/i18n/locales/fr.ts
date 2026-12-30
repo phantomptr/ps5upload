@@ -11155,6 +11155,7 @@ payload_refused_outdated: "Ce fichier est une ancienne version du payload, rempl
 "two_panes_no_move_computer": "Pas de déplacement d'ici : l'app ne supprime jamais de fichiers sur cet ordinateur.",
 "two_panes_no_move_app_computer": "Pas de déplacement d'ici : l'app ne supprime jamais de fichiers sur son ordinateur.",
 "two_panes_no_move_server": "Pas de déplacement d'ici : l'app ne supprime pas de fichiers sur les serveurs enregistrés.",
+"two_panes_cloud_read_only": "Les espaces cloud sont en lecture seule : impossible d'y mettre des fichiers d'ici.",
 "two_panes_replace_title": "Remplacer ce qui s'y trouve déjà ?",
 "two_panes_replace_body": "Ces éléments sont déjà dans le dossier de destination et sont remplacés :",
 "two_panes_replace_ok": "Remplacer",

@@ -13,6 +13,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { localFs } from "../../api/localFs";
 import { fsDelete } from "../../api/ps5";
 import type { Connection } from "../../api/remote";
+import { takesFiles } from "../../lib/places";
 import { consoleAddr, hostOf } from "../../lib/addr";
 import { formatBytes } from "../../lib/format";
 import { humanizeCaught } from "../../lib/humanizeError";
@@ -89,6 +90,12 @@ const join = (dir: string, name: string) => `${dir === "/" ? "" : dir.replace(/\
 function blockText(tr: ReturnType<typeof useTr>, block: PaneBlock): string {
   if (block === "no-delete-server")
     return tr("two_panes_no_move_server", undefined, "No Move from here: the app doesn't delete files on saved servers.");
+  if (block === "cloud-read-only")
+    return tr(
+      "two_panes_cloud_read_only",
+      undefined,
+      "Cloud drives are only read from: files can't be put there from here.",
+    );
   if (block === "files-only")
     return tr(
       "two_panes_move_files_only",
@@ -133,6 +140,7 @@ export function TwoPanes({
         ? (servers.find((s) => s.id === place.id)?.name ?? place.id)
         : nameOfConsole(place.host);
   const psName = nameOfConsole(here);
+  const cloud = place?.kind === "server" && servers.some((s) => s.id === place.id && !takesFiles(s));
 
   const [starting, setStarting] = useState(false);
   const sourceOf = (toward: Toward): PaneItem[] =>
@@ -145,7 +153,7 @@ export function TwoPanes({
   const run = async (toward: Toward, op: PaneOp) => {
     if (!place || dir === null) return;
     const items = sourceOf(toward);
-    const route = paneRoute(place, toward, op, items.some((i) => i.isDir));
+    const route = paneRoute(place, toward, op, items.some((i) => i.isDir), cloud);
     if (!route.ok) return;
     if (items.length === 0) return;
     const fromDir = ps.path;
@@ -357,7 +365,7 @@ export function TwoPanes({
           >
             {actions.map(({ toward, op }) => {
               // A ticked folder can make a Move "files only": the reason shows while it is ticked.
-              const route = place ? paneRoute(place, toward, op, sourceOf(toward).some((i) => i.isDir)) : null;
+              const route = place ? paneRoute(place, toward, op, sourceOf(toward).some((i) => i.isDir), cloud) : null;
               const count = toward === "other" ? ps.selected.length : pane.selected.size;
               const usesDownload = route?.ok && (route.via === "download" || route.via === "download-server");
               const disabled =

@@ -55,6 +55,11 @@ export function isCloud(p: Protocol): p is CloudProtocol {
   return CLOUD.includes(p);
 }
 
+/** Files can be put there: cloud drives are only read from. */
+export function takesFiles(c: Pick<Connection, "protocol">): boolean {
+  return !isCloud(c.protocol);
+}
+
 export function placeById(id: PlaceId): Place {
   return PLACES.find((p) => p.id === id) ?? PLACES[0];
 }

@@ -104,6 +104,16 @@ test("a cloud drive that is signed out says so, and signs in again on the servic
   await expect(page.getByTestId("cloud-sign-in")).toHaveCount(0, { timeout: 10_000 });
 });
 
+test("the folder list of a server can be read again from the server itself", async ({ page }) => {
+  const asked: unknown[] = [];
+  await open(page);
+  page.on("request", (r) => r.url().endsWith("/api/remote/list") && asked.push(r.postDataJSON().refresh ?? false));
+  await page.getByRole("button", { name: "Browse", exact: true }).first().click();
+  await expect(page.getByRole("dialog").getByText("Games", { exact: true })).toBeVisible();
+  await page.getByTestId("picker-refresh").click();
+  await expect.poll(() => asked).toEqual([false, true]);
+});
+
 for (const [name, width, lang] of [["phone", 320, "de"], ["phone-ar", 390, "ar"]] as const) {
   test(`fits a ${name} screen`, async ({ page }) => {
     await page.setViewportSize({ width, height: 780 });

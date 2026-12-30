@@ -11147,6 +11147,7 @@ payload_refused_outdated: "Bu dosya payload'un eski bir sürümü; yerini daha y
 "two_panes_no_move_computer": "Buradan taşıma yok: uygulama bu bilgisayardaki dosyaları asla silmez.",
 "two_panes_no_move_app_computer": "Buradan taşıma yok: uygulama kendi bilgisayarındaki dosyaları asla silmez.",
 "two_panes_no_move_server": "Buradan taşıma yok: uygulama kayıtlı sunuculardaki dosyaları silmez.",
+"two_panes_cloud_read_only": "Bulut sürücüler yalnızca okunur: buradan oraya dosya konulamaz.",
 "two_panes_replace_title": "Zaten orada olanlar değiştirilsin mi?",
 "two_panes_replace_body": "Bunlar hedef klasörde zaten var ve değiştirilecek:",
 "two_panes_replace_ok": "Değiştir",

@@ -74,6 +74,8 @@ export interface PickerViewProps {
   onUseFolder: () => void;
   onLoadMore: () => void;
   onRetry: () => void;
+  /** Reads the folder shown again, from the server itself (servers and cloud drives). */
+  onRefresh?: () => void;
   onEditConnection: () => void;
   onInstall: (path: string) => void;
   /** Open a file in the package viewer (Connections → Browse). */
@@ -205,6 +207,19 @@ export function PickerView(p: PickerViewProps) {
                 <ChevronUp size={18} />
               </button>
               <span className="flex-1 truncate text-xs text-[var(--color-muted)]">{p.cwdLabel}</span>
+              {p.onRefresh && (
+                <button
+                  type="button"
+                  aria-label={tr("refresh", undefined, "Refresh")}
+                  title={tr("refresh", undefined, "Refresh")}
+                  disabled={p.loading}
+                  className="rounded p-1.5 text-[var(--color-muted)] hover:bg-[var(--color-surface)] disabled:opacity-30"
+                  onClick={p.onRefresh}
+                  data-testid="picker-refresh"
+                >
+                  <RefreshCw size={16} />
+                </button>
+              )}
               {p.sort && p.onSort && (
                 <button
                   type="button"
@@ -485,7 +500,7 @@ export function LocalPathPicker() {
   }, [revealed]);
 
   const loadDir = useCallback(
-    async (path: string, more?: string): Promise<boolean | "stale"> => {
+    async (path: string, more?: string, refresh?: boolean): Promise<boolean | "stale"> => {
       const from = cwdRef.current;
       setLoading(true);
       setError(null);
@@ -495,7 +510,7 @@ export function LocalPathPicker() {
         : connectionId
           ? { kind: "server", id: connectionId }
           : { kind: "computer" };
-      const r = await settleLatest(loads.current, () => listPlace(place, path, more, sortRef.current));
+      const r = await settleLatest(loads.current, () => listPlace(place, path, more, sortRef.current, refresh));
       // Answered after a newer load began (Load more, then another folder opened before the
       // page arrived): that load owns the list, the folder shown and the spinner. Applying this
       // one would put one folder's files in another.
@@ -635,6 +650,7 @@ export function LocalPathPicker() {
       onUseFolder={() => cwd && finish(cwd)}
       onLoadMore={() => cwd && cursor && void loadDir(cwd, cursor)}
       onRetry={() => (cwd ? void loadDir(cwd) : void begin())}
+      onRefresh={connectionId && cwd ? () => void loadDir(cwd, undefined, true) : undefined}
       onEditConnection={() => {
         settle(null);
         if (connectionId) navigate(`/shared-folders?edit=${encodeURIComponent(connectionId)}`);

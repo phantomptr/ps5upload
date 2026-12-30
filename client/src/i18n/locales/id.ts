@@ -11149,6 +11149,7 @@ payload_refused_outdated: "File ini adalah rilis lama payload yang sudah diganti
 "two_panes_no_move_computer": "Tidak bisa dipindah dari sini: aplikasi tidak pernah menghapus file di komputer ini.",
 "two_panes_no_move_app_computer": "Tidak bisa dipindah dari sini: aplikasi tidak pernah menghapus file di komputernya.",
 "two_panes_no_move_server": "Tidak bisa dipindah dari sini: aplikasi tidak menghapus file di server tersimpan.",
+"two_panes_cloud_read_only": "Drive cloud hanya dibaca: file tidak bisa ditaruh ke sana dari sini.",
 "two_panes_replace_title": "Ganti yang sudah ada?",
 "two_panes_replace_body": "Ini sudah ada di folder tujuan dan akan diganti:",
 "two_panes_replace_ok": "Ganti",

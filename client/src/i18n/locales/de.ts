@@ -11148,6 +11148,7 @@ payload_refused_outdated: "Diese Datei ist eine alte Version des Payloads, die d
 "two_panes_no_move_computer": "Kein Verschieben von hier: Die App löscht auf diesem Computer nie Dateien.",
 "two_panes_no_move_app_computer": "Kein Verschieben von hier: Die App löscht auf ihrem Computer nie Dateien.",
 "two_panes_no_move_server": "Kein Verschieben von hier: Die App löscht keine Dateien auf gespeicherten Servern.",
+"two_panes_cloud_read_only": "Cloud-Speicher werden nur gelesen: Dateien lassen sich von hier nicht dorthin legen.",
 "two_panes_replace_title": "Vorhandenes ersetzen?",
 "two_panes_replace_body": "Diese sind im Zielordner schon vorhanden und werden ersetzt:",
 "two_panes_replace_ok": "Ersetzen",

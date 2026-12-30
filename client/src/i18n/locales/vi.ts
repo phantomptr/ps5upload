@@ -11142,6 +11142,7 @@ payload_refused_outdated: "Tệp này là bản phát hành cũ của payload, �
 "two_panes_no_move_computer": "Không di chuyển từ đây: ứng dụng không bao giờ xóa tệp trên máy tính này.",
 "two_panes_no_move_app_computer": "Không di chuyển từ đây: ứng dụng không bao giờ xóa tệp trên máy tính của nó.",
 "two_panes_no_move_server": "Không di chuyển từ đây: ứng dụng không xóa tệp trên máy chủ đã lưu.",
+"two_panes_cloud_read_only": "Ổ đĩa đám mây chỉ để đọc: không thể đưa tệp vào đó từ đây.",
 "two_panes_replace_title": "Thay thế những gì đã có?",
 "two_panes_replace_body": "Những mục này đã có trong thư mục đích và sẽ bị thay thế:",
 "two_panes_replace_ok": "Thay thế",

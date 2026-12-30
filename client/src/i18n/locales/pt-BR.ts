@@ -11154,6 +11154,7 @@ payload_refused_outdated: "Este arquivo é uma versão antiga do payload, substi
 "two_panes_no_move_computer": "Não dá para mover daqui: o app nunca apaga arquivos neste computador.",
 "two_panes_no_move_app_computer": "Não dá para mover daqui: o app nunca apaga arquivos no computador dele.",
 "two_panes_no_move_server": "Não dá para mover daqui: o app não apaga arquivos em servidores salvos.",
+"two_panes_cloud_read_only": "As unidades na nuvem são somente leitura: não dá para colocar arquivos nelas daqui.",
 "two_panes_replace_title": "Substituir o que já está lá?",
 "two_panes_replace_body": "Estes já estão na pasta de destino e serão substituídos:",
 "two_panes_replace_ok": "Substituir",

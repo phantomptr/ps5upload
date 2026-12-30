@@ -108,6 +108,7 @@ import { TwoPanesFrame, type PsSide } from "./TwoPanes";
 import { readTwoPanes, TWO_PANES_QUERY, writeTwoPanes, type CopyOutcome } from "./panePlan";
 import { useMediaQuery } from "../../lib/phoneLayout";
 import type { Connection } from "../../api/remote";
+import { takesFiles } from "../../lib/places";
 import { useConnectionsStore } from "../../state/connections";
 import { pickLocalPath } from "../../state/localPicker";
 import { pickPath, pickPaths } from "../../lib/pickPath";
@@ -672,7 +673,9 @@ export default function FileSystemScreen() {
   const fsBulk = fsBulkOpHandle(host);
   const fsDownload = fsDownloadOpHandle(host);
   // Saved servers, offered as download destinations (8.0.0).
-  const savedServers = useConnectionsStore((st) => st.connections);
+  const allServers = useConnectionsStore((st) => st.connections);
+  // Files are moved and copied to these: a cloud drive is only read from.
+  const savedServers = useMemo(() => allServers.filter(takesFiles), [allServers]);
   const loadServers = useConnectionsStore((st) => st.load);
   const serversLoaded = useConnectionsStore((st) => st.loaded);
   useEffect(() => {
@@ -3774,7 +3777,7 @@ export default function FileSystemScreen() {
         label: tr("browse_this_device", undefined, "This device…"),
         run: app ? () => void addFilesHere() : () => pickOnDevice("file"),
       },
-      ...savedServers.map((c) => ({
+      ...allServers.map((c) => ({
         icon: Network,
         label: c.name,
         run: () => copyFromServer(c.id),
@@ -3864,7 +3867,7 @@ export default function FileSystemScreen() {
         })),
       // Saved servers (Shared Folders): pick a file there and it is copied into the folder open
       // here, the same as Add files › the server (#1068).
-      ...savedServers.map((c, i) => ({
+      ...allServers.map((c, i) => ({
         icon: Network,
         label: tr("fs_copy_here_from_server", { name: c.name }, `Copy here from ${c.name}…`),
         run: () => copyFromServer(c.id),
@@ -4607,7 +4610,7 @@ export default function FileSystemScreen() {
           </FilesViewFrame>
         )}
 
-        <TwoPanesFrame on={twoPanes} ps={psSide} servers={savedServers} hidden={view !== null}>
+        <TwoPanesFrame on={twoPanes} ps={psSide} servers={allServers} hidden={view !== null}>
         <div hidden={view !== null} data-files-main="">
 
           {/* Volume picker. Renders only when we have at least one
@@ -4763,7 +4766,7 @@ export default function FileSystemScreen() {
                 searchLabel={tr("search", undefined, "Search")}
                 onSearch={runToolbarSearch}
                 driveIcon={
-                  volumes?.length || meshDrives.length || savedServers.length
+                  volumes?.length || meshDrives.length || allServers.length
                     ? currentVolumePath?.startsWith("/mnt/usb") || currentVolumePath?.startsWith("/mnt/ext")
                       ? Usb
                       : HardDrive

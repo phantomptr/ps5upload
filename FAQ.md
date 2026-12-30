@@ -5304,7 +5304,34 @@ For the others, also remove the app in your account: at Microsoft under
 
 **Q: What about Dropbox, iCloud, Nextcloud and other cloud storage?**
 Dropbox isn't offered yet: it wants one registered app for all of PS5Upload. iCloud Drive has no
-official way to do this. Storage that offers WebDAV, such as Nextcloud, works as a **WebDAV** server.
+official way to do this. Storage that offers WebDAV works: pick **Nextcloud** or **Other WebDAV server**
+under **Shared Folders › Add a place**.
+
+**Q: How do I use Quark, Aliyun Drive, 115, 123, Xunlei or Baidu without a key of my own?**
+Through OpenList or AList: a small program that signs in to these drives and shows them as a WebDAV
+server. It isn't ours, and your sign-in is kept by it, not by PS5Upload.
+
+1. Install it on a computer or NAS in your network, following its own guide, and add your drive there.
+2. In its user settings, let your user read over WebDAV, and note the user name and password.
+3. In PS5Upload: **Shared Folders › Add a place › OpenList / AList**. Enter the address of that computer
+   (the port 5244 and the folder `/dav` are filled in), the user name and the password, and press
+   **Connect**.
+4. Pick files from it wherever you browse, with the ▾ next to **Browse**.
+
+For large Baidu files PS5Upload uses the name (User-Agent) Baidu asks for by itself. Speed and limits are
+those of your drive and membership. Tested with a stand-in, not with a real account.
+
+**Q：怎样使用夸克、阿里云盘、115、123云盘、迅雷，或者不申请密钥使用百度网盘？**
+可以通过 OpenList 或 AList：它是一个小程序，登录这些网盘，并把它们显示为 WebDAV 服务器。它不是我们的
+程序，网盘登录信息保存在它那里，不在 PS5Upload 里。
+
+1. 按照它自己的说明，安装在局域网里的电脑或 NAS 上，并在里面添加你的网盘。
+2. 在它的用户设置里允许该用户通过 WebDAV 读取，记下用户名和密码。
+3. 在 PS5Upload 里打开 **共享文件夹**，添加一个来源，选择 **OpenList / AList**。填写那台电脑的地址（端口 5244 和
+   文件夹 `/dav` 已自动填好）、用户名和密码，然后连接。
+4. 之后在任何可以浏览文件的地方，点 **浏览** 旁边的 ▾ 就能选择它。
+
+下载百度网盘的大文件时，PS5Upload 会自动使用百度要求的 User-Agent。速度和限制取决于你的网盘和会员。
 
 **Q: My SFTP or FTP start folder says "No such file", or I can't leave my home folder.**
 Before 9.11, SFTP and FTP servers were browsed from the folder the server signs you in to: `/`

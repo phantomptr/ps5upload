@@ -11377,6 +11377,7 @@ payload_refused_outdated: "Ten plik to stara wersja payloadu, zastąpiona nowsz�
 "two_panes_no_move_computer": "Bez przenoszenia stąd: aplikacja nigdy nie usuwa plików na tym komputerze.",
 "two_panes_no_move_app_computer": "Bez przenoszenia stąd: aplikacja nigdy nie usuwa plików na swoim komputerze.",
 "two_panes_no_move_server": "Bez przenoszenia stąd: aplikacja nie usuwa plików na zapisanych serwerach.",
+"two_panes_cloud_read_only": "Dyski w chmurze są tylko do odczytu: nie można stąd umieścić na nich plików.",
 "two_panes_replace_title": "Zastąpić to, co już tam jest?",
 "two_panes_replace_body": "Te elementy są już w folderze docelowym i zostaną zastąpione:",
 "two_panes_replace_ok": "Zastąp",

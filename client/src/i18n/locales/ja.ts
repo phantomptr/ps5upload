@@ -11158,6 +11158,7 @@ payload_refused_outdated: "このファイルはペイロードの古いリリ�
 "two_panes_no_move_computer": "ここからは移動できません：アプリはこのコンピューターのファイルを削除しません。",
 "two_panes_no_move_app_computer": "ここからは移動できません：アプリは自身のコンピューターのファイルを削除しません。",
 "two_panes_no_move_server": "ここからは移動できません：アプリは保存したサーバーのファイルを削除しません。",
+"two_panes_cloud_read_only": "クラウドドライブは読み取り専用です。ここからファイルを置くことはできません。",
 "two_panes_replace_title": "既にあるものを置き換えますか？",
 "two_panes_replace_body": "次の項目は移動先のフォルダーに既にあり、置き換えられます：",
 "two_panes_replace_ok": "置き換え",

@@ -11432,6 +11432,7 @@ payload_refused_outdated: "Ez a fájl a payload egy régi kiadása, amelyet egy 
 "two_panes_no_move_computer": "Innen nincs áthelyezés: az alkalmazás soha nem töröl fájlt ezen a számítógépen.",
 "two_panes_no_move_app_computer": "Innen nincs áthelyezés: az alkalmazás soha nem töröl fájlt a saját számítógépén.",
 "two_panes_no_move_server": "Innen nincs áthelyezés: az alkalmazás nem töröl fájlt a mentett szervereken.",
+"two_panes_cloud_read_only": "A felhőtárhelyek csak olvashatók: innen nem lehet fájlokat tenni rájuk.",
 "two_panes_replace_title": "Lecseréled, ami már ott van?",
 "two_panes_replace_body": "Ezek már ott vannak a célmappában, és lecserélődnek:",
 "two_panes_replace_ok": "Csere",

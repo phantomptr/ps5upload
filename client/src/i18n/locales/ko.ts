@@ -11156,6 +11156,7 @@ payload_refused_outdated: "이 파일은 더 새 버전으로 대체된 페이�
 "two_panes_no_move_computer": "여기서는 이동할 수 없습니다: 앱은 이 컴퓨터의 파일을 지우지 않습니다.",
 "two_panes_no_move_app_computer": "여기서는 이동할 수 없습니다: 앱은 자신이 실행 중인 컴퓨터의 파일을 지우지 않습니다.",
 "two_panes_no_move_server": "여기서는 이동할 수 없습니다: 앱은 저장된 서버의 파일을 지우지 않습니다.",
+"two_panes_cloud_read_only": "클라우드 드라이브는 읽기만 합니다. 여기서 파일을 넣을 수 없습니다.",
 "two_panes_replace_title": "이미 있는 항목을 바꿀까요?",
 "two_panes_replace_body": "다음 항목은 대상 폴더에 이미 있으며 바뀝니다:",
 "two_panes_replace_ok": "바꾸기",

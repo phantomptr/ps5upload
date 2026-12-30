@@ -11100,6 +11100,7 @@ payload_refused_outdated: "此文件是该载荷的旧版本，已被新版本�
 "two_panes_no_move_computer": "无法从这里移动：应用从不删除这台电脑上的文件。",
 "two_panes_no_move_app_computer": "无法从这里移动：应用从不删除其所在电脑上的文件。",
 "two_panes_no_move_server": "无法从这里移动：应用不会删除已保存服务器上的文件。",
+"two_panes_cloud_read_only": "云盘只能读取：不能从这里把文件放进去。",
 "two_panes_replace_title": "替换已存在的内容？",
 "two_panes_replace_body": "以下项目已在目标文件夹中，将被替换：",
 "two_panes_replace_ok": "替换",

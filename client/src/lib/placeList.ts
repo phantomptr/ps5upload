@@ -70,6 +70,8 @@ export async function listPlace(
   path: string,
   more?: string | null,
   sort: LocalSort = "name",
+  /** Ask a cloud drive anew, not from the list the engine keeps for a few minutes. */
+  refresh = false,
 ): Promise<PlacePage> {
   if (place.kind === "console") {
     const list = await fsListDir(transferAddr(place.host), path);
@@ -84,7 +86,7 @@ export async function listPlace(
     };
   }
   if (place.kind === "server") {
-    const page = await remoteApi.listDir(remotePath(place.id, path), more ?? undefined);
+    const page = await remoteApi.listDir(remotePath(place.id, path), more ?? undefined, refresh || undefined);
     return {
       entries: page.entries.map((e) => ({
         name: e.name,
