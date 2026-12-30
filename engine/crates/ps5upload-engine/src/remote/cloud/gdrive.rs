@@ -3,8 +3,8 @@
 //! <https://developers.google.com/workspace/drive/api/guides/shortcuts>,
 //! <https://developers.google.com/workspace/drive/api/guides/handle-errors>.
 //!
-//! Google's own documents have no bytes to download and are left out. A shortcut is shown as what
-//! it leads to.
+//! Google's own documents (Docs, Sheets, Slides and the like) have no bytes to download and are left
+//! out. A shortcut is shown as what it leads to.
 
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -19,6 +19,8 @@ pub(crate) struct Google;
 
 const FOLDER: &str = "application/vnd.google-apps.folder";
 const SHORTCUT: &str = "application/vnd.google-apps.shortcut";
+/// What every kind of Google's own begins with.
+const GOOGLES_OWN: &str = "application/vnd.google-apps.";
 const FILE_FIELDS: &str = "id,name,mimeType,size,modifiedTime";
 
 /// Google's IDs, before one goes into an address or a search.
@@ -29,10 +31,14 @@ fn good_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// `None` for what has no bytes.
+/// `None` for what has no bytes. Not told by the size: Google gives its own documents one too
+/// ("Size in bytes of blobs and Google Workspace editor files"), and then refuses to send them.
 fn item(f: &Value, name: &str) -> Option<Item> {
     let kind = f["mimeType"].as_str().unwrap_or("");
     let is_dir = kind == FOLDER;
+    if !is_dir && kind.starts_with(GOOGLES_OWN) {
+        return None;
+    }
     let id = f["id"].as_str().filter(|i| good_id(i))?;
     let size = f["size"].as_str().and_then(|s| s.parse().ok());
     Some(Item {
@@ -201,7 +207,7 @@ async fn follow(a: &Account, f: &Value, name: &str) -> Result<Option<Item>, Remo
                 ..Item::folder(id)
             }))
         }
-        k if k.starts_with("application/vnd.google-apps.") => return Ok(None),
+        k if k.starts_with(GOOGLES_OWN) => return Ok(None),
         _ => {}
     }
     let url = format!(

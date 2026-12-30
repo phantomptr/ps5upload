@@ -9,7 +9,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::hints::hint_for;
+use super::hints::{hint_for, hint_of};
 use super::path;
 use super::pool::{global, Remote};
 use super::store::{
@@ -21,6 +21,8 @@ use super::RemoteError;
 pub struct ConnectionInput {
     pub name: String,
     pub protocol: Protocol,
+    /// The server's address. A cloud drive has none; every other protocol needs it.
+    #[serde(default)]
     pub host: String,
     #[serde(default)]
     pub port: Option<u16>,
@@ -360,7 +362,7 @@ pub(crate) fn remote_err(e: &RemoteError) -> Response {
         Json(json!({
             "error": msg,
             "code": e.code(),
-            "hint": hint_of(e, &msg),
+            "hint": hint_of(e),
             "host_key": host_key_of(e),
         })),
     )
@@ -375,17 +377,9 @@ pub(crate) fn failure_body(e: &RemoteError) -> serde_json::Value {
         "ok": false,
         "error": msg,
         "code": e.code(),
-        "hint": hint_of(e, &msg),
+        "hint": hint_of(e),
         "host_key": host_key_of(e),
     })
-}
-
-/// A cloud drive's words say what to do themselves; the hints are about servers of one's own.
-fn hint_of(e: &RemoteError, msg: &str) -> Option<&'static str> {
-    match e {
-        RemoteError::Cloud { .. } => None,
-        _ => hint_for(msg),
-    }
 }
 
 /// The error's text with its plain-language hint after it, for a job's error or a transfer's
@@ -422,16 +416,7 @@ pub(crate) async fn add_connection(r: &Remote, body: ConnectionBody) -> Response
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    // A cloud drive always has a place for its sign-in.
-    let none = if conn.protocol.cloud().is_some() {
-        Secret::Cloud {
-            client_secret: String::new(),
-            tokens: None,
-            ended: false,
-        }
-    } else {
-        Secret::None
-    };
+    let none = super::store::no_secret(&conn.protocol);
     match r.store.add(conn, secret.unwrap_or(none)) {
         Ok(v) => Json(login_start(r, v).await).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -473,6 +458,9 @@ pub(crate) async fn update_connection(r: &Remote, id: &str, body: ConnectionBody
     let Some((existing, _)) = r.store.get(id) else {
         return remote_err(&RemoteError::UnknownConnection(id.to_string()));
     };
+    if existing.protocol.cloud().is_some() != conn.protocol.cloud().is_some() {
+        return err(StatusCode::BAD_REQUEST, super::store::OTHER_KIND);
+    }
     if user_agent_omitted && matches!(conn.protocol, Protocol::Webdav | Protocol::Webdavs) {
         conn.user_agent = existing.user_agent;
     }
@@ -524,9 +512,19 @@ fn or_error(v: Result<serde_json::Value, RemoteError>) -> Response {
     }
 }
 
-pub(crate) async fn start_sign_in(r: &Remote, id: &str, done_text: &str) -> Response {
+/// `done_text` and `failed_text`: what the browser's tab says at the end.
+pub(crate) async fn start_sign_in(
+    r: &Remote,
+    id: &str,
+    done_text: &str,
+    failed_text: &str,
+) -> Response {
+    let tab = super::cloud::sign_in::TabTexts {
+        done: done_text,
+        failed: failed_text,
+    };
     or_error(match cloud_account(r, id) {
-        Ok(a) => super::cloud::sign_in::start(&a, done_text).await,
+        Ok(a) => super::cloud::sign_in::start(&a, tab).await,
         Err(e) => Err(e),
     })
 }
@@ -763,6 +761,9 @@ pub struct SignInBody {
     /// What the browser's tab says at the end, in the person's language.
     #[serde(default)]
     pub done_text: String,
+    /// What it says when the sign-in was not completed: refused there, or not taken.
+    #[serde(default)]
+    pub failed_text: String,
 }
 
 #[derive(Deserialize)]
@@ -777,7 +778,7 @@ pub async fn sign_in_start_handler(
     Path(id): Path<String>,
     Json(body): Json<SignInBody>,
 ) -> Response {
-    with_remote!(r => start_sign_in(&r, &id, &body.done_text).await)
+    with_remote!(r => start_sign_in(&r, &id, &body.done_text, &body.failed_text).await)
 }
 pub async fn sign_in_status_handler(Path(id): Path<String>) -> Response {
     with_remote!(r => sign_in_status(&r, &id))

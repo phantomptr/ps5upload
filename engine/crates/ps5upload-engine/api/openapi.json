@@ -3189,6 +3189,7 @@
             "type": "boolean"
           },
           "host": {
+            "description": "The server's address. A cloud drive has none; every other protocol needs it.",
             "type": "string"
           },
           "insecure_tls": {
@@ -3227,8 +3228,7 @@
         },
         "required": [
           "name",
-          "protocol",
-          "host"
+          "protocol"
         ],
         "type": "object"
       },
@@ -17991,6 +17991,10 @@
         "properties": {
           "done_text": {
             "description": "What the browser's tab says at the end, in the person's language.",
+            "type": "string"
+          },
+          "failed_text": {
+            "description": "What it says when the sign-in was not completed: refused there, or not taken.",
             "type": "string"
           }
         },

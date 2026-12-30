@@ -132,6 +132,26 @@ impl Ends {
     }
 }
 
+/// Whether `url` is an address without encryption on one of Baidu's own file servers: the only
+/// place a file may come from that way.
+///
+/// A download address of Baidu's, asked for over an encrypted connection with the sign-in, answers
+/// with the address of the server that has the file ("服务端可能先返回 HTTP 302，再跳转到实际文件地址",
+/// its host "以 dlink 返回的实际域名为准": <https://pan.baidu.com/union/doc/基础网盘服务/下载/>). That
+/// page names no scheme. It is `https://` today as far as public programs show, was `http://`
+/// until 2025, and the servers still answer both ways.
+pub(crate) fn baidus_file_server(url: &str) -> bool {
+    let Ok(uri) = url.parse::<Uri>() else {
+        return false;
+    };
+    let plain = uri.authority().is_some_and(|a| !a.as_str().contains('@'));
+    let host = uri.host().unwrap_or("").to_ascii_lowercase();
+    let baidus = [".baidupcs.com", ".baidu.com"]
+        .iter()
+        .any(|own| host.ends_with(own));
+    plain && uri.scheme_str() == Some("http") && baidus
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Want {
     /// A JSON answer.
@@ -148,6 +168,9 @@ pub(crate) struct Request {
     pub body: Vec<u8>,
     pub want: Want,
     pub arrived: Option<Arc<AtomicU64>>,
+    /// Its address may be one without encryption. Only [`Account::direct`] says so, for what
+    /// [`Account::unencrypted`] lets through.
+    pub plain: bool,
 }
 
 impl Request {
@@ -159,6 +182,7 @@ impl Request {
             body: Vec::new(),
             want: Want::Json,
             arrived: None,
+            plain: false,
         }
     }
 
@@ -278,7 +302,8 @@ fn agent() -> &'static ureq::Agent {
         ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
-                .https_only(!cfg!(test))
+                // But for a request that says otherwise: see `run`.
+                .https_only(true)
                 // Every redirect is looked at here: none may take a token along.
                 .max_redirects(0)
                 // Packed bytes would not be the range that was asked for.
@@ -296,6 +321,19 @@ fn agent() -> &'static ureq::Agent {
 /// The most of a JSON answer that is read; a page of 1000 files is well under it.
 const JSON_MAX: u64 = 32 << 20;
 const ERROR_MAX: u64 = 64 << 10;
+
+/// Runs `r` on an encrypted connection, or `plain` on one without: a file from one of Baidu's own
+/// servers ([`Request::plain`]), and the tests' stand-ins.
+fn run<B: ureq::AsSendBody>(
+    r: ureq::http::Request<B>,
+    plain: bool,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    if plain {
+        agent().run(agent().configure_request(r).https_only(false).build())
+    } else {
+        agent().run(r)
+    }
+}
 
 /// Sends one request as it is. The error says what broke, never the address.
 pub(crate) async fn send(service: Service, req: Request) -> Result<Reply, RemoteError> {
@@ -324,14 +362,15 @@ pub(crate) async fn send(service: Service, req: Request) -> Result<Reply, Remote
         for (k, v) in &req.headers {
             b = b.header(*k, v);
         }
+        let plain = !req.url.starts_with("https://") && (req.plain || cfg!(test));
         let resp = if req.method == "GET" {
             b.body(())
                 .map_err(|_| failed(""))
-                .and_then(|r| agent().run(r).map_err(|e| failed(&e.to_string())))?
+                .and_then(|r| run(r, plain).map_err(|e| failed(&e.to_string())))?
         } else {
             b.body(req.body)
                 .map_err(|_| failed(""))
-                .and_then(|r| agent().run(r).map_err(|e| failed(&e.to_string())))?
+                .and_then(|r| run(r, plain).map_err(|e| failed(&e.to_string())))?
         };
         let (parts, mut body) = resp.into_parts();
         let status = parts.status.as_u16();
@@ -598,16 +637,36 @@ impl Account {
         self.ask(req, true).await
     }
 
+    /// Whether the file at `url`, an address without encryption, may be read all the same: from
+    /// one of Baidu's own file servers, where Baidu itself sent the reader over an encrypted
+    /// connection. Never with anything of the sign-in in the address, and for no other service.
+    pub(crate) fn unencrypted(&self, url: &str) -> bool {
+        // The tests' stand-ins.
+        let stand_in = ["http://127.0.0.1:", "http://localhost:"];
+        if cfg!(test) && stand_in.iter().any(|s| url.starts_with(s)) {
+            return true;
+        }
+        let secret = self.store.get(&self.id).map(|(_, secret)| secret);
+        let holds_the_sign_in = secret.is_some_and(|secret| {
+            let all = secret.sensitive();
+            all.iter()
+                .any(|s| url.contains(s) || url.contains(&url_encode(s)))
+        });
+        self.service == Service::Baidu && baidus_file_server(url) && !holds_the_sign_in
+    }
+
     /// A request to an address that needs no token, and gets none.
     pub async fn direct(&self, mut url: String, req: Request) -> Result<Reply, RemoteError> {
         for _ in 0..4 {
-            if !(url.starts_with("https://") || cfg!(test) && url.starts_with("http://")) {
+            let plain = !url.starts_with("https://");
+            if plain && !self.unencrypted(&url) {
                 break;
             }
             let reply = self
                 .ask(
                     Request {
                         url: url.clone(),
+                        plain,
                         ..req.clone()
                     },
                     false,

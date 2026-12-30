@@ -5433,6 +5433,10 @@ An older kind of project ("External", in testing) works too, but Google ends its
 days. Google Docs, Sheets and the like have no file to download and aren't shown. For a folder
 somebody shared with you, make a shortcut to it in My Drive.
 
+Signing out of Google Drive, or removing it, also ends the sign-in everywhere else a key of the same
+Google project is used with the same Google account, for example in PS5Upload on another computer or
+NAS: sign in again there.
+
 *OneDrive*
 1. You need a Microsoft Azure account with an active subscription (it can be a free one).
 2. In <https://entra.microsoft.com> open **App registrations**, **New registration**, and choose **Any
@@ -5449,7 +5453,8 @@ Folders that others shared with you and OneNote notebooks aren't shown.
 2. Create an app of the type software, for **personal use** (个人使用). It can be used at once, by up to
    10 people.
 3. Copy its **AppKey** and **SecretKey** into PS5Upload, and the app's name exactly as you typed it.
-4. Scan the QR code, or type the code on Baidu's page.
+4. Scan the QR code, or type the code on Baidu's page, and leave the permission for your drive
+   (网盘) ticked there: without it Baidu refuses every request.
 
 PS5Upload sees only the app's own folder, 我的应用数据/<app name>: move your files there. How fast Baidu
 sends them depends on your membership. Baidu names a limit of 10 requests an hour for apps it has not
@@ -5458,8 +5463,15 @@ reviewed, and doesn't say whether that includes personal use. So PS5Upload keeps
 opening a folder and installing a package from it takes three or four requests, however big the package
 is. When the limit is reached, it says so and doesn't try again by itself.
 
-**Signing out** and removing the connection delete the sign-in from PS5Upload. Google is told as well.
-For the others, also remove the app in your account: at Microsoft under
+Your sign-in at Baidu always travels encrypted. The file itself comes from one of Baidu's file
+servers, and Baidu may send it from there unencrypted, as it used to: PS5Upload accepts that from
+Baidu's own servers only, never from another service. Baidu says that signing in again with the same
+app ends the sign-in before: with one key on two computers, the one that signed in last stays
+signed in.
+
+**Signing out** and removing the connection delete the sign-in from PS5Upload. Google is told as well,
+unless another Google Drive connection in this PS5Upload is still signed in with the same key: that
+one would be signed out too. For the others, also remove the app in your account: at Microsoft under
 <https://account.live.com/consent/Manage>, in the Baidu Pan app under **设置 › 账号管理 › 授权管理**.
 
 **Q: What about Dropbox, iCloud, Nextcloud and other cloud storage?**

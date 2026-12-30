@@ -92,7 +92,14 @@ impl Attempt {
     }
 
     fn view(&self) -> Value {
-        let over = |status: &str, e: &RemoteError| json!({ "status": status, "code": e.code(), "error": e.to_string() });
+        let over = |status: &str, e: &RemoteError| {
+            json!({
+                "status": status,
+                "code": e.code(),
+                "error": e.to_string(),
+                "hint": super::super::hints::hint_of(e),
+            })
+        };
         match &*lock(&self.state) {
             State::Waiting if now() >= self.ends_at => over("expired", &expired()),
             State::Waiting => json!({
@@ -141,9 +148,16 @@ pub(crate) fn status(a: &Account) -> Value {
         .map_or_else(|| json!({ "status": "none" }), |t| t.view())
 }
 
-/// Starts a sign-in, in the place of one under way. `done_text` is what the browser shows at the
-/// end, in the person's language.
-pub(crate) async fn start(a: &Account, done_text: &str) -> Result<Value, RemoteError> {
+/// What the browser's tab says at the end, in the person's language: that the sign-in is done, or
+/// that it was not completed. Empty for the English words.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TabTexts<'a> {
+    pub done: &'a str,
+    pub failed: &'a str,
+}
+
+/// Starts a sign-in, in the place of one under way.
+pub(crate) async fn start(a: &Account, tab: TabTexts<'_>) -> Result<Value, RemoteError> {
     a.shared.stop_sign_in();
     if a.client_id.is_empty() {
         return Err(cloud(
@@ -151,14 +165,19 @@ pub(crate) async fn start(a: &Account, done_text: &str) -> Result<Value, RemoteE
             format!("{} needs your own client ID first", a.service.name()),
         ));
     }
-    if a.service == Service::Baidu && a.client_secret().is_empty() {
+    // An app with a secret: the service takes no sign-in without it, and says so in words of
+    // its own only after the person has gone through its pages.
+    if a.service.has_client_secret() && a.client_secret().is_empty() {
         return Err(cloud(
             "key_missing",
-            "Baidu Pan needs your app's SecretKey first",
+            match a.service {
+                Service::Baidu => "Baidu Pan needs your app's SecretKey first".to_string(),
+                other => format!("{} needs your app's client secret first", other.name()),
+            },
         ));
     }
     let attempt = match a.service {
-        Service::Google | Service::Dropbox => browser(a, done_text).await?,
+        Service::Google | Service::Dropbox => browser(a, tab).await?,
         Service::OneDrive | Service::Baidu => device(a).await?,
     };
     let view = attempt.view();
@@ -170,7 +189,7 @@ pub(crate) async fn start(a: &Account, done_text: &str) -> Result<Value, RemoteE
 
 // ── In the browser ──
 
-async fn browser(a: &Account, done_text: &str) -> Result<Arc<Attempt>, RemoteError> {
+async fn browser(a: &Account, tab: TabTexts<'_>) -> Result<Arc<Attempt>, RemoteError> {
     let (state_param, verifier) = (random()?, random()?);
     let code_challenge = challenge(&verifier);
     let mut fields = vec![
@@ -214,9 +233,15 @@ async fn browser(a: &Account, done_text: &str) -> Result<Arc<Attempt>, RemoteErr
     });
     if let Some((listener, port)) = listener {
         let (a, t) = (a.clone(), Arc::clone(&attempt));
-        let page = page(done_text);
+        let pages = Pages {
+            done: page(tab.done, "You can close this tab and go back to PS5Upload."),
+            failed: page(
+                tab.failed,
+                "The sign-in was not completed. You can close this tab and go back to PS5Upload.",
+            ),
+        };
         let task = tokio::spawn(async move {
-            let all = wait_for_browser(a, t, listener, port, page);
+            let all = wait_for_browser(a, t, listener, port, pages);
             let _ = tokio::time::timeout(Duration::from_secs(BROWSER_TIME), all).await;
         });
         *lock(&attempt.task) = Some(task.abort_handle());
@@ -224,11 +249,17 @@ async fn browser(a: &Account, done_text: &str) -> Result<Arc<Attempt>, RemoteErr
     Ok(attempt)
 }
 
-/// The page at the end: one line of text, no script, nothing loaded.
-fn page(text: &str) -> String {
+/// The two pages a sign-in in the browser can end on.
+struct Pages {
+    done: String,
+    failed: String,
+}
+
+/// The page at the end: one line of text (`or` when none was given), no script, nothing loaded.
+fn page(text: &str, or: &str) -> String {
     let text = text.trim();
     let text: String = if text.is_empty() {
-        "You can close this tab and go back to PS5Upload.".into()
+        or.into()
     } else {
         text.chars().take(300).collect()
     };
@@ -247,7 +278,7 @@ async fn wait_for_browser(
     t: Arc<Attempt>,
     listener: tokio::net::TcpListener,
     port: u16,
-    page: String,
+    pages: Pages,
 ) {
     // Each connection on its own: a browser opens spare ones that say nothing.
     let mut open = tokio::task::JoinSet::new();
@@ -256,14 +287,26 @@ async fn wait_for_browser(
             got = listener.accept() => {
                 let Ok((socket, _)) = got else { return };
                 if open.len() < 16 {
-                    let (t, page) = (Arc::clone(&t), page.clone());
-                    open.spawn(async move { answer_browser(&t, socket, port, &page).await });
+                    let t = Arc::clone(&t);
+                    open.spawn(async move { hear_browser(&t, socket, port).await });
                 }
             }
             Some(done) = open.join_next(), if !open.is_empty() => {
-                if let Ok(Some(answer)) = done {
+                if let Ok(Some((answer, socket))) = done {
                     drop(listener);
                     settle(&a, &t, answer).await;
+                    // The same answer pasted a moment earlier is being settled: its end is this
+                    // tab's too.
+                    while t.waiting() {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    // The tab says what came of it: a refusal, or a code the service did not
+                    // take, is no sign-in.
+                    let page = match *lock(&t.state) {
+                        State::Done(_) => &pages.done,
+                        _ => &pages.failed,
+                    };
+                    reply(socket, "200 OK", page).await;
                     return;
                 }
             }
@@ -274,13 +317,13 @@ async fn wait_for_browser(
 /// What the service sent back with the browser: a code, or its word for a refusal.
 type Answer = Result<String, String>;
 
-/// Answers one connection; the sign-in's answer, when it is that.
-async fn answer_browser(
+/// Reads one connection's request. The sign-in's answer, when it is that, with the connection to
+/// say on what came of it; anything else is answered here.
+async fn hear_browser(
     t: &Attempt,
     mut socket: tokio::net::TcpStream,
     port: u16,
-    page: &str,
-) -> Option<Answer> {
+) -> Option<(Answer, tokio::net::TcpStream)> {
     let mut head = Vec::new();
     let read = async {
         let mut piece = [0u8; 2048];
@@ -298,11 +341,17 @@ async fn answer_browser(
     {
         return None;
     }
-    let answer = from_head(t, &String::from_utf8_lossy(&head), port);
-    let (status, body) = match &answer {
-        Some(_) => ("200 OK", page),
-        None => ("404 Not Found", "<!doctype html><title>PS5Upload</title>"),
-    };
+    match from_head(t, &String::from_utf8_lossy(&head), port) {
+        Some(answer) => Some((answer, socket)),
+        None => {
+            let nothing = "<!doctype html><title>PS5Upload</title>";
+            reply(socket, "404 Not Found", nothing).await;
+            None
+        }
+    }
+}
+
+async fn reply(mut socket: tokio::net::TcpStream, status: &str, body: &str) {
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
@@ -312,7 +361,6 @@ async fn answer_browser(
     );
     let _ = socket.write_all(reply.as_bytes()).await;
     let _ = socket.shutdown().await;
-    answer
 }
 
 /// The answer in a request's head: only `GET /?...` for this very address with this sign-in's
@@ -434,25 +482,37 @@ async fn accept(a: &Account, t: &Attempt, reply: &Reply) {
         Some(tokens) => tokens,
         None => return t.fail(token_error(a.service, reply)),
     };
-    // Google's page lets a person take a permission away one by one.
-    if a.service == Service::Google
-        && !body["scope"]
-            .as_str()
-            .is_some_and(|s| s.split(' ').any(|s| s == GOOGLE_SCOPE))
-    {
+    // Google's page lets a person take a permission away one by one, and Baidu's has a box for the
+    // drive. Without it Baidu answers every request with -6, as for a sign-in that is over
+    // (https://pan.baidu.com/union/doc/使用入门/接入授权/faq/, 1), and signing in again the same way
+    // ends the same way.
+    let scope = body["scope"].as_str().unwrap_or("");
+    let has = |word: &str| scope.split([' ', ',']).any(|s| s == word);
+    let allowed = match a.service {
+        Service::Google => has(GOOGLE_SCOPE),
+        // Judged only where the list is as Baidu's page shows it ("basic netdisk").
+        Service::Baidu => !has("basic") || scope.contains("netdisk"),
+        Service::OneDrive | Service::Dropbox => true,
+    };
+    if !allowed {
         return t.fail(cloud(
             "permission_missing",
-            "Google Drive was not allowed for this sign-in. Start it again and leave the \
-             permission to see your files on.",
+            format!(
+                "{} was not allowed for this sign-in. Start it again and leave the permission \
+                 to see your files on.",
+                a.service.name()
+            ),
         ));
     }
-    a.shared.clear();
     let refresh = tokens.refresh.clone();
     match a.store.set_tokens(&a.id, None, Some(tokens), false) {
         Ok(true) => {}
         Ok(false) => return t.fail(RemoteError::UnknownConnection(a.id.clone())),
         Err(e) => return t.fail(RemoteError::Io(e.to_string())),
     }
+    // Only now: a folder listed in between was asked for with the sign-in before, and would
+    // otherwise be kept for this one.
+    a.shared.clear();
     // The name is only for the eye: without it the sign-in is as good.
     let account = a.service.drive().whose(a).await.ok().flatten();
     if let Err(e) = a.signed_in() {
@@ -509,9 +569,12 @@ fn token_error(service: Service, reply: &Reply) -> RemoteError {
     match word {
         "invalid_client" | "unauthorized_client" | "deleted_client" => cloud(
             "bad_key",
-            format!(
-                "{name} does not know this client ID and secret. Check both for typing errors."
-            ),
+            match service.has_client_secret() {
+                true => format!(
+                    "{name} does not know this client ID and secret. Check both for typing errors."
+                ),
+                false => format!("{name} does not know this client ID. Check it for typing errors."),
+            },
         ),
         "redirect_uri_mismatch" => cloud(
             "redirect_mismatch",
@@ -708,6 +771,7 @@ pub(crate) async fn refresh(a: &Account, old: &Tokens) -> Result<Tokens, Refused
 /// here, so an answer changes nothing.
 pub(crate) async fn revoke(a: Account, t: Tokens) {
     let req = match a.service {
+        Service::Google if shared_at_google(&a, &t) => return,
         Service::Google => Request::form(&a.ends.revoke, &[("token", &t.refresh)]),
         Service::Dropbox => Request {
             method: "POST",
@@ -717,4 +781,32 @@ pub(crate) async fn revoke(a: Account, t: Tokens) {
         Service::OneDrive | Service::Baidu => return,
     };
     let _ = send(a.service, req).await;
+}
+
+/// Whether another saved connection is signed in to Google as the same person with a key of the
+/// same project. Google would end that sign-in too: "Revocation removes all OAuth 2.0 scopes
+/// previously granted to a project, invalidating any issued access or refresh tokens for all
+/// clients registered under that project"
+/// (<https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke>).
+fn shared_at_google(a: &Account, t: &Tokens) -> bool {
+    // A client ID begins with the number of its project.
+    let project = |id: &str| -> Option<String> {
+        let (number, _) = id.split_once('-')?;
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| number.to_string())
+    };
+    let same_key = |other: &str| {
+        other == a.client_id || project(other).is_some_and(|p| Some(p) == project(&a.client_id))
+    };
+    a.store.list().iter().any(|v| {
+        v.conn.id != a.id
+            && v.conn.protocol.cloud() == Some(Service::Google)
+            && same_key(&v.conn.user)
+            && v.cloud.as_ref().is_some_and(|c| {
+                // Whose it is, where Google told: unknown counts as the same person.
+                let same_person =
+                    c.account.is_none() || t.account.is_none() || c.account == t.account;
+                c.sign_in == "ok" && same_person
+            })
+    })
 }

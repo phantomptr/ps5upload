@@ -179,9 +179,14 @@ fn remote() -> Remote {
 
 /// A saved connection to the stand-in; its ID.
 fn add(r: &Remote, p: Protocol, fake: &Fake, t: Option<Tokens>) -> String {
+    add_with(r, p, fake, t, "client-id")
+}
+
+/// [`add`], with a client ID of its own.
+fn add_with(r: &Remote, p: Protocol, fake: &Fake, t: Option<Tokens>, client_id: &str) -> String {
     let mut c = conn("Drive", p);
     c.host = fake.base.clone();
-    c.user = "client-id".into();
+    c.user = client_id.into();
     c.share = "MyApp".into();
     let secret = Secret::Cloud {
         client_secret: CLIENT_SECRET.into(),
@@ -254,7 +259,11 @@ fn google(r: &Seen) -> Out {
                     200,
                     json!({ "nextPageToken": "p2", "files": [
                         gfile("f1", "a.pkg", DATA.len()),
-                        { "id": "d1", "name": "Notes", "mimeType": "application/vnd.google-apps.document" },
+                        // Google gives its own documents a size too, and no bytes to download.
+                        { "id": "d1", "name": "Notes", "size": "1024",
+                          "mimeType": "application/vnd.google-apps.document" },
+                        { "id": "d2", "name": "Budget", "size": "2048",
+                          "mimeType": "application/vnd.google-apps.spreadsheet" },
                         gfile("f2", "same.pkg", DATA.len()),
                     ]}),
                 )
@@ -303,6 +312,9 @@ async fn google_lists_in_pages_and_reads_ranges() {
     let names: Vec<&str> = page.entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names.len(), 5, "{names:?}");
     assert!(names.contains(&"a.pkg") && names.contains(&"link.pkg") && names.contains(&"Games"));
+    // Google's own documents are no files to copy, whatever size Google gives them.
+    assert!(!names.contains(&"Notes") && !names.contains(&"Budget"));
+    assert_eq!(fs.stat("/Notes").await.unwrap_err().code(), "not_found");
     // Two files of one name: both can be told apart, and neither has the bare name.
     assert_eq!(names.iter().filter(|n| n.starts_with("same [")).count(), 2);
     assert!(!names.contains(&"same.pkg"));
@@ -496,7 +508,7 @@ async fn google_signs_in_through_the_browser_with_state_and_pkce() {
     let r = remote();
     let id = add(&r, Protocol::Gdrive, &fake, None);
     assert_eq!(sign_in_of(&r, &id), "none");
-    let v = body(api::start_sign_in(&r, &id, "Fertig <b>").await).await;
+    let v = body(api::start_sign_in(&r, &id, "Fertig <b>", "Nicht fertig").await).await;
     assert_eq!(v["status"], "waiting");
     assert_eq!(v["kind"], "browser");
     let url = v["url"].as_str().unwrap();
@@ -553,7 +565,7 @@ async fn google_signs_in_with_a_pasted_address() {
     // Nothing under way.
     let v = body(api::finish_sign_in(&r, &id, "http://127.0.0.1:1/?code=a&state=b").await).await;
     assert_eq!(v["code"], "expired");
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     let state = url_field(v["url"].as_str().unwrap(), "state");
     for wrong in ["", "nonsense", "http://127.0.0.1:1/?code=a&state=b"] {
         let v = body(api::finish_sign_in(&r, &id, wrong).await).await;
@@ -586,7 +598,7 @@ async fn google_says_why_there_is_no_sign_in() {
         let fake = Fake::new(move |_| Out(status, h.clone(), b.clone()));
         let r = remote();
         let id = add(&r, Protocol::Gdrive, &fake, None);
-        let v = body(api::start_sign_in(&r, &id, "").await).await;
+        let v = body(api::start_sign_in(&r, &id, "", "").await).await;
         let state = url_field(v["url"].as_str().unwrap(), "state");
         let v = body(api::finish_sign_in(&r, &id, &format!("x?state={state}&code=c")).await).await;
         assert_eq!((&v["status"], &v["code"]), (&json!("failed"), &json!(code)));
@@ -596,7 +608,7 @@ async fn google_says_why_there_is_no_sign_in() {
     let fake = Fake::new(google);
     let r = remote();
     let id = add(&r, Protocol::Gdrive, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     let state = url_field(v["url"].as_str().unwrap(), "state");
     let pasted = format!("x?state={state}&error=access_denied");
     let v = body(api::finish_sign_in(&r, &id, &pasted).await).await;
@@ -609,7 +621,7 @@ async fn a_cancelled_sign_in_closes_its_port_and_takes_nothing() {
     let fake = Fake::new(google);
     let r = remote();
     let id = add(&r, Protocol::Gdrive, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     let url = v["url"].as_str().unwrap().to_string();
     let port: u16 = url_field(&url, "redirect_uri")
         .rsplit(':')
@@ -756,7 +768,7 @@ async fn onedrive_waits_for_the_code_to_be_entered() {
     );
     let r = remote();
     let id = add(&r, Protocol::Onedrive, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     assert_eq!(v["user_code"], "ABCD-EFGH");
     assert_eq!(v["url"], "https://www.microsoft.com/link");
     assert_eq!((&v["kind"], &v["paste"]), (&json!("code"), &json!(false)));
@@ -768,6 +780,48 @@ async fn onedrive_waits_for_the_code_to_be_entered() {
     assert_eq!(first.field("scope").unwrap(), "Files.Read offline_access");
     // A public client has no secret, even when one was saved by hand.
     assert_eq!(sign_in_of(&r, &id), "ok");
+}
+
+/// The wrong ID pasted first, the sign-in fails, the ID is corrected: OneDrive has no secret to send
+/// along, and the sign-in at Microsoft that follows has to be kept.
+#[tokio::test(flavor = "multi_thread")]
+async fn onedrive_signs_in_after_its_client_id_was_corrected() {
+    let fake = device(vec![js(200, new_tokens("Files.Read"))], onedrive_code(900));
+    let r = remote();
+    let mut c = conn("Drive", Protocol::Onedrive);
+    c.host = fake.base.clone();
+    c.user = "a-wrong-id".into();
+    let none = Secret::Cloud {
+        client_secret: String::new(),
+        tokens: None,
+        ended: false,
+    };
+    let id = r.store.add(c.clone(), none).unwrap().conn.id;
+    c.user = "the-right-id".into();
+    r.store.update(&id, c, None).unwrap();
+    api::start_sign_in(&r, &id, "", "").await;
+    let v = settled(&r, &id).await;
+    assert_eq!(v, json!({ "status": "done", "account": "Me" }));
+    assert_eq!(sign_in_of(&r, &id), "ok");
+    assert_eq!(fake.seen()[0].field("client_id").unwrap(), "the-right-id");
+}
+
+/// Google's and Baidu's apps have a secret: without it the service refuses in words of its own,
+/// after the person has gone through its pages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_without_the_apps_secret_says_so_before_anything_is_asked() {
+    for p in [Protocol::Gdrive, Protocol::Baidu] {
+        let fake = Fake::new(|r| panic!("asked for {}", r.target));
+        let r = remote();
+        let id = add(&r, p.clone(), &fake, None);
+        // The client ID was changed and no secret typed: the other app's secret went with it.
+        let mut c = r.store.get(&id).unwrap().0;
+        c.user = "another-id".into();
+        r.store.update(&id, c, None).unwrap();
+        let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+        assert_eq!(v["code"], "key_missing", "{p:?} {v}");
+        assert!(fake.seen().is_empty());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -785,7 +839,7 @@ async fn a_device_sign_in_ends_when_refused_or_too_late() {
         let fake = device(vec![answer], onedrive_code(lasts));
         let r = remote();
         let id = add(&r, Protocol::Onedrive, &fake, None);
-        api::start_sign_in(&r, &id, "").await;
+        api::start_sign_in(&r, &id, "", "").await;
         let v = settled(&r, &id).await;
         assert_eq!((&v["status"], &v["code"]), (&json!(status), &json!(code)));
         tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1048,7 +1102,7 @@ async fn baidu_signs_in_with_a_qr_code() {
     );
     let r = remote();
     let id = add(&r, Protocol::Baidu, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     assert_eq!(v["kind"], "qr");
     assert_eq!(
         v["qr"],
@@ -1058,6 +1112,29 @@ async fn baidu_signs_in_with_a_qr_code() {
     let seen = fake.seen();
     assert_eq!(seen[0].field("scope").unwrap(), "basic,netdisk");
     assert_eq!(seen[1].field("client_secret").unwrap(), CLIENT_SECRET);
+}
+
+/// Baidu's page lets a person leave the permission for the drive out. Every request then says -6,
+/// as for a sign-in that is over, and signing in again the same way ends the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn baidu_says_when_the_sign_in_lacks_the_permission_for_the_drive() {
+    let fake = device(
+        vec![js(200, new_tokens("basic"))],
+        json!({ "device_code": "device-code-4444", "user_code": "8drp69hk", "expires_in": 300,
+                "interval": 5, "verification_url": "https://openapi.baidu.com/device" }),
+    );
+    let r = remote();
+    let id = add(&r, Protocol::Baidu, &fake, None);
+    api::start_sign_in(&r, &id, "", "").await;
+    let v = settled(&r, &id).await;
+    assert_eq!(
+        (&v["status"], &v["code"]),
+        (&json!("failed"), &json!("permission_missing")),
+        "{v}"
+    );
+    assert_eq!(sign_in_of(&r, &id), "none");
+    // Nothing was asked with it.
+    assert!(fake.seen().iter().all(|s| !s.path().starts_with("/rest/")));
 }
 
 // ── Dropbox ──
@@ -1092,7 +1169,7 @@ async fn dropbox_signs_in_lists_and_reads() {
     });
     let r = remote();
     let id = add(&r, Protocol::Dropbox, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     let url = v["url"].as_str().unwrap();
     assert_eq!(url_field(url, "token_access_type"), "offline");
     assert_eq!(url_field(url, "redirect_uri"), "");
@@ -1220,8 +1297,266 @@ async fn signing_out_and_removing_forget_the_tokens() {
             assert!(!seen[0].target.contains(REFRESH) && !seen[0].target.contains(ACCESS));
         }
         api::delete_connection(&r, &id).await;
-        let left = std::fs::read_to_string(dir.join("connections.json")).unwrap();
+        let left = std::fs::read_to_string(dir.join("connections-cloud.json")).unwrap();
         assert!(!left.contains(&id));
+        // The servers' file never knew of it.
+        assert!(!dir.join("connections.json").exists());
+    }
+}
+
+/// How many times Google was told that a sign-in is over, once `at_least` of them arrived.
+async fn revoked(fake: &Fake, at_least: usize) -> usize {
+    for _ in 0..400 {
+        if fake.count("/revoke") >= at_least {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // One that was sent by mistake has arrived by now too.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    fake.count("/revoke")
+}
+
+/// Google ends every sign-in of a person with one project when one of its tokens is taken back
+/// (<https://developers.google.com/identity/protocols/oauth2/native-app#tokenrevoke>): a second
+/// connection on the same key would be signed out with the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_is_told_only_when_no_other_connection_lives_on_the_same_key() {
+    let fake = Fake::new(|_| js(200, json!({})));
+    let r = remote();
+    let one = add(&r, Protocol::Gdrive, &fake, Some(tokens(3600)));
+    let two = add(&r, Protocol::Gdrive, &fake, Some(tokens(3600)));
+    let project = "7654321-cccc.apps.googleusercontent.com";
+    let alone = add_with(&r, Protocol::Gdrive, &fake, Some(tokens(3600)), project);
+    api::sign_out(&r, &one).await;
+    assert_eq!(sign_in_of(&r, &one), "none");
+    assert_eq!(sign_in_of(&r, &two), "ok");
+    // Signed in again and removed while the other one still lives on the key: the same.
+    r.store
+        .set_tokens(&one, None, Some(tokens(3600)), false)
+        .unwrap();
+    api::delete_connection(&r, &one).await;
+    assert_eq!(revoked(&fake, 0).await, 0);
+    // The last one on that key: now Google is told.
+    api::sign_out(&r, &two).await;
+    assert_eq!(revoked(&fake, 1).await, 1);
+    // A key of another project was alone all along.
+    api::delete_connection(&r, &alone).await;
+    assert_eq!(revoked(&fake, 2).await, 2);
+}
+
+/// Google's page speaks of the project, not the key: another key of the same project (the number
+/// a client ID begins with) is ended too. Somebody else's Google account on the same key is not,
+/// and a connection that is not signed in has no sign-in to lose.
+#[tokio::test(flavor = "multi_thread")]
+async fn google_is_told_by_project_and_by_whose_account_it_is() {
+    let fake = Fake::new(|_| js(200, json!({})));
+    let r = remote();
+    let (key_a, key_b) = (
+        "1234567-aaaa.apps.googleusercontent.com",
+        "1234567-bbbb.apps.googleusercontent.com",
+    );
+    let one = add_with(&r, Protocol::Gdrive, &fake, Some(tokens(3600)), key_a);
+    let two = add_with(&r, Protocol::Gdrive, &fake, Some(tokens(3600)), key_b);
+    api::sign_out(&r, &one).await;
+    assert_eq!(revoked(&fake, 0).await, 0);
+    api::delete_connection(&r, &one).await;
+    api::delete_connection(&r, &two).await;
+    assert_eq!(revoked(&fake, 1).await, 1);
+
+    let named = |who: &str| Tokens {
+        account: Some(who.into()),
+        ..tokens(3600)
+    };
+    let ann = add(&r, Protocol::Gdrive, &fake, Some(named("ann@example.test")));
+    add(&r, Protocol::Gdrive, &fake, Some(named("bob@example.test")));
+    add(&r, Protocol::Gdrive, &fake, None);
+    api::sign_out(&r, &ann).await;
+    assert_eq!(revoked(&fake, 2).await, 2);
+}
+
+/// What the tab says is what happened: "Signed in" only when it is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_did_not_end_well_never_says_signed_in() {
+    let done = "Signed in. You can close this tab.";
+    // Refused by the person on Google's page; and a code Google then does not take.
+    for (answer, status, code) in [
+        ("error=access_denied", "denied", "denied"),
+        ("code=c", "failed", "bad_key"),
+    ] {
+        // In the person's language, or in English when the app sent no words.
+        for (failed, shown) in [
+            ("Nicht abgeschlossen <b>", "Nicht abgeschlossen &lt;b&gt;"),
+            ("", "The sign-in was not completed."),
+        ] {
+            let fake = Fake::new(|_| js(401, json!({ "error": "invalid_client" })));
+            let r = remote();
+            let id = add(&r, Protocol::Gdrive, &fake, None);
+            let v = body(api::start_sign_in(&r, &id, done, failed).await).await;
+            let url = v["url"].as_str().unwrap();
+            let (state, back) = (url_field(url, "state"), url_field(url, "redirect_uri"));
+            let port: u16 = back.rsplit(':').next().unwrap().parse().unwrap();
+            let page = browse(
+                port,
+                &format!("/?state={state}&{answer}"),
+                &format!("127.0.0.1:{port}"),
+            );
+            assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+            assert!(!page.contains("Signed in"), "{answer}: {page}");
+            assert!(page.contains(shown), "{answer}: {page}");
+            let v = settled(&r, &id).await;
+            assert_eq!((&v["status"], &v["code"]), (&json!(status), &json!(code)));
+            assert_eq!(sign_in_of(&r, &id), "none");
+        }
+    }
+}
+
+/// The browser comes back and the person pastes the same address: one of the two settles it, and
+/// the tab says how that ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tab_waits_for_an_answer_that_is_being_settled_elsewhere() {
+    let fake = Fake::new(|r| {
+        if r.path() == "/token" {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        google(r)
+    });
+    let r = Arc::new(remote());
+    let id = add(&r, Protocol::Gdrive, &fake, None);
+    let v = body(api::start_sign_in(&r, &id, "Signed in.", "").await).await;
+    let url = v["url"].as_str().unwrap();
+    let (state, back) = (url_field(url, "state"), url_field(url, "redirect_uri"));
+    let port: u16 = back.rsplit(':').next().unwrap().parse().unwrap();
+    let pasted = {
+        let (r, id, pasted) = (
+            Arc::clone(&r),
+            id.clone(),
+            format!("x?state={state}&code=c"),
+        );
+        tokio::spawn(async move { api::finish_sign_in(&r, &id, &pasted).await })
+    };
+    // The paste has the code by now, and Google has not answered yet.
+    while fake.seen().is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let target = format!("/?state={state}&code=c");
+    let page =
+        tokio::task::spawn_blocking(move || browse(port, &target, &format!("127.0.0.1:{port}")));
+    let page = page.await.unwrap();
+    assert!(page.contains("Signed in."), "{page}");
+    pasted.await.unwrap();
+    assert_eq!(settled(&r, &id).await["status"], "done");
+    assert_eq!(fake.count("/token"), 1);
+}
+
+/// What was kept (folders, Baidu's addresses) belongs to the sign-in there is, until a new one is
+/// the stored one. Dropped a moment earlier, a folder listed in that moment was kept for the new
+/// account; and a sign-in that could not be saved took it all away from the one that still stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_kept_is_dropped_only_once_the_new_sign_in_is_stored() {
+    let fake = Fake::new(google);
+    let dir = test_dir();
+    let store = Arc::new(Store::open(&dir).unwrap());
+    let r = Remote {
+        pool: Arc::new(Pool::new(Box::new(EngineConnector {
+            store: Arc::clone(&store),
+        }))),
+        store,
+    };
+    let id = add(&r, Protocol::Gdrive, &fake, Some(tokens(3600)));
+    let fs = fs(&r, &id).await;
+    fs.list("/", None).await.unwrap();
+    let asked = fake.count("/drive/v3/files");
+    // Nothing can be saved from here on: a folder is in the way of the file being written.
+    for file in ["connections.json.tmp", "connections-cloud.json.tmp"] {
+        std::fs::create_dir(dir.join(file)).unwrap();
+    }
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+    let state = url_field(v["url"].as_str().unwrap(), "state");
+    let v = body(api::finish_sign_in(&r, &id, &format!("x?state={state}&code=c")).await).await;
+    assert_eq!(v["status"], "failed", "{v}");
+    // The sign-in before still stands, with what it had listed.
+    let kept = r.store.get(&id).unwrap().1;
+    assert_eq!(kept.tokens().unwrap().access, ACCESS);
+    fs.stat("/a.pkg").await.unwrap();
+    assert_eq!(fake.count("/drive/v3/files"), asked);
+}
+
+/// OneDrive's app has no secret to check.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrong_key_is_said_in_the_words_of_what_the_service_has() {
+    for (p, secret) in [(Protocol::Onedrive, false), (Protocol::Baidu, true)] {
+        let fake = Fake::new(|_| js(400, json!({ "error": "unauthorized_client" })));
+        let r = remote();
+        let id = add(&r, p.clone(), &fake, None);
+        let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+        assert_eq!(v["code"], "bad_key", "{p:?} {v}");
+        assert_eq!(
+            v["error"].as_str().unwrap().contains("secret"),
+            secret,
+            "{v}"
+        );
+    }
+}
+
+/// No address to give for a cloud drive; a server still needs one.
+#[tokio::test]
+async fn a_cloud_drive_is_saved_without_an_address() {
+    let r = remote();
+    let drive = json!({ "client_secret": "s3cret", "connection": {
+        "name": "Drive", "protocol": "gdrive", "user": "id-1" } });
+    let drive = serde_json::from_value(drive).expect("a cloud drive has no host to send");
+    let v = body(api::add_connection(&r, drive).await).await;
+    assert_eq!((&v["host"], &v["protocol"]), (&json!(""), &json!("gdrive")));
+    for p in ["smb", "ftp", "sftp", "webdavs", "nfs"] {
+        let nas = json!({ "connection": { "name": "NAS", "protocol": p, "share": "games" } });
+        let resp = api::add_connection(&r, serde_json::from_value(nas).unwrap()).await;
+        assert_eq!(resp.status(), 400, "{p}");
+    }
+    assert_eq!(r.store.list().len(), 1);
+}
+
+/// "Check the server is on and this computer is on the same network" is no help with a cloud drive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cloud_drive_that_is_not_reached_gets_no_advice_about_a_server() {
+    for p in ALL {
+        let r = remote();
+        let mut c = conn("Drive", p.clone());
+        // Nothing listens there.
+        c.host = "http://127.0.0.1:1".into();
+        let secret = Secret::Cloud {
+            client_secret: CLIENT_SECRET.into(),
+            tokens: Some(tokens(3600)),
+            ended: false,
+        };
+        let id = r.store.add(c, secret).unwrap().conn.id;
+        let listed = api::list_dir(&r, &format!("remote://{id}/"), None, true).await;
+        for v in [
+            body(listed).await,
+            body(api::test_saved(&r, &id).await).await,
+        ] {
+            assert_eq!(v["code"], "not_reachable", "{p:?} {v}");
+            assert_eq!(
+                v["hint"], "Check this computer's internet connection.",
+                "{p:?} {v}"
+            );
+        }
+        // A sign-in that could not start (a code is asked for first), or that ended there (the
+        // browser came back, and the service was not reached for the rest), says the same.
+        let started = body(api::start_sign_in(&r, &id, "", "").await).await;
+        let ended = match started["url"].as_str() {
+            Some(url) if p != Protocol::Dropbox => {
+                let pasted = format!("x?state={}&code=c", url_field(url, "state"));
+                body(api::finish_sign_in(&r, &id, &pasted).await).await
+            }
+            Some(_) => body(api::finish_sign_in(&r, &id, "the-code").await).await,
+            None => started,
+        };
+        assert_eq!(ended["code"], "not_reachable", "{p:?} {ended}");
+        assert_eq!(
+            ended["hint"], "Check this computer's internet connection.",
+            "{p:?} {ended}"
+        );
     }
 }
 
@@ -1265,6 +1600,19 @@ async fn an_edit_keeps_the_sign_in_and_another_app_does_not_get_it() {
     api::update_connection(&r, &id, form("id-2", "Mine", None)).await;
     let gone = r.store.get(&id).unwrap().1;
     assert!(gone.tokens().is_none() && !gone.sensitive().contains(&"newer"));
+    // The new app's sign-in has a place to go.
+    let signed_in = r.store.set_tokens(&id, None, Some(tokens(3600)), false);
+    assert!(signed_in.unwrap());
+    // A cloud drive stays one: it is kept in another file than a server.
+    let nas = json!({ "connection": {
+        "name": "Mine", "protocol": "smb", "host": "nas", "share": "games" } });
+    let refused = api::update_connection(&r, &id, serde_json::from_value(nas).unwrap()).await;
+    assert_eq!(refused.status(), 400);
+    assert!(body(refused).await["error"]
+        .as_str()
+        .unwrap()
+        .contains("can't be changed into"));
+    assert_eq!(r.store.get(&id).unwrap().0.protocol, Protocol::Gdrive);
 }
 
 /// Every way it can go wrong, with a server that repeats all it was sent: nothing of it comes out.
@@ -1307,7 +1655,7 @@ async fn no_token_secret_code_or_address_is_ever_shown() {
                 let path = format!("remote://{id}/");
                 told.push(body(api::list_dir(&r, &path, None, true).await).await);
                 told.push(body(api::test_saved(&r, &id).await).await);
-                told.push(body(api::start_sign_in(&r, &id, "").await).await);
+                told.push(body(api::start_sign_in(&r, &id, "", "").await).await);
                 let v = told.last().unwrap().clone();
                 let state = url_field(v["url"].as_str().unwrap_or(""), "state");
                 let pasted = match p {
@@ -1382,7 +1730,7 @@ async fn two_answers_at_once_use_the_code_once() {
     });
     let r = remote();
     let id = add(&r, Protocol::Gdrive, &fake, None);
-    let v = body(api::start_sign_in(&r, &id, "").await).await;
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
     let state = url_field(v["url"].as_str().unwrap(), "state");
     let pasted = format!("x?state={state}&code=c");
     tokio::join!(
@@ -1391,6 +1739,78 @@ async fn two_answers_at_once_use_the_code_once() {
     );
     assert_eq!(settled(&r, &id).await["status"], "done");
     assert_eq!(fake.count("/token"), 1);
+}
+
+/// Baidu's download address answers with the address of the server that has the file, and that was
+/// an `http://` one until 2025. The file may come that way from Baidu's own servers, and from
+/// nowhere else; the sign-in never does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_comes_unencrypted_from_baidus_own_file_servers_only() {
+    use super::account::baidus_file_server;
+    for own in [
+        "http://bjbgp01.baidupcs.com/file/x?sign=1",
+        "http://allall01.baidupcs.com:8080/file/x",
+        "http://d.pcs.baidu.com/file/x",
+        "http://Nb.BaiduPCS.com/file/x",
+        "HTTP://NB.BAIDUPCS.COM/file/x",
+    ] {
+        assert!(baidus_file_server(own), "{own}");
+    }
+    for other in [
+        "http://evilbaidupcs.com/file/x",
+        "http://baidupcs.com.evil.org/file/x",
+        "http://x.baidupcs.com.evil.org:80/file/x",
+        // Not a server of its own, and not spelt as Baidu spells them.
+        "http://baidupcs.com/file/x",
+        "http://x.baidupcs.com./file/x",
+        // Somebody's name in front of it.
+        "http://x.baidupcs.com@evil.org/file/x",
+        "http://user@x.baidupcs.com/file/x",
+        "http://user:pw@x.baidupcs.com/file/x",
+        "http://x.baidupcs.com\\@evil.org/file/x",
+        "http://x.baidupcs.com%2eevil.org/file/x",
+        // Its name somewhere else in the address.
+        "http://evil.org/x.baidupcs.com/",
+        "http://evil.org/?to=x.baidupcs.com",
+        "http://evil.org#.baidupcs.com",
+        // No `http://` address at all.
+        "https://x.baidupcs.com/file/x",
+        "ftp://x.baidupcs.com/file/x",
+        "//x.baidupcs.com/file/x",
+        "x.baidupcs.com/file/x",
+        "",
+    ] {
+        assert!(!baidus_file_server(other), "{other}");
+    }
+
+    let fake = Fake::new(|r| panic!("asked for {}", r.target));
+    let r = remote();
+    let account = |p: Protocol| {
+        let id = add(&r, p, &fake, Some(tokens(3600)));
+        Account::new(&r.store, &r.store.get(&id).unwrap().0).unwrap()
+    };
+    let node = "http://bjbgp01.baidupcs.com/file/x?sign=presigned-5555";
+    let baidu = account(Protocol::Baidu);
+    assert!(baidu.unencrypted(node));
+    // Never with anything of the sign-in in the address.
+    for secret in [ACCESS, REFRESH, CLIENT_SECRET] {
+        let with = format!("{node}&access_token={secret}");
+        assert!(!baidu.unencrypted(&with), "{with}");
+    }
+    let nowhere = |a: &Account| format!("{}: the file's address leads nowhere", a.service.name());
+    for stranger in ["http://evil.example/file/x", "http://evilbaidupcs.com/x"] {
+        assert!(!baidu.unencrypted(stranger));
+        let e = baidu.direct(stranger.into(), Request::get(String::new()));
+        assert_eq!(e.await.err().unwrap().to_string(), nowhere(&baidu));
+    }
+    // And for no other service: refused before anything is sent.
+    for p in [Protocol::Gdrive, Protocol::Onedrive, Protocol::Dropbox] {
+        let a = account(p.clone());
+        assert!(!a.unencrypted(node), "{p:?}");
+        let e = a.direct(node.into(), Request::get(String::new()));
+        assert_eq!(e.await.err().unwrap().to_string(), nowhere(&a));
+    }
+    assert!(fake.seen().is_empty());
 }
 
 #[test]
