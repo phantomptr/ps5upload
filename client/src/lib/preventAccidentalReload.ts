@@ -1,5 +1,5 @@
 import { isTauriEnv } from "./tauriEnv";
-import { isCaptured } from "./pointerCapture";
+import { captureState, isCaptured } from "./pointerCapture";
 
 /**
  * Stop an accidental WebView reload from tearing the user away from in-flight
@@ -59,7 +59,8 @@ export function installAccidentalReloadGuard(): void {
         e.preventDefault();
         // While a stream has the keyboard and mouse, the keys are the game's (Ctrl+R in a PC
         // game's bindings): the reload is still blocked, but the press goes on to the stream.
-        if (!isCaptured()) e.stopPropagation();
+        // Also while the web view has taken the mouse's lock and the game keeps both (#1414).
+        if (!isCaptured() && !captureState().taken) e.stopPropagation();
       }
     },
     { capture: true },

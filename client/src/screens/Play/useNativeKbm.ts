@@ -35,6 +35,7 @@ import {
   captureDelta,
   takenDelta,
   captureState,
+  keepsCursor,
   onBrowserUnlock,
   releaseCapture,
   requestCapture,
@@ -372,7 +373,7 @@ export function useNativeKbm({
   // Full screen left while the PS5 had the keyboard without a lock (Safari and Firefox leave it on
   // Esc, some after the lock): the keyboard is this computer's again.
   useEffect(() => {
-    if (!full && lockTaken.current) release("left_full_screen");
+    if (!full && (lockTaken.current || captureState().taken)) release("left_full_screen");
   }, [full, release]);
 
   // The browser ended the lock itself in a window: Esc does that and no page can stop it there.
@@ -473,9 +474,22 @@ export function useNativeKbm({
     const over = (e: Event) => !!stage.current && e.target instanceof Node && stage.current.contains(e.target);
     const native = (e: Event) => route(over(e)).mouse === "native";
     const move = (e: MouseEvent) => {
+      // The web view ended the lock on Esc and the app keeps the cursor off the edges: read below.
+      if (keepsCursor(stage.current)) return;
       // Read on every move: the screen position is the delta where a grab leaves the cursor free.
-      // The web view ended the lock on Esc: the cursor itself moves, and is kept off the edges (#1414).
-      const [dx, dy] = captureState().taken && stage.current ? takenDelta(e, stage.current) : captureDelta(e);
+      const [dx, dy] = captureDelta(e);
+      if (native(e)) sender.move(dx, dy);
+    };
+    // The cursor itself moves then, and the app puts it back in the middle before it reaches an
+    // edge (#1414). Read from the pointer's own moves, which carry every step of a frame: the jump
+    // back is one of them and no movement, the ones around it are. Never while the picture does
+    // not fill the screen, and never during a Shift + drag, whose place on the picture is a finger
+    // on the touchpad. Heard on the way down: a panel over the picture keeps its pointer moves
+    // from the picture, and the mouse must not stop turning the game over it.
+    const kept = (e: PointerEvent) => {
+      const el = stage.current;
+      if (e.pointerType !== "mouse" || !el || !keepsCursor(el)) return;
+      const [dx, dy] = takenDelta(e, el, fullRef.current && !rpInput.touch);
       if (native(e)) sender.move(dx, dy);
     };
     const down = (e: MouseEvent) => {
@@ -491,11 +505,13 @@ export function useNativeKbm({
       sender.scroll(e.deltaY, e.deltaX, e.deltaMode);
     };
     document.addEventListener("mousemove", move);
+    document.addEventListener("pointermove", kept, true);
     document.addEventListener("mousedown", down);
     document.addEventListener("mouseup", up);
     document.addEventListener("wheel", wheel, { passive: false });
     return () => {
       document.removeEventListener("mousemove", move);
+      document.removeEventListener("pointermove", kept, true);
       document.removeEventListener("mousedown", down);
       document.removeEventListener("mouseup", up);
       document.removeEventListener("wheel", wheel);

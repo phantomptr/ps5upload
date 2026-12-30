@@ -18,9 +18,21 @@
 //   - logs every start and end with the reason, so a report shows what happened.
 // Ending the capture always goes through releaseCapture, which ends the "engaged" state; the
 // stream lets go of every key and button it holds on the PS5 when that happens (useNativeKbm).
+//
+// All of it goes on while the web view has taken the lock and the picture keeps the keyboard and
+// the mouse (CaptureState.taken, #1414): nothing is captured then, yet the cursor is hidden and
+// kept in the picture, so the way out is needed just the same. Only Esc is left to the web view
+// meanwhile: there is no lock for it to end.
 
 import { ChordDetector, DEFAULT_SHORTCUTS, matchesKey, type Shortcut } from "./kbmShortcuts";
-import { captureEndReason, captureState, releaseCapture, subscribeCapture } from "./pointerCapture";
+import {
+  captureEndReason,
+  captureState,
+  cursorPutBack,
+  releaseCapture,
+  subscribeCapture,
+  type CaptureState,
+} from "./pointerCapture";
 
 /** Esc held this long, with the keys not on the picture, ends the capture. */
 export const ESC_SAFETY_MS = 1500;
@@ -135,6 +147,19 @@ export interface SafetyDeps {
 
 let installed: (() => void) | null = null;
 
+/** Watched: the mouse is captured, or its lock was taken and the picture keeps it all the same. */
+const watched = (s: CaptureState) => s.kind !== "none" || !!s.taken;
+/** The picture that is watched. */
+const pictureOf = (s: CaptureState) => s.el ?? (s.taken ? s.engaged : null);
+/** How the picture has the mouse, as the log says it. */
+const howHeld = (s: CaptureState) =>
+  s.kind === "lock" ? "pointer lock" : s.kind === "grab" ? "window grab" : "pointer lock taken by the web view";
+/** What the app did about the cursor while the lock was taken, for the log. */
+const putBackNote = () => {
+  const n = cursorPutBack();
+  return n ? `; the cursor was put back in the middle ${n} times` : "";
+};
+
 /** Watches every capture from now on. Idempotent; returns the undo (tests). */
 export function installCaptureSafety(deps: SafetyDeps): () => void {
   if (installed) return installed;
@@ -148,13 +173,15 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
   let refocused = false;
   /** The picture of this capture, or of the last one: where an Esc taken natively goes. */
   let escTo: Element | null = null;
+  /** The web view has taken this capture's lock (CaptureState.taken). */
+  let taken = false;
 
   const end = (reason: string) => {
     deps.log(`capture safety: giving the keyboard and mouse back (${reason})`);
     releaseCapture(reason);
   };
   const onPicture = (e: Event) => {
-    const el = captureState().el ?? captureState().engaged;
+    const el = pictureOf(captureState());
     return !!el && !!e.target && el.contains(e.target as Node);
   };
   const onKeyEvent = (e: KeyboardEvent, down: boolean) => {
@@ -170,7 +197,7 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
   const keyup = (e: KeyboardEvent) => onKeyEvent(e, false);
   const tick = () => {
     if (!held) return;
-    const el = captureState().el;
+    const el = pictureOf(captureState());
     const has = () => !!el && !!document.activeElement && el.contains(document.activeElement);
     let pictureFocused = has();
     if (!pictureFocused && el && !refocused) {
@@ -183,7 +210,8 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     if (r) return end(r);
     beat();
   };
-  const beat = () => native?.set(id, true, deps.escHold(), keepEsc);
+  // Esc is kept from the web view only while there is a lock for it to end.
+  const beat = () => native?.set(id, true, deps.escHold(), keepEsc && captureState().kind !== "none");
 
   const start = () => {
     held = true;
@@ -191,11 +219,12 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     refocused = false;
     safety.reset();
     const s = captureState();
-    deps.log(`capture start (${s.kind === "lock" ? "pointer lock" : "window grab"})`);
+    taken = !!s.taken;
+    deps.log(`capture start (${howHeld(s)})`);
     window.addEventListener("keydown", keydown, true);
     window.addEventListener("keyup", keyup, true);
     timer = setInterval(tick, TICK_MS);
-    escTo = s.el;
+    escTo = pictureOf(s);
     beat();
   };
   const stop = () => {
@@ -205,7 +234,22 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     window.removeEventListener("keydown", keydown, true);
     window.removeEventListener("keyup", keyup, true);
     native?.set(id, false, deps.escHold(), false);
-    deps.log(`capture end (${captureEndReason()})`);
+    deps.log(`capture end (${captureEndReason()})${taken ? putBackNote() : ""}`);
+    taken = false;
+  };
+  /** Within one capture: the web view took the lock, or the lock is back. Said in the log, and to
+   *  the native side at once (whether Esc is kept from the web view). */
+  const changed = () => {
+    const s = captureState();
+    if (!!s.taken === taken) return;
+    taken = !!s.taken;
+    deps.log(
+      taken
+        ? "capture: the web view ended the pointer lock; the picture keeps the keyboard and mouse"
+        : `capture: captured again (${howHeld(s)})${putBackNote()}`,
+    );
+    escTo = pictureOf(s) ?? escTo;
+    beat();
   };
 
   // The native side waits for this page to say it let go (stop() below); a page that does not
@@ -229,11 +273,12 @@ export function installCaptureSafety(deps: SafetyDeps): () => void {
     if (held) beat();
   };
   const unsub = subscribeCapture(() => {
-    const now = captureState().kind !== "none";
+    const now = watched(captureState());
     if (now && !held) start();
     else if (!now && held) stop();
+    else if (held) changed();
   });
-  if (captureState().kind !== "none") start();
+  if (watched(captureState())) start();
   installed = () => {
     unsub();
     if (held) stop();
