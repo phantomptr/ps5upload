@@ -4697,6 +4697,7 @@ saves_description_v2: "Datos guardados en la PS5, una entrada por juego. Haz una
 shell_description_v2: "Escribe comandos que se ejecutan en la PS5, en el proceso del ayudante. Para uso avanzado. La salida está limitada a 256 KB por comando; las flechas arriba y abajo recuperan comandos anteriores.",
 "arcpkg.links.go": "Descargar {count} archivo(s)",
 "arcpkg.links.kept": "Hay {count} archivo(s) descargado(s) en {dir}. Se conservan para poder reintentar la instalación; bórralos cuando termines.",
+"arcpkg.links.partKept": "Lo que ya se descargó de un archivo sin terminar se conserva, así que Reintentar sigue desde ahí. Borrar lo elimina.",
 "arcpkg.links.progress": "Descargando el archivo {n} de {count} a este ordenador…",
 "arcpkg.links.title": "El archivo comprimido está tras enlaces de descarga",
 "arcpkg.list.help": "Pega enlaces directos, uno por línea: a un archivo comprimido, a cada parte de uno dividido o a paquetes. PS5Upload descarga los archivos en el equipo donde se ejecuta (Downloads/ps5upload), que necesita espacio para todos. Puedes cerrar esta página y la PS5 puede estar apagada: PS5Upload continúa cuando vuelva.",

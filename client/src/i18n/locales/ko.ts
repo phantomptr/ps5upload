@@ -4759,6 +4759,7 @@ saves_description_v2: "PS5의 세이브 데이터로, 게임당 한 항목입니
 shell_description_v2: "PS5의 헬퍼 프로세스 안에서 실행되는 명령을 입력합니다. 고급 사용자용입니다. 출력은 명령당 256KB로 제한되며, 위아래 화살표로 이전 명령을 불러옵니다.",
 "arcpkg.links.go": "파일 {count}개 다운로드",
 "arcpkg.links.kept": "다운로드한 파일 {count}개는 {dir}에 있습니다. 설치를 다시 시도할 수 있도록 보관합니다. 끝나면 삭제하세요.",
+"arcpkg.links.partKept": "완료되지 않은 파일에서 이미 받은 부분은 보관되므로 다시 시도를 누르면 그 지점부터 이어집니다. 지우기를 누르면 삭제됩니다.",
 "arcpkg.links.progress": "파일 {n}/{count}을(를) 이 컴퓨터로 다운로드하는 중…",
 "arcpkg.links.title": "압축 파일이 다운로드 링크에 있는 경우",
 "arcpkg.list.help": "직접 링크를 한 줄에 하나씩 붙여넣으세요. 압축 파일, 분할된 압축 파일의 각 부분, 패키지 링크를 쓸 수 있습니다. PS5Upload는 자신이 실행 중인 컴퓨터(Downloads/ps5upload)에 파일을 다운로드하며, 모두 담을 공간이 필요합니다. 이 페이지를 닫아도 되고 PS5가 꺼져 있어도 됩니다. PS5가 돌아오면 PS5Upload가 이어서 진행합니다.",

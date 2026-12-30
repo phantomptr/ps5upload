@@ -4758,6 +4758,7 @@ saves_description_v2: "Données de sauvegarde sur la PS5, une entrée par jeu. S
 shell_description_v2: "Saisissez des commandes exécutées sur la PS5, dans le processus de l'assistant. Pour un usage avancé. La sortie est limitée à 256 Ko par commande ; les flèches haut et bas rappellent les commandes précédentes.",
 "arcpkg.links.go": "Télécharger {count} fichier(s)",
 "arcpkg.links.kept": "{count} fichier(s) téléchargé(s) se trouvent dans {dir}. Ils sont conservés pour pouvoir relancer l'installation ; supprimez-les quand vous avez terminé.",
+"arcpkg.links.partKept": "Ce qui a déjà été téléchargé d'un fichier inachevé est conservé : Réessayer reprend à cet endroit. Effacer le supprime.",
 "arcpkg.links.progress": "Téléchargement du fichier {n} sur {count} vers cet ordinateur…",
 "arcpkg.links.title": "L'archive est derrière des liens de téléchargement",
 "arcpkg.list.help": "Collez des liens directs, un par ligne : vers une archive, vers chaque partie d'une archive découpée ou vers des paquets. PS5Upload télécharge les fichiers sur l'ordinateur où il tourne (Downloads/ps5upload), qui doit avoir assez de place pour tous. Vous pouvez fermer cette page, et la PS5 peut être éteinte : PS5Upload continue dès qu'elle est de retour.",

@@ -4757,6 +4757,7 @@ saves_description_v2: "Dados salvos no PS5, uma entrada por jogo. Faça backup d
 shell_description_v2: "Digite comandos que rodam no PS5, no processo do auxiliar. Para uso avançado. A saída é limitada a 256 KB por comando; as setas para cima e para baixo trazem os comandos anteriores.",
 "arcpkg.links.go": "Baixar {count} arquivo(s)",
 "arcpkg.links.kept": "{count} arquivo(s) baixado(s) estão em {dir}. Eles são mantidos para que a instalação possa ser repetida; exclua-os quando terminar.",
+"arcpkg.links.partKept": "O que já foi baixado de um arquivo incompleto é mantido, então Tentar novamente continua dali. Limpar remove.",
 "arcpkg.links.progress": "Baixando o arquivo {n} de {count} para este computador…",
 "arcpkg.links.title": "O arquivo compactado está atrás de links de download",
 "arcpkg.list.help": "Cole links diretos, um por linha: para um arquivo compactado, para cada parte de um dividido ou para pacotes. O PS5Upload baixa os arquivos no computador em que está rodando (Downloads/ps5upload), que precisa ter espaço para todos. Você pode fechar esta página, e o PS5 pode estar desligado: o PS5Upload continua quando ele voltar.",

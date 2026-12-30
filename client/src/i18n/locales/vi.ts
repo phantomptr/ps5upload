@@ -4745,6 +4745,7 @@ saves_description_v2: "Dữ liệu lưu trên PS5, mỗi game một mục. Sao l
 shell_description_v2: "Gõ các lệnh chạy trên PS5, bên trong tiến trình trợ giúp. Dành cho người dùng nâng cao. Đầu ra giới hạn 256 KB mỗi lệnh; mũi tên lên và xuống gọi lại các lệnh trước.",
 "arcpkg.links.go": "Tải {count} tệp",
 "arcpkg.links.kept": "{count} tệp đã tải nằm trong {dir}. Chúng được giữ lại để bạn có thể thử cài lại; hãy xóa khi đã xong.",
+"arcpkg.links.partKept": "Phần đã tải của tệp chưa xong được giữ lại, nên Thử lại sẽ tiếp tục từ đó. Xóa sẽ gỡ bỏ phần này.",
 "arcpkg.links.progress": "Đang tải tệp {n} trên {count} về máy tính này…",
 "arcpkg.links.title": "Tệp nén nằm ở các liên kết tải về",
 "arcpkg.list.help": "Dán liên kết trực tiếp, mỗi dòng một liên kết: tới một tệp nén, tới từng phần của tệp nén bị chia nhỏ, hoặc tới các gói. PS5Upload tải các tệp về máy tính mà nó đang chạy (Downloads/ps5upload), máy đó cần đủ chỗ cho tất cả. Bạn có thể đóng trang này và PS5 có thể đang tắt: PS5Upload làm tiếp khi máy trở lại.",

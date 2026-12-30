@@ -4750,6 +4750,7 @@ saves_description_v2: "PS5'teki kayıt verileri, oyun başına bir girdi. Bir oy
 shell_description_v2: "PS5'te yardımcı işlemin içinde çalışan komutlar yazın. İleri düzey kullanıcılar içindir. Çıktı komut başına 256 KB ile sınırlıdır; yukarı ve aşağı oklar önceki komutları geri getirir.",
 "arcpkg.links.go": "{count} dosyayı indir",
 "arcpkg.links.kept": "İndirilen {count} dosya {dir} konumunda. Kurulumu yeniden deneyebilmeniz için saklanırlar; işiniz bitince silin.",
+"arcpkg.links.partKept": "Bitmemiş bir dosyanın indirilen kısmı saklanır; Yeniden dene kaldığı yerden devam eder. Temizle onu siler.",
 "arcpkg.links.progress": "{count} dosyadan {n}. dosya bu bilgisayara indiriliyor…",
 "arcpkg.links.title": "Arşiv indirme bağlantılarında",
 "arcpkg.list.help": "Her satıra bir tane olmak üzere doğrudan bağlantıları yapıştırın: bir arşive, bölünmüş bir arşivin her parçasına veya paketlere. PS5Upload dosyaları çalıştığı bilgisayara indirir (Downloads/ps5upload); hepsi için yer olmalıdır. Bu sayfayı kapatabilirsiniz, PS5 de kapalı olabilir: geri geldiğinde PS5Upload devam eder.",

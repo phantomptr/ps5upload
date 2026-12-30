@@ -5035,6 +5035,7 @@ saves_description_v2: "Mentési adatok a PS5-ön, játékonként egy bejegyzés.
 shell_description_v2: "Írj be parancsokat, amelyek a PS5-ön, a segédfolyamaton belül futnak. Haladó felhasználóknak. A kimenet parancsonként 256 KB-ra van korlátozva; a fel és le nyíl a korábbi parancsokat hozza vissza.",
 "arcpkg.links.go": "{count} fájl letöltése",
 "arcpkg.links.kept": "A letöltött {count} fájl itt van: {dir}. Megmaradnak, hogy újrapróbálhasd a telepítést; ha végeztél, töröld őket.",
+"arcpkg.links.partKept": "Egy befejezetlen fájlból a már letöltött rész megmarad, így az Újra onnan folytatja. A Törlés eltávolítja.",
 "arcpkg.links.progress": "{n}. fájl letöltése a(z) {count} közül erre a számítógépre…",
 "arcpkg.links.title": "Az archívum letöltési hivatkozásokon érhető el",
 "arcpkg.list.help": "Illessz be közvetlen linkeket, soronként egyet: egy archívumhoz, egy darabolt archívum minden részéhez vagy csomagokhoz. A PS5Upload arra a gépre tölti le a fájlokat, amelyen fut (Downloads/ps5upload), ott mindnek el kell férnie. Bezárhatod ezt az oldalt, és a PS5 is lehet kikapcsolva: a PS5Upload folytatja, amint visszatér.",

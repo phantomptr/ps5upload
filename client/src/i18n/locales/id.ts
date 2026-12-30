@@ -4752,6 +4752,7 @@ saves_description_v2: "Data simpanan di PS5, satu entri per game. Cadangkan simp
 shell_description_v2: "Ketik perintah yang berjalan di PS5, di dalam proses helper. Untuk pengguna tingkat lanjut. Keluaran dibatasi 256 KB per perintah; panah atas dan bawah memanggil perintah sebelumnya.",
 "arcpkg.links.go": "Unduh {count} berkas",
 "arcpkg.links.kept": "{count} berkas yang diunduh ada di {dir}. Berkas itu disimpan agar Anda dapat mengulang pemasangan; hapus setelah selesai.",
+"arcpkg.links.partKept": "Bagian yang sudah diunduh dari berkas yang belum selesai tetap disimpan, jadi Coba lagi melanjutkan dari sana. Bersihkan menghapusnya.",
 "arcpkg.links.progress": "Mengunduh berkas {n} dari {count} ke komputer ini…",
 "arcpkg.links.title": "Arsipnya ada di tautan unduhan",
 "arcpkg.list.help": "Tempel tautan langsung, satu per baris: ke arsip, ke setiap bagian arsip yang terbagi, atau ke paket. PS5Upload mengunduh file ke komputer tempatnya berjalan (Downloads/ps5upload), yang harus punya ruang untuk semuanya. Anda boleh menutup halaman ini, dan PS5 boleh mati: PS5Upload melanjutkan begitu PS5 kembali.",

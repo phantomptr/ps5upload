@@ -5528,6 +5528,7 @@ screenshots_description_browser_v2: "Screenshots saved on the PS5 (its Capture G
 shell_description_v2: "Type commands that run on the PS5, in the helper's process. For advanced use. Output is limited to 256 KB per command; the up and down arrows recall earlier commands.",
 "arcpkg.links.go": "Download {count} file(s)",
 "arcpkg.links.kept": "{count} downloaded file(s) are in {dir}. They are kept so the install can be retried; delete them when you are done.",
+"arcpkg.links.partKept": "What was downloaded of an unfinished file is kept, so Retry goes on from there. Clear removes it.",
 "arcpkg.links.progress": "Downloading file {n} of {count} to this computer…",
 "arcpkg.links.title": "The archive is behind download links",
 "arcpkg.list.help": "Paste direct links, one per line: to an archive, to every part of a split one, or to packages. PS5Upload downloads the files to the computer it runs on (Downloads/ps5upload), which needs room for all of them. You can close this page, and the PS5 can be off: PS5Upload goes on once it is back.",

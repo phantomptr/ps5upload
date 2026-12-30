@@ -4697,6 +4697,7 @@ saves_description_v2: "Dati di salvataggio sulla PS5, una voce per gioco. Salva 
 shell_description_v2: "Digita comandi che vengono eseguiti sulla PS5, nel processo dell'helper. Per uso avanzato. L'output è limitato a 256 KB per comando; le frecce su e giù richiamano i comandi precedenti.",
 "arcpkg.links.go": "Scarica {count} file",
 "arcpkg.links.kept": "{count} file scaricati si trovano in {dir}. Vengono conservati per poter riprovare l'installazione; eliminali quando hai finito.",
+"arcpkg.links.partKept": "Quello che è già stato scaricato di un file incompleto viene conservato, così Riprova riparte da lì. Cancella lo elimina.",
 "arcpkg.links.progress": "Download del file {n} di {count} su questo computer…",
 "arcpkg.links.title": "L'archivio è dietro link di download",
 "arcpkg.list.help": "Incolla link diretti, uno per riga: a un archivio, a ogni parte di un archivio diviso o a pacchetti. PS5Upload scarica i file sul computer su cui è in esecuzione (Downloads/ps5upload), che deve avere spazio per tutti. Puoi chiudere questa pagina e la PS5 può essere spenta: PS5Upload riprende quando torna.",

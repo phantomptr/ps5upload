@@ -60,6 +60,28 @@ describe("a list of links", () => {
     expect(sure).not.toContain("archive-package-unverified");
   });
 
+  it("says in the app's own words what is wrong with a package in parts", () => {
+    const unit = {
+      id: "u1", name: "G.part1.rar", status: "failed" as const, stage: "install" as const, dest: null,
+      done_bytes: 0, total_bytes: 0, packages: [], error: "pkg_part_missing: Game_2.pkg", code: "not_installed",
+    };
+    const html = view({ ...base, links: [base.links[0]], units: [unit] });
+    expect(html).toContain("A part of this package is missing: Game_2.pkg");
+    expect(html).not.toContain("pkg_part_missing");
+  });
+
+  it("says that an unfinished download is kept, while there is one", () => {
+    const stopped = { ...base.links[1], status: "cancelled" as const, error: null, written: 4096, total: 9000 };
+    const html = view({ ...base, state: "cancelled", links: [base.links[0], stopped] });
+    expect(html).toContain("archive-partial-kept");
+    expect(html).toContain("Retry goes on from there");
+    // Nothing had arrived, or the list is still being worked on: nothing to say.
+    expect(view(base)).not.toContain("archive-partial-kept");
+    expect(view({ ...base, state: "running", active: true, links: [base.links[0], stopped] })).not.toContain(
+      "archive-partial-kept",
+    );
+  });
+
   it("opens the archive when the links were only downloaded", () => {
     const done = { ...base, state: "done" as const, first_archive: "/dl/G.part1.rar" };
     expect(view({ ...done, install: false })).toContain("Choose packages");
@@ -74,5 +96,8 @@ describe("a list of links", () => {
     const html = view({ ...base, state: "needs_password", units: [unit] });
     expect(html).toContain("That password was wrong");
     expect(html).toContain('type="password"');
+    // An update in another archive waits for this one, which may have its game. Without the
+    // password, the way on is to take this archive out.
+    expect(html).toContain('aria-label="Cancel: Packages from G.part1.rar"');
   });
 });

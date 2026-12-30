@@ -4783,6 +4783,7 @@ saves_description_v2: "Speicherdaten auf der PS5, ein Eintrag pro Spiel. Sichere
 shell_description_v2: "Gib Befehle ein, die auf der PS5 im Prozess des Helfers laufen. Für Fortgeschrittene. Die Ausgabe ist auf 256 KB pro Befehl begrenzt; die Pfeiltasten nach oben und unten rufen frühere Befehle auf.",
 "arcpkg.links.go": "{count} Datei(en) herunterladen",
 "arcpkg.links.kept": "{count} heruntergeladene Datei(en) liegen in {dir}. Sie bleiben erhalten, damit die Installation wiederholt werden kann; lösche sie, wenn du fertig bist.",
+"arcpkg.links.partKept": "Was von einer unfertigen Datei schon heruntergeladen ist, bleibt erhalten: Erneut versuchen macht dort weiter. Löschen entfernt es.",
 "arcpkg.links.progress": "Datei {n} von {count} wird auf diesen Computer geladen…",
 "arcpkg.links.title": "Das Archiv liegt hinter Download-Links",
 "arcpkg.list.help": "Füge direkte Links ein, einen pro Zeile: zu einem Archiv, zu jedem Teil eines geteilten Archivs oder zu Paketen. PS5Upload lädt die Dateien auf den Computer, auf dem es läuft (Downloads/ps5upload); dort muss Platz für alle sein. Du kannst diese Seite schließen, und die PS5 darf aus sein: PS5Upload macht weiter, sobald sie wieder da ist.",

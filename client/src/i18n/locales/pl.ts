@@ -4980,6 +4980,7 @@ saves_description_v2: "Zapisane dane na PS5, jeden wpis na grę. Zrób kopię za
 shell_description_v2: "Wpisuj polecenia wykonywane na PS5 w procesie pomocnika. Dla zaawansowanych użytkowników. Wynik jest ograniczony do 256 KB na polecenie; strzałki w górę i w dół przywołują wcześniejsze polecenia.",
 "arcpkg.links.go": "Pobierz pliki: {count}",
 "arcpkg.links.kept": "Pobrane pliki ({count}) są w {dir}. Zostają, żeby można było ponowić instalację; usuń je, gdy skończysz.",
+"arcpkg.links.partKept": "To, co już pobrano z niedokończonego pliku, zostaje, więc Ponów zaczyna od tego miejsca. Wyczyść to usuwa.",
 "arcpkg.links.progress": "Pobieranie pliku {n} z {count} na ten komputer…",
 "arcpkg.links.title": "Archiwum jest dostępne pod linkami do pobrania",
 "arcpkg.list.help": "Wklej bezpośrednie linki, po jednym w wierszu: do archiwum, do każdej części podzielonego archiwum albo do pakietów. PS5Upload pobiera pliki na komputer, na którym działa (Downloads/ps5upload), i musi tam być miejsce na wszystkie. Możesz zamknąć tę stronę, a PS5 może być wyłączone: PS5Upload pracuje dalej, gdy konsola wróci.",

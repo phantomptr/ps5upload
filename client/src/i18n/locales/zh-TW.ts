@@ -4697,6 +4697,7 @@ saves_description_v2: "PS5 上的存檔資料，每個遊戲一筆。把某個�
 shell_description_v2: "輸入在 PS5 上的助手處理程序內執行的指令。供進階使用者使用。每條指令的輸出上限為 256 KB；上下方向鍵可叫出先前的指令。",
 "arcpkg.links.go": "下載 {count} 個檔案",
 "arcpkg.links.kept": "已下載的 {count} 個檔案位於 {dir}。保留它們是為了可以重試安裝；完成後請將其刪除。",
+"arcpkg.links.partKept": "未完成的檔案中已下載的部分會保留，所以「重試」會從那裡繼續。「清除」會將其刪除。",
 "arcpkg.links.progress": "正在把第 {n} 個檔案（共 {count} 個）下載到這台電腦…",
 "arcpkg.links.title": "壓縮檔在下載連結上",
 "arcpkg.list.help": "貼上直接下載連結，每行一個：壓縮檔、分割壓縮檔的每一個分卷，或安裝套件。PS5Upload 會把檔案下載到它所在的電腦上（Downloads/ps5upload），那裡需要有足夠空間存放全部檔案。你可以關閉此頁面，PS5 也可以關機：等它恢復後，PS5Upload 會繼續。",
