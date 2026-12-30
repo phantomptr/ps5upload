@@ -55,6 +55,10 @@ typedef struct {
 /* Parse one JSON-lines request. Never reads past `len`; a request longer
  * than INST_REQ_MAX, malformed JSON, an unknown/absent op, or an install
  * that does not carry exactly one of url/path sets req->error="bad_request".
+ * So does a line that is not one JSON object from its first byte to its last
+ * (blanks around it apart): the port has no key, and another protocol's line
+ * (an HTTP request whose path carries the keys) must never be a request. Only
+ * the object's own members are read, never those of something nested in it.
  * Always fully initializes *req. */
 void inst_parse_request(const char *buf, size_t len, inst_request_t *req);
 

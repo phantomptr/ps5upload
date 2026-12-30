@@ -195,6 +195,75 @@ static void test_parse(void) {
     CHECK(strcmp(r.path, "/data/a\"b.pkg") == 0);
 }
 
+/* The port is open to the network and has no key, so only a line that is one JSON object is a
+ * request. Another program's protocol can be aimed at it: a WebDAV server answers a read with a
+ * redirect to this port, and the request that follows has a path the server chose, quotes and all
+ * (the share daemon keeps a redirect's bytes as they are). Its first line must never install or
+ * stop anything. */
+static void test_only_an_object_is_a_request(void) {
+    inst_request_t r;
+    static const char *const not_requests[] = {
+        /* what a followed redirect sends: the request line, cut at its newline */
+        "GET /{\"op\":\"install\",\"url\":\"http://203.0.113.9/a.pkg\"} HTTP/1.1\r",
+        "GET /x?{\"op\":\"install\",\"path\":\"/data/x.pkg\",\"route\":\"path\"} HTTP/1.1\r",
+        "PROPFIND /{\"op\":\"stop\",\"force\":true} HTTP/1.1\r",
+        "GET /\"op\":\"hello\" HTTP/1.1\r",
+        /* text before the object, or after it */
+        "x{\"op\":\"hello\"}",
+        "[{\"op\":\"hello\"}]",
+        "\"op\":\"hello\"",
+        "{\"op\":\"hello\"} HTTP/1.1",
+        "{\"op\":\"hello\"}{\"op\":\"stop\"}x",
+        "{\"op\":\"hello\"",
+        "{",
+        "}",
+        "  ",
+        /* a key of something nested is not a key of the request */
+        "{\"x\":{\"op\":\"stop\"}}",
+        "{\"list\":[{\"op\":\"stop\",\"force\":true}]}",
+        /* the object ended before the key */
+        "{\"a\":1},\"op\":\"stop\"}",
+    };
+    for (size_t i = 0; i < sizeof(not_requests) / sizeof(not_requests[0]); i++) {
+        inst_parse_request(not_requests[i], strlen(not_requests[i]), &r);
+        if (r.error == NULL || strcmp(r.error, "bad_request") != 0 || r.op == INST_OP_INSTALL || r.op == INST_OP_STOP)
+            fprintf(stderr, "  taken as a request: %s\n", not_requests[i]);
+        CHECK(r.error != NULL && strcmp(r.error, "bad_request") == 0);
+        CHECK(r.src == INST_SRC_NONE && r.force == 0);
+    }
+
+    /* Blanks around the object are no more than that (a client that ends its line with CR LF). */
+    const char *padded = " \t{\"op\":\"hello\"} \r";
+    inst_parse_request(padded, strlen(padded), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_HELLO);
+    const char *spaced = "{ \"op\" : \"stop\" , \"force\" : true }";
+    inst_parse_request(spaced, strlen(spaced), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_STOP && r.force == 1);
+
+    /* A request's own key is still found beside something nested, and after a value whose text
+     * looks like a member (its quotes are escaped: it is one string). */
+    const char *beside = "{\"list\":[{\"op\":\"stop\"}],\"op\":\"hello\"}";
+    inst_parse_request(beside, strlen(beside), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_HELLO);
+    const char *in_text = "{\"name_hint\":\"a\\\",\\\"op\\\":\\\"stop\",\"op\":\"hello\"}";
+    inst_parse_request(in_text, strlen(in_text), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_HELLO);
+    const char *braces = "{\"op\":\"install\",\"path\":\"/data/{a}[b].pkg\"}";
+    inst_parse_request(braces, strlen(braces), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_INSTALL && strcmp(r.path, "/data/{a}[b].pkg") == 0);
+
+    /* true is the whole word, and a number the whole number. */
+    const char *trueish = "{\"op\":\"stop\",\"force\":trueish}";
+    inst_parse_request(trueish, strlen(trueish), &r);
+    CHECK(r.error == NULL && r.op == INST_OP_STOP && r.force == 0);
+    const char *numberish = "{\"op\":\"install\",\"url\":\"http://h/a.pkg\",\"wait_s\":12abc}";
+    inst_parse_request(numberish, strlen(numberish), &r);
+    CHECK(r.error == NULL && r.wait_s == 0);
+    const char *number_then = "{\"op\":\"install\",\"wait_s\":900 ,\"url\":\"http://h/a.pkg\"}";
+    inst_parse_request(number_then, strlen(number_then), &r);
+    CHECK(r.error == NULL && r.wait_s == 900 && r.src == INST_SRC_URL);
+}
+
 static void test_replies(void) {
     char b[512];
 
@@ -372,6 +441,7 @@ static void test_admission(void) {
 
 int main(void) {
     test_parse();
+    test_only_an_object_is_a_request();
     test_replies();
     test_pathsafe();
     test_rewrite();

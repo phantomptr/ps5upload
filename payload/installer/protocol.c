@@ -44,106 +44,100 @@ static int json_decode_string(const char **p, const char *end,
     return 0;
 }
 
-/* Find `"key"` at an object-key position and, if the value is a string,
- * decode it into out. Returns 1 found, 0 absent, -1 malformed/overflow.
- * Only scans the flat top-level object (good enough for our requests). */
-static int json_get_string(const char *buf, size_t len, const char *key,
+static int json_blank(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/* The request as one JSON object: what is between its braces, as [*in, *in_end). 0, or -1 when
+ * the line is not an object from its first byte to its last (blanks around it apart).
+ *
+ * The port answers the whole network and has no key, so it is sent more than requests: another
+ * program's protocol can be aimed at it. A WebDAV server can answer a read with a redirect to this
+ * port, and the HTTP request line that follows carries whatever path the server chose, quotes
+ * included. Looking for the keys anywhere in the line took such a line for an install or a stop. */
+static int json_object_body(const char *buf, size_t len, const char **in, const char **in_end) {
+    const char *p = buf;
+    const char *end = buf + len;
+    while (p < end && json_blank(*p)) p++;
+    while (end > p && json_blank(end[-1])) end--;
+    if (end - p < 2 || *p != '{' || end[-1] != '}') return -1;
+    *in = p + 1;
+    *in_end = end - 1;
+    return 0;
+}
+
+/* The value of the request's own member `key` in the object body [p, end): its first byte, or NULL
+ * when there is no such member.
+ *
+ * Whole tokens are walked. A string is skipped to its closing quote (an escaped quote does not end
+ * it), so a value's bytes can never look like a key; a token is the key only when its text matches
+ * exactly and the next byte that is not a space is ':'. What is nested in another object or an
+ * array is not the request's (depth), and nothing counts after the object closed early. */
+static const char *json_value_of(const char *p, const char *end, const char *key) {
+    size_t klen = strlen(key);
+    unsigned depth = 0;
+    while (p < end) {
+        if (*p == '{' || *p == '[') { depth++; p++; continue; }
+        if (*p == '}' || *p == ']') {
+            if (depth == 0) return NULL;
+            depth--;
+            p++;
+            continue;
+        }
+        if (*p != '"') { p++; continue; }
+        const char *tok = p + 1;
+        while (tok < end && *tok != '"') {
+            if (*tok == '\\' && tok + 1 < end) tok++;
+            tok++;
+        }
+        if (depth == 0 && (size_t)(tok - (p + 1)) == klen && memcmp(p + 1, key, klen) == 0) {
+            const char *v = (tok < end) ? tok + 1 : end;
+            while (v < end && (*v == ' ' || *v == '\t')) v++;
+            if (v < end && *v == ':') {
+                v++;
+                while (v < end && (*v == ' ' || *v == '\t')) v++;
+                return v;
+            }
+        }
+        p = (tok < end) ? tok + 1 : end;
+    }
+    return NULL;
+}
+
+/* A literal or a number ends here: at the end of the object, a comma or a blank. */
+static int json_value_ends(const char *v, const char *end) {
+    return v >= end || *v == ',' || json_blank(*v);
+}
+
+/* The member `key` when its value is a string, decoded into out. Returns 1 found, 0 absent (or
+ * not a string), -1 malformed/overflow. */
+static int json_get_string(const char *p, const char *end, const char *key,
                            char *out, size_t cap) {
-    const char *p = buf;
-    const char *end = buf + len;
-    size_t klen = strlen(key);
-    while (p < end) {
-        if (*p != '"') { p++; continue; }
-        /* p is at the opening quote of a string token; find its closing
-         * quote so we always advance past the whole token — never landing
-         * inside one, which would let a value's bytes look like a key. */
-        const char *tok = p + 1;
-        while (tok < end && *tok != '"') {
-            if (*tok == '\\' && tok + 1 < end) tok++;
-            tok++;
-        }
-        /* A token is our key only when its text matches exactly AND it sits
-         * in key position, i.e. the next non-space byte is ':'. A value
-         * string that happens to equal `key` fails the colon test and is
-         * skipped like any other token. */
-        if ((size_t)(tok - (p + 1)) == klen && memcmp(p + 1, key, klen) == 0) {
-            const char *v = (tok < end) ? tok + 1 : end;
-            while (v < end && (*v == ' ' || *v == '\t')) v++;
-            if (v < end && *v == ':') {
-                v++;
-                while (v < end && (*v == ' ' || *v == '\t')) v++;
-                if (v < end && *v == '"') {
-                    return json_decode_string(&v, end, out, cap) == 0 ? 1 : -1;
-                }
-                return 0; /* key present but value not a string */
-            }
-        }
-        p = (tok < end) ? tok + 1 : end;
-    }
-    return 0;
+    const char *v = json_value_of(p, end, key);
+    if (v == NULL || v >= end || *v != '"') return 0;
+    return json_decode_string(&v, end, out, cap) == 0 ? 1 : -1;
 }
 
-/* 1 if `"key"` sits at an object-key position with the literal value true. Same token walk as
- * json_get_string, so a string value's bytes can never look like the key. */
-static int json_get_true(const char *buf, size_t len, const char *key) {
-    const char *p = buf;
-    const char *end = buf + len;
-    size_t klen = strlen(key);
-    while (p < end) {
-        if (*p != '"') { p++; continue; }
-        const char *tok = p + 1;
-        while (tok < end && *tok != '"') {
-            if (*tok == '\\' && tok + 1 < end) tok++;
-            tok++;
-        }
-        if ((size_t)(tok - (p + 1)) == klen && memcmp(p + 1, key, klen) == 0) {
-            const char *v = (tok < end) ? tok + 1 : end;
-            while (v < end && (*v == ' ' || *v == '\t')) v++;
-            if (v < end && *v == ':') {
-                v++;
-                while (v < end && (*v == ' ' || *v == '\t')) v++;
-                if ((size_t)(end - v) >= 4 && memcmp(v, "true", 4) == 0) return 1;
-            }
-        }
-        p = (tok < end) ? tok + 1 : end;
-    }
-    return 0;
+/* 1 if the member `key` has the literal value true. */
+static int json_get_true(const char *p, const char *end, const char *key) {
+    const char *v = json_value_of(p, end, key);
+    if (v == NULL || (size_t)(end - v) < 4 || memcmp(v, "true", 4) != 0) return 0;
+    return json_value_ends(v + 4, end);
 }
 
-/* `"key"` at an object-key position with a plain decimal value (no sign, no fraction): stored in
- * *out, clamped to UINT32_MAX. Returns 1 found, 0 absent or not such a number. Same token walk as
- * json_get_string, so a string value's bytes can never look like the key. */
-static int json_get_u32(const char *buf, size_t len, const char *key, uint32_t *out) {
-    const char *p = buf;
-    const char *end = buf + len;
-    size_t klen = strlen(key);
-    while (p < end) {
-        if (*p != '"') { p++; continue; }
-        const char *tok = p + 1;
-        while (tok < end && *tok != '"') {
-            if (*tok == '\\' && tok + 1 < end) tok++;
-            tok++;
-        }
-        if ((size_t)(tok - (p + 1)) == klen && memcmp(p + 1, key, klen) == 0) {
-            const char *v = (tok < end) ? tok + 1 : end;
-            while (v < end && (*v == ' ' || *v == '\t')) v++;
-            if (v < end && *v == ':') {
-                v++;
-                while (v < end && (*v == ' ' || *v == '\t')) v++;
-                if (v >= end || *v < '0' || *v > '9') return 0;
-                uint64_t n = 0;
-                while (v < end && *v >= '0' && *v <= '9') {
-                    if (n < UINT32_MAX) n = n * 10u + (uint64_t)(*v - '0');
-                    v++;
-                }
-                if (v < end && (*v == '.' || *v == 'e' || *v == 'E')) return 0;
-                *out = n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
-                return 1;
-            }
-        }
-        p = (tok < end) ? tok + 1 : end;
+/* The member `key` with a plain decimal value (no sign, no fraction): stored in *out, clamped to
+ * UINT32_MAX. Returns 1 found, 0 absent or not such a number. */
+static int json_get_u32(const char *p, const char *end, const char *key, uint32_t *out) {
+    const char *v = json_value_of(p, end, key);
+    if (v == NULL || v >= end || *v < '0' || *v > '9') return 0;
+    uint64_t n = 0;
+    while (v < end && *v >= '0' && *v <= '9') {
+        if (n < UINT32_MAX) n = n * 10u + (uint64_t)(*v - '0');
+        v++;
     }
-    return 0;
+    if (!json_value_ends(v, end)) return 0;
+    *out = n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+    return 1;
 }
 
 int inst_icon_url_ok(const char *u) {
@@ -171,8 +165,16 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
         return;
     }
 
+    /* Only a line that is one JSON object is a request (json_object_body). */
+    const char *in;
+    const char *end;
+    if (json_object_body(buf, len, &in, &end) != 0) {
+        req->error = "bad_request";
+        return;
+    }
+
     char op[32];
-    int got_op = json_get_string(buf, len, "op", op, sizeof(op));
+    int got_op = json_get_string(in, end, "op", op, sizeof(op));
     if (got_op != 1) { req->error = "bad_request"; return; }
 
     if (strcmp(op, "hello") == 0) {
@@ -182,13 +184,13 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
     }
     if (strcmp(op, "stop") == 0) {
         req->op = INST_OP_STOP;
-        req->force = json_get_true(buf, len, "force");
+        req->force = json_get_true(in, end, "force");
         req->error = NULL;
         return;
     }
     if (strcmp(op, "job") == 0) {
         req->op = INST_OP_JOB;
-        if (json_get_string(buf, len, "job", req->job, sizeof(req->job)) != 1) {
+        if (json_get_string(in, end, "job", req->job, sizeof(req->job)) != 1) {
             req->error = "bad_request";
             return;
         }
@@ -197,19 +199,19 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
     }
     if (strcmp(op, "install") == 0) {
         req->op = INST_OP_INSTALL;
-        int have_url  = json_get_string(buf, len, "url",  req->url,  sizeof(req->url));
-        int have_path = json_get_string(buf, len, "path", req->path, sizeof(req->path));
-        if (json_get_string(buf, len, "name_hint", req->name_hint,
+        int have_url  = json_get_string(in, end, "url",  req->url,  sizeof(req->url));
+        int have_path = json_get_string(in, end, "path", req->path, sizeof(req->path));
+        if (json_get_string(in, end, "name_hint", req->name_hint,
                             sizeof(req->name_hint)) != 1)
             req->name_hint[0] = '\0';
-        if (json_get_string(buf, len, "card_name", req->card_name,
+        if (json_get_string(in, end, "card_name", req->card_name,
                             sizeof(req->card_name)) != 1)
             req->card_name[0] = '\0';
-        if (json_get_string(buf, len, "icon_url", req->icon_url,
+        if (json_get_string(in, end, "icon_url", req->icon_url,
                             sizeof(req->icon_url)) != 1
             || !inst_icon_url_ok(req->icon_url))
             req->icon_url[0] = '\0';
-        if (json_get_u32(buf, len, "wait_s", &req->wait_s) != 1) req->wait_s = 0;
+        if (json_get_u32(in, end, "wait_s", &req->wait_s) != 1) req->wait_s = 0;
         if (have_url < 0 || have_path < 0) { req->error = "bad_request"; return; }
         if (have_url == 1 && have_path == 1) { req->error = "bad_request"; return; }
         if (have_url == 0 && have_path == 0) { req->error = "bad_request"; return; }
@@ -218,7 +220,7 @@ void inst_parse_request(const char *buf, size_t len, inst_request_t *req) {
          * ignored, so a typo cannot silently mean "serve it over loopback";
          * and it only has a meaning for a path. */
         char route[16];
-        int have_route = json_get_string(buf, len, "route", route, sizeof(route));
+        int have_route = json_get_string(in, end, "route", route, sizeof(route));
         if (have_route < 0) { req->error = "bad_request"; return; }
         if (have_route == 1) {
             if (strcmp(route, "path") != 0 || req->src != INST_SRC_PATH) {
