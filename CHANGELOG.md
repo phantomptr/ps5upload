@@ -31,6 +31,11 @@ What's new in ps5upload, written for humans.
 - **Uninstall never removes more than its question says.** For a game added from a folder, the question says that its files stay. If that game is also installed from a package the app could not see at that moment, the PS5 now refuses and says so, instead of removing the package. Not tried on a real PS5.
 - **A server you added can't send PS5Upload into your home network.** A WebDAV server may point a download at another address, and OpenList and AList do. PS5Upload now refuses when that address is this computer itself, or when a server out on the internet points at a device at home.
 - **Build PS5Upload yourself.** The README and the FAQ have the steps for Windows, macOS and Linux, and how to check one of our downloads against this source. The Linux steps were followed on a fresh Ubuntu 24.04. The Mac and Windows steps were not tried on a clean machine.
+- **Archives from links: the game is installed before its update and DLC, whatever the order of your links.** That also holds when they are in different archives, or come as links of their own. Not tried on a real PS5.
+- **Archives from links: a game that comes in several files installs as one package.** Some games come as `Game_0.pkg`, `Game_1.pkg` and so on. The PS5 takes them as the one package they are, out of an archive too. Not tried on a real PS5.
+- **Archives from links: Cancel keeps what has been downloaded, so Retry goes on from there.** **Clear** removes what is left of an unfinished file. A finished file is never deleted, and an archive you cancelled stays cancelled when PS5Upload restarts.
+- **Archives from links: packages are unpacked to the drive you keep package copies on.** With a drive chosen in **Volumes** (**Store package copies here**), they go there while it is connected, otherwise to the PS5's internal storage. Not tried on a real PS5.
+- **Automation: the engine's queue installs a package that is in parts on the PS5.** The new kind is `install_parts`, with the first part's path. An item can also carry a name of your own (`tag`), to find it again.
 
 
 ## 14.0.20

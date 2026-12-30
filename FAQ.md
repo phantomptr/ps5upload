@@ -3146,6 +3146,13 @@ list before you start.
   and the PS5 can be off: PS5Upload waits for it. To pick the packages yourself, untick **Then
   unpack and install everything**, and press **Choose packages…** when the files are there. The
   downloaded files stay on the computer; delete them when you are done.
+  - The game is installed before its updates and DLC, whatever the order of the links, and a game
+    that comes in several files (`Game_0.pkg`, `Game_1.pkg`, …) is installed as one package.
+  - **Cancel** keeps what has arrived of an unfinished file, so **Retry** goes on from there;
+    **Clear** removes it.
+  - Archives are unpacked to the drive you chose in **Volumes** (**Store package copies here**)
+    while it is connected, otherwise to the PS5's internal storage. Packages that are only stored
+    in a ZIP or RAR (not compressed) are installed from the archive and need neither.
 
 Every install runs through ps5upload's own on-console installer (port `:9115`). The app sends it
 when it is not already running, alongside the helper, so the connection does not drop. An install
