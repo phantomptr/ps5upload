@@ -1,15 +1,14 @@
 import { useEffect, useState } from "react";
-import { FileArchive, Square } from "lucide-react";
+import { FileArchive } from "lucide-react";
 
 import { Button, Spinner } from "../../components";
+import { Checkbox } from "../../components/Checkbox";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ProgressBar } from "../../components/ProgressBar";
 import { formatBytes } from "../../lib/format";
 import { RateFigures } from "../../components/RateFigures";
-import { invoke } from "../../lib/invokeLogged";
 import { isAndroid } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
-import { startLinkDownload } from "../../lib/linkDownload";
 import { pickPath } from "../../lib/pickPath";
 import { useLinkInstallPrefs } from "../../state/linkInstallPrefs";
 import type { ArchiveRow } from "../../api/archiveEntries";
@@ -25,40 +24,19 @@ import {
   removeArchiveLeftovers,
   scanArchiveLeftovers,
   clearArchiveInstall,
-  downloadArchiveParts,
   parseArchiveLinks,
-  stopArchiveDownload,
   stopArchiveUnpack,
-  type ArchiveLinkDeps,
   runArchiveInstall,
   submitArchivePassword,
   useArchiveInstallStore,
 } from "../../state/archiveInstall";
+import { archiveLinksApi, NoArchiveLinks } from "../../api/archiveLinks";
+import { changeArchiveLists } from "../../state/archiveLinks";
 import { useTr } from "../../state/lang";
 import { useUploadQueueStore } from "../../state/uploadQueue";
 import type { ArchiveTarget } from "../../state/rarPackages";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
-
-/** Downloads a link to this computer under the file's own name (parts of a set find each
- *  other by name), with the engine's ordinary link downloader. */
-const linkDeps: ArchiveLinkDeps = {
-  start: async (url, insecureTls) => {
-    const r = await startLinkDownload({ url, insecureTls, destDir: null, keepName: true });
-    if (r.kind === "started") return { download_id: r.id, path: r.path, total: r.total };
-    // Already downloading (a second click, another tab): follow that download.
-    if (r.kind === "attached") {
-      const st = (await invoke("pkg_remote_download_status", { id: r.id })) as {
-        path?: string;
-        total?: number;
-      };
-      return { download_id: r.id, path: st.path, total: st.total };
-    }
-    throw new Error(`${r.message} Move or rename that file, then try again.`);
-  },
-  status: (id) => invoke("pkg_remote_download_status", { id }),
-  cancel: (id) => invoke("pkg_remote_download_cancel", { id }),
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-};
+import { ArchiveLinkLists } from "./ArchiveLinkLists";
 
 /** Example addresses, not words: nothing to translate. */
 const LINKS_PLACEHOLDER =
@@ -73,10 +51,32 @@ export function ArchivePackagesCard({ host }: { host: string }) {
   const st = useArchiveInstallStore((s) => archiveInstallFor(s, host));
   const busy = st?.busy ?? false;
   const phase = st?.phase ?? null;
-  const dl = st?.downloading ?? null;
   const insecure = useLinkInstallPrefs((s) => s.insecureFor(host));
   const [linksText, setLinksText] = useState("");
   const links = parseArchiveLinks(linksText);
+  const [installToo, setInstallToo] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [linksError, setLinksError] = useState<string | null>(null);
+
+  /** Hands the links to the engine, which works through them whatever becomes of this page. */
+  async function addLinks() {
+    setAdding(true);
+    setLinksError(null);
+    try {
+      await changeArchiveLists(() => archiveLinksApi.add(host, links, { install: installToo, insecureTls: insecure }));
+      setLinksText("");
+    } catch (e) {
+      setLinksError(
+        e instanceof NoArchiveLinks
+          ? tr("arcpkg.list.oldEngine", undefined, "This needs a newer PS5Upload on the computer that runs the engine. Update it first.")
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      );
+    } finally {
+      setAdding(false);
+    }
+  }
   const leftovers = useArchiveInstallStore((s) => archiveLeftoversFor(s, host));
   // Read when asked (not a snapshot): a removal checks each folder again before each try.
   const queuedPaths = () =>
@@ -170,13 +170,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
             undefined,
             "That file is not a .zip, .7z or .rar archive.",
           )
-        : st?.error === "no_first_part"
-          ? tr(
-              "arcpkg.noFirstPart",
-              undefined,
-              "The files were downloaded, but none of them is the first part of an archive (.zip, .7z, .rar or .part1.rar). Check the links.",
-            )
-          : st?.error === "rar_needs_desktop"
+        : st?.error === "rar_needs_desktop"
             ? tr(
                 "err_rar_phones",
                 undefined,
@@ -213,7 +207,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
           variant="secondary"
           size="sm"
           onClick={choose}
-          disabled={busy || !!dl || removing}
+          disabled={busy || removing}
         >
           {tr("arcpkg.choose", undefined, "Choose archive…")}
         </Button>
@@ -225,7 +219,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
             {st.archive.replace(/\\/g, "/").split("/").pop()}
           </span>
         )}
-        {st && !busy && !dl && (
+        {st && !busy && (
           <Button
             variant="ghost"
             size="sm"
@@ -235,97 +229,54 @@ export function ArchivePackagesCard({ host }: { host: string }) {
           </Button>
         )}
       </div>
-      {/* The archive is behind download links (often several, one per part of a split RAR):
-          fetch the parts to this computer, then carry on as if the first had been chosen. */}
+      {/* Download links, to the parts of an archive, to archives or to packages: the engine works
+          through them by itself (#1432, #1429). */}
       <details className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] mt-3 text-xs">
         <summary className="cursor-pointer px-3 py-2 text-[var(--color-text)]">
-          {tr(
-            "arcpkg.links.title",
-            undefined,
-            "The archive is behind download links",
-          )}
+          {tr("arcpkg.links.title", undefined, "The archive is behind download links")}
         </summary>
         <div className="px-3 pb-3">
           <p className="mb-2 text-[var(--color-muted)]">
             {tr(
-              "arcpkg.links.help",
+              "arcpkg.list.help",
               undefined,
-              "Paste the direct link to the archive, or to every part of a split one, one per line. The files are downloaded to this computer (Downloads/ps5upload), which needs room for all of them; then the packages inside are unpacked to the PS5 as above.",
+              "Paste direct links, one per line: to an archive, to every part of a split one, or to packages. PS5Upload downloads the files to the computer it runs on (Downloads/ps5upload), which needs room for all of them. You can close this page, and the PS5 can be off: PS5Upload goes on once it is back.",
             )}
           </p>
           <textarea
             value={linksText}
             onChange={(e) => setLinksText(e.currentTarget.value)}
-            disabled={busy || !!dl || removing}
+            disabled={adding}
             rows={3}
             placeholder={LINKS_PLACEHOLDER}
             className="input w-full! font-mono text-xs"
             data-testid="archive-links"
           />
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {dl ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Square size={12} />}
-                onClick={() => stopArchiveDownload(host)}
-              >
-                {tr("stop", undefined, "Stop")}
-              </Button>
-            ) : (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy || removing || links.length === 0}
-                onClick={() =>
-                  void downloadArchiveParts(host, links, insecure, linkDeps)
-                }
-                data-testid="archive-links-go"
-              >
-                {tr(
-                  "arcpkg.links.go",
-                  { count: links.length },
-                  "Download {count} file(s)",
-                )}
-              </Button>
-            )}
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={adding}
+              disabled={links.length === 0}
+              onClick={() => void addLinks()}
+              data-testid="archive-links-go"
+            >
+              {tr("arcpkg.links.go", { count: links.length }, "Download {count} file(s)")}
+            </Button>
+            <Checkbox
+              checked={installToo}
+              onChange={setInstallToo}
+              label={tr("arcpkg.list.install", undefined, "Then unpack and install everything")}
+            />
           </div>
-          {dl && (
-            <div className="mt-2" role="status">
-              <div className="mb-1 flex items-center justify-between">
-                <span>
-                  {tr(
-                    "arcpkg.links.progress",
-                    { n: dl.index, count: dl.count },
-                    "Downloading file {n} of {count} to this computer…",
-                  )}
-                </span>
-                {dl.total > 0 && (
-                  <span className="tabular-nums text-[var(--color-muted)]">
-                    {formatBytes(dl.written)} / {formatBytes(dl.total)}
-                  </span>
-                )}
-              </div>
-              <ProgressBar
-                value={dl.total > 0 ? dl.written / dl.total : null}
-                size="sm"
-              />
-            </div>
-          )}
-          {st && st.downloaded.length > 0 && !dl && (
-            <p className="mt-2 text-[var(--color-muted)]">
-              {tr(
-                "arcpkg.links.kept",
-                {
-                  count: st.downloaded.length,
-                  dir: st.downloaded[0].replace(/[\\/][^\\/]*$/, ""),
-                },
-                "{count} downloaded file(s) are in {dir}. They are kept so the install can be retried; delete them when you are done.",
-              )}
+          {linksError && (
+            <p role="alert" className="mt-2 text-[var(--color-bad)]">
+              {linksError}
             </p>
           )}
         </div>
       </details>
+      <ArchiveLinkLists host={host} onOpen={(path) => void chooseArchive(host, path)} />
       {st?.inspecting && (
         <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-muted)]">
           <Spinner size={14} tone="accent" />

@@ -31,7 +31,11 @@ mod app_icon;
 mod archive_build_tests;
 mod archive_choose;
 mod archive_free;
+#[cfg(test)]
+mod archive_links;
+mod archive_links_tests;
 mod archive_slices;
+||||||| parent of 541a264f7 (Archive links: the engine works through the list, with no page open and the PS5 off)
 mod archive_tree;
 mod ava1_api;
 mod browser_payload;
@@ -16214,6 +16218,9 @@ fn build_app_and_mcp(
         .route("/api/openapi.json", get(openapi::serve))
         .with_state(state);
 
+    let links = archive_links::ArchiveLinks::from_env(queue.clone());
+    queue.set_links(links.clone());
+
     // All browser APIs must be merged before nesting under the URL prefix.
     // Package-host URLs stay at the root because the console fetches them directly.
     let app = app
@@ -16222,6 +16229,7 @@ fn build_app_and_mcp(
             remote_download::DownloadRegistry::default(),
         )))
         .merge(queue_api::router(queue.clone()))
+        .merge(archive_links::router(links.clone()))
         .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
         .merge(ops_router);
 
@@ -16231,6 +16239,7 @@ fn build_app_and_mcp(
             .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024)),
         pkg_state.clone(),
     );
+    links.start();
 
     // The MCP server drives this same API in-process: it holds a clone of the router as it stands
     // here, without /mcp itself or the reverse-proxy prefix. The body limit and the request log are

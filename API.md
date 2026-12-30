@@ -267,6 +267,25 @@ curl -s 'http://127.0.0.1:19113/api/queue?console=192.168.1.100'
   answers `409 not_same_console` or `409 not_proved` when it can't show it is the same one.
 - **Events.** Changes arrive on `/api/events` as `event: queue`.
 
+### Lists of download links
+
+`/api/archive-links` downloads links to this computer one after another and, with `install`, unpacks and
+installs what they hold through the console's queue. Links can lead to an archive, to every part of a
+split one, or to packages.
+
+```sh
+curl -s -X POST http://127.0.0.1:19113/api/archive-links -H 'content-type: application/json' -d \
+  '{"console":"192.168.1.100","links":["https://example.com/g.part1.rar","https://example.com/g.part2.rar"],"install":true}'
+curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
+```
+
+- The list survives an engine restart and needs no open page. Downloads don't need the console; the rest
+  waits (`state` `waiting_console`) until its helper answers.
+- `POST /api/archive-links/{id}/cancel` and `/retry` take `{"item": "<id of a link or unit>"}`, or nothing
+  for the whole list. `/password` answers `needs_password`, `/remove` forgets a list that has ended.
+- An install that ran when the engine stopped is reported as failed, not started again: `retry` does that.
+- Links and passwords are never in an answer. Downloaded files are never deleted.
+
 Known gaps:
 
 - **The app's Files uploads don't wait for a queue item.** The queue waits for them, but `fsUploadQueue`

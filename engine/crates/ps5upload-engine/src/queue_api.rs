@@ -680,6 +680,8 @@ struct Inner {
     /// The engine's API: what items call.
     api: OnceLock<Router>,
     installs: OnceLock<PkgInstallStateHandle>,
+    /// The link lists, which put their unpacks and installs on this queue.
+    links: OnceLock<crate::archive_links::ArchiveLinks>,
     probe: Probe,
     same_console: SameConsole,
     timing: Timing,
@@ -797,6 +799,7 @@ impl QueueState {
             book: Mutex::new(book),
             api: OnceLock::new(),
             installs: OnceLock::new(),
+            links: OnceLock::new(),
             probe,
             same_console,
             timing,
@@ -851,9 +854,30 @@ impl QueueState {
         let _ = self.0.api.set(api);
     }
 
+    /// The link lists that work through this queue.
+    pub(crate) fn set_links(&self, links: crate::archive_links::ArchiveLinks) {
+        let _ = self.0.links.set(links);
+    }
+
+    pub(crate) fn tick(&self) -> Duration {
+        self.0.timing.tick
+    }
+
+    /// Whether the console's helper answers and it is not on its way into rest mode.
+    pub(crate) async fn console_answers(&self, addr: &str) -> bool {
+        if !(self.0.probe)(addr.to_string()).await {
+            return false;
+        }
+        let host = addr.to_string();
+        !tokio::task::spawn_blocking(move || crate::falls_asleep::resting(&host))
+            .await
+            .unwrap_or(false)
+    }
+
     /// Whether anything on the queue waits, runs or is paused, for any console.
     fn unfinished(&self) -> bool {
-        self.book().items.iter().any(|i| !i.status.finished())
+        self.0.links.get().is_some_and(|links| links.active())
+            || self.book().items.iter().any(|i| !i.status.finished())
     }
 
     /// The packages on the console at `addr` that an install item still has to read: its
@@ -868,6 +892,13 @@ impl QueueState {
             .filter(|item| crate::helper_stop::console_key(&item.console) == console)
             .filter_map(|item| item.request.get("source")?.get("console_path")?.as_str())
             .map(str::to_string)
+            .chain(
+                self.0
+                    .links
+                    .get()
+                    .into_iter()
+                    .flat_map(|links| links.wanted_on_console(&console)),
+            )
             .collect()
     }
 
@@ -903,6 +934,14 @@ impl QueueState {
             .filter(|i| !matches!(i.kind, ItemKind::Download | ItemKind::LinkDownload))
             .map(|i| i.request.clone())
             .collect();
+        let downloaded = self.0.links.get().map(|links| links.wanted_files());
+        if downloaded.into_iter().flatten().any(|path| {
+            files
+                .iter()
+                .any(|f| crate::image_edit_in_place::touches(&path, f))
+        }) {
+            return true;
+        }
         requests.iter().any(|r| {
             let mut found = Vec::new();
             sources(r, false, &mut found);
@@ -1144,7 +1183,12 @@ impl QueueState {
         Step::Run(head)
     }
 
-    async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> (StatusCode, Value) {
+    pub(crate) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
         let Some(api) = self.0.api.get() else {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1523,7 +1567,7 @@ fn install_end(state: &Value) -> Option<End> {
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-fn fail(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
+pub(crate) fn fail(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
     (status, Json(json!({ "error": error.into(), "code": code }))).into_response()
 }
 
@@ -1536,13 +1580,13 @@ fn no_such_item(id: &str) -> Response {
 }
 
 /// The console's address and the key its line goes by.
-fn named_console(console: Option<String>) -> Option<(String, String)> {
+pub(crate) fn named_console(console: Option<String>) -> Option<(String, String)> {
     let addr = crate::required_console_addr(console)?;
     let key = crate::install::console_id(&addr).to_ascii_lowercase();
     (!key.is_empty()).then_some((addr, key))
 }
 
-fn no_console() -> Response {
+pub(crate) fn no_console() -> Response {
     fail(
         StatusCode::BAD_REQUEST,
         "missing_console",
@@ -2011,6 +2055,9 @@ async fn moved_handler(State(queue): State<QueueState>, Json(body): Json<MovedBo
                 format!("{to} could not be shown to be the console at {from}: nothing was changed"),
             );
         }
+    }
+    if let Some(links) = queue.0.links.get() {
+        links.follow_console(&from, &to, &addr).await;
     }
     let (moved, packages) = queue.book().follow(&from, &to, &addr);
     // An ended install's session names the old address, where nobody asks for it any more; kept, it

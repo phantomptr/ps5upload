@@ -7,6 +7,7 @@ import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { isAndroid } from "../lib/platform";
 import { isTauriEnv } from "../lib/tauriEnv";
 import type { RarPasswordProblem } from "../lib/rarPassword";
+import { archiveListFolders } from "./archiveLinks";
 import { useTaskStore } from "./tasks";
 import type { QueueItem } from "./uploadQueue";
 import {
@@ -43,16 +44,6 @@ export interface ArchiveInstallState {
   password: string | null;
   passwordProblem: RarPasswordProblem | null;
   inspecting: boolean;
-  /** The archive's parts are being downloaded from links: which part, and how far. */
-  downloading: {
-    index: number;
-    count: number;
-    written: number;
-    total: number;
-    stopRequested: boolean;
-  } | null;
-  /** Where the downloaded parts are on this computer (so the user can find or delete them). */
-  downloaded: string[];
   busy: boolean;
   phase: RarPhase | null;
   result: RarInstallResult | null;
@@ -61,7 +52,7 @@ export interface ArchiveInstallState {
   stopRequested?: boolean;
   /** An unpack whose status could no longer be read: it may still be writing to `dest`. */
   lostUnpackJob?: { job: string; dest: string } | null;
-  /** A raw error, or `not_first` / `not_archive` / `no_first_part` / `rar_needs_desktop` for those the screen
+  /** A raw error, or `not_first` / `not_archive` / `rar_needs_desktop` for those the screen
    *  words itself. */
   error: string | null;
 }
@@ -110,8 +101,6 @@ const fresh = (archive: string): ArchiveInstallState => ({
   password: null,
   passwordProblem: null,
   inspecting: false,
-  downloading: null,
-  downloaded: [],
   busy: false,
   phase: null,
   result: null,
@@ -187,8 +176,7 @@ export async function chooseArchivePackages(host: string, paths: string[] | null
 export async function chooseArchive(host: string, path: string): Promise<void> {
   const key = hostOf(host);
   const held = archiveInstallFor(useArchiveInstallStore.getState(), host);
-  // Not over a run or a download of parts that is still going (its own last step, opening
-  // the first part, arrives here with `downloading` already at its last part).
+  // Not over a run that is still going.
   if (held?.busy) return;
   const state = fresh(path);
   const set = (s: ArchiveInstallState) =>
@@ -363,6 +351,7 @@ export function leftoverInUse(
   // A run that is going and has not worked out its folder yet: hold every folder.
   if (cur?.busy && !cur.target) return true;
   if (cur?.lostUnpackJob?.dest === path) return true;
+  if (archiveListFolders(host).includes(path)) return true;
   return queuedPaths.some((p) => p === path || p.startsWith(`${path}/`));
 }
 
@@ -437,191 +426,4 @@ export function parseArchiveLinks(text: string): string[] {
     out.push(link);
   }
   return out;
-}
-
-interface LinkStatus {
-  written?: number;
-  total?: number;
-  done?: boolean;
-  cancelled?: boolean;
-  error?: string | null;
-}
-
-/** The Tasks entry of a download of parts; its row opens the screen with the archive card. */
-const ARCHIVE_LINKS_ORIGIN = "pkg.archive-links";
-
-/** What downloading the parts needs from the app. Injected so it is testable. */
-export interface ArchiveLinkDeps {
-  /** Starts one link downloading to this computer, keeping the file's own name. */
-  start: (
-    url: string,
-    insecureTls: boolean,
-  ) => Promise<{ download_id?: string; path?: string; total?: number }>;
-  status: (id: string) => Promise<LinkStatus>;
-  cancel: (id: string) => Promise<unknown>;
-  sleep: (ms: number) => Promise<void>;
-}
-
-/**
- * Downloads an archive's parts from `links` to this computer, one after another, then opens
- * the first part as this console's archive (which lists its packages, ready to install).
- *
- * A multi-part RAR is one archive in several files; each link is one file. They are saved
- * side by side under their own names, which is how the parts find each other.
- */
-export async function downloadArchiveParts(
-  host: string,
-  links: string[],
-  insecureTls: boolean,
-  deps: ArchiveLinkDeps,
-): Promise<void> {
-  const key = hostOf(host);
-  const cur = archiveInstallFor(useArchiveInstallStore.getState(), host);
-  if (cur?.busy || cur?.downloading || links.length === 0) return;
-  useArchiveInstallStore.setState((st) => ({
-    byHost: {
-      ...st.byHost,
-      [key]: {
-        ...fresh(""),
-        downloading: {
-          index: 1,
-          count: links.length,
-          written: 0,
-          total: 0,
-          stopRequested: false,
-        },
-      },
-    },
-  }));
-  const paths: string[] = [];
-  // In Tasks as well, so it is seen and can be stopped from any screen, and the app is not
-  // closed under it (#1430). Named after the file, never the link: a link can carry a token.
-  let taskId: string | null = null;
-  const endTask = (status: "done" | "failed" | "cancelled", detail?: string) => {
-    if (taskId) useTaskStore.getState().finishTask(taskId, status, detail ? { detail } : {});
-    taskId = null;
-  };
-  const fail = (error: string) => {
-    endTask(
-      "failed",
-      error === "no_first_part"
-        ? trStatic(
-            "arcpkg.noFirstPart",
-            "The files were downloaded, but none of them is the first part of an archive (.zip, .7z, .rar or .part1.rar). Check the links.",
-          )
-        : error,
-    );
-    put(host, { downloading: null, downloaded: paths, error });
-  };
-  const cancelled = () => {
-    endTask("cancelled");
-    put(host, { downloading: null, downloaded: paths });
-  };
-  const stopped = () =>
-    archiveInstallFor(useArchiveInstallStore.getState(), host)?.downloading
-      ?.stopRequested ?? true;
-  // A Stop pressed while a request was out (starting a part, reading its status) must survive
-  // the progress write that follows it: writing `false` there lost the Stop.
-  const stopAsked = () =>
-    archiveInstallFor(useArchiveInstallStore.getState(), host)?.downloading
-      ?.stopRequested ?? false;
-
-  for (const [i, url] of links.entries()) {
-    const which = `part ${i + 1} of ${links.length}`;
-    put(host, {
-      downloading: {
-        index: i + 1,
-        count: links.length,
-        written: 0,
-        total: 0,
-        stopRequested: stopAsked(),
-      },
-    });
-    let started: { download_id?: string; path?: string; total?: number };
-    try {
-      started = await deps.start(url, insecureTls);
-    } catch (e) {
-      return fail(
-        tx(
-          "arcpkg.dl_start_failed",
-          { which, error: e instanceof Error ? e.message : String(e) },
-          "Could not start downloading {which}: {error}",
-        ),
-      );
-    }
-    const id = started.download_id;
-    if (!id || !started.path)
-      return fail(tx("arcpkg.dl_not_started", { which }, "The engine did not start downloading {which}."));
-    const detail = tx(
-      "arcpkg.links.progress",
-      { n: i + 1, count: links.length },
-      "Downloading file {n} of {count} to this computer…",
-    );
-    if (!taskId) {
-      const name = started.path.replace(/\\/g, "/").split("/").pop() ?? "";
-      taskId = useTaskStore.getState().registerTask({
-        kind: "download",
-        origin: ARCHIVE_LINKS_ORIGIN,
-        label: tx("arcpkg.task", { name }, "Packages from {name}"),
-        detail,
-        consoleId: host,
-        status: "running",
-        control: { owner: "archive-download", host },
-      });
-    }
-    for (;;) {
-      let st: LinkStatus;
-      try {
-        st = await deps.status(id);
-      } catch (e) {
-        return fail(
-          tx(
-            "arcpkg.dl_lost",
-            { which, error: e instanceof Error ? e.message : String(e) },
-            "Lost track of {which}: {error}",
-          ),
-        );
-      }
-      if (st.error) return fail(tx("arcpkg.dl_failed", { which, error: st.error }, "Downloading {which} failed: {error}"));
-      if (st.cancelled) return cancelled();
-      if (st.done) break;
-      put(host, {
-        downloading: {
-          index: i + 1,
-          count: links.length,
-          written: st.written ?? 0,
-          total: st.total ?? started.total ?? 0,
-          stopRequested: stopAsked(),
-        },
-      });
-      const total = st.total ?? started.total ?? 0;
-      useTaskStore.getState().updateTask(taskId, {
-        detail,
-        progress:
-          total > 0
-            ? { current: st.written ?? 0, total, unit: "bytes" as const }
-            : undefined,
-      });
-      await deps.sleep(1000);
-      if (stopped()) {
-        await deps.cancel(id).catch(() => {});
-        return cancelled();
-      }
-    }
-    paths.push(started.path);
-  }
-
-  const first = paths.find((p) => isArchiveFirstVolume(p));
-  if (!first) return fail("no_first_part");
-  endTask("done");
-  // Open it exactly as if the user had chosen that file, keeping the list of what was fetched.
-  await chooseArchive(host, first);
-  put(host, { downloaded: paths });
-}
-
-/** Asks a running download of parts to stop after cancelling the part in flight. */
-export function stopArchiveDownload(host: string): void {
-  const cur = archiveInstallFor(useArchiveInstallStore.getState(), host);
-  if (cur?.downloading)
-    put(host, { downloading: { ...cur.downloading, stopRequested: true } });
 }

@@ -87,6 +87,7 @@ import { powerTick } from "../api/ps5";
 import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
 import { startSaveBackupWatch } from "../state/saveBackupRuns";
+import { startArchiveLinksWatch } from "../state/archiveLinks";
 import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
@@ -1885,6 +1886,8 @@ export default function AppShell() {
     const stopSaveBackupSync = startSaveBackupSync();
     // The save backups the engine runs, whoever started them, in the activity indicator (#1412).
     const stopSaveBackupWatch = startSaveBackupWatch();
+    // The lists of download links the engine works through, in the same place (#1430, #1432).
+    const stopArchiveLinksWatch = startArchiveLinksWatch();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).
     const stopPayloadUpdateNotices = startPayloadUpdateNotices();
     // Subscribe-once: cross-store accumulator that credits running
@@ -1911,6 +1914,7 @@ export default function AppShell() {
       stopMeshShare();
       stopSaveBackupSync();
       stopSaveBackupWatch();
+      stopArchiveLinksWatch();
       stopPayloadUpdateNotices();
     };
   }, []);

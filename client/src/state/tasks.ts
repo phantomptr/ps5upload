@@ -142,9 +142,8 @@ export type TaskControlRef =
   // A link being downloaded to this computer before it is installed ("Download
   // through this computer"). Cancel stops the engine's download.
   | { owner: "link-download"; downloadId: string }
-  // The parts of an archive being downloaded from links (state/archiveInstall): Cancel stops the
-  // part under way and the rest.
-  | { owner: "archive-download"; host: string }
+  // A list of download links the engine works through (state/archiveLinks): Cancel stops all of it.
+  | { owner: "archive-download"; listId: string }
   // A Convert or .ffpfsc run; Cancel stops its build job.
   | { owner: "fpkg-convert" }
   // A copy from a saved server (NAS) to this computer: Cancel stops the engine's fetch job.
@@ -245,9 +244,12 @@ function loadInitial(): Task[] {
     // Mark as "interrupted" so the user sees what happened + can retry.
     // A console page's task is not this app's to interrupt: it keeps running on the console, and
     // the next read lists it again if it does (state/consoleTasks).
-    // The same for a save backup the engine runs (state/saveBackupRuns).
+    // The same for a save backup the engine runs (state/saveBackupRuns) and its lists of links
+    // (state/archiveLinks).
+    const engines = ["save-backup-run", "archive-download"];
     const tasks = parsed.tasks.filter(
-      (t) => (t.kind !== "console-task" && t.control?.owner !== "save-backup-run") || isTerminal(t.status),
+      (t) =>
+        (t.kind !== "console-task" && !engines.includes(t.control?.owner ?? "")) || isTerminal(t.status),
     );
     return tasks.map((t) => {
       if (isTerminal(t.status)) return t;

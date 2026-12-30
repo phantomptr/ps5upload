@@ -1,0 +1,1672 @@
+//! Lists of download links the engine works through by itself (#1432, #1429):
+//! `GET/POST /api/archive-links`, `POST /api/archive-links/{id}/cancel|retry|password|remove`.
+//!
+//! A list holds links to the parts of an archive, to archives and to packages. Each link is
+//! downloaded to this computer, one at a time; then each archive's packages are unpacked to the
+//! console and installed, and loose packages are installed from here. The page only shows it.
+//!
+//! What a client can rely on:
+//! - The list is kept in `<data dir>/archive-links.json`: a reload, a closed browser and an engine
+//!   restart lose nothing. A download goes on from its `.partial`, an unpack from what arrived.
+//! - Downloads need no console. What needs one waits until its helper answers; it never fails for
+//!   that. The unpacks and installs are items of the console's queue ([`crate::queue_api`]), so they
+//!   take turns with everything else there.
+//! - An install that ran when the engine stopped is not started a second time: `retry` does that.
+//! - Downloaded files are never deleted. The unpacked copy on the console goes only once every
+//!   package of its archive is installed.
+//! - Links carry tokens. They and the archive password are sealed on disk with the key of the saved
+//!   servers, and no answer, log line or error has them.
+
+use axum::{
+    body::Bytes,
+    extract::{Path, Query, State},
+    http::{Method, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::Duration,
+};
+
+use crate::mcp::encode_component;
+use crate::queue_api::{fail, named_console, no_console, QueueState};
+use crate::remote::store::{load_or_create_key, open_sealed, replace_private, seal};
+
+const FILE: &str = "archive-links.json";
+const MAX_LINKS: usize = 200;
+/// Lists kept per console once nothing works on them.
+const MAX_ENDED: usize = 20;
+/// A download that fails is tried this often: a server's hiccup, or a network that is not up yet
+/// when a NAS starts. Each try goes on from what arrived.
+const TRIES: u32 = 3;
+/// Looks between two tries (30 seconds).
+const RETRY_TICKS: u32 = 30;
+/// How often an unpack that lost its job is picked up again.
+const RESUMES: u32 = 5;
+/// The console's own package library: internal storage, which its installer reads in place.
+const LIBRARY: &str = "/user/data/ps5upload/pkg_library";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    #[default]
+    Waiting,
+    Running,
+    /// A RAR wants a password, or another one.
+    NeedsPassword,
+    Done,
+    /// A package only: the PS5 took it, and whether it installed could not be seen.
+    Unverified,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Link {
+    id: String,
+    /// The link, sealed. Never shown.
+    sealed: Option<String>,
+    #[serde(skip)]
+    url: Option<String>,
+    status: Status,
+    /// The file on this computer, known once the download started.
+    path: Option<String>,
+    #[serde(default)]
+    written: u64,
+    #[serde(default)]
+    total: u64,
+    error: Option<String>,
+    #[serde(skip)]
+    cancel: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Package {
+    /// Its path in the archive, or on this computer when it came as a link of its own.
+    entry: String,
+    #[serde(default)]
+    size: u64,
+    status: Status,
+    /// The install, in the console's queue.
+    queue_item: Option<String>,
+    #[serde(default)]
+    title_id: String,
+    /// 0 a game, 1 an update, 2 an add-on.
+    #[serde(default)]
+    tier: u8,
+    #[serde(default)]
+    app_ver: String,
+    message: Option<String>,
+    /// It could not be read where it was unpacked to.
+    #[serde(default)]
+    unreadable: bool,
+}
+
+/// One archive (all its parts), or the packages that came as links of their own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Unit {
+    id: String,
+    /// The archive's first part; `None` for loose packages.
+    archive: Option<String>,
+    status: Status,
+    /// `unpack`, `check` or `install`.
+    #[serde(default)]
+    stage: String,
+    /// The console folder it is unpacked to.
+    dest: Option<String>,
+    tx_id: Option<String>,
+    /// The unpack, in the console's queue.
+    queue_item: Option<String>,
+    #[serde(default)]
+    unpacked: bool,
+    /// The packages were looked at: their order is the one to install in.
+    #[serde(default)]
+    checked: bool,
+    packages: Vec<Package>,
+    #[serde(default)]
+    done_bytes: u64,
+    #[serde(default)]
+    total_bytes: u64,
+    error: Option<String>,
+    code: Option<String>,
+    #[serde(skip)]
+    cancel: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct List {
+    id: String,
+    /// The console's key ([`named_console`]) and its address.
+    console: String,
+    addr: String,
+    added_at_ms: u64,
+    /// Unpack and install as well; otherwise the files are only downloaded.
+    install: bool,
+    #[serde(default)]
+    insecure_tls: bool,
+    #[serde(default)]
+    sealed_password: Option<String>,
+    #[serde(skip)]
+    password: Option<String>,
+    links: Vec<Link>,
+    units: Vec<Unit>,
+    /// The downloads were sorted into units.
+    #[serde(default)]
+    planned: bool,
+    /// Nothing is started any more until a retry.
+    #[serde(default)]
+    stopped: bool,
+    /// What the list as a whole failed with.
+    code: Option<String>,
+}
+
+impl List {
+    fn link(&mut self, id: &str) -> Option<&mut Link> {
+        self.links.iter_mut().find(|l| l.id == id)
+    }
+
+    fn unit(&mut self, id: &str) -> Option<&mut Unit> {
+        self.units.iter_mut().find(|u| u.id == id)
+    }
+
+    fn next(&mut self) -> Next {
+        if self.stopped {
+            return Next::End;
+        }
+        if let Some(l) = self.links.iter().find(|l| l.status == Status::Waiting) {
+            return Next::Link(l.id.clone());
+        }
+        // An archive with a part missing is not half unpacked: someone retries the part, or
+        // cancels it.
+        let failed = self.links.iter().any(|l| l.status == Status::Failed);
+        if failed || !self.links.iter().any(|l| l.status == Status::Done) || !self.install {
+            return Next::End;
+        }
+        if !self.planned {
+            return Next::Plan;
+        }
+        self.units
+            .iter()
+            .find(|u| u.status == Status::Waiting)
+            .map_or(Next::End, |u| Next::Unit(u.id.clone()))
+    }
+
+    /// Sorts what was downloaded into archives and loose packages. Again after a retried link:
+    /// what is there stays.
+    fn plan(&mut self) {
+        self.planned = true;
+        let done: Vec<String> = self
+            .links
+            .iter()
+            .filter(|l| l.status == Status::Done)
+            .filter_map(|l| l.path.clone())
+            .collect();
+        let mut loose: Vec<Package> = Vec::new();
+        for path in done {
+            let known = self.units.iter().any(|u| {
+                u.archive.as_deref() == Some(&path) || u.packages.iter().any(|p| p.entry == path)
+            }) || loose.iter().any(|p| p.entry == path);
+            if known {
+                continue;
+            }
+            let lower = path.to_ascii_lowercase();
+            if lower.ends_with(".pkg") || lower.ends_with(".fpkg") {
+                loose.push(Package {
+                    entry: path,
+                    ..Package::default()
+                });
+            } else if is_first_volume(&path) {
+                self.units.push(Unit {
+                    id: new_id(),
+                    dest: Some(format!("{LIBRARY}/{}", folder_name(&path))),
+                    archive: Some(path),
+                    ..Unit::default()
+                });
+            }
+        }
+        if !loose.is_empty() {
+            self.units.push(Unit {
+                id: new_id(),
+                packages: loose,
+                ..Unit::default()
+            });
+        }
+        self.code = self.units.is_empty().then(|| "no_first_part".to_string());
+    }
+
+    /// Whether a driver still has something to do here. One that waits for another list's download
+    /// to end does not notice a cancel before that.
+    fn busy(&self, driven: bool) -> bool {
+        driven
+            && !(self.stopped
+                && self.links.iter().all(|l| l.status != Status::Running)
+                && self.units.iter().all(|u| u.status != Status::Running))
+    }
+
+    fn state(&self, active: bool, waits: bool) -> &'static str {
+        let statuses = || {
+            let links = self.links.iter().map(|l| l.status);
+            links.chain(self.units.iter().map(|u| u.status))
+        };
+        let any = |s| statuses().any(|x| x == s);
+        if active {
+            return if waits { "waiting_console" } else { "running" };
+        }
+        if any(Status::NeedsPassword) && !self.stopped {
+            "needs_password"
+        } else if any(Status::Failed) || self.code.is_some() {
+            "failed"
+        } else if self.stopped || !any(Status::Done) {
+            "cancelled"
+        } else {
+            "done"
+        }
+    }
+
+    fn view(&self, active: bool, waits: bool) -> Value {
+        let links: Vec<Value> = self
+            .links
+            .iter()
+            .map(|l| {
+                json!({
+                    "id": l.id, "name": l.path.as_deref().map(leaf), "path": l.path,
+                    "status": l.status, "written": l.written, "total": l.total, "error": l.error,
+                })
+            })
+            .collect();
+        let units: Vec<Value> = self
+            .units
+            .iter()
+            .map(|u| {
+                let packages: Vec<Value> = u
+                    .packages
+                    .iter()
+                    .map(|p| {
+                        json!({ "name": leaf(&p.entry), "status": p.status, "message": p.message })
+                    })
+                    .collect();
+                json!({
+                    "id": u.id, "name": u.archive.as_deref().map(leaf), "status": u.status,
+                    "stage": u.stage, "dest": u.dest, "done_bytes": u.done_bytes,
+                    "total_bytes": u.total_bytes, "packages": packages, "error": u.error,
+                    "code": u.code,
+                })
+            })
+            .collect();
+        let first = self
+            .links
+            .iter()
+            .filter(|l| l.status == Status::Done)
+            .filter_map(|l| l.path.as_deref())
+            .find(|p| is_first_volume(p));
+        json!({
+            "id": self.id, "console": self.console, "added_at_ms": self.added_at_ms,
+            "install": self.install, "state": self.state(active, waits), "active": active,
+            "code": self.code, "links": links, "units": units, "first_archive": first,
+        })
+    }
+}
+
+enum Next {
+    Link(String),
+    Plan,
+    Unit(String),
+    End,
+}
+
+/// Why an archive or its packages went no further.
+enum Halt {
+    Cancelled,
+    Password(String),
+    Failed(&'static str, String),
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+fn leaf(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A file an unpack can start from: a ZIP, a 7z, and the first (or only) part of a RAR.
+fn is_first_volume(path: &str) -> bool {
+    let name = leaf(path).to_ascii_lowercase();
+    let Some(stem) = name.strip_suffix(".rar") else {
+        return name.ends_with(".zip") || name.ends_with(".7z");
+    };
+    let part = stem.rsplit_once(".part").and_then(|(_, n)| {
+        (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.trim_start_matches('0'))
+    });
+    part.is_none_or(|n| n == "1")
+}
+
+/// The console folder of an archive: a name the card's search for leftovers knows
+/// (`rar_…`, client/src/state/rarPackages.ts), with an ending of its own so no other run's files
+/// are ever in it.
+fn folder_name(archive: &str) -> String {
+    let name = leaf(archive);
+    let (stem, kind) = name.rsplit_once('.').unwrap_or((name, "rar"));
+    let stem = match stem.to_ascii_lowercase().rfind(".part") {
+        Some(at) if kind.eq_ignore_ascii_case("rar") => stem.get(..at).unwrap_or(stem),
+        _ => stem,
+    };
+    let clean: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    let kind = kind.to_ascii_lowercase();
+    format!("{kind}_{}_{}", clean.trim_matches('_'), &new_id()[..8])
+}
+
+/// `text` without the link or what it is made of: an HTTP library's error can quote it, or the
+/// address a redirect led to.
+fn scrub(text: &str, url: &str) -> String {
+    let mut out = text.replace(url, "the link");
+    if let Some((_, query)) = url.split_once('?') {
+        if query.len() > 3 {
+            out = out.replace(query, "…");
+        }
+    }
+    out.split(' ')
+        .map(|word| match word.find("://") {
+            Some(at) => {
+                let host = word[at + 3..].split(['/', '?']).next().unwrap_or("");
+                let host = host.rsplit('@').next().unwrap_or("");
+                host.trim_matches(['"', '\'', '(', ')', ':']).to_string()
+            }
+            None => word.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn error_of(reply: &Value, status: StatusCode) -> String {
+    reply["error"]
+        .as_str()
+        .map_or_else(|| format!("the engine answered {status}"), str::to_string)
+}
+
+/// A RAR's password problem, from the words of an error or an unpack's reason.
+fn password_code(text: &str) -> Option<String> {
+    ["rar_password_required", "rar_password_wrong"]
+        .into_iter()
+        .find(|code| text.contains(code))
+        .map(str::to_string)
+}
+
+#[derive(Default)]
+struct Book {
+    lists: Vec<List>,
+    /// Lists with a driver.
+    drivers: HashSet<String>,
+    /// Lists whose driver waits for the console.
+    waits: HashSet<String>,
+}
+
+impl Book {
+    fn list(&mut self, id: &str) -> Option<&mut List> {
+        self.lists.iter_mut().find(|l| l.id == id)
+    }
+
+    fn view(&self, list: &List) -> Value {
+        list.view(
+            list.busy(self.drivers.contains(&list.id)),
+            self.waits.contains(&list.id),
+        )
+    }
+}
+
+struct Inner {
+    path: Option<PathBuf>,
+    key: Option<[u8; 32]>,
+    book: Mutex<Book>,
+    queue: QueueState,
+    /// One download at a time, whoever's list it is.
+    download: tokio::sync::Mutex<()>,
+    saving: Mutex<()>,
+}
+
+/// The lists. Cheap to clone.
+#[derive(Clone)]
+pub struct ArchiveLinks(Arc<Inner>);
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    version: u32,
+    lists: Vec<List>,
+}
+
+impl ArchiveLinks {
+    /// `path`: where the lists are kept; `None` keeps them in memory only.
+    pub(crate) fn new(path: Option<PathBuf>, queue: QueueState) -> Self {
+        let key = path.as_ref().and_then(|p| {
+            load_or_create_key(&p.with_file_name("connections.key"))
+                .map_err(|e| crate::log_warn!("archive links: not kept over a restart: {e}"))
+                .ok()
+        });
+        let mut lists = path
+            .as_ref()
+            .and_then(|p| crate::state_io::read_json::<Stored>("archive links", p))
+            .map(|s| s.lists)
+            .unwrap_or_default();
+        let open = |sealed: &Option<String>| {
+            let bytes = open_sealed(key.as_ref()?, sealed.as_ref()?)?;
+            String::from_utf8(bytes).ok()
+        };
+        for list in &mut lists {
+            list.password = open(&list.sealed_password);
+            for link in &mut list.links {
+                link.url = open(&link.sealed);
+                if link.status == Status::Running {
+                    link.status = Status::Waiting;
+                }
+            }
+            for unit in &mut list.units {
+                if unit.status == Status::Running {
+                    unit.status = Status::Waiting;
+                }
+            }
+        }
+        Self(Arc::new(Inner {
+            path,
+            key,
+            book: Mutex::new(Book {
+                lists,
+                ..Book::default()
+            }),
+            queue,
+            download: tokio::sync::Mutex::new(()),
+            saving: Mutex::new(()),
+        }))
+    }
+
+    /// The lists of the running engine.
+    pub fn from_env(queue: QueueState) -> Self {
+        // A test must never read or write the user's lists: tests name their own file.
+        let path = if cfg!(test) {
+            None
+        } else {
+            ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE))
+        };
+        Self::new(path, queue)
+    }
+
+    /// Goes on with every list that has something left to do.
+    pub(crate) fn start(&self) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let ids: Vec<String> = self.book().lists.iter().map(|l| l.id.clone()).collect();
+        for id in ids {
+            self.kick(&id);
+        }
+    }
+
+    fn book(&self) -> MutexGuard<'_, Book> {
+        self.0.book.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a list is being worked on.
+    pub(crate) fn active(&self) -> bool {
+        let book = self.book();
+        book.lists
+            .iter()
+            .any(|l| l.busy(book.drivers.contains(&l.id)))
+    }
+
+    /// The downloaded files a list still needs.
+    pub(crate) fn wanted_files(&self) -> Vec<String> {
+        let book = self.book();
+        let unfinished = book.lists.iter().filter(|l| {
+            let state = l.state(book.drivers.contains(&l.id), false);
+            l.install && !matches!(state, "done" | "cancelled")
+        });
+        unfinished
+            .flat_map(|l| l.links.iter().filter_map(|k| k.path.clone()))
+            .collect()
+    }
+
+    /// The unpacked packages on the console at `console` that a list still has to install.
+    pub(crate) fn wanted_on_console(&self, console: &str) -> Vec<String> {
+        let book = self.book();
+        let mut out = Vec::new();
+        for list in &book.lists {
+            if crate::helper_stop::console_key(&list.console) != console {
+                continue;
+            }
+            for unit in &list.units {
+                if matches!(unit.status, Status::Done | Status::Cancelled) {
+                    continue;
+                }
+                let Some(dest) = &unit.dest else { continue };
+                out.push(dest.clone());
+                out.extend(unit.packages.iter().map(|p| format!("{dest}/{}", p.entry)));
+            }
+        }
+        out
+    }
+
+    /// The console at `from` answers at `to` now (proved by the queue's `moved` route).
+    pub(crate) async fn follow_console(&self, from: &str, to: &str, addr: &str) {
+        for list in &mut self.book().lists {
+            if list.console == from {
+                list.console = to.to_string();
+                list.addr = addr.to_string();
+            }
+        }
+        self.save().await;
+    }
+
+    async fn save(&self) {
+        let links = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let inner = &links.0;
+            let Some(path) = &inner.path else { return };
+            // Taken before the lists are read: the last save has the newest state.
+            let _one = inner.saving.lock().unwrap_or_else(|e| e.into_inner());
+            let stored = Stored {
+                version: 1,
+                lists: links.book().lists.clone(),
+            };
+            let written = serde_json::to_vec_pretty(&stored)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| replace_private(path, &bytes));
+            if let Err(e) = written {
+                crate::log_warn!("archive links: {e}");
+            }
+        })
+        .await;
+    }
+
+    fn seal(&self, plain: &str) -> Option<String> {
+        seal(self.0.key.as_ref()?, plain.as_bytes()).ok()
+    }
+
+    fn kick(&self, id: &str) {
+        {
+            let mut book = self.book();
+            let more = book
+                .list(id)
+                .is_some_and(|l| !matches!(l.next(), Next::End));
+            if !more || !book.drivers.insert(id.to_string()) {
+                return;
+            }
+        }
+        let driver = Driver {
+            links: self.clone(),
+            id: id.to_string(),
+            finished: AtomicBool::new(false),
+        };
+        tokio::spawn(async move { driver.drive().await });
+    }
+}
+
+/// Works through one list. One that does not reach its end (a panic) gives the list up when it is
+/// dropped; one that did gave it up in [`Self::drive`], and a new driver may own the list by now.
+struct Driver {
+    links: ArchiveLinks,
+    id: String,
+    finished: AtomicBool,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        if self.finished.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut book = self.links.book();
+        book.drivers.remove(&self.id);
+        book.waits.remove(&self.id);
+    }
+}
+
+impl Driver {
+    async fn drive(&self) {
+        loop {
+            let next = {
+                let mut book = self.links.book();
+                let next = book.list(&self.id).map_or(Next::End, List::next);
+                if matches!(next, Next::End) {
+                    // Under the lock: a retry from now on starts a new driver.
+                    book.drivers.remove(&self.id);
+                    book.waits.remove(&self.id);
+                    self.finished.store(true, Ordering::Relaxed);
+                }
+                next
+            };
+            match next {
+                Next::End => break,
+                Next::Link(link) => self.download(&link).await,
+                Next::Plan => {
+                    self.with_list(List::plan);
+                }
+                Next::Unit(unit) => self.run_unit(&unit).await,
+            }
+            self.links.save().await;
+        }
+        self.links.save().await;
+    }
+
+    fn with_list<T>(&self, f: impl FnOnce(&mut List) -> T) -> Option<T> {
+        self.links.book().list(&self.id).map(f)
+    }
+
+    fn with_unit<T>(&self, unit: &str, f: impl FnOnce(&mut Unit) -> T) -> Option<T> {
+        self.with_list(|l| l.unit(unit).map(f)).flatten()
+    }
+
+    fn with_link<T>(&self, link: &str, f: impl FnOnce(&mut Link) -> T) -> Option<T> {
+        self.with_list(|l| l.link(link).map(f)).flatten()
+    }
+
+    fn tick(&self) -> Duration {
+        self.links.0.queue.tick()
+    }
+
+    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.links.0.queue.call(method, path, body.as_ref()).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call(Method::POST, path, Some(body)).await
+    }
+
+    // ── Downloads ────────────────────────────────────────────────────────────
+
+    async fn download(&self, link: &str) {
+        let _turn = self.links.0.download.lock().await;
+        let mut error = String::new();
+        for attempt in 0..TRIES {
+            if attempt > 0 {
+                for _ in 0..RETRY_TICKS {
+                    if self.link_cancelled(link) {
+                        break;
+                    }
+                    tokio::time::sleep(self.tick()).await;
+                }
+            }
+            if self.link_cancelled(link) {
+                self.end_link(link, Status::Cancelled, None);
+                return;
+            }
+            match self.try_download(link).await {
+                Ok(status) => return self.end_link(link, status, None),
+                Err((e, again)) => {
+                    error = e;
+                    if !again {
+                        break;
+                    }
+                }
+            }
+        }
+        self.end_link(link, Status::Failed, Some(error));
+    }
+
+    /// Cancelled, or no longer waiting for this download at all.
+    fn link_cancelled(&self, link: &str) -> bool {
+        self.with_link(link, |l| {
+            l.cancel || !matches!(l.status, Status::Waiting | Status::Running)
+        })
+        .unwrap_or(true)
+    }
+
+    fn end_link(&self, link: &str, status: Status, error: Option<String>) {
+        self.with_link(link, |l| {
+            l.status = status;
+            l.error = error;
+            l.cancel = false;
+        });
+    }
+
+    /// One try. `Err`: what went wrong, and whether trying again can help.
+    async fn try_download(&self, link: &str) -> Result<Status, (String, bool)> {
+        let insecure = self.with_list(|l| l.insecure_tls).unwrap_or(false);
+        let url = self.with_link(link, |l| {
+            l.status = Status::Running;
+            l.url.clone()
+        });
+        let Some(url) = url.flatten() else {
+            return Err((
+                "The link was not kept over a restart. Add it again.".to_string(),
+                false,
+            ));
+        };
+        let start = json!({ "url": url, "insecure_tls": insecure, "keep_name": true });
+        let (status, reply) = self.post("/api/pkg/remote/download/start", start).await;
+        let Some(id) = reply["download_id"].as_str().map(str::to_string) else {
+            // A file of that name but another size, or no room: the same again next time.
+            let again = !matches!(
+                status,
+                StatusCode::CONFLICT | StatusCode::INSUFFICIENT_STORAGE
+            );
+            return Err((scrub(&error_of(&reply, status), &url), again));
+        };
+        let look = format!(
+            "/api/pkg/remote/download/status?id={}",
+            encode_component(&id)
+        );
+        let mut cancel_sent = false;
+        let mut saved = false;
+        loop {
+            let (status, now) = self.call(Method::GET, &look, None).await;
+            if !status.is_success() {
+                return Err((scrub(&error_of(&now, status), &url), true));
+            }
+            let cancel = self.with_link(link, |l| {
+                l.path = now["path"].as_str().map(str::to_string);
+                l.written = now["written"].as_u64().unwrap_or(0);
+                l.total = now["total"].as_u64().unwrap_or(0);
+                l.cancel
+            });
+            if !std::mem::replace(&mut saved, true) {
+                self.links.save().await;
+            }
+            if now["done"] == true {
+                return Ok(Status::Done);
+            }
+            if let Some(e) = now["error"].as_str() {
+                return Err((scrub(e, &url), true));
+            }
+            if now["cancelled"] == true {
+                return Ok(Status::Cancelled);
+            }
+            if cancel.unwrap_or(true) && !std::mem::replace(&mut cancel_sent, true) {
+                self.post("/api/pkg/remote/download/cancel", json!({ "id": id }))
+                    .await;
+            }
+            tokio::time::sleep(self.tick()).await;
+        }
+    }
+
+    // ── Archives and packages ────────────────────────────────────────────────
+
+    async fn run_unit(&self, unit: &str) {
+        self.with_unit(unit, |u| {
+            u.status = Status::Running;
+            u.error = None;
+            u.code = None;
+        });
+        let ended = self.unit_steps(unit).await;
+        self.links.book().waits.remove(&self.id);
+        self.with_unit(unit, |u| {
+            u.cancel = false;
+            (u.status, u.code, u.error) = match ended {
+                Ok(()) => (Status::Done, None, None),
+                Err(Halt::Cancelled) => (Status::Cancelled, None, None),
+                Err(Halt::Password(code)) => (Status::NeedsPassword, Some(code), None),
+                Err(Halt::Failed(code, e)) => (Status::Failed, Some(code.to_string()), Some(e)),
+            };
+        });
+    }
+
+    async fn unit_steps(&self, unit: &str) -> Result<(), Halt> {
+        let u = self.snapshot(unit)?;
+        if let (Some(archive), false) = (&u.archive, u.unpacked) {
+            self.unpack(unit, &u, archive).await?;
+        }
+        if !self.snapshot(unit)?.checked {
+            self.check_packages(unit).await?;
+        }
+        self.install_all(unit).await
+    }
+
+    /// The unit as it is now, unless someone stopped it.
+    fn snapshot(&self, unit: &str) -> Result<Unit, Halt> {
+        self.with_unit(unit, |u| u.clone())
+            .filter(|u| !u.cancel)
+            .ok_or(Halt::Cancelled)
+    }
+
+    fn addr(&self) -> String {
+        self.with_list(|l| l.addr.clone()).unwrap_or_default()
+    }
+
+    /// Returns once the console's helper answers. A console that is off is waited for.
+    async fn console_there(&self, unit: &str) -> Result<(), Halt> {
+        loop {
+            self.snapshot(unit)?;
+            let there = self.links.0.queue.console_answers(&self.addr()).await;
+            {
+                let mut book = self.links.book();
+                if there {
+                    book.waits.remove(&self.id);
+                } else {
+                    book.waits.insert(self.id.clone());
+                }
+            }
+            if there {
+                return Ok(());
+            }
+            tokio::time::sleep(self.tick()).await;
+        }
+    }
+
+    async fn unpack(&self, unit: &str, u: &Unit, archive: &str) -> Result<(), Halt> {
+        self.with_unit(unit, |u| u.stage = "unpack".to_string());
+        let password = self.with_list(|l| l.password.clone()).flatten();
+        if u.packages.is_empty() {
+            let body = json!({ "archive_path": archive, "password": password });
+            let (status, reply) = self.post("/api/rar/packages", body).await;
+            if !status.is_success() {
+                let e = error_of(&reply, status);
+                return Err(match password_code(&e) {
+                    Some(code) => Halt::Password(code),
+                    None => Halt::Failed("not_readable", e),
+                });
+            }
+            let packages: Vec<Package> = reply["packages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| {
+                    Some(Package {
+                        entry: p["path"].as_str()?.to_string(),
+                        size: p["size"].as_u64().unwrap_or(0),
+                        ..Package::default()
+                    })
+                })
+                .collect();
+            if packages.is_empty() {
+                let e = "That archive has no .pkg files in it.".to_string();
+                return Err(Halt::Failed("no_packages", e));
+            }
+            self.with_unit(unit, |u| u.packages = packages);
+        }
+        let dest = u.dest.clone().unwrap_or_default();
+        for _ in 0..=RESUMES {
+            let queued = self.snapshot(unit)?.queue_item;
+            let item = match queued {
+                Some(item) => item,
+                None => {
+                    self.console_there(unit).await?;
+                    self.queue_unpack(unit, archive, &dest, &password).await?
+                }
+            };
+            let state = self.follow(unit, &item).await?;
+            match state["status"].as_str().unwrap_or("") {
+                "done" => {
+                    self.with_unit(unit, |u| {
+                        u.unpacked = true;
+                        u.queue_item = None;
+                    });
+                    self.links.save().await;
+                    return Ok(());
+                }
+                // The engine stopped, or lost the job: what arrived stays, and the same item goes
+                // on. One whose password was not kept is added again.
+                "interrupted" => {
+                    let go_on = format!("/api/queue/{item}/resume");
+                    if !self.post(&go_on, json!({})).await.0.is_success() {
+                        self.drop_item(&item).await;
+                        self.with_unit(unit, |u| u.queue_item = None);
+                    }
+                }
+                _ => {
+                    let code = state["code"].as_str().unwrap_or("");
+                    let e = state["error"].as_str().unwrap_or("The unpack failed.");
+                    return Err(match password_code(code).or_else(|| password_code(e)) {
+                        Some(code) => {
+                            self.drop_item(&item).await;
+                            self.with_unit(unit, |u| u.queue_item = None);
+                            Halt::Password(code)
+                        }
+                        None => Halt::Failed("unpack_failed", e.to_string()),
+                    });
+                }
+            }
+        }
+        let e = "The unpack stopped again and again.".to_string();
+        Err(Halt::Failed("unpack_failed", e))
+    }
+
+    /// Makes the folder on the console and puts the unpack on its queue.
+    async fn queue_unpack(
+        &self,
+        unit: &str,
+        archive: &str,
+        dest: &str,
+        password: &Option<String>,
+    ) -> Result<String, Halt> {
+        let addr = self.addr();
+        let u = self.snapshot(unit)?;
+        // Only before the first byte: later, what is there already counts as used.
+        if u.tx_id.is_none() {
+            let need: u64 = u.packages.iter().map(|p| p.size).sum();
+            if let Some(room) = self.internal_room(&addr).await.filter(|room| *room < need) {
+                return Err(Halt::Failed(
+                    "no_space",
+                    format!(
+                        "Not enough space on the PS5: needs {}, {} free.",
+                        ps5upload_core::units::iec_bytes(need),
+                        ps5upload_core::units::iec_bytes(room)
+                    ),
+                ));
+            }
+        }
+        for dir in ["/user/data/ps5upload", LIBRARY, dest] {
+            let body = json!({ "addr": addr, "path": dir });
+            self.post("/api/ps5/fs/mkdir", body).await;
+        }
+        let tx_id = u.tx_id.unwrap_or_else(new_id);
+        let lower = archive.to_ascii_lowercase();
+        let (kind, field) = if lower.ends_with(".zip") {
+            ("upload_zip", "zip_path")
+        } else if lower.ends_with(".7z") {
+            ("upload_7z", "archive_path")
+        } else {
+            ("upload_rar", "archive_path")
+        };
+        let mut request = json!({
+            "dest_root": dest, "tx_id": tx_id,
+            "excludes": [crate::RAR_PKG_ALLOW, crate::RAR_FPKG_ALLOW],
+        });
+        request[field] = json!(archive);
+        if let (Some(password), "upload_rar") = (password, kind) {
+            request["password"] = json!(password);
+        }
+        let item = self.enqueue(kind, request, leaf(archive)).await?;
+        self.with_unit(unit, |u| {
+            u.tx_id = Some(tx_id);
+            u.queue_item = Some(item.clone());
+        });
+        self.links.save().await;
+        Ok(item)
+    }
+
+    async fn enqueue(&self, kind: &str, request: Value, label: &str) -> Result<String, Halt> {
+        let body = json!({
+            "console": self.addr(), "kind": kind, "label": label, "request": request,
+        });
+        let (status, reply) = self.post("/api/queue", body).await;
+        reply["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| Halt::Failed("not_queued", error_of(&reply, status)))
+    }
+
+    async fn drop_item(&self, item: &str) -> bool {
+        let path = format!("/api/queue/{item}/remove");
+        let (status, _) = self.post(&path, json!({ "cancel": true })).await;
+        status.is_success()
+    }
+
+    /// Bytes internal storage takes; `None` when it can't be read (then nothing is refused).
+    async fn internal_room(&self, addr: &str) -> Option<u64> {
+        let path = format!("/api/ps5/volumes?addr={}", encode_component(addr));
+        let (_, reply) = self.call(Method::GET, &path, None).await;
+        let volumes = reply["volumes"].as_array()?;
+        let internal = ["/user", "/data"].into_iter().find_map(|want| {
+            volumes
+                .iter()
+                .find(|v| v["path"] == want && v["is_placeholder"] != true)
+        })?;
+        internal["allocatable_bytes"]
+            .as_u64()
+            .or_else(|| internal["free_bytes"].as_u64())
+    }
+
+    /// Follows a queue item to its end: its last state, unless it was cancelled or taken off the
+    /// queue. A cancel of the unit takes it off; a running install goes on, as the PS5 does.
+    async fn follow(&self, unit: &str, item: &str) -> Result<Value, Halt> {
+        let path = format!("/api/queue/{item}");
+        let mut asked = false;
+        loop {
+            let (status, state) = self.call(Method::GET, &path, None).await;
+            if status == StatusCode::NOT_FOUND || state["status"] == "cancelled" {
+                return Err(Halt::Cancelled);
+            }
+            if matches!(
+                state["status"].as_str(),
+                Some("done" | "failed" | "interrupted")
+            ) {
+                return Ok(state);
+            }
+            let waits = self.waits_for_console(&state).await;
+            let cancel = {
+                let mut book = self.links.book();
+                if waits {
+                    book.waits.insert(self.id.clone());
+                } else {
+                    book.waits.remove(&self.id);
+                }
+                book.list(&self.id)
+                    .and_then(|l| l.unit(unit))
+                    .is_none_or(|u| {
+                        u.done_bytes = state["progress"]["bytes_sent"].as_u64().unwrap_or(0);
+                        u.total_bytes = state["progress"]["total_bytes"].as_u64().unwrap_or(0);
+                        u.cancel
+                    })
+            };
+            if cancel && !std::mem::replace(&mut asked, true) {
+                self.drop_item(item).await;
+            }
+            tokio::time::sleep(self.tick()).await;
+        }
+    }
+
+    /// The queue holds the item because the console does not answer.
+    async fn waits_for_console(&self, state: &Value) -> bool {
+        if state["status"] != "queued" {
+            return false;
+        }
+        let path = format!("/api/queue?console={}", encode_component(&self.addr()));
+        let (_, line) = self.call(Method::GET, &path, None).await;
+        line["consoles"][0]["waiting_for"] == "console"
+    }
+
+    /// Reads what each package is, for the order: the game, then its update, then add-ons.
+    async fn check_packages(&self, unit: &str) -> Result<(), Halt> {
+        self.with_unit(unit, |u| u.stage = "check".to_string());
+        let u = self.snapshot(unit)?;
+        let mut packages = u.packages.clone();
+        let mut ids: Vec<String> = Vec::new();
+        for p in &mut packages {
+            // Installed before a retry: its file is not needed any more.
+            if p.status != Status::Waiting {
+                ids.push(String::new());
+                continue;
+            }
+            let found = match &u.dest {
+                Some(dest) => self.probe(unit, &format!("{dest}/{}", p.entry)).await?,
+                None => probe_here(p.entry.clone()).await,
+            };
+            let what = found.unwrap_or_else(|e| {
+                p.status = Status::Failed;
+                p.unreadable = true;
+                p.message = Some(format!("Not a readable package ({e})."));
+                Value::Null
+            });
+            let text = |name: &str| what[name].as_str().unwrap_or("").to_string();
+            p.title_id = text("title_id");
+            p.app_ver = text("app_ver");
+            p.tier = match what["category"].as_str() {
+                Some("gp") => 1,
+                Some("ac") => 2,
+                _ => 0,
+            };
+            ids.push(text("content_id"));
+        }
+        // `Game_sc.pkg` is the end of the set `Game_0.pkg` starts, and goes in with it.
+        let names: Vec<(String, String)> = packages
+            .iter()
+            .map(|p| p.entry.to_ascii_lowercase())
+            .zip(ids)
+            .collect();
+        let ends_a_set = |entry: &str| {
+            let entry = entry.to_ascii_lowercase();
+            let id = names.iter().find(|(n, _)| *n == entry).map(|(_, id)| id);
+            entry.strip_suffix("_sc.pkg").is_some_and(|stem| {
+                let first = format!("{stem}_0.pkg");
+                names
+                    .iter()
+                    .any(|(n, other)| *n == first && !other.is_empty() && Some(other) == id)
+            })
+        };
+        packages.retain(|p| !ends_a_set(&p.entry));
+        packages.sort_by(|a, b| {
+            (a.tier, &a.title_id, version(&a.app_ver), &a.entry).cmp(&(
+                b.tier,
+                &b.title_id,
+                version(&b.app_ver),
+                &b.entry,
+            ))
+        });
+        self.with_unit(unit, |u| {
+            u.packages = packages;
+            u.checked = true;
+        });
+        self.links.save().await;
+        Ok(())
+    }
+
+    /// What a package on the console is. It going away meanwhile is waited out.
+    async fn probe(&self, unit: &str, path: &str) -> Result<Result<Value, String>, Halt> {
+        loop {
+            self.console_there(unit).await?;
+            let addr = self.addr();
+            let body = json!({ "host": addr, "path": path });
+            let (status, reply) = self.post("/api/pkg/console-probe", body).await;
+            if status.is_success() {
+                return Ok(Ok(reply));
+            }
+            if self.links.0.queue.console_answers(&addr).await {
+                return Ok(Err(error_of(&reply, status)));
+            }
+        }
+    }
+
+    async fn install_all(&self, unit: &str) -> Result<(), Halt> {
+        self.with_unit(unit, |u| u.stage = "install".to_string());
+        let count = self.snapshot(unit)?.packages.len();
+        for at in 0..count {
+            let u = self.snapshot(unit)?;
+            let p = &u.packages[at];
+            if !matches!(p.status, Status::Waiting | Status::Running) {
+                continue;
+            }
+            let base_failed = p.tier > 0
+                && !p.title_id.is_empty()
+                && self
+                    .with_list(|l| {
+                        l.units.iter().flat_map(|u| &u.packages).any(|b| {
+                            b.tier == 0 && b.title_id == p.title_id && b.status == Status::Failed
+                        })
+                    })
+                    .unwrap_or(false);
+            if base_failed {
+                let why = format!(
+                    "Skipped: the game {} did not install, and an update or DLC cannot go on \
+                     without it.",
+                    p.title_id
+                );
+                self.set_package(unit, at, Status::Failed, Some(why));
+                continue;
+            }
+            let item = match &p.queue_item {
+                Some(item) => item.clone(),
+                None => {
+                    let source = match &u.dest {
+                        Some(dest) => json!({ "console_path": format!("{dest}/{}", p.entry) }),
+                        None => json!({ "host_file": p.entry }),
+                    };
+                    let request = json!({ "source": source });
+                    let item = self.enqueue("install", request, leaf(&p.entry)).await?;
+                    self.with_unit(unit, |u| {
+                        u.packages[at].queue_item = Some(item.clone());
+                        u.packages[at].status = Status::Running;
+                    });
+                    self.links.save().await;
+                    item
+                }
+            };
+            let end = match self.follow(unit, &item).await {
+                Ok(end) => end,
+                Err(halt) => {
+                    self.set_package(unit, at, Status::Cancelled, None);
+                    return Err(halt);
+                }
+            };
+            let installed = matches!(
+                end["verdict"].as_str(),
+                Some("installed" | "may_not_launch")
+            );
+            let said = |name: &str| end[name].as_str().map(str::to_string);
+            let (status, message) = match end["status"].as_str() {
+                Some("done") if installed => (Status::Done, None),
+                Some("done") => (Status::Unverified, said("hint")),
+                _ => (Status::Failed, said("error")),
+            };
+            self.set_package(unit, at, status, message);
+            self.links.save().await;
+        }
+        let u = self.snapshot(unit)?;
+        if let Some(bad) = u.packages.iter().find(|p| p.status == Status::Failed) {
+            let why = bad.message.clone().unwrap_or_default();
+            return Err(Halt::Failed("not_installed", why));
+        }
+        // An unconfirmed install may still read its file: the folder stays, for the card to offer.
+        if u.packages.iter().all(|p| p.status == Status::Done) {
+            self.remove_unpacked(&u).await;
+        }
+        Ok(())
+    }
+
+    fn set_package(&self, unit: &str, at: usize, status: Status, message: Option<String>) {
+        self.with_unit(unit, |u| {
+            if let Some(p) = u.packages.get_mut(at) {
+                p.status = status;
+                p.message = message;
+            }
+        });
+    }
+
+    async fn remove_unpacked(&self, u: &Unit) {
+        let Some(dest) = u.dest.as_deref().filter(|d| {
+            d.strip_prefix(LIBRARY)
+                .and_then(|r| r.strip_prefix('/'))
+                .is_some_and(|name| !name.is_empty() && !name.contains(['/', '\\']) && name != "..")
+        }) else {
+            return;
+        };
+        // Right after an install the PS5 can hold a file for a moment.
+        for _ in 0..3 {
+            let body = json!({ "addr": self.addr(), "path": dest });
+            if self.post("/api/ps5/fs/delete", body).await.0.is_success() {
+                return;
+            }
+            tokio::time::sleep(self.tick()).await;
+        }
+        crate::log_warn!("archive links: could not delete {dest} on the PS5");
+    }
+}
+
+/// What a package on this computer is, in the words of the console's probe.
+async fn probe_here(path: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        ps5upload_pkg::parse_pkg(std::path::Path::new(&path))
+            .map(|m| {
+                json!({
+                    "title_id": m.title_id, "app_ver": m.app_ver, "category": m.category,
+                    "content_id": m.content_id,
+                })
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .unwrap_or_else(|e| Err(e.to_string()))
+}
+
+fn version(text: &str) -> Vec<u32> {
+    text.split('.').map(|n| n.parse().unwrap_or(0)).collect()
+}
+
+// ─── Routes ──────────────────────────────────────────────────────────────────
+
+fn no_such_list() -> Response {
+    fail(StatusCode::NOT_FOUND, "not_found", "no such list or entry")
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    #[serde(default, alias = "addr", alias = "host")]
+    console: Option<String>,
+}
+
+/// GET /api/archive-links?console= — the lists of one console, or of all: `{lists}`, each `{id,
+/// console, added_at_ms, install, state, active, code?, first_archive?, links, units}`. `state` is
+/// `running`, `waiting_console`, `needs_password`, `failed`, `cancelled` or `done`. A link is `{id,
+/// name?, path?, status, written, total, error?}`: the address itself is never given out. A unit is
+/// an archive (or the packages that came as links of their own, without a name): `{id, name?, status,
+/// stage, dest?, done_bytes, total_bytes, packages: [{name, status, message?}], error?, code?}`.
+async fn list_handler(
+    State(links): State<ArchiveLinks>,
+    Query(q): Query<ListQuery>,
+) -> Json<Value> {
+    let wanted = q
+        .console
+        .filter(|c| !c.trim().is_empty())
+        .and_then(|c| named_console(Some(c)))
+        .map(|(_, key)| key);
+    let book = links.book();
+    let lists: Vec<Value> = book
+        .lists
+        .iter()
+        .filter(|l| wanted.as_ref().is_none_or(|key| l.console == *key))
+        .map(|l| book.view(l))
+        .collect();
+    Json(json!({ "lists": lists }))
+}
+
+#[derive(Deserialize)]
+struct AddBody {
+    #[serde(default, alias = "addr", alias = "host")]
+    console: Option<String>,
+    links: Vec<String>,
+    /// Unpack and install as well.
+    #[serde(default)]
+    install: bool,
+    #[serde(default)]
+    insecure_tls: bool,
+    /// A RAR's password.
+    #[serde(default)]
+    password: Option<String>,
+}
+
+/// POST /api/archive-links {console, links, install?, insecure_tls?, password?} — a new list. 201
+/// with it. The engine downloads the links one after another and, with `install`, unpacks and
+/// installs what they hold, waiting for the console when it is off.
+async fn add_handler(State(links): State<ArchiveLinks>, Json(body): Json<AddBody>) -> Response {
+    let Some((addr, console)) = named_console(body.console) else {
+        return no_console();
+    };
+    let urls: Vec<String> = body.links.iter().map(|l| l.trim().to_string()).collect();
+    if urls.is_empty() || urls.len() > MAX_LINKS {
+        let e = format!("links must hold 1 to {MAX_LINKS} links");
+        return fail(StatusCode::BAD_REQUEST, "bad_request", e);
+    }
+    // Named by its place: the link itself may carry a token.
+    if let Some(at) = urls.iter().position(|u| !crate::valid_link_url(u)) {
+        let e = format!("link {} is not an http(s) link", at + 1);
+        return fail(StatusCode::BAD_REQUEST, "bad_link", e);
+    }
+    let password = body.password.filter(|p| !p.is_empty());
+    let list = List {
+        id: new_id(),
+        console: console.clone(),
+        addr,
+        added_at_ms: crate::now_ms(),
+        install: body.install,
+        insecure_tls: body.insecure_tls,
+        sealed_password: password.as_deref().and_then(|p| links.seal(p)),
+        password,
+        links: urls
+            .into_iter()
+            .map(|url| Link {
+                id: new_id(),
+                sealed: links.seal(&url),
+                url: Some(url),
+                ..Link::default()
+            })
+            .collect(),
+        ..List::default()
+    };
+    let id = list.id.clone();
+    crate::log_info!(
+        "archive links: {console}: {} link(s), install={}",
+        list.links.len(),
+        list.install
+    );
+    {
+        let mut book = links.book();
+        let ended: Vec<String> = book
+            .lists
+            .iter()
+            .filter(|l| l.console == console && !book.drivers.contains(&l.id))
+            .map(|l| l.id.clone())
+            .collect();
+        let over = ended.len().saturating_sub(MAX_ENDED);
+        book.lists.retain(|l| !ended[..over].contains(&l.id));
+        book.lists.push(list);
+    }
+    links.kick(&id);
+    links.save().await;
+    answer(&links, &id, StatusCode::CREATED)
+}
+
+fn answer(links: &ArchiveLinks, id: &str, status: StatusCode) -> Response {
+    let book = links.book();
+    let view = book.lists.iter().find(|l| l.id == id).map(|l| book.view(l));
+    match view {
+        Some(view) => (status, Json(view)).into_response(),
+        None => no_such_list(),
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct ItemBody {
+    /// A link or a unit; left out, the whole list.
+    #[serde(default)]
+    item: Option<String>,
+}
+
+/// The body may be left out.
+fn item_of(bytes: &Bytes) -> Result<Option<String>, Box<Response>> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    serde_json::from_slice::<ItemBody>(bytes)
+        .map(|b| b.item)
+        .map_err(|e| {
+            let e = format!("bad body: {e}");
+            Box::new(fail(StatusCode::BAD_REQUEST, "bad_request", e))
+        })
+}
+
+/// Runs `on_link` and `on_unit` for the named item, or for all. False when there is none.
+fn each(
+    links: &ArchiveLinks,
+    id: &str,
+    item: Option<&str>,
+    whole: impl FnOnce(&mut List),
+    mut on_link: impl FnMut(&mut Link),
+    mut on_unit: impl FnMut(&mut Unit),
+) -> bool {
+    let mut book = links.book();
+    let Some(list) = book.list(id) else {
+        return false;
+    };
+    let is = |id: &str| item.is_none_or(|want| want == id);
+    let mut hit = item.is_none();
+    for link in list.links.iter_mut().filter(|l| is(&l.id)) {
+        hit = true;
+        on_link(link);
+    }
+    for unit in list.units.iter_mut().filter(|u| is(&u.id)) {
+        hit = true;
+        on_unit(unit);
+    }
+    if hit {
+        whole(list);
+    }
+    hit
+}
+
+/// POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. A
+/// download's unfinished file goes; finished files stay. An archive whose missing part is cancelled
+/// goes on without it. An install the PS5 is busy with is not stopped, only what comes after it.
+async fn cancel_handler(
+    State(links): State<ArchiveLinks>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Response {
+    let item = match item_of(&bytes) {
+        Ok(item) => item,
+        Err(answer) => return *answer,
+    };
+    let all = item.is_none();
+    let hit = each(
+        &links,
+        &id,
+        item.as_deref(),
+        |l| l.stopped = l.stopped || all,
+        |l| match l.status {
+            Status::Running => l.cancel = true,
+            Status::Done => {}
+            _ => {
+                l.status = Status::Cancelled;
+                l.error = None;
+            }
+        },
+        |u| match u.status {
+            Status::Running => u.cancel = true,
+            Status::Done => {}
+            _ => {
+                u.status = Status::Cancelled;
+                u.error = None;
+                u.code = None;
+            }
+        },
+    );
+    if !hit {
+        return no_such_list();
+    }
+    links.kick(&id);
+    links.save().await;
+    answer(&links, &id, StatusCode::OK)
+}
+
+/// POST /api/archive-links/{id}/retry {item?} — what failed or was cancelled runs again: one link or
+/// archive, or all of them. Downloads go on from what arrived; installed packages stay as they are.
+async fn retry_handler(
+    State(links): State<ArchiveLinks>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Response {
+    let item = match item_of(&bytes) {
+        Ok(item) => item,
+        Err(answer) => return *answer,
+    };
+    let mut link_again = false;
+    let mut old_items = Vec::new();
+    let hit = each(
+        &links,
+        &id,
+        item.as_deref(),
+        |l| l.stopped = false,
+        |l| {
+            if matches!(l.status, Status::Failed | Status::Cancelled) {
+                l.status = Status::Waiting;
+                l.error = None;
+                link_again = true;
+            }
+        },
+        |u| {
+            if !matches!(
+                u.status,
+                Status::Failed | Status::Cancelled | Status::NeedsPassword
+            ) {
+                return;
+            }
+            u.status = Status::Waiting;
+            u.error = None;
+            u.code = None;
+            old_items.extend(u.queue_item.take());
+            // The unpacked files are gone or damaged: unpacked again, as a new job.
+            if u.packages.iter().any(|p| p.unreadable) {
+                u.unpacked = false;
+                u.tx_id = Some(new_id());
+            }
+            u.checked = false;
+            for p in &mut u.packages {
+                if !matches!(p.status, Status::Done | Status::Unverified) {
+                    old_items.extend(p.queue_item.take());
+                    p.status = Status::Waiting;
+                    p.message = None;
+                    p.unreadable = false;
+                }
+            }
+        },
+    );
+    if !hit {
+        return no_such_list();
+    }
+    if link_again {
+        if let Some(list) = links.book().list(&id) {
+            list.planned = false;
+            list.code = None;
+        }
+    }
+    // The ended tries leave the console's queue: the new ones take their place there.
+    for old in old_items {
+        let path = format!("/api/queue/{old}/remove");
+        links.0.queue.call(Method::POST, &path, None).await;
+    }
+    links.kick(&id);
+    links.save().await;
+    answer(&links, &id, StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    password: String,
+}
+
+/// POST /api/archive-links/{id}/password {password} — for the RARs of the list that ask for one.
+async fn password_handler(
+    State(links): State<ArchiveLinks>,
+    Path(id): Path<String>,
+    Json(body): Json<PasswordBody>,
+) -> Response {
+    let sealed = links.seal(&body.password);
+    let known = each(
+        &links,
+        &id,
+        None,
+        |l| {
+            l.sealed_password = sealed;
+            l.password = Some(body.password);
+        },
+        |_| {},
+        |u| {
+            if u.status == Status::NeedsPassword {
+                u.status = Status::Waiting;
+                u.code = None;
+            }
+        },
+    );
+    if !known {
+        return no_such_list();
+    }
+    links.kick(&id);
+    links.save().await;
+    answer(&links, &id, StatusCode::OK)
+}
+
+/// POST /api/archive-links/{id}/remove — forgets a list nothing works on. The files stay.
+async fn remove_handler(State(links): State<ArchiveLinks>, Path(id): Path<String>) -> Response {
+    {
+        let mut book = links.book();
+        let driven = book.drivers.contains(&id);
+        let Some(list) = book.list(&id) else {
+            return no_such_list();
+        };
+        if list.busy(driven) {
+            return fail(
+                StatusCode::CONFLICT,
+                "list_running",
+                "this list is being worked on: cancel it first",
+            );
+        }
+        book.lists.retain(|l| l.id != id);
+    }
+    links.save().await;
+    Json(json!({ "removed": true, "id": id })).into_response()
+}
+
+pub fn router(links: ArchiveLinks) -> Router {
+    Router::new()
+        .route("/api/archive-links", get(list_handler).post(add_handler))
+        .route("/api/archive-links/{id}/cancel", post(cancel_handler))
+        .route("/api/archive-links/{id}/retry", post(retry_handler))
+        .route("/api/archive-links/{id}/password", post(password_handler))
+        .route("/api/archive-links/{id}/remove", post(remove_handler))
+        .with_state(links)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_volumes_and_folder_names() {
+        for yes in [
+            "/d/a.zip",
+            "b.7z",
+            "c.rar",
+            "c.part1.rar",
+            "C.PART01.RAR",
+            "x.partial.rar",
+        ] {
+            assert!(is_first_volume(yes), "{yes}");
+        }
+        for no in ["c.part2.rar", "c.part10.rar", "c.r00", "a.pkg", "a.7z.001"] {
+            assert!(!is_first_volume(no), "{no}");
+        }
+        assert!(folder_name("/d/My Game.part01.rar").starts_with("rar_My_Game_"));
+        assert!(folder_name("C:\\d\\../..zip").starts_with("zip_"));
+        let han = folder_name("/d/游戏.zip");
+        assert!(han.starts_with("zip_游戏_"), "{han}");
+        assert_ne!(han, folder_name("/d/游戏.zip"));
+    }
+
+    #[test]
+    fn an_error_never_quotes_a_link() {
+        let url = "https://u:pw@files.example/d/abc/g.rar?sig=SECRET";
+        let said = scrub(
+            &format!("GET {url} led to https://cdn.example/x/SECRET2?k=1: refused, sig=SECRET"),
+            url,
+        );
+        assert!(!said.contains("SECRET") && !said.contains("pw"), "{said}");
+        assert!(
+            said.contains("cdn.example") && said.contains("refused"),
+            "{said}"
+        );
+    }
+}

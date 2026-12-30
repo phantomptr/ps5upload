@@ -120,7 +120,7 @@ describe("labels and routes", () => {
     expect(routeForTask(task({ kind: "download", origin: "captures" }))).toBe("/captures?tab=videos");
     expect(routeForTask(task({ kind: "download", origin: "files" }))).toBe("/files");
     expect(
-      routeForTask(task({ kind: "download", control: { owner: "archive-download", host: "10.0.0.5" } })),
+      routeForTask(task({ kind: "download", control: { owner: "archive-download", listId: "l1" } })),
     ).toBe("/send");
     expect(shortLabel("library-move")).toBe("Move");
     expect(shortLabelKey("pkg-dpi-install")).toBe("activity_kind_pkg_dpi_install");

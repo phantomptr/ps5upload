@@ -3130,8 +3130,12 @@ list before you start.
 - A **password** is asked for when a RAR needs one. Password-protected ZIP and 7z files are not
   supported.
 - If the archive is **behind download links**, open "The archive is behind download links" in
-  the same card and paste the link, or one link per part. The files are downloaded to this
-  computer first (`Downloads/ps5upload`), which needs room for all of them.
+  the same card and paste the links, one per line: to an archive, to every part of a split one, or
+  to packages. The files are downloaded to the computer PS5Upload runs on (`Downloads/ps5upload`),
+  which needs room for all of them, then unpacked and installed. You can close the page meanwhile,
+  and the PS5 can be off: PS5Upload waits for it. To pick the packages yourself, untick **Then
+  unpack and install everything**, and press **Choose packages…** when the files are there. The
+  downloaded files stay on the computer; delete them when you are done.
 
 Every install runs through ps5upload's own on-console installer (port `:9115`). The app sends it
 when it is not already running, alongside the helper, so the connection does not drop. An install
