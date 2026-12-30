@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "Thao tác này xóa trò chơi khỏi PS5. Bạn có thể cài lại sau từ gói của nó.",
   "cw_games_confirm_uninstall_registered": "Thao tác này đưa trò chơi ra khỏi màn hình chính. Thư mục hoặc ảnh đĩa của nó vẫn ở nguyên chỗ.",
   "cw_games_confirm_uninstall_title": "Gỡ cài đặt {name}?",
+  "cw_games_err_also_installed": "Trò chơi này cũng được cài từ một gói, nên chưa có gì bị xóa. Mở lại Gỡ cài đặt để gỡ nó cùng với gói.",
   "cw_games_err_launch_refused": "Máy từ chối khởi động. Trò chơi homebrew và fake-package cần kstuff đang chạy; trò chơi từ ảnh đĩa cần thêm ShadowMount+.",
   "cw_games_err_load_next": "Nhấn Làm mới để thử lại.",
   "cw_games_err_other_running": "Một trò chơi khác đang chạy. Hãy đóng nó trước.",

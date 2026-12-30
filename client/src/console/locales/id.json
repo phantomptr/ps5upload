@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "Ini menghapus game dari PS5. Anda bisa memasangnya lagi nanti dari paketnya.",
   "cw_games_confirm_uninstall_registered": "Ini menghapus game dari layar beranda. Folder atau image disknya tetap di tempatnya.",
   "cw_games_confirm_uninstall_title": "Copot {name}?",
+  "cw_games_err_also_installed": "Game ini juga terpasang dari paket, jadi tidak ada yang dihapus. Buka Copot lagi untuk menghapusnya beserta paketnya.",
   "cw_games_err_launch_refused": "Konsol menolak memulainya. Game homebrew dan fake-package butuh kstuff yang berjalan; game dari image disk juga butuh ShadowMount+.",
   "cw_games_err_load_next": "Tekan Muat ulang untuk mencoba lagi.",
   "cw_games_err_other_running": "Game lain sedang berjalan. Tutup dulu.",

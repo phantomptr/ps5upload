@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "การดำเนินการนี้จะลบเกมออกจาก PS5 คุณติดตั้งใหม่ได้ภายหลังจากแพ็กเกจของเกม",
   "cw_games_confirm_uninstall_registered": "การดำเนินการนี้จะนำเกมออกจากหน้าจอหลัก โฟลเดอร์หรืออิมเมจดิสก์ยังอยู่ที่เดิม",
   "cw_games_confirm_uninstall_title": "ถอนการติดตั้ง {name} ไหม?",
+  "cw_games_err_also_installed": "เกมนี้ติดตั้งจากแพ็กเกจด้วย จึงยังไม่ได้ลบอะไร เปิด ถอนการติดตั้ง อีกครั้งเพื่อลบเกมพร้อมแพ็กเกจ",
   "cw_games_err_launch_refused": "เครื่องปฏิเสธการเริ่มเกม เกม homebrew และ fake-package ต้องมี kstuff ทำงานอยู่ ส่วนเกมจากอิมเมจดิสก์ต้องมี ShadowMount+ ด้วย",
   "cw_games_err_load_next": "กดรีเฟรชเพื่อลองอีกครั้ง",
   "cw_games_err_other_running": "มีเกมอื่นทำงานอยู่ ปิดเกมนั้นก่อน",

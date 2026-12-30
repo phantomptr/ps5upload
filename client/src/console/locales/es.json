@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "Esto quita el juego de la PS5. Puedes volver a instalarlo más tarde desde su paquete.",
   "cw_games_confirm_uninstall_registered": "Esto quita el juego de la pantalla de inicio. Su carpeta o imagen de disco se queda donde está.",
   "cw_games_confirm_uninstall_title": "¿Desinstalar {name}?",
+  "cw_games_err_also_installed": "Este juego también está instalado desde un paquete, así que no se quitó nada. Abre Desinstalar otra vez para quitarlo con su paquete.",
   "cw_games_err_launch_refused": "La consola se negó a iniciarlo. Los juegos homebrew y de paquete falso necesitan kstuff en ejecución; un juego de imagen de disco también necesita ShadowMount+.",
   "cw_games_err_load_next": "Pulsa Actualizar para intentarlo de nuevo.",
   "cw_games_err_other_running": "Hay otro juego en ejecución. Ciérralo primero.",

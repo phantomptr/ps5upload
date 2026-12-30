@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "這會從 PS5 移除遊戲。之後可以用它的安裝包重新安裝。",
   "cw_games_confirm_uninstall_registered": "這會把遊戲從主畫面移除。它的資料夾或磁碟映像會留在原處。",
   "cw_games_confirm_uninstall_title": "要解除安裝 {name} 嗎？",
+  "cw_games_err_also_installed": "這個遊戲也透過安裝包安裝過，所以什麼都沒有移除。請再次開啟「解除安裝」，連同安裝包一起移除。",
   "cw_games_err_launch_refused": "主機拒絕啟動它。自製和 fake-package 遊戲需要執行 kstuff；磁碟映像遊戲還需要 ShadowMount+。",
   "cw_games_err_load_next": "按「重新整理」再試一次。",
   "cw_games_err_other_running": "另一個遊戲正在執行。請先關閉它。",

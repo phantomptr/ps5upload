@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "Bu, oyunu PS5'ten kaldırır. Daha sonra paketinden yeniden yükleyebilirsiniz.",
   "cw_games_confirm_uninstall_registered": "Bu, oyunu ana ekrandan kaldırır. Klasörü veya disk görüntüsü olduğu yerde kalır.",
   "cw_games_confirm_uninstall_title": "{name} kaldırılsın mı?",
+  "cw_games_err_also_installed": "Bu oyun bir paketten de yüklü, bu yüzden hiçbir şey kaldırılmadı. Paketiyle birlikte kaldırmak için Kaldır'ı yeniden açın.",
   "cw_games_err_launch_refused": "Konsol başlatmayı reddetti. Homebrew ve fake-package oyunlar için kstuff çalışıyor olmalı; disk görüntüsü oyunları ShadowMount+ da ister.",
   "cw_games_err_load_next": "Yeniden denemek için Yenile'ye basın.",
   "cw_games_err_other_running": "Başka bir oyun çalışıyor. Önce onu kapatın.",

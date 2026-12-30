@@ -939,6 +939,7 @@
   "cw_games_confirm_uninstall_pkg": "این کار بازی را از PS5 حذف می‌کند. بعداً می‌توانید آن را از بسته‌اش دوباره نصب کنید.",
   "cw_games_confirm_uninstall_registered": "این کار بازی را از صفحهٔ اصلی برمی‌دارد. پوشه یا ایمیج دیسک آن سر جایش می‌ماند.",
   "cw_games_confirm_uninstall_title": "{name} حذف نصب شود؟",
+  "cw_games_err_also_installed": "این بازی از یک بسته هم نصب شده است، بنابراین چیزی حذف نشد. «حذف نصب» را دوباره باز کنید تا با بسته‌اش حذف شود.",
   "cw_games_err_launch_refused": "کنسول از اجرای آن خودداری کرد. بازی‌های homebrew و ⁦fake-package⁩ به kstuff در حال اجرا نیاز دارند؛ بازی ایمیج دیسک به ⁦ShadowMount+⁩ هم نیاز دارد.",
   "cw_games_err_load_next": "برای تلاش دوباره «تازه‌سازی» را بزنید.",
   "cw_games_err_other_running": "بازی دیگری در حال اجراست. ابتدا آن را ببندید.",
