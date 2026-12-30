@@ -4671,6 +4671,7 @@ dependencies = [
  "objc2",
  "open",
  "png",
+ "ps5upload-ava1",
  "ps5upload-core",
  "ps5upload-engine",
  "ps5upload-pkg",

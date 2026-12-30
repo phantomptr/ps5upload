@@ -18,9 +18,10 @@
 //!     port) on every host that did show up via mDNS for any reason.
 //!   - And, as a last-ditch fallback when mDNS turns up zero hosts,
 //!     a concurrent /24 sweep of EVERY local subnet (all network
-//!     interfaces — Ethernet + Wi-Fi + USB-tether) probing :9120 (our
-//!     own payload's AVA1 port). Nothing else binds 9120, so a hit is
-//!     a near-certain PS5-with-our-payload signal. Keeps discovery
+//!     interfaces — Ethernet + Wi-Fi + USB-tether) for our own
+//!     payload on :9120. An open port is not enough: some routers and
+//!     proxies take every connection, so a hit is one that answers the
+//!     protocol's first message (the caller's `helper_answers`). Keeps discovery
 //!     working when the LAN has mDNS suppressed (some routers/APs
 //!     intentionally drop multicast).
 //!   - For a search someone asked for (`ask_consoles`), the PS5's own discovery question
@@ -81,9 +82,9 @@ const BROWSED_SERVICES: &[&str] = &[
 /// PS5 right now" signal.
 const PS5_LOADER_PORT: u16 = 9021;
 
-/// ps5upload payload's one port (AVA1: management and data). Open ≈ our payload is already
-/// running — UI can show that and skip the "send payload" step.
-const PS5_AVA1_PORT: u16 = 9120;
+/// ps5upload payload's one port (AVA1: management and data). Answered there = our payload is
+/// already running — UI can show that and skip the "send payload" step.
+pub const PS5_AVA1_PORT: u16 = 9120;
 
 /// How long mDNS listens. The default covers a typical home LAN; the ceiling handles enterprise
 /// LANs where announcements arrive over a longer window, and keeps a bad request from pinning a
@@ -91,7 +92,7 @@ const PS5_AVA1_PORT: u16 = 9120;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// See `sweep_for_payload_port`.
+/// See `sweep_for_helper`.
 const SWEEP_WORKERS: usize = 200;
 const SWEEP_STACK_BYTES: usize = 128 * 1024;
 
@@ -99,7 +100,7 @@ const SWEEP_STACK_BYTES: usize = 128 * 1024;
 /// all discovered hosts, this dominates wallclock once mDNS has
 /// settled. 800 ms is generous for LAN RTT and rules out hosts that
 /// are merely up but not listening.
-const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+pub const PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Confidence-scoring weights — the "is this actually a PS5?"
 /// heuristic. Tuned conservatively: each individual signal is
@@ -113,9 +114,8 @@ mod confidence {
     /// is bound by every common PS5 payload loader and by very little
     /// else.
     pub const LOADER_PORT_OPEN: u8 = 60;
-    /// :9120 accepting connections. Means our own payload is already
-    /// running on that host — even stronger than the loader port,
-    /// because nothing else binds 9120.
+    /// Our own payload answers on :9120 — even stronger than the loader
+    /// port.
     pub const PAYLOAD_PORT_OPEN: u8 = 70;
     /// :9120 and nothing else, while real PS5s on these networks answered by name: more likely
     /// another machine that happens to use the port (a k3s node was one). Still shown, as a maybe:
@@ -165,7 +165,7 @@ pub struct DiscoveredHost {
     pub services: Vec<String>,
     /// :9021 reachable.
     pub loader_port_open: bool,
-    /// :9120 reachable: our payload is already running.
+    /// Our payload answers on :9120 (not merely an open port).
     pub payload_port_open: bool,
     /// Cumulative confidence score, capped at 100.
     pub confidence: u8,
@@ -227,8 +227,12 @@ pub fn parse_subnet(raw: &str) -> Result<[u8; 3], String> {
 }
 
 /// Find PS5 candidates. Never fails outright: no candidates is a result, and a sweep still runs
-/// when mDNS could not start.
-pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
+/// when mDNS could not start. `helper_answers`: whether our helper answers at an address (its
+/// protocol is not this crate's).
+pub fn discover(
+    opts: &DiscoverOptions,
+    helper_answers: &(dyn Fn(IpAddr) -> bool + Sync),
+) -> DiscoverResult {
     let started = Instant::now();
     let budget = opts
         .timeout
@@ -253,9 +257,9 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
 
     // Probe and score BEFORE deciding whether to sweep: the right signal is "did mDNS find a PS5
     // running our payload", not "did it find anything", which any printer would satisfy.
-    let mut candidates = probe_and_score_accum(accum);
+    let mut candidates = probe_and_score_accum(accum, helper_answers);
 
-    // The sweep targets only :9120, because nothing else binds it; :9021 is shared by every
+    // The sweep looks only for our helper; :9021 is shared by every
     // jailbreak chain. It still runs when mDNS found a loader but no helper: there may be a
     // second PS5 that isn't advertising. Networks a caller named are always swept.
     let any_payload_port_open = candidates.iter().any(|c| c.payload_port_open);
@@ -277,7 +281,7 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
             .flat_map(|c| c.all_ips.iter().cloned())
             .collect();
         let mut sweep_accum: BTreeMap<String, CandidateAccumulator> = BTreeMap::new();
-        for ip in sweep_for_payload_port(&subnets, &locals) {
+        for ip in sweep_for_helper(&subnets, &locals, helper_answers) {
             let ip_str = ip.to_string();
             // mDNS already surfaced this host: its probe stands.
             if already_known.contains(&ip_str) {
@@ -290,13 +294,12 @@ pub fn discover(opts: &DiscoverOptions) -> DiscoverResult {
                 .push(IpAddr::V4(ip));
         }
         if !sweep_accum.is_empty() {
-            candidates.extend(probe_and_score_accum(sweep_accum));
+            // Its helper has just answered: only the loader is still to be asked.
+            candidates.extend(probe_and_score_accum(sweep_accum, &|_| true));
         }
     }
 
-    merge_asked(&mut candidates, asked, |ip| {
-        tcp_probe(IpAddr::V4(ip), PS5_AVA1_PORT)
-    });
+    merge_asked(&mut candidates, asked, |ip| helper_answers(IpAddr::V4(ip)));
     candidates.retain(|c| {
         let open = c.host_id.is_none() && (c.loader_port_open || c.payload_port_open);
         let fake = open && c.ip.parse().is_ok_and(answers_everything);
@@ -455,9 +458,12 @@ fn browse_mdns(_budget: Duration) -> (BTreeMap<String, CandidateAccumulator>, Op
     (BTreeMap::new(), None)
 }
 
-/// Probe each host's best IP for the loader and payload ports at once, and score it. Used after
+/// Ask each host's best IP for the loader and our helper at once, and score it. Used after
 /// the mDNS browse and for what the sweep found, so the two can't score differently.
-fn probe_and_score_accum(accum: BTreeMap<String, CandidateAccumulator>) -> Vec<DiscoveredHost> {
+fn probe_and_score_accum(
+    accum: BTreeMap<String, CandidateAccumulator>,
+    helper_answers: &(dyn Fn(IpAddr) -> bool + Sync),
+) -> Vec<DiscoveredHost> {
     let hosts: Vec<(String, CandidateAccumulator, IpAddr)> = accum
         .into_iter()
         // No address at all (a misconfigured avahi): nothing to probe or to type.
@@ -471,7 +477,7 @@ fn probe_and_score_accum(accum: BTreeMap<String, CandidateAccumulator>) -> Vec<D
                 s.spawn(move || {
                     let (loader, payload) = std::thread::scope(|s2| {
                         let l = s2.spawn(move || tcp_probe(ip, PS5_LOADER_PORT));
-                        let p = s2.spawn(move || tcp_probe(ip, PS5_AVA1_PORT));
+                        let p = s2.spawn(move || helper_answers(ip));
                         (l.join().unwrap_or(false), p.join().unwrap_or(false))
                     });
                     (loader, payload)
@@ -592,16 +598,20 @@ fn subnets_of(locals: &[Ipv4Addr]) -> Vec<[u8; 3]> {
     out
 }
 
-/// Every host of these /24s that takes a connection on :9120, skipping our own addresses. A
+/// Every host of these /24s where our helper answers, skipping our own addresses. A
 /// bounded pool of small threads: 200 < the 256 macOS default file limit, leaving room for the
 /// app's other sockets, however many interfaces the host has.
-fn sweep_for_payload_port(subnets: &[[u8; 3]], own: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
+fn sweep_for_helper(
+    subnets: &[[u8; 3]],
+    own: &[Ipv4Addr],
+    helper_answers: &(dyn Fn(IpAddr) -> bool + Sync),
+) -> Vec<Ipv4Addr> {
     let targets: Vec<Ipv4Addr> = subnets
         .iter()
         .flat_map(|p| (1u8..=254).map(move |h| Ipv4Addr::new(p[0], p[1], p[2], h)))
         .filter(|ip| !own.contains(ip))
         .collect();
-    sweep(&targets, |ip| tcp_probe(IpAddr::V4(ip), PS5_AVA1_PORT))
+    sweep(&targets, |ip| helper_answers(IpAddr::V4(ip)))
 }
 
 fn sweep(targets: &[Ipv4Addr], probe: impl Fn(Ipv4Addr) -> bool + Sync) -> Vec<Ipv4Addr> {
@@ -961,6 +971,21 @@ mod tests {
     }
 
     #[test]
+    fn the_sweep_keeps_only_the_addresses_where_our_helper_answers() {
+        // .101 to .105 only take the connection: they are not hits, and so never rows.
+        let ps5 = Ipv4Addr::new(192, 168, 0, 50);
+        let own = [Ipv4Addr::new(192, 168, 0, 7)];
+        let asked = Mutex::new(Vec::new());
+        let hits = sweep_for_helper(&[[192, 168, 0]], &own, &|ip| {
+            asked.lock().unwrap().push(ip);
+            ip == IpAddr::V4(ps5)
+        });
+        assert_eq!(hits, vec![ps5]);
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), 253, "every address but our own");
+    }
+
+    #[test]
     fn a_sweep_skips_our_own_addresses_and_dedupes_networks() {
         let own = [Ipv4Addr::new(10, 0, 0, 5), Ipv4Addr::new(10, 0, 0, 6)];
         assert_eq!(subnets_of(&own), vec![[10, 0, 0]]);
@@ -968,8 +993,6 @@ mod tests {
 
     #[test]
     fn hosts_are_scored_on_what_their_ports_say() {
-        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        drop(open);
         let mut accum = BTreeMap::new();
         accum.insert(
             "ps5.local".to_string(),
@@ -982,7 +1005,8 @@ mod tests {
         );
         // No address: nothing to offer.
         accum.insert("empty".to_string(), CandidateAccumulator::default());
-        let rows = probe_and_score_accum(accum);
+        let rows = probe_and_score_accum(accum, &|ip| ip.is_loopback());
+        assert!(rows[0].payload_port_open && rows[0].likely_ps5);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].ip, "127.0.0.1");
         assert_eq!(rows[0].hostname.as_deref(), Some("ps5.local"));

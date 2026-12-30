@@ -70,6 +70,7 @@ ring = "0.17"
 # (no HTTP hop). Same workspace, different manifest root.
 # "mdns": console discovery, core's discover.rs.
 ps5upload-core = { path = "../../engine/crates/ps5upload-core", features = ["mdns"] }
+ps5upload-ava1 = { path = "../../engine/crates/ps5upload-ava1" }
 ps5upload-pkg = { path = "../../engine/crates/ps5upload-pkg" }
 
 # BLAKE3 for hash-stamping the extracted engine binary + payload.

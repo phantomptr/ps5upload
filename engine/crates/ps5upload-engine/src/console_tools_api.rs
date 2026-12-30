@@ -16,6 +16,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use ps5upload_ava1::helper_probe::find_consoles;
 use ps5upload_core::discover::{self, DiscoverOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -253,7 +254,7 @@ const DOCKER_NOTE: &str = "This engine runs in Docker. mDNS and the sweep of its
     only reach your LAN with host networking; otherwise name your LAN in \"subnets\".";
 
 /// POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and
-/// by sweeping each /24 for the helper's port, and with `ask_consoles` by the PS5's own discovery. The body is optional.
+/// by asking each address of a /24 for the helper, and with `ask_consoles` by the PS5's own discovery. The body is optional.
 async fn discover_handler(body: Bytes) -> Response {
     let req: DiscoverRequest = if body.iter().all(u8::is_ascii_whitespace) {
         DiscoverRequest::default()
@@ -276,7 +277,7 @@ async fn discover_handler(body: Bytes) -> Response {
         ask_consoles: req.ask_consoles,
     };
     console_call(move || {
-        let result = discover::discover(&opts);
+        let result = find_consoles(&opts).map_err(|e| e.to_string())?;
         let mut v = serde_json::to_value(&result).map_err(|e| e.to_string())?;
         if crate::mesh_api::kind() == "docker" {
             v["note"] = json!(DOCKER_NOTE);
