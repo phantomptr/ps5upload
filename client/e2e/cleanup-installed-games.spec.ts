@@ -27,8 +27,10 @@ const vol = (path: string, free: number) => ({
   is_placeholder: false,
 });
 
-async function open(page: Page, url: string) {
+async function open(page: Page, url: string, measure: "works" | "fails" = "works") {
   const posts: string[] = [];
+  const FOLDER = "/data/homebrew/Folder";
+  let measured = 0; // looks at the queue since Measure size
   await seedConsole(page);
   await routeEngine(page, (path, req) => {
     if (req.method() === "POST") posts.push(path);
@@ -37,8 +39,34 @@ async function open(page: Page, url: string) {
     if (path === "/api/ps5/volumes") return { volumes: [vol("/data", GIB), vol("/mnt/ext0", 10 * GIB)] };
     if (path === "/api/ps5/apps/installed") return { titles: TITLES };
     if (path === "/api/pkg/installed") {
-      const f = FILES[new URL(req.url()).searchParams.get("title_id") ?? ""];
-      return { artifacts: f ? [{ kind: "base", ...f, fingerprint: "", content_id: "" }] : [] };
+      const id = new URL(req.url()).searchParams.get("title_id") ?? "";
+      const f = FILES[id];
+      const more =
+        id === "PPSA00002"
+          ? [
+              { kind: "patch", path: "/user/patch/PPSA00002/patch.pkg", size: 7 * GIB, fingerprint: "", content_id: "" },
+              { kind: "dlc", path: "/user/addcont/PPSA00002/X/ac.pkg", size: 2 * GIB, fingerprint: "", content_id: "" },
+            ]
+          : [];
+      return { artifacts: f ? [{ kind: "base", ...f, fingerprint: "", content_id: "" }, ...more] : [] };
+    }
+    if (path === "/api/ps5/saves/list")
+      return { saves: [1, 2].map((u) => ({ title_id: "PPSA00002", user_id: u, path: `/user/home/${u}/savedata_prospero/PPSA00002`, size: GIB / 2, mtime: 1, kind: "ps5" })) };
+    if (path === "/api/ps5/screenshots/list")
+      return { items: [{ path: "/user/av_contents/photo/NPXS40087/PPSA00002/0ff/a.jxr", size: GIB / 4, mtime: 1 }] };
+    if (path === "/api/ps5/videos/list")
+      return { items: [{ path: "/user/av_contents/video/NPXS40087/PPSA00001/0ff/b.webm", size: 3 * GIB, mtime: 1 }] };
+    if (path.startsWith("/api/ps5/folder-sizes")) {
+      if (path.endsWith("/measure")) measured = 1;
+      else if (path.endsWith("/queue")) measured++;
+      const over = measured > 1;
+      const queue = {
+        rev: over ? 2 : 1, queued: [], paused: null, keep_fresh: false,
+        running: measured && !over ? { addr: "", path: FOLDER, started_at_ms: 1, files: 1, bytes: 1 } : null,
+      };
+      if (path !== "/api/ps5/folder-sizes") return queue;
+      const size = { bytes: 40 * GIB, files: 9, measured_at_ms: 1, source: "measured", stored: true, partial: false };
+      return { dir: "/data/homebrew", self: null, children: over && measure === "works" ? { Folder: size } : {}, queue };
     }
     if (path === "/api/collection/settings") return { roots: ["/games"], refresh_secs: null, sweep_sidecars: false };
     if (path === "/api/collection/library")
@@ -67,14 +95,15 @@ test("Clean up lists the installed games, largest first, and a game opens its pa
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(0)).toContainText("On the M.2");
   await expect(rows.nth(1)).toContainText("Big game");
-  await expect(rows.nth(1)).toContainText("90.0 GiB");
+  // All it takes: 90 game, 7 update, 2 add-ons, two users' saves of 0.5, 0.25 of screenshots.
+  await expect(rows.nth(1)).toContainText("100 GiB");
   await expect(rows.nth(1)).toContainText("Last played: unknown");
   // A folder nobody measured: not 0 B, and not measured behind the user's back.
   await expect(rows.nth(3)).toContainText("Folder game");
   await expect(rows.nth(3)).toContainText("Size not known");
   expect(posts.filter((p) => p.includes("measure") || p.includes("uninstall") || p.includes("apply"))).toEqual([]);
   await expect(page.getByTestId("installed-games").getByRole("checkbox")).toHaveCount(0);
-  await rows.nth(1).click();
+  await rows.nth(1).click({ position: { x: 60, y: 20 } });
   await expect(page).toHaveURL(/\/games\/PPSA00002/);
 });
 
@@ -89,4 +118,40 @@ test("a plan that falls short names the drive's other games, none ticked", async
   await expect(rows.nth(0)).toContainText("Big game");
   await expect(rows.nth(0)).toContainText("You have no copy to install again");
   await expect(others.getByRole("checkbox")).toHaveCount(0);
+});
+
+for (const [width, height] of [[1280, 900], [320, 640]]) {
+  test(`each game says what it is made of, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const posts = await open(page, "/cleanup");
+    await page.getByTestId("cleanup-not-played").click({ timeout: 30_000 });
+    const row = (name: string) => page.getByTestId("installed-game-row").filter({ hasText: name });
+    const parts = row("Big game").locator("[data-part]");
+    await expect(parts).toHaveText(["Game 90.0 GiB", "Update 7.00 GiB", "Add-ons 2.00 GiB", "Saves 1.00 GiB", "Screenshots 256 MiB"]);
+    await expect(row("Small game").locator("[data-part]")).toHaveText(["Game 5.00 GiB", "Video clips 3.00 GiB"]);
+    // Looking measures and removes nothing.
+    expect(posts.filter((p) => /measure|uninstall|apply|delete/.test(p))).toEqual([]);
+    await expect(page.getByTestId("installed-games").getByRole("checkbox")).toHaveCount(0);
+
+    const folder = row("Folder game");
+    await expect(folder.locator('[data-part="game"]')).toHaveText("Game Size not known");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    // The name is whole on a phone too, not "Big g…".
+    expect(await row("Big game").getByText("Big game").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await page.getByTestId("installed-games").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `../output/playwright/cleanup-parts-${width}.png` });
+    await folder.getByRole("button", { name: "Measure size: Folder game" }).click();
+    await expect(folder.getByText("Measuring…")).toBeVisible();
+    await expect(folder.locator('[data-part="game"]')).toHaveText("Game 40.0 GiB");
+    await expect(folder.getByRole("button")).toHaveCount(0);
+  });
+}
+
+test("a folder that can't be measured says so, and can be tried again", async ({ page }) => {
+  await open(page, "/cleanup", "fails");
+  await page.getByTestId("cleanup-not-played").click({ timeout: 30_000 });
+  const measure = page.getByTestId("measure-game");
+  await measure.click();
+  await expect(page.getByTestId("installed-games").getByRole("alert")).toHaveText("Could not measure the folder size");
+  await expect(measure).toBeVisible();
 });

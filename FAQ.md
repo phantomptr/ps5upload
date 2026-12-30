@@ -3503,6 +3503,14 @@ leftovers of removed games. Updates of games you still have are listed too, unti
 warning that the game goes back to its base version. You see sizes and a total first, nothing
 is removed without a confirm, and saves are never touched.
 
+**Q: How much room does each game really take?**
+Open **Clean up** and press **Show games by size**. Every installed game is listed, largest first,
+with the size of each part: the game, its update, its add-ons, the saves of all users, and its
+screenshots and clips. Nothing is measured by itself: a game that runs from a folder shows **Size not
+known** until you press **Measure size**. Nothing is ticked or removed in this list; press a game to
+open its page, where you can uninstall it. "At least" before a size means that the PS5 could not
+read everything.
+
 ---
 
 ## Install routes: what works for what (support matrix)
