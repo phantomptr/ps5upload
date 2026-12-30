@@ -42,6 +42,7 @@ APT_DEPS=(
   unzip
   pkg-config
   python3
+  xxd
   # LLVM 23 toolchain — required by the PS5 SDK's `prospero-clang` wrapper,
   # which dispatches into `${llvm-bindir}/clang` + `${llvm-bindir}/ld.lld`.
   # SDK v0.50 supports llvm 16–23; we pin to 22, the major CI builds

@@ -100,8 +100,8 @@ export function ArchiveLinkListView({
   );
   return (
     <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] p-3 text-xs">
-      <div className="mb-2 flex items-center gap-2">
-        <span className="min-w-0 flex-1" role="status">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 basis-[12rem]" role="status">
           {list.active ? archiveListDetail(list) : words[list.state === "done" ? "done" : (list.state as ArchiveLinkStatus)]}
         </span>
         {list.active ? (

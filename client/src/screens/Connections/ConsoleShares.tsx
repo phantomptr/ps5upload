@@ -22,8 +22,7 @@ import {
   type ConsoleShareProto,
 } from "../../api/consoleShares";
 import type { Connection } from "../../api/remote";
-import { isWebdavShareProto, userAgentProblem } from "../../lib/userAgent";
-import { DEFAULT_USER_AGENT } from "./ConnectionForm";
+import { DEFAULT_USER_AGENT, isWebdavShareProto, userAgentProblem } from "../../lib/userAgent";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 

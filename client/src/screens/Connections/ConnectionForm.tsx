@@ -7,6 +7,7 @@ import { Button, Input, SegmentedControl, Toggle } from "../../components";
 import type { CloudService, Connection, ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
 import { isCloud, placeById, placeName, placeOf, type Place, type PlaceId } from "../../lib/places";
 import { remoteErrorText } from "../../lib/remoteErrors";
+import { DEFAULT_USER_AGENT } from "../../lib/userAgent";
 import { useTr } from "../../state/lang";
 
 export interface FormValue {
@@ -53,9 +54,6 @@ export const DEFAULT_PORT: Record<Protocol, number> = {
 export function hasServerRoot(p: Protocol): boolean {
   return p === "sftp" || p === "ftp" || p === "ftps";
 }
-
-/** What the engine and the helper call themselves to a WebDAV server. */
-export const DEFAULT_USER_AGENT = "ps5upload";
 
 /** Both WebDAV flavours. */
 export function isWebdav(p: Protocol): boolean {
