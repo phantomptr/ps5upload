@@ -1514,6 +1514,21 @@ static int play_sessions_json(const char *cursor, char *buf, size_t cap, size_t 
     /* One row past the page, so "more" is known and not guessed. */
     if (content_db_select_text(ACTIVITY_SL2_DB, sql, limit + 1, &pg, sessions_row) < 0)
         return db_query_err(buf, cap, written, "cannot read the system logger database");
+    if (!pg.more) {
+        /* The walk ended. It ends the same way when a step fails (the logger writing, a damaged
+         * page), and the engine takes a page without "more" for the log's oldest rows: only a count
+         * says that none is left below. */
+        long long left[3] = {-1, 0, 0};
+        below[0] = '\0';
+        if (pg.next > 0) snprintf(below, sizeof(below), " AND rowid < %lld", pg.next);
+        k = snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM tbl_log WHERE event_id = '" SESSIONS_EVENT "'%s",
+                     below);
+        if (k < 0 || (size_t)k >= sizeof(sql) ||
+            content_db_select_text(ACTIVITY_SL2_DB, sql, 1, left, sessions_count_row) <= 0 || left[0] < 0 ||
+            (left[0] > 0 && pg.rows == 0))
+            return db_query_err(buf, cap, written, "cannot read the system logger database");
+        if (left[0] > 0) pg.more = 1; /* the next page goes on below the last row that was read */
+    }
 
     int end = snprintf(buf + pg.n, cap - pg.n,
                        "],\"next\":%lld,\"more\":%s,\"not_games\":%d,\"unreadable\":%d,\"has_date\":%s,"

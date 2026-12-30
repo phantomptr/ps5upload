@@ -591,6 +591,26 @@ static void test_play_sessions(void) {
               "a short first page looks at the newest 64 rows only");
     }
 
+    /* ── a log that cannot be read to its end ────────────────────────── */
+    printf("play sessions, a damaged log\n");
+    {
+        /* One page of the file's oldest rows is wiped: the walk from the newest row down reads fine
+         * until it gets there. A walk that stops on an error looks like one that reached the end;
+         * the engine keeps what it read as all there is, so it must be told. */
+        static const char zeros[4096];
+        int pages = 0, skipped = 0;
+        int fd = open(ACTIVITY_SL2_DB, O_WRONLY);
+        assert(fd >= 0 && lseek(fd, 0, SEEK_END) > 8 * 4096);
+        assert(pwrite(fd, zeros, sizeof(zeros), 5 * 4096) == (ssize_t)sizeof(zeros));
+        close(fd);
+        assert(activity_db_query_json("play_sessions:0:64", buf, sizeof(buf), &written) == 0);
+        check(count_of(buf, "{\"title_id\":") > 40 && strstr(buf, "\"more\":true") != NULL &&
+                  !strstr(buf, "\"error\""),
+              "the newest rows of a damaged log are still read");
+        check(walk_sessions(sizeof(buf), &pages, &skipped) == -1 && pages >= 1,
+              "where the damage stops the reading, that is an error and not the log's end");
+    }
+
     /* ── what is not a question about sessions ───────────────────────── */
     printf("play sessions, bad questions\n");
     {
