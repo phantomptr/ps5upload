@@ -1154,3 +1154,132 @@ fn remove(p: &Path) {
         std::fs::remove_file(p).unwrap();
     }
 }
+
+// ── a stored file read where it lies (archive_slices.rs) ──────
+
+const SIG: &[u8] = b"Rar!\x1a\x07\x01\x00";
+
+fn bytes(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 7 + i / 251) as u8).collect()
+}
+
+/// `Set/game.pkg` stored over three volumes, a readme before it.
+fn three_volumes(dir: &std::path::Path, pkg: &[u8]) -> std::path::PathBuf {
+    let cuts = [&pkg[..1000], &pkg[1000..2500], &pkg[2500..]];
+    for (i, part) in cuts.iter().enumerate() {
+        let flags = [0x10, 0x18, 0x08][i];
+        let mut v = [SIG.to_vec(), rar_main(false, Some(i as u64))].concat();
+        if i == 0 {
+            v.extend(rar_file("Set/readme.txt", b"hello", b"hello", 0, false));
+        }
+        v.extend(rar_file("Set/game.pkg", part, pkg, flags, false));
+        v.extend(rar_end(i < 2));
+        std::fs::write(dir.join(format!("Set.part0{}.rar", i + 1)), v).unwrap();
+    }
+    dir.join("Set.part01.rar")
+}
+
+#[test]
+fn a_file_stored_over_rar_volumes_is_read_in_place() {
+    let dir = root("slices1");
+    let pkg = bytes(4321);
+    let first = three_volumes(&dir, &pkg);
+    let s = crate::archive_slices::find(&first, "Set/game.pkg").expect("it is stored");
+    assert_eq!(s.size(), 4321);
+    // Whole, inside one piece, and over both seams.
+    for (a, b) in [
+        (0usize, 4320usize),
+        (5, 5),
+        (990, 2600),
+        (999, 1000),
+        (2499, 4320),
+    ] {
+        assert_eq!(
+            s.read_range(a as u64, b as u64).unwrap(),
+            pkg[a..=b],
+            "{a}..={b}"
+        );
+    }
+    assert!(s.read_range(0, 4321).is_err());
+    assert!(s.read_range(3, 2).is_err());
+    assert!(crate::archive_slices::find(&first, "Set/other.pkg").is_none());
+}
+
+#[test]
+fn a_rar_that_is_not_all_there_or_not_only_stored_is_left_to_the_unpacker() {
+    let dir = root("slices2");
+    let pkg = bytes(4321);
+    let first = three_volumes(&dir, &pkg);
+    let find = || crate::archive_slices::find(&first, "Set/game.pkg");
+    let third = dir.join("Set.part03.rar");
+    let whole = std::fs::read(&third).unwrap();
+    // Cut short: the last piece would end outside its volume.
+    std::fs::write(&third, &whole[..whole.len() - 400]).unwrap();
+    assert!(find().is_none());
+    // A header that was changed.
+    let mut bent = whole.clone();
+    let at = bent.windows(8).position(|w| w == b"game.pkg").unwrap();
+    bent[at] = b'G';
+    std::fs::write(&third, &bent).unwrap();
+    assert!(find().is_none());
+    std::fs::remove_file(&third).unwrap();
+    assert!(find().is_none(), "a volume is missing");
+
+    // Compressed (method 3), and encrypted (a record of type 1).
+    let header = |packing: u64, extra: &[u8]| {
+        let mut h = Vec::new();
+        vint(2, &mut h);
+        vint(if extra.is_empty() { 2 } else { 3 }, &mut h);
+        if !extra.is_empty() {
+            vint(extra.len() as u64, &mut h);
+        }
+        vint(pkg.len() as u64, &mut h);
+        vint(0, &mut h);
+        vint(pkg.len() as u64, &mut h);
+        vint(0, &mut h);
+        vint(packing, &mut h);
+        vint(1, &mut h);
+        vint(5, &mut h);
+        h.extend_from_slice(b"a.pkg");
+        h.extend_from_slice(extra);
+        [
+            SIG.to_vec(),
+            rar_main(false, None),
+            block(&h),
+            pkg.clone(),
+            rar_end(false),
+        ]
+        .concat()
+    };
+    let one = dir.join("one.rar");
+    let found = |v: Vec<u8>| {
+        std::fs::write(&one, v).unwrap();
+        crate::archive_slices::find(&one, "a.pkg").is_some()
+    };
+    assert!(found(header(0, &[])));
+    assert!(!found(header(3 << 7, &[])));
+    assert!(!found(header(0, &[2, 1, 0])));
+}
+
+#[test]
+fn a_stored_zip_entry_is_read_in_place_and_a_packed_one_is_not() {
+    use std::io::Write;
+    let dir = root("slices3");
+    let path = dir.join("a.zip");
+    let pkg = bytes(70_000);
+    let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let how = |m| zip::write::SimpleFileOptions::default().compression_method(m);
+    z.start_file("in/stored.pkg", how(zip::CompressionMethod::Stored))
+        .unwrap();
+    z.write_all(&pkg).unwrap();
+    z.start_file("in/packed.pkg", how(zip::CompressionMethod::Deflated))
+        .unwrap();
+    z.write_all(&pkg).unwrap();
+    z.finish().unwrap();
+    let s = crate::archive_slices::find(&path, "in/stored.pkg").unwrap();
+    assert_eq!(s.size(), 70_000);
+    assert_eq!(s.read_range(12_345, 67_890).unwrap(), pkg[12_345..=67_890]);
+    assert!(crate::archive_slices::find(&path, "in/packed.pkg").is_none());
+    assert!(crate::archive_slices::find(&path, "in/none.pkg").is_none());
+    assert!(crate::archive_slices::find(&dir.join("gone.zip"), "x").is_none());
+}
