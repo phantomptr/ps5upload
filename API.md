@@ -238,9 +238,12 @@ curl -s 'http://127.0.0.1:19113/api/queue?console=192.168.1.100'
 - **`kind`** picks the route, and `request` is that route's body without the console:
   `upload_file`, `upload_dir`, `upload_zip`, `upload_7z`, `upload_rar`, `upload_tar` (a tar,
   plain or compressed, or a lone `.zst`), `upload_file_list`,
-  `link_download`, `download`, `install`. Also `label`, `position` and `stop_on_failure` (if this
-  item fails, the ones after it are paused). An item's request can be at most 1 MiB; send a list of
-  100,000 files to `/api/transfer/file-list` directly.
+  `link_download`, `download`, `install`, and `install_parts` (`{path}`: a package in parts on the
+  console, by its first part; its route answers only when the PS5 is done, and `verdict` is then
+  `installed` or `delivered`). Also `label`, `position`, `stop_on_failure` (if this
+  item fails, the ones after it are paused) and `tag`, a name of your own (100 characters at most)
+  that comes back with the item, to find it again if you could not keep its id. An item's request
+  can be at most 1 MiB; send a list of 100,000 files to `/api/transfer/file-list` directly.
 - **Order.** One at a time per console, in order; different consoles run side by side. The console is
   required here, and `addr` and `host` work too.
 - **It waits.** While anything else uses the console (a job, an install, a hold, a task running on the
@@ -283,8 +286,15 @@ curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
   waits (`state` `waiting_console`) until its helper answers.
 - `POST /api/archive-links/{id}/cancel` and `/retry` take `{"item": "<id of a link or unit>"}`, or nothing
   for the whole list. `/password` answers `needs_password`, `/remove` forgets a list that has ended.
+  A list or entry that is not there is `404 no_such_list`; an engine from before these routes answers
+  `404 not_found`, as for any route it does not have.
 - An install that ran when the engine stopped is reported as failed, not started again: `retry` does that.
-- Links and passwords are never in an answer. Downloaded files are never deleted.
+  An archive that was cancelled while one of its packages installed stays cancelled over a restart.
+- A game is installed before its updates and add-ons, also when they come from another archive or as
+  links of their own: an archive with an update waits for the one that has, or may have, its game.
+- A package in parts (`Game_0.pkg`, `Game_1.pkg`, …) is installed as the one package it is.
+- Links and passwords are never in an answer. Downloaded files are never deleted. What a cancelled or
+  failed download had fetched stays as `<file>.partial` for a retry, and goes when its list is removed.
 
 Known gaps:
 

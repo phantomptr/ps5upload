@@ -50,6 +50,26 @@ struct World {
     names: Vec<String>,
     /// The PS5 takes no package out of an archive.
     refuses_in_place: bool,
+    /// The packages of each archive, by its file's name, in a list with more than one.
+    contents: HashMap<String, Vec<String>>,
+    /// Packages without a header of their own where they were unpacked to: later parts of a set.
+    headless: Vec<String>,
+    /// As a PS4 does: an update is refused while its game is not installed.
+    ps4: bool,
+    /// As a PS5 does: an update installs without its game, and the game after it is refused, as
+    /// it would erase what is there.
+    ps5: bool,
+    /// What was installed: the title, and whether it was an update.
+    installed: Vec<(String, bool)>,
+    /// Starts of a download that find another one writing its file: how many more, and that
+    /// one's id.
+    busy: HashMap<String, (usize, String)>,
+    /// What a download's cancel was asked with.
+    cancels: Vec<Value>,
+    /// The folders that were made on the console.
+    made: Vec<String>,
+    /// The console's other drives, each with its free bytes.
+    drives: Vec<(String, u64)>,
 }
 
 type W = State<Arc<Mutex<World>>>;
@@ -61,6 +81,11 @@ async fn download_start(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<
     let file = url.rsplit('/').next().unwrap();
     let file = file.split('?').next().unwrap().to_string();
     w.log.push(format!("get {file}"));
+    if let Some((left, other)) = w.busy.get_mut(&file).filter(|(n, _)| *n > 0) {
+        *left -= 1;
+        let e = json!({ "error": format!("/dl/{file} is already being downloaded."), "download_id": other });
+        return (StatusCode::CONFLICT, Json(e));
+    }
     if let Some(left) = w.broken.get_mut(&file).filter(|n| **n > 0) {
         *left -= 1;
         let e = format!("could not reach {url}: refused");
@@ -88,6 +113,7 @@ async fn download_status(
 
 async fn download_cancel(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     let mut w = w.lock().unwrap();
+    w.cancels.push(b.clone());
     if let Some(d) = w.downloads.get_mut(b["id"].as_str().unwrap()) {
         d["cancelled"] = json!(true);
     }
@@ -100,7 +126,12 @@ async fn packages(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>
         let e = json!({ "error": "rar_password_required" });
         return (StatusCode::BAD_REQUEST, Json(e));
     }
-    let names = w.lock().unwrap().names.clone();
+    let archive = b["archive_path"].as_str().unwrap_or("");
+    let archive = archive.rsplit('/').next().unwrap_or("");
+    let names = {
+        let w = w.lock().unwrap();
+        w.contents.get(archive).unwrap_or(&w.names).clone()
+    };
     if !names.is_empty() {
         let list: Vec<Value> = names
             .iter()
@@ -134,6 +165,16 @@ async fn unpack(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     Json(json!({ "job_id": job(&mut w, what, json!({ "status": "done" })) }))
 }
 
+/// The title a scripted package is of, and whether it is an update: from its name.
+fn what_is(name: &str) -> (&'static str, bool) {
+    let title = if name.contains("two") {
+        "CUSA00002"
+    } else {
+        "CUSA00001"
+    };
+    (title, name.contains("update"))
+}
+
 async fn install(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     let mut w = w.lock().unwrap();
     let s = &b["source"];
@@ -153,15 +194,36 @@ async fn install(State(w): W, Json(b): Json<Value>) -> Json<Value> {
     } else {
         "install"
     };
+    let (title, update) = what_is(&name);
+    let has = |w: &World, update: bool| w.installed.contains(&(title.to_string(), update));
     let end = if in_place && w.refuses_in_place {
         // The PS5 never fetched it: it can't reach this computer.
         json!({ "status": "x", "phase": "failed", "reason": "stream_unreachable", "hint": "no way back" })
     } else if w.bad.contains(&name) {
         json!({ "status": "x", "phase": "failed", "reason": "no", "hint": "it broke" })
+    } else if w.ps4 && update && !has(&w, false) {
+        json!({ "status": "x", "phase": "failed", "reason": "base_missing", "hint": "the game is not installed" })
+    } else if w.ps5 && !update && has(&w, true) {
+        json!({ "status": "x", "phase": "failed", "reason": "destructive_guard", "hint": "this would erase it" })
     } else {
+        w.installed.push((title.to_string(), update));
         json!({ "status": "x", "phase": "done", "verdict": "installed" })
     };
     Json(json!({ "job": job(&mut w, format!("{how} {name}"), end) }))
+}
+
+/// A package in parts: the route answers when the PS5 is done with it.
+async fn install_parts(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>) {
+    let mut w = w.lock().unwrap();
+    let path = b["path"].as_str().unwrap().to_string();
+    let name = path.rsplit('/').next().unwrap().to_string();
+    w.log.push(format!("install parts {name}"));
+    if w.bad.contains(&name) {
+        let e = format!("payload rejected PKG_INSTALL({path}): pkg_part_missing: Game_2.pkg");
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": e })));
+    }
+    let done = json!({ "ok": true, "verdict": "installed", "title_id": "CUSA00001" });
+    (StatusCode::OK, Json(done))
 }
 
 async fn job_state(State(w): W, Path(id): Path<String>) -> (StatusCode, Json<Value>) {
@@ -177,15 +239,32 @@ async fn job_cancel(State(w): W, Path(id): Path<String>) -> Json<Value> {
     Json(json!({}))
 }
 
-async fn probe(Json(b): Json<Value>) -> Json<Value> {
-    let update = b["path"].as_str().unwrap().contains("update");
+async fn probe(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>) {
+    let path = b["path"].as_str().unwrap();
+    let name = path.rsplit('/').next().unwrap();
+    if w.lock().unwrap().headless.iter().any(|n| n == name) {
+        let e = "that file does not look like a PS4/PS5 package (no readable PKG header)";
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": e })));
+    }
+    let (title, update) = what_is(name);
     let category = if update { "gp" } else { "gd" };
-    Json(json!({ "category": category, "title_id": "CUSA00001", "app_ver": "01.00" }))
+    let what = json!({ "category": category, "title_id": title, "app_ver": "01.00" });
+    (StatusCode::OK, Json(what))
 }
 
 async fn volumes(State(w): W) -> Json<Value> {
-    let room = w.lock().unwrap().room.unwrap_or(1 << 40);
-    Json(json!({ "volumes": [{ "path": "/user", "allocatable_bytes": room }] }))
+    let w = w.lock().unwrap();
+    let mut all = vec![json!({ "path": "/user", "allocatable_bytes": w.room.unwrap_or(1 << 40) })];
+    for (path, room) in &w.drives {
+        all.push(json!({ "path": path, "allocatable_bytes": room, "writable": true }));
+    }
+    Json(json!({ "volumes": all }))
+}
+
+async fn mkdir(State(w): W, Json(b): Json<Value>) -> Json<Value> {
+    let path = b["path"].as_str().unwrap().to_string();
+    w.lock().unwrap().made.push(path);
+    Json(json!({}))
 }
 
 async fn delete(State(w): W, Json(b): Json<Value>) -> Json<Value> {
@@ -214,11 +293,12 @@ fn engine(dir: &std::path::Path, world: &Arc<Mutex<World>>, on: bool) -> Engine 
         .route("/api/transfer/rar", post(unpack))
         .route("/api/transfer/zip", post(unpack))
         .route("/api/pkg/install", post(install))
+        .route("/api/pkg/install-parts", post(install_parts))
         .route("/api/jobs/{id}", get(job_state))
         .route("/api/jobs/{id}/cancel", post(job_cancel))
         .route("/api/pkg/console-probe", post(probe))
         .route("/api/ps5/volumes", get(volumes))
-        .route("/api/ps5/fs/mkdir", post(|| async { Json(json!({})) }))
+        .route("/api/ps5/fs/mkdir", post(mkdir))
         .route("/api/ps5/fs/delete", post(delete))
         .with_state(world.clone())
         .merge(queue_api::router(queue.clone()))
@@ -701,4 +781,644 @@ async fn a_list_whose_archive_was_cancelled_is_not_done() {
     let list = e.list().await;
     assert_eq!(list["units"][0]["status"], "cancelled", "{list}");
     assert_eq!(list["state"], "cancelled", "{list}");
+}
+
+/// A package that came in parts (`Game_0.pkg`, `Game_1.pkg`) is one package: the later part is
+/// none of its own, the PS5 installs them from where they were unpacked to, and a retry does not
+/// unpack them again.
+#[tokio::test]
+async fn a_package_in_parts_is_installed_as_one_and_not_unpacked_again_for_a_retry() {
+    let world = Arc::new(Mutex::new(World {
+        names: vec!["in/Game_0.pkg".to_string(), "in/Game_1.pkg".to_string()],
+        headless: vec!["Game_1.pkg".to_string()],
+        bad: vec!["Game_0.pkg".to_string()],
+        ..World::default()
+    }));
+    let e = engine(&scratch("parts"), &world, true);
+    e.add(&PARTS, true).await;
+    let list = e.state("failed").await;
+    let unit = &list["units"][0];
+    // What went wrong with the set, and no second package that "is not readable".
+    let error = unit["error"].as_str().unwrap();
+    assert!(error.contains("Game_2.pkg"), "{unit}");
+    let names: Vec<&str> = unit["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Game_0.pkg"], "{unit}");
+    world.lock().unwrap().bad.clear();
+    e.act(&list, "retry", json!({})).await;
+    e.state("done").await;
+    let log = e.log();
+    let unpacks = log.iter().filter(|l| l.starts_with("unpack")).count();
+    assert_eq!(unpacks, 1, "{log:?}");
+    assert_eq!(
+        log[3..],
+        ["install parts Game_0.pkg", "install parts Game_0.pkg"]
+    );
+    assert_eq!(world.lock().unwrap().deleted.len(), 1);
+}
+
+/// A PS5 package in parts keeps its header in its last file (`Game_sc.pkg`): the first part can't
+/// be read alone, and is installed with the others all the same. The last file is none of its
+/// own either.
+#[tokio::test]
+async fn a_package_whose_header_is_in_its_last_file_is_installed_as_one() {
+    let names = ["in/Game_0.pkg", "in/Game_1.pkg", "in/Game_sc.pkg"];
+    let world = Arc::new(Mutex::new(World {
+        names: names.iter().map(|n| n.to_string()).collect(),
+        headless: vec!["Game_0.pkg".to_string(), "Game_1.pkg".to_string()],
+        ..World::default()
+    }));
+    let e = engine(&scratch("parts-sc"), &world, true);
+    e.add(&PARTS, true).await;
+    let list = e.state("done").await;
+    assert_eq!(e.log()[3..], ["install parts Game_0.pkg"], "{list}");
+    assert_eq!(list["units"][0]["packages"].as_array().unwrap().len(), 1);
+}
+
+/// The same package as links of their own: this computer serves its parts as one.
+#[tokio::test]
+async fn the_parts_of_a_package_as_links_of_their_own_end_done() {
+    let dir = scratch("parts-loose");
+    let first = crate::install::certainly_a_game_tests::ps4_pkg_with_id(
+        0x1A,
+        "EP0001-CUSA00001_00-INPLACETEST00000",
+    );
+    std::fs::write(dir.join("Game_0.pkg"), first).unwrap();
+    std::fs::write(dir.join("Game_1.pkg"), vec![7u8; 4096]).unwrap();
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    e.add(&["Game_0.pkg", "Game_1.pkg"], true).await;
+    let list = e.state("done").await;
+    assert_eq!(
+        e.log(),
+        ["get Game_0.pkg", "get Game_1.pkg", "install Game_0.pkg"]
+    );
+    assert_eq!(list["units"][0]["packages"].as_array().unwrap().len(), 1);
+}
+
+/// Two archives, the update's first: what the engine did, on a console that refuses as a PS4 or
+/// as a PS5 does.
+async fn update_before_its_game(tag: &str, ps4: bool) -> Vec<String> {
+    let contents = [
+        ("U.zip", vec!["up/a-update.pkg".to_string()]),
+        ("G.rar", vec!["g/b-game.pkg".to_string()]),
+    ];
+    let world = Arc::new(Mutex::new(World {
+        contents: contents.map(|(a, p)| (a.to_string(), p)).into(),
+        ps4,
+        ps5: !ps4,
+        ..World::default()
+    }));
+    let e = engine(&scratch(tag), &world, true);
+    e.add(&["U.zip", "G.rar"], true).await;
+    let list = e.state("done").await;
+    assert_eq!(world.lock().unwrap().deleted.len(), 2, "{list}");
+    e.log()
+}
+
+/// A PS4 refuses an update whose game is not there; a PS5 takes it, and then refuses the game.
+#[tokio::test]
+async fn the_game_goes_first_when_its_update_is_in_an_earlier_archive() {
+    for (tag, ps4) in [("order-ps4", true), ("order-ps5", false)] {
+        let log = update_before_its_game(tag, ps4).await;
+        assert_eq!(
+            log,
+            [
+                "get U.zip",
+                "get G.rar",
+                "unpack /dl/U.zip",
+                "unpack /dl/G.rar",
+                "install b-game.pkg",
+                "install a-update.pkg",
+            ],
+            "{tag}"
+        );
+    }
+}
+
+/// Each archive has the game the other's update is for, so neither can go first as a whole. The
+/// update that is refused because its game is not there yet is tried once more after the other
+/// archive, and nothing was sent to the PS5 for it the first time.
+#[tokio::test]
+async fn an_update_refused_for_want_of_its_game_is_tried_once_more_after_the_others() {
+    let contents = [
+        (
+            "A.zip",
+            vec!["a/game-two.pkg".to_string(), "a/update-one.pkg".to_string()],
+        ),
+        (
+            "B.zip",
+            vec!["b/game-one.pkg".to_string(), "b/update-two.pkg".to_string()],
+        ),
+    ];
+    let world = Arc::new(Mutex::new(World {
+        contents: contents.map(|(a, p)| (a.to_string(), p)).into(),
+        ps4: true,
+        ..World::default()
+    }));
+    let e = engine(&scratch("order-ring"), &world, true);
+    e.add(&["A.zip", "B.zip"], true).await;
+    let list = e.state("done").await;
+    assert_eq!(
+        e.log()[4..],
+        [
+            "install game-two.pkg",
+            "install update-one.pkg",
+            "install game-one.pkg",
+            "install update-two.pkg",
+            "install update-one.pkg",
+        ],
+        "{list}"
+    );
+    // The refused try is not left on the console's queue beside the one that went through.
+    let queue = e.send(Method::GET, "/api/queue", json!({})).await.1;
+    let failed = |i: &&Value| i["status"] == "failed";
+    assert_eq!(
+        queue["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(failed)
+            .count(),
+        0
+    );
+
+    // With no other archive to wait for, it fails at once and for good.
+    let alone = Arc::new(Mutex::new(World {
+        names: vec!["up/update-one.pkg".to_string()],
+        ps4: true,
+        ..World::default()
+    }));
+    let e = engine(&scratch("order-alone"), &alone, true);
+    e.add(&PARTS, true).await;
+    e.state("failed").await;
+    assert_eq!(e.log()[3..], ["install update-one.pkg"]);
+}
+
+/// Runs a list of `files` in an engine of its own with its jobs held, lets the unpack end, and
+/// stops the engine, wherever its work is, once the first install runs and `then` has been done.
+async fn stopped_in_the_first_install<F, Fut>(
+    dir: &std::path::Path,
+    world: &Arc<Mutex<World>>,
+    then: F,
+) where
+    F: FnOnce(Engine, Value) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()>,
+{
+    world.lock().unwrap().hold_jobs = true;
+    let (dir, held) = (dir.to_path_buf(), world.clone());
+    tokio::task::spawn_blocking(move || {
+        let world = held;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let e = engine(&dir, &world, true);
+            e.add(&PARTS, true).await;
+            e.until(|_| e.log().len() == 3).await;
+            let unpacked = json!({ "status": "done" });
+            world.lock().unwrap().jobs.insert("job-0".into(), unpacked);
+            let list = e
+                .until(|l| {
+                    e.log().len() == 4 && l["units"][0]["packages"][0]["status"] == "running"
+                })
+                .await;
+            then(e, list).await;
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+    })
+    .await
+    .unwrap();
+    world.lock().unwrap().hold_jobs = false;
+}
+
+/// X on an archive's row while its first package installs: the install can't be taken back, so
+/// the archive is only marked. A restart before that install ends must not go on with the rest.
+#[tokio::test]
+async fn an_archive_cancelled_during_an_install_stays_cancelled_over_a_restart() {
+    let dir = scratch("unit-cancel-restart");
+    let world = Arc::new(Mutex::new(World {
+        names: vec!["a-one.pkg".to_string(), "b-two.pkg".to_string()],
+        ..World::default()
+    }));
+    stopped_in_the_first_install(&dir, &world, |e, list| async move {
+        let unit = list["units"][0]["id"].as_str().unwrap().to_string();
+        let cancelled = e.act(&list, "cancel", json!({ "item": unit })).await;
+        assert_eq!(cancelled, StatusCode::OK);
+        // The install goes on, so the archive is not over yet.
+        assert_eq!(e.list().await["units"][0]["status"], "running");
+    })
+    .await;
+    let later = engine(&dir, &world, true);
+    later.until(|l| l["active"] == false).await;
+    // A moment for anything that should not start.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let list = later.list().await;
+    assert_eq!(later.log().len(), 4, "nothing new: {list}");
+    assert_eq!(list["units"][0]["status"], "cancelled", "{list}");
+    assert_eq!(list["state"], "cancelled", "{list}");
+}
+
+/// The engine is killed after the console's queue kept a new item and before the list wrote down
+/// which one: the next engine finds the list's own item there instead of adding another.
+#[tokio::test]
+async fn an_item_the_list_had_not_written_down_is_found_and_not_added_again() {
+    let dir = scratch("orphan");
+    let world: Arc<Mutex<World>> = Default::default();
+    stopped_in_the_first_install(&dir, &world, |_, _| async {}).await;
+    // The list as it was on disk a moment earlier: the package still waits for its item.
+    let path = dir.join("archive-links.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let package = &mut kept["lists"][0]["units"][0]["packages"][0];
+    assert!(package["queue_item"].is_string(), "{package}");
+    package["queue_item"] = Value::Null;
+    package["status"] = json!("waiting");
+    std::fs::write(&path, kept.to_string()).unwrap();
+
+    let later = engine(&dir, &world, true);
+    later.until(|l| l["active"] == false).await;
+    let list = later.list().await;
+    assert_eq!(later.log().len(), 4, "no second install: {list}");
+    let queue = later.send(Method::GET, "/api/queue", json!({})).await.1;
+    let installs = |i: &&Value| i["kind"] == "install";
+    let count = queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(installs)
+        .count();
+    assert_eq!(count, 1, "{queue}");
+    // It ran when the engine stopped: said, and not started again.
+    let game = &list["units"][0]["packages"][0];
+    assert_eq!(game["status"], "failed", "{game}");
+    assert!(game["message"].is_string(), "{game}");
+}
+
+/// The same for the unpack: the item that was added is the one that goes on, with what it had
+/// sent, and no second one is put beside it.
+#[tokio::test]
+async fn an_unpack_the_list_had_not_written_down_goes_on_as_the_same_item() {
+    let dir = scratch("orphan-unpack");
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().hold_jobs = true;
+    run_until_stopped(&dir, &world, |w, _| w.log.len() == 3).await;
+    let path = dir.join("archive-links.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let unit = &mut kept["lists"][0]["units"][0];
+    assert!(unit["queue_item"].is_string(), "{unit}");
+    unit["queue_item"] = Value::Null;
+    std::fs::write(&path, kept.to_string()).unwrap();
+
+    world.lock().unwrap().hold_jobs = false;
+    let later = engine(&dir, &world, true);
+    later.state("done").await;
+    let queue = later.send(Method::GET, "/api/queue", json!({})).await.1;
+    let unpacks = |i: &&Value| i["kind"] == "upload_rar";
+    let items: Vec<&Value> = queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(unpacks)
+        .collect();
+    assert_eq!(items.len(), 1, "{queue}");
+    assert_eq!(items[0]["runs"], 2, "it went on, as the same transfer");
+}
+
+/// A ZIP of stored files, each with its own bytes.
+fn zip_of(dir: &std::path::Path, files: &[(&str, Vec<u8>)]) {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::fs::File::create(dir.join("Set.zip")).unwrap());
+    for (name, bytes) in files {
+        let stored = zip::CompressionMethod::Stored;
+        let options = zip::write::SimpleFileOptions::default().compression_method(stored);
+        z.start_file(*name, options).unwrap();
+        z.write_all(bytes).unwrap();
+    }
+    z.finish().unwrap();
+}
+
+/// Two packages installed from the archive. The first ran when the engine stopped, so it is not
+/// started again; the second the PS5 can't fetch, so the archive is unpacked for it. That must
+/// not start the first one a second time.
+#[tokio::test]
+async fn unpacking_for_a_package_the_ps5_could_not_fetch_starts_no_other_one_again() {
+    let dir = scratch("ip-two");
+    let names = ["in/a-one.pkg", "in/b-two.pkg"];
+    zip_world(&dir, &names, zip::CompressionMethod::Stored);
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: names.iter().map(|n| n.to_string()).collect(),
+        hold_jobs: true,
+        ..World::default()
+    }));
+    let (d, w) = (dir.clone(), world.clone());
+    tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            let e = engine(&d, &w, true);
+            e.add(&["Set.zip"], true).await;
+            e.until(|_| e.log().len() == 2).await;
+            assert_eq!(e.log()[1], "install in place a-one.pkg");
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+    })
+    .await
+    .unwrap();
+    {
+        let mut w = world.lock().unwrap();
+        w.hold_jobs = false;
+        w.refuses_in_place = true;
+    }
+    let later = engine(&dir, &world, true);
+    let list = later.state("failed").await;
+    let log: Vec<String> = later
+        .log()
+        .into_iter()
+        .map(|l| l.replace(&dir.to_string_lossy().into_owned(), ""))
+        .collect();
+    assert_eq!(
+        log,
+        [
+            "get Set.zip",
+            "install in place a-one.pkg",
+            "install in place b-two.pkg",
+            "unpack /Set.zip",
+            "install b-two.pkg",
+        ],
+        "{list}"
+    );
+}
+
+/// A package that could not be read in the archive, beside one the PS5 could not fetch from it:
+/// once the archive is unpacked for the second, a retry reads the first where it was unpacked to,
+/// and does not unpack again.
+#[tokio::test]
+async fn a_retry_after_unpacking_for_the_ps5_does_not_unpack_again() {
+    let dir = scratch("ip-unreadable");
+    let good = crate::install::certainly_a_game_tests::ps4_pkg_with_id(
+        0x1A,
+        "EP0001-CUSA00001_00-INPLACETEST00000",
+    );
+    zip_of(
+        &dir,
+        &[("in/a-odd.pkg", vec![9u8; 5000]), ("in/b-game.pkg", good)],
+    );
+    let world = Arc::new(Mutex::new(World {
+        folder: Some(dir.clone()),
+        names: vec!["in/a-odd.pkg".to_string(), "in/b-game.pkg".to_string()],
+        refuses_in_place: true,
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    e.add(&["Set.zip"], true).await;
+    let list = e.state("failed").await;
+    e.act(&list, "retry", json!({})).await;
+    e.state("done").await;
+    let log = e.log();
+    let unpacks = log.iter().filter(|l| l.starts_with("unpack")).count();
+    assert_eq!(unpacks, 1, "{log:?}");
+    assert_eq!(log.last().unwrap(), "install a-odd.pkg");
+}
+
+/// Someone else downloads the same file (another list, the app's own download): the list waits
+/// for that to end. It is not the list's download, so the list never stops it.
+#[tokio::test]
+async fn a_download_someone_else_runs_is_waited_for_and_never_cancelled() {
+    let world: Arc<Mutex<World>> = Default::default();
+    {
+        let mut w = world.lock().unwrap();
+        let theirs = json!({ "path": "/dl/G.part1.rar", "written": 5, "total": 10, "done": false });
+        w.downloads.insert("theirs".to_string(), theirs);
+        w.busy
+            .insert(PARTS[0].to_string(), (usize::MAX, "theirs".to_string()));
+    }
+    let e = engine(&scratch("busy"), &world, true);
+    let list = e.add(&PARTS, true).await;
+    e.until(|l| l["links"][0]["status"] == "running" && !e.log().is_empty())
+        .await;
+    e.act(&list, "cancel", json!({})).await;
+    e.until(|l| l["active"] == false).await;
+    {
+        let w = world.lock().unwrap();
+        let theirs = &w.downloads["theirs"]["cancelled"];
+        assert!(theirs.is_null(), "{:?}", w.cancels);
+        assert!(w.cancels.is_empty(), "{:?}", w.cancels);
+    }
+    assert_eq!(e.list().await["links"][0]["status"], "cancelled");
+
+    // Once theirs has ended, the list's own download starts.
+    let world: Arc<Mutex<World>> = Default::default();
+    {
+        let mut w = world.lock().unwrap();
+        let theirs = json!({ "path": "/dl/G.part1.rar", "written": 10, "total": 10, "done": true });
+        w.downloads.insert("theirs".to_string(), theirs);
+        w.busy
+            .insert(PARTS[0].to_string(), (2, "theirs".to_string()));
+    }
+    let e = engine(&scratch("busy-then"), &world, true);
+    e.add(&PARTS, true).await;
+    e.state("done").await;
+    assert_eq!(
+        e.log().iter().filter(|l| *l == "get G.part1.rar").count(),
+        3
+    );
+}
+
+/// Retry pressed right after Cancel: the cancelled download is still on its way out, and holds
+/// the file. The retry waits for it instead of ending "cancelled" with it.
+#[tokio::test]
+async fn a_retry_right_after_a_cancel_downloads_again() {
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().hold_downloads = true;
+    let e = engine(&scratch("cancel-retry"), &world, true);
+    let list = e.add(&PARTS, true).await;
+    e.until(|l| l["links"][0]["path"].is_string()).await;
+    e.act(&list, "cancel", json!({})).await;
+    e.until(|l| l["active"] == false).await;
+    {
+        let mut w = world.lock().unwrap();
+        assert_eq!(w.downloads[PARTS[0]]["cancelled"], true);
+        w.hold_downloads = false;
+        w.busy
+            .insert(PARTS[0].to_string(), (2, PARTS[0].to_string()));
+    }
+    e.act(&list, "retry", json!({})).await;
+    e.state("done").await;
+}
+
+/// What a cancelled download had fetched is kept for the retry, under a name no finished file
+/// has, and goes when the list is removed. A finished file is never deleted.
+#[tokio::test]
+async fn a_cancel_keeps_what_was_downloaded_until_the_list_is_removed() {
+    let dir = scratch("partial");
+    let world = Arc::new(Mutex::new(World {
+        hold_downloads: true,
+        folder: Some(dir.clone()),
+        ..World::default()
+    }));
+    let e = engine(&dir, &world, true);
+    let list = e.add(&PARTS, false).await;
+    e.until(|l| {
+        if let Some(first) = world.lock().unwrap().downloads.get_mut(PARTS[0]) {
+            first["done"] = json!(true);
+        }
+        l["links"][1]["path"].is_string()
+    })
+    .await;
+    // As the engine's downloads leave them: the finished file, and the unfinished one's two.
+    let files = [
+        "G.part1.rar",
+        "G.part2.rar.partial",
+        "G.part2.rar.partial.json",
+        "other.rar.partial",
+    ];
+    for file in files {
+        std::fs::write(dir.join(file), b"bytes").unwrap();
+    }
+    e.act(&list, "cancel", json!({})).await;
+    e.until(|l| l["active"] == false).await;
+    let asked = world.lock().unwrap().cancels.clone();
+    assert_eq!(
+        asked,
+        [json!({ "id": "G.part2.rar", "keep_partial": true })]
+    );
+    assert_eq!(e.act(&list, "remove", json!({})).await, StatusCode::OK);
+    let left = |file: &str| dir.join(file).exists();
+    assert!(
+        !left(files[1]) && !left(files[2]),
+        "the unfinished file goes"
+    );
+    assert!(left(files[0]), "a downloaded file is never deleted");
+    assert!(left(files[3]), "nor anything that is not this list's");
+}
+
+/// A person who keeps packages on another drive of the PS5: the list unpacks there, asks that
+/// drive for room, and deletes its folder there. Without the drive it is internal storage.
+#[tokio::test]
+async fn an_archive_is_unpacked_to_the_drive_chosen_for_packages() {
+    let run = |tag: &'static str, drives: Vec<(String, u64)>, drive: &'static str| async move {
+        let world = Arc::new(Mutex::new(World {
+            drives,
+            ..World::default()
+        }));
+        let e = engine(&scratch(tag), &world, true);
+        let links: Vec<String> = PARTS
+            .iter()
+            .map(|f| format!("https://files.example/{f}?{SECRET}"))
+            .collect();
+        let body = json!({ "console": CONSOLE, "links": links, "install": true, "drive": drive });
+        let (status, list) = e.send(Method::POST, "/api/archive-links", body).await;
+        assert_eq!(status, StatusCode::CREATED, "{list}");
+        let list = e.until(|l| l["active"] == false).await;
+        let made = world.lock().unwrap().made.clone();
+        let deleted = world.lock().unwrap().deleted.clone();
+        (list, made, deleted)
+    };
+    let ext = |room: u64| vec![("/mnt/ext1".to_string(), room)];
+
+    let (list, made, deleted) = run("drive", ext(5000), "/mnt/ext1/").await;
+    assert_eq!(list["state"], "done", "{list}");
+    let dest = list["units"][0]["dest"].as_str().unwrap().to_string();
+    assert!(
+        dest.starts_with("/mnt/ext1/ps5upload/pkg_library/rar_G_"),
+        "{dest}"
+    );
+    let library = "/mnt/ext1/ps5upload/pkg_library";
+    assert_eq!(made, ["/mnt/ext1/ps5upload", library, dest.as_str()]);
+    assert_eq!(deleted, [dest]);
+
+    // The room is that drive's, whatever internal storage has: the two packages need 1100.
+    let (list, made, _) = run("drive-full", ext(1099), "/mnt/ext1").await;
+    assert_eq!(list["units"][0]["code"], "no_space", "{list}");
+    assert!(list["units"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("/mnt/ext1"));
+    assert!(made.is_empty(), "nothing was sent");
+
+    // The drive is not there (unplugged): internal storage, as the app does.
+    let (list, _, deleted) = run("drive-gone", Vec::new(), "/mnt/ext1").await;
+    assert_eq!(list["state"], "done", "{list}");
+    let dest = list["units"][0]["dest"].as_str().unwrap();
+    assert!(
+        dest.starts_with("/user/data/ps5upload/pkg_library/rar_G_"),
+        "{dest}"
+    );
+    assert_eq!(deleted, [dest]);
+
+    // No drive at all is refused when the list is added.
+    let e = engine(&scratch("drive-bad"), &Default::default(), true);
+    let body = json!({ "console": CONSOLE, "links": ["https://a.example/x.zip"], "drive": "../x" });
+    let (status, answer) = e.send(Method::POST, "/api/archive-links", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+}
+
+/// The archive was cancelled while its install still waited in the console's queue, and the
+/// engine stopped before it had taken that item off: the next engine does, before anything runs.
+#[tokio::test]
+async fn a_cancelled_archives_waiting_install_does_not_run_after_a_restart() {
+    // Its own console: something else is at work on it, which every queue in this process sees.
+    let console = "192.0.2.78";
+    let dir = scratch("unit-cancel-queued");
+    let world: Arc<Mutex<World>> = Default::default();
+    world.lock().unwrap().hold_jobs = true;
+    let (d, w) = (dir.clone(), world.clone());
+    let busy = tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let busy = runtime.block_on(async {
+            let e = engine(&d, &w, true);
+            let links: Vec<String> = PARTS
+                .iter()
+                .map(|f| format!("https://files.example/{f}?{SECRET}"))
+                .collect();
+            let body = json!({ "console": console, "links": links, "install": true });
+            let (status, list) = e.send(Method::POST, "/api/archive-links", body).await;
+            assert_eq!(status, StatusCode::CREATED, "{list}");
+            e.until(|_| e.log().len() == 3).await;
+            // From here the queue starts nothing on this console: the install is put on it, and
+            // waits there.
+            let busy = crate::helper_stop::enter(console);
+            let unpacked = json!({ "status": "done" });
+            w.lock().unwrap().jobs.insert("job-0".into(), unpacked);
+            e.until(|l| l["units"][0]["packages"][0]["status"] == "running")
+                .await;
+            busy
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+        busy
+    })
+    .await
+    .unwrap();
+    world.lock().unwrap().hold_jobs = false;
+    // As the cancel left it on disk: the archive marked, its item still on the queue.
+    let path = dir.join("archive-links.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let unit = &mut kept["lists"][0]["units"][0];
+    assert_eq!(unit["status"], "running", "{unit}");
+    unit["cancel"] = json!(true);
+    std::fs::write(&path, kept.to_string()).unwrap();
+
+    let later = engine(&dir, &world, true);
+    drop(busy);
+    later.until(|l| l["active"] == false).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let list = later.list().await;
+    assert_eq!(later.log().len(), 3, "no install: {list}");
+    assert_eq!(list["units"][0]["status"], "cancelled", "{list}");
+    let game = &list["units"][0]["packages"][0];
+    assert_eq!(game["status"], "cancelled", "{list}");
+    let queue = later.send(Method::GET, "/api/queue", json!({})).await.1;
+    let installs = |i: &&Value| i["kind"] == "install";
+    let left = queue["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(installs)
+        .count();
+    assert_eq!(left, 0, "{queue}");
 }

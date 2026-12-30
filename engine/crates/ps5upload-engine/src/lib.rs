@@ -845,8 +845,11 @@ fn failure_key(method: &str, path: &str, console: Option<&str>) -> String {
 }
 
 /// A route polled about once a second whatever the app is doing, not worth a debug line each.
-fn is_constant_poll(path: &str) -> bool {
+/// The lists of links are looked at every two seconds while one is worked on; what changes a
+/// list (a POST) is still written down.
+fn is_constant_poll(method: &axum::http::Method, path: &str) -> bool {
     matches!(path, "/api/engine-logs" | "/api/activity")
+        || (method == axum::http::Method::GET && path == "/api/archive-links")
 }
 
 /// Log every (allowed) request: method, path, status, duration. Recorded at
@@ -883,7 +886,7 @@ async fn log_requests(req: Request, next: Next) -> axum::response::Response {
     // a failure from that morning was gone from a report filed that evening. A
     // failure still gets through: only this debug line is skipped, and the 5xx
     // path below is untouched.
-    if !is_constant_poll(&path) {
+    if !is_constant_poll(&method, &path) {
         // The access log: always kept (engine.log is the crash trace), whatever the level says,
         // in a ring of its own so requests never push other debug lines out of the tail.
         engine_log::record_access(format!("{method} {path} -> {status} ({ms}ms)"));
@@ -16236,14 +16239,14 @@ fn build_app_and_mcp(
 
     let links = archive_links::ArchiveLinks::from_env(queue.clone());
     queue.set_links(links.clone());
+    let downloads = std::sync::Arc::new(remote_download::DownloadRegistry::default());
+    links.set_downloads(downloads.clone());
 
     // All browser APIs must be merged before nesting under the URL prefix.
     // Package-host URLs stay at the root because the console fetches them directly.
     let app = app
         .merge(pkg_install::api_router(pkg_state.clone()))
-        .merge(remote_download::router(std::sync::Arc::new(
-            remote_download::DownloadRegistry::default(),
-        )))
+        .merge(remote_download::router(downloads))
         .merge(queue_api::router(queue.clone()))
         .merge(archive_links::router(links.clone()))
         .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
@@ -16625,10 +16628,21 @@ mod request_log_tests {
 
     #[test]
     fn only_the_constant_polls_stay_out_of_the_debug_log() {
-        assert!(is_constant_poll("/api/engine-logs"));
-        assert!(is_constant_poll("/api/activity"));
-        assert!(!is_constant_poll("/api/ps5/status"));
-        assert!(!is_constant_poll("/api/activity/other"));
+        use axum::http::Method;
+        let get = |path: &str| is_constant_poll(&Method::GET, path);
+        assert!(get("/api/engine-logs"));
+        assert!(get("/api/activity"));
+        assert!(!get("/api/ps5/status"));
+        assert!(!get("/api/activity/other"));
+        // The page's look at the lists of links, every two seconds while one is worked on: it
+        // left ten minutes of everything else in the ring of 300 requests. What changes a list
+        // is still written down.
+        assert!(get("/api/archive-links"));
+        assert!(!is_constant_poll(&Method::POST, "/api/archive-links"));
+        assert!(!is_constant_poll(
+            &Method::POST,
+            "/api/archive-links/l1/cancel"
+        ));
     }
 }
 

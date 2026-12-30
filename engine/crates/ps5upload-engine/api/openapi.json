@@ -4335,6 +4335,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "keep_partial": {
+            "description": "Leave what arrived (`<name>.partial` and its note) where it is: the next download of the\nsame link goes on from it. Without it the unfinished file is removed.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10190,14 +10194,14 @@
         "type": "object"
       },
       "Lately": {
-        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`].",
+        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`], when that stretch was\nan even flow: the PS5 asked for data all through it and never paused. Only then is where the\ntime went where the speed came from.",
         "properties": {
           "bytes_per_sec": {
             "minimum": 0,
             "type": "integer"
           },
           "reading": {
-            "description": "Reading the package on this computer took most of the time. When it did not, the PS5 was\nwaited for, which the network and its drive can both be the reason of.",
+            "description": "Reading the package on this computer took the time. When false, waiting for the PS5 to\ntake the data did, which the network and its drive can both be the reason of.",
             "type": "boolean"
           }
         },
@@ -11425,7 +11429,7 @@
                 "type": "null"
               }
             ],
-            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`])."
+            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`]). Only of a stretch in which the\nPS5 took data evenly; absent while no cause can be named, and once the stream is over."
           },
           "phase_ms": {
             "additionalProperties": {
@@ -21447,6 +21451,13 @@
               "host"
             ]
           },
+          "drive": {
+            "description": "The drive of the console that archives are unpacked to, by its mount point (`/mnt/ext1`):\nthe one a person uses for packages. Left out: internal storage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "insecure_tls": {
             "type": "boolean"
           },
@@ -22560,6 +22571,13 @@
           "stop_on_failure": {
             "description": "If this item fails, the ones after it are paused for someone to look at.",
             "type": "boolean"
+          },
+          "tag": {
+            "description": "A name of the adder's own, kept with the item and given back with it: at most 100\ncharacters. For an adder that has to find its item again when it could not write the\nitem's id down (it was stopped in between).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -24337,7 +24355,7 @@
         }
       },
       "post": {
-        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?} — a new list. 201\nwith it. The engine downloads the links one after another and, with `install`, unpacks and\ninstalls what they hold, waiting for the console when it is off.",
+        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new\nlist. 201 with it. The engine downloads the links one after another and, with `install`,\nunpacks and installs what they hold, waiting for the console when it is off. Archives are\nunpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is\nthere and can be written, else to internal storage; packages that are only stored in a ZIP or\nRAR are installed from the archive and need neither.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24398,7 +24416,7 @@
     },
     "/api/archive-links/{id}/cancel": {
       "post": {
-        "description": "POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. A\ndownload's unfinished file goes; finished files stay. An archive whose missing part is cancelled\ngoes on without it. An install the PS5 is busy with is not stopped, only what comes after it.",
+        "description": "POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. What\na download had fetched stays for a retry, as `<file>.partial`, until the list is removed;\nfinished files stay. An archive whose missing part is cancelled goes on without it. An install\nthe PS5 is busy with is not stopped, only what comes after it, also over a restart.",
         "parameters": [
           {
             "in": "path",
@@ -24513,7 +24531,7 @@
     },
     "/api/archive-links/{id}/remove": {
       "post": {
-        "description": "POST /api/archive-links/{id}/remove — forgets a list nothing works on. The files stay.",
+        "description": "POST /api/archive-links/{id}/remove — forgets a list nothing works on. The downloaded files\nstay; what an unfinished download of it left (`<file>.partial`) goes.",
         "parameters": [
           {
             "in": "path",
@@ -61731,7 +61749,7 @@
     },
     "/api/queue": {
       "get": {
-        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
+        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, tag?, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
         "parameters": [
           {
             "in": "query",
@@ -62239,7 +62257,7 @@
     },
     "/api/queue/{id}/remove": {
       "post": {
-        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says. An install from a package on this computer that has\nended without its session (one the PS5 may resume) gives that session up as it goes: the\npackage is free to rename, and the PS5, should it come back for it, is told it is over.",
+        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says (one of a package in parts until the PS5 is done). An\ninstall from a package on this computer that has ended without its session (one the PS5 may\nresume) gives that session up as it goes: the package is free to rename, and the PS5, should\nit come back for it, is told it is over.",
         "parameters": [
           {
             "in": "path",
