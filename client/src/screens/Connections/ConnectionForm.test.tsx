@@ -17,10 +17,13 @@ import {
   switchProtocol,
   tidySmbAddress,
   toRequest,
+  tidyAddress,
+  formForPlace,
   type ConnectionFormProps,
   type FormValue,
 } from "./ConnectionForm";
 import type { Connection } from "../../api/remote";
+import { placeById, placeOf, PLACES } from "../../lib/places";
 
 const noop = () => {};
 
@@ -33,7 +36,7 @@ function html(value: Partial<FormValue>, p: Partial<ConnectionFormProps> = {}) {
       testResult={null}
       busy={false}
       hasSavedSecret={false}
-      onTest={noop}
+      onConnect={noop}
       onSave={noop}
       onCancel={noop}
       onAcceptHostKey={noop}
@@ -60,8 +63,10 @@ describe("connection form", () => {
     expect(toRequest({ ...sftp, fromRoot: false }).connection.from_root).toBe(false);
     expect(toRequest({ ...sftp, protocol: "smb" }).connection.from_root).toBe(false);
     expect(toRequest({ ...sftp, protocol: "webdav" }).connection.from_root).toBe(false);
-    expect(html({ protocol: "sftp", port: 22 })).toContain("Browse the whole server");
-    expect(html({ protocol: "smb", port: 445 })).not.toContain("Browse the whole server");
+    // Under More options, which open by themselves when something in there is not as usual.
+    expect(html({ place: "sftp", protocol: "sftp", port: 22 })).not.toContain("Browse the whole server");
+    expect(html({ place: "sftp", protocol: "sftp", port: 22, fromRoot: false })).toContain("Browse the whole server");
+    expect(html({ protocol: "smb", port: 4450 })).not.toContain("Browse the whole server");
   });
 
   it("warns that saved links need adding again when an old connection switches", () => {
@@ -89,9 +94,9 @@ describe("connection form", () => {
     expect(switchProtocol(smb, "webdav").port).toBe(80);
     expect(switchProtocol(smb, "webdavs").port).toBe(443);
     expect(html({ protocol: "webdav", port: 80 })).toContain("Unencrypted");
-    expect(html({ protocol: "webdav", port: 80 })).toContain("remote.php/dav");
-    expect(html({ protocol: "webdavs", port: 443 })).toContain("self-signed");
-    expect(html({ protocol: "webdav", port: 80 })).not.toContain("self-signed");
+    expect(html({ place: "webdav", protocol: "webdav", port: 81 })).toContain("remote.php/dav");
+    expect(html({ place: "webdav", protocol: "webdavs", port: 444 })).toContain("self-signed");
+    expect(html({ place: "webdav", protocol: "webdav", port: 81 })).not.toContain("self-signed");
     const req = toRequest({ ...emptyForm(), protocol: "webdavs", port: 443, insecureTls: true, name: "n", host: "h" });
     expect(req.connection.insecure_tls).toBe(true);
     expect(toRequest({ ...emptyForm(), protocol: "webdav", insecureTls: true, name: "n", host: "h" }).connection.insecure_tls).toBe(false);
@@ -168,10 +173,67 @@ describe("connection form", () => {
     expect(html({ protocol: "sftp", port: 22, guest: false, authKind: "key" })).toContain("Key file");
   });
 
-  it("enables Save only after a passing test", () => {
-    expect(disabledButton(html({}, { testResult: null }), "Save")).toBe(true);
-    expect(disabledButton(html({}, { testResult: { ok: false, error: "nope" } }), "Save")).toBe(true);
-    expect(disabledButton(html({}, { testResult: { ok: true } }), "Save")).toBe(false);
+  it("connects with one button, and offers to save anyway only after a failed try", () => {
+    expect(disabledButton(html({}), "Connect")).toBe(false);
+    expect(disabledButton(html({ host: "" }), "Connect")).toBe(true);
+    expect(html({})).not.toContain("Save anyway");
+    expect(html({}, { testResult: { ok: false, error: "nope" } })).toContain("Save anyway");
+    // A server whose key is to be accepted is saved by accepting it.
+    expect(html({}, { testResult: { ok: false, error: "x", host_key: "SHA256:abc" } })).not.toContain("Save anyway");
+  });
+
+  it("needs no name: the server's is used", () => {
+    expect(disabledButton(html({ name: "" }), "Connect")).toBe(false);
+    expect(toRequest({ ...emptyForm(), host: "10.0.0.5", share: "games" }).connection.name).toBe("10.0.0.5");
+    expect(toRequest({ ...emptyForm(), host: "10.0.0.5", name: " NAS " }).connection.name).toBe("NAS");
+    expect(toRequest(formForPlace(placeById("gdrive")), "Google Drive").connection.name).toBe("Google Drive");
+  });
+
+  it("asks only for what the place needs", () => {
+    const nas = html({});
+    for (const hidden of ["Port", "Start folder", "User-Agent", "self-signed"]) expect(nas).not.toContain(hidden);
+    const dropbox = html(
+      { ...formForPlace(placeById("dropbox")) },
+      { service: { id: "dropbox", name: "Dropbox", available: true, key: "none", sign_in: "paste", app_folder: false } },
+    );
+    expect(dropbox).not.toContain("Client ID");
+    expect(dropbox).not.toContain("Password");
+    expect(disabledButton(dropbox, "Sign in")).toBe(false);
+    const service = { id: "baidu", name: "Baidu", available: true, key: "id_and_secret", sign_in: "qr", app_folder: true } as const;
+    const baidu = formForPlace(placeById("baidu"));
+    expect(disabledButton(html({ ...baidu, name: "", host: "", share: "" }, { service }), "Sign in")).toBe(true);
+    const filled = { ...baidu, user: "k", clientSecret: "s", share: "Games" };
+    expect(disabledButton(html(filled, { service }), "Sign in")).toBe(false);
+    expect(toRequest(filled, "Baidu")).toEqual({
+      connection: { name: "Baidu", protocol: "baidu", host: "", port: 443, share: "Games", user: "k", start_path: "" },
+      secret: { client_secret: "s" },
+    });
+  });
+
+  it("takes a whole web address apart", () => {
+    const next = { ...formForPlace(placeById("nextcloud")), host: "https://cloud.example.com", user: "ann" };
+    expect(toRequest(next).connection).toMatchObject({
+      protocol: "webdavs",
+      host: "cloud.example.com",
+      port: 443,
+      start_path: "/remote.php/dav/files/ann",
+    });
+    const list = tidyAddress({ ...formForPlace(placeById("openlist")), host: "http://10.0.0.5:5244/dav/" });
+    expect([list.protocol, list.host, list.port, list.startPath]).toEqual(["webdav", "10.0.0.5", 5244, "/dav"]);
+    const secure = tidyAddress({ ...formForPlace(placeById("openlist")), host: "https://list.example.com" });
+    expect([secure.protocol, secure.port, secure.startPath]).toEqual(["webdavs", 443, "/dav"]);
+    expect(tidyAddress({ ...formForPlace(placeById("ftp")), host: "ftps://box/games" })).toMatchObject({
+      protocol: "ftps",
+      host: "box",
+      startPath: "/games",
+    });
+  });
+
+  it("says what went wrong in the app's words, with the server's under Details", () => {
+    const out = html({}, { testResult: { ok: false, error: "STATUS_LOGON_FAILURE", code: "auth_failed" } });
+    expect(out).toContain("was not accepted");
+    expect(out).toContain("Details");
+    expect(out).toContain("STATUS_LOGON_FAILURE");
   });
 
   it("shows why a test failed, with the hint", () => {
@@ -217,11 +279,11 @@ describe("connection form", () => {
     expect(tidySmbAddress(ftp)).toBe(ftp);
   });
 
-  it("sends the tidied address and enables Test for a pasted UNC path", () => {
+  it("sends the tidied address and enables Connect for a pasted UNC path", () => {
     const { connection } = toRequest({ ...emptyForm(), name: "NAS", host: "\\\\nas\\Media\\Games", share: "" });
     expect([connection.host, connection.share, connection.start_path]).toEqual(["nas", "Media", "/Games"]);
     const out = html({ host: "\\\\nas\\Media", share: "" });
-    expect(disabledButton(out, "Test")).toBe(false);
+    expect(disabledButton(out, "Connect")).toBe(false);
   });
 
   it("explains a missing share in words, naming it", () => {
@@ -239,5 +301,15 @@ describe("connection form", () => {
     expect(out).not.toContain("engine hint");
     const old = html({ share: "A" }, { testResult: { ok: false, error: "Protocol error: STATUS_BAD_NETWORK_NAME during TreeConnect" } });
     expect(old).toContain("No share named &#x27;A&#x27;");
+  });
+});
+
+describe("places", () => {
+  it("knows a saved connection's place again", () => {
+    for (const p of PLACES) {
+      const { connection: c } = toRequest({ ...formForPlace(p), host: "h", user: "ann" }, "x");
+      expect(placeOf({ protocol: c.protocol, start_path: c.start_path ?? "", port: c.port }).id, p.id).toBe(p.id);
+    }
+    expect(placeOf({ protocol: "ftps", start_path: "", port: 21 }).id).toBe("ftp");
   });
 });

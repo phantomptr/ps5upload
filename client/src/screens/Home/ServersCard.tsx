@@ -9,20 +9,8 @@ import type { Connection } from "../../api/remote";
 import { useConnectionsStore, type ConnStatus } from "../../state/connections";
 import { browseServer } from "../../lib/browseServer";
 import { useTr } from "../../state/lang";
-
-const PROTOCOL: Record<Connection["protocol"], string> = {
-  smb: "SMB",
-  ftp: "FTP",
-  ftps: "FTPS",
-  sftp: "SFTP",
-  webdav: "WebDAV",
-  webdavs: "WebDAV (HTTPS)",
-  nfs: "NFS",
-  gdrive: "Google Drive",
-  onedrive: "OneDrive",
-  baidu: "Baidu Pan",
-  dropbox: "Dropbox",
-};
+import { placeName, placeOf } from "../../lib/places";
+import { PlaceIcon } from "../../components/PlaceIcon";
 
 export function ServersCardView(props: {
   connections: Connection[];
@@ -75,7 +63,9 @@ export function ServersCardView(props: {
                 aria-hidden
               />
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.name}</span>
-              <span className="text-xs text-[var(--color-muted)]">{PROTOCOL[c.protocol]}</span>
+              <span title={placeName(placeOf(c).id, tr)}>
+                <PlaceIcon id={placeOf(c).id} size={14} className="text-[var(--color-muted)]" />
+              </span>
               <Button variant="ghost" size="sm" onClick={() => props.onBrowse(c)}>
                 <FolderOpen size={14} />
                 {tr("conn_browse", undefined, "Browse")}

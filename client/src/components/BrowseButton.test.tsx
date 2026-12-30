@@ -52,7 +52,7 @@ describe("BrowseButton", () => {
     expect(out).toContain('aria-haspopup="menu"');
   });
 
-  it("lists servers with their protocol, greys unreachable ones, and offers Add", () => {
+  it("lists servers with their kind, greys unreachable ones, and offers Add", () => {
     const out = renderToStaticMarkup(
       <BrowseMenu
         connections={[c("nas-1", "NAS", "smb"), c("box-2", "Seedbox", "sftp")]}
@@ -64,9 +64,9 @@ describe("BrowseButton", () => {
     );
     expect(out).toContain("This computer");
     expect(out).toContain("NAS");
-    expect(out).toContain("(SMB)");
+    expect(out).toContain("NAS or shared folder");
     expect(out).toContain("Seedbox");
-    expect(out).toContain("(SFTP)");
+    expect(out).toContain("SSH server (SFTP)");
     expect(out).toContain("not reachable");
     expect(out).toContain("Add a connection");
   });

@@ -1,12 +1,17 @@
 // The add/edit form for a saved server. Pure: the screen owns the state and the engine calls.
 
-import { AlertTriangle, CheckCircle2, KeyRound, ShieldAlert, XCircle } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ChevronRight, KeyRound, ShieldAlert, XCircle } from "lucide-react";
 
 import { Button, Input, SegmentedControl, Toggle } from "../../components";
-import type { Connection, ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
+import type { CloudService, Connection, ConnectionInput, Protocol, SecretInput, TestResult } from "../../api/remote";
+import { isCloud, placeById, placeName, placeOf, type Place, type PlaceId } from "../../lib/places";
+import { remoteErrorText } from "../../lib/remoteErrors";
 import { useTr } from "../../state/lang";
 
 export interface FormValue {
+  /** What the person picked in Add; an edit works it out from what is saved. */
+  place: PlaceId;
   name: string;
   protocol: Protocol;
   host: string;
@@ -26,6 +31,8 @@ export interface FormValue {
   insecureTls: boolean;
   /** WebDAV: User-Agent for this connection; blank uses the default. */
   userAgent: string;
+  /** Cloud drives with a key of two parts. */
+  clientSecret: string;
 }
 
 export const DEFAULT_PORT: Record<Protocol, number> = {
@@ -57,6 +64,7 @@ export function isWebdav(p: Protocol): boolean {
 
 export function emptyForm(): FormValue {
   return {
+    place: "nas",
     name: "",
     protocol: "smb",
     host: "",
@@ -73,13 +81,20 @@ export function emptyForm(): FormValue {
     fromRoot: true,
     insecureTls: false,
     userAgent: "",
+    clientSecret: "",
   };
+}
+
+/** The empty form of a place, with what it presets. */
+export function formForPlace(p: Place): FormValue {
+  return { ...emptyForm(), place: p.id, protocol: p.protocol, port: p.port, startPath: p.startPath ?? "" };
 }
 
 /** A saved connection as the edit form, including its per-connection WebDAV User-Agent. */
 export function formOf(c: Connection): FormValue {
   return {
     ...emptyForm(),
+    place: placeOf(c).id,
     name: c.name,
     protocol: c.protocol,
     host: c.host,
@@ -107,7 +122,10 @@ export function switchProtocol(v: FormValue, protocol: Protocol): FormValue {
 const SMB_SCHEME = /^(smb|cifs):\/\//i;
 
 function pathSegs(s: string): string[] {
-  return s.split(/[/\\]+/).map((x) => x.trim()).filter(Boolean);
+  return s
+    .split(/[/\\]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
 }
 
 /**
@@ -143,17 +161,57 @@ export function tidySmbAddress(v: FormValue): FormValue {
   return { ...v, host, share, startPath, port };
 }
 
-/** The form as the engine takes it. An empty secret on an edit keeps the saved one. */
-export function toRequest(form: FormValue): { connection: ConnectionInput; secret: SecretInput } {
-  const v = tidySmbAddress(form);
+const WEB_ADDRESS = /^(https?|davs?|ftps?|sftp):\/\/(?:[^/@]*@)?(\[[^\]]+\]|[^/:]+)(?::(\d{1,5}))?(\/[^?#]*)?/i;
+
+/** A whole address pasted into Server (`https://cloud.example.com:8443/dav`) put where each part
+ *  belongs: the server alone, its port, encryption, and the folder in Start folder. */
+export function tidyAddress(v: FormValue): FormValue {
+  if (v.protocol === "smb") return tidySmbAddress(v);
+  const m = WEB_ADDRESS.exec(v.host.trim());
+  if (!m || v.protocol === "nfs" || isCloud(v.protocol)) return v;
+  const scheme = m[1].toLowerCase();
+  const place = placeById(v.place);
+  const secure = scheme === "https" || scheme === "davs" || scheme === "ftps";
+  const protocol = place.secure ? (secure ? place.secure : place.protocol) : v.protocol;
+  const typed = Number(m[3]);
+  const port = typed > 0 && typed <= 65535 ? typed : DEFAULT_PORT[protocol];
+  const path = (m[4] ?? "").replace(/\/+$/, "");
+  return { ...v, host: m[2].replace(/^\[|\]$/g, ""), protocol, port, startPath: path || v.startPath };
+}
+
+/** The form as the engine takes it. An empty secret on an edit keeps the saved one. `autoName`: what
+ *  a connection without a name is called (its server, unless told otherwise). */
+export function toRequest(form: FormValue, autoName?: string): { connection: ConnectionInput; secret: SecretInput } {
+  const v = tidyAddress(form);
+  const name = v.name.trim() || autoName || v.host.trim();
+  if (isCloud(v.protocol)) {
+    const id = v.clientSecret.trim();
+    return {
+      connection: {
+        name,
+        protocol: v.protocol,
+        host: "",
+        port: v.port,
+        share: v.share.trim(),
+        user: v.user.trim(),
+        start_path: v.startPath.trim(),
+      },
+      secret: id ? { client_secret: id } : {},
+    };
+  }
+  // Nextcloud's files are under the user's own name.
+  const startPath =
+    v.place === "nextcloud" && /\/files\/$/.test(v.startPath) && v.user.trim() && !v.guest
+      ? v.startPath + v.user.trim()
+      : v.startPath;
   const connection: ConnectionInput = {
-    name: v.name.trim(),
+    name,
     protocol: v.protocol,
     host: v.host.trim(),
     port: v.port,
     share: v.protocol === "smb" || v.protocol === "nfs" ? v.share.trim() : "",
     user: v.guest && v.protocol !== "nfs" ? "" : v.user.trim(),
-    start_path: v.startPath.trim(),
+    start_path: startPath.trim(),
     from_root: hasServerRoot(v.protocol) && v.fromRoot,
     insecure_tls: v.protocol === "webdavs" && v.insecureTls,
     ...(isWebdav(v.protocol) ? { user_agent: v.userAgent.trim() } : {}),
@@ -180,12 +238,35 @@ export interface ConnectionFormProps {
   hasSavedSecret: boolean;
   /** Editing: whether the saved connection browses the whole server (null for a new one). */
   savedFromRoot?: boolean | null;
-  onTest: () => void;
+  /** The cloud drive this form is for, as the engine describes it. */
+  service?: CloudService | null;
+  /** Tries it, and saves it when that worked. */
+  onConnect: () => void;
+  /** Saves it although the try failed (a NAS that is off right now). */
   onSave: () => void;
   onCancel: () => void;
   onAcceptHostKey: (fingerprint: string) => void;
   onPickKeyFile: () => void;
   onListShares: () => void;
+  /** Opens the step-by-step guide to a cloud drive's key. */
+  onGuide?: () => void;
+}
+
+/** As Baidu's own page names the two parts of a key. */
+const BAIDU_ID = "AppKey";
+const BAIDU_SECRET = "SecretKey";
+
+/** Something under More options is not as the place presets it. */
+function optionsChanged(v: FormValue): boolean {
+  const place = placeById(v.place);
+  const port = v.protocol === place.protocol ? place.port : DEFAULT_PORT[v.protocol];
+  return (
+    v.port !== port ||
+    v.insecureTls ||
+    !!v.userAgent ||
+    (hasServerRoot(v.protocol) && !v.fromRoot) ||
+    (!!v.startPath && v.startPath !== place.startPath && v.place !== "nextcloud")
+  );
 }
 
 export function ConnectionFormView(p: ConnectionFormProps) {
@@ -193,206 +274,149 @@ export function ConnectionFormView(p: ConnectionFormProps) {
   const v = p.value;
   const set = (patch: Partial<FormValue>) => p.onChange({ ...v, ...patch });
   const failed = p.testResult && !p.testResult.ok ? p.testResult : null;
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const place = placeById(v.place);
+  const cloud = isCloud(v.protocol);
   const guestLabel =
     v.protocol === "smb"
       ? tr("conn_guest", undefined, "Guest (no user or password)")
       : isWebdav(v.protocol)
         ? tr("conn_no_signin", undefined, "No sign-in (public share)")
         : tr("conn_anonymous", undefined, "Anonymous (no user or password)");
-  const tidy = tidySmbAddress(v);
-  const canTest = !!v.name.trim() && !!tidy.host.trim() && (v.protocol !== "smb" || !!tidy.share.trim());
+  const tidy = tidyAddress(v);
   // Tidied when the field is left, so the user sees where each part went.
   const tidyOnBlur = () => {
     if (tidy !== v) p.onChange(tidy);
   };
+  const canConnect = cloud
+    ? (p.service?.key === "none" || !!v.user.trim()) &&
+      (p.service?.key !== "id_and_secret" || !!v.clientSecret.trim() || p.hasSavedSecret) &&
+      (!p.service?.app_folder || !!v.share.trim())
+    : !!tidy.host.trim() && (v.protocol !== "smb" || !!tidy.share.trim());
   // The server has no share by that name: said in the user's language, naming the share tried.
   const noShare =
     failed && v.protocol === "smb" && /bad_network_name|no share named/i.test(failed.error)
       ? (/No share named '([^']*)'/.exec(failed.error)?.[1] ?? tidy.share) || "?"
       : null;
+  const said = failed
+    ? noShare
+      ? tr(
+          "conn_smb_no_share",
+          { share: noShare },
+          `No share named '${noShare}' on this server. The share is the first folder name only (for example Media in \\\\nas\\Media\\Games); folders inside it go in Start folder. List shares shows the names this server offers.`,
+        )
+      : remoteErrorText(failed, tr)
+    : null;
+  const showOptions = opened ?? (optionsChanged(v) || p.savedFromRoot === false);
+  const autoName = tidy.host.trim() || placeName(v.place, tr);
   return (
-    <div className="space-y-4">
-      <SegmentedControl
-        ariaLabel={tr("conn_protocol", undefined, "Protocol")}
-        segments={[
-          { value: "smb", label: "SMB" },
-          { value: "ftp", label: "FTP" },
-          { value: "ftps", label: "FTPS" },
-          { value: "sftp", label: "SFTP" },
-          { value: "webdav", label: "WebDAV" },
-          { value: "webdavs", label: "WebDAV (HTTPS)" },
-          { value: "nfs", label: "NFS" },
-        ]}
-        value={v.protocol}
-        onChange={(pr) => p.onChange(switchProtocol(v, pr as Protocol))}
-      />
-      {v.protocol === "ftp" && (
-        <p className="flex items-start gap-2 text-xs text-[var(--color-warn)]">
-          <ShieldAlert size={14} className="mt-0.5 shrink-0" />
-          {tr(
-            "conn_ftp_unencrypted",
-            undefined,
-            "Unencrypted — use FTPS or SFTP where the server supports it.",
-          )}
-        </p>
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canConnect && !p.busy) p.onConnect();
+      }}
+    >
+      {cloud && p.service && p.service.key !== "none" && (
+        <div className="space-y-3">
+          <p className="text-sm text-[var(--color-muted)]">
+            {tr(
+              "cloud_own_key",
+              { service: placeName(v.place, tr) },
+              "{service} needs a free key of your own. You make it once, in a few minutes.",
+            )}{" "}
+            {p.onGuide && (
+              <button type="button" className="text-[var(--color-accent)] hover:underline" onClick={p.onGuide}>
+                {tr("cloud_guide", undefined, "Show me how")}
+              </button>
+            )}
+          </p>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Input
+              label={v.protocol === "baidu" ? BAIDU_ID : tr("cloud_client_id", undefined, "Client ID")}
+              value={v.user}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => set({ user: e.target.value })}
+            />
+            {p.service.key === "id_and_secret" && (
+              <Input
+                label={v.protocol === "baidu" ? BAIDU_SECRET : tr("cloud_client_secret", undefined, "Client secret")}
+                type="password"
+                autoComplete="off"
+                value={v.clientSecret}
+                placeholder={
+                  p.hasSavedSecret ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""
+                }
+                onChange={(e) => set({ clientSecret: e.target.value })}
+              />
+            )}
+            {p.service.app_folder && (
+              <Input
+                label={tr("cloud_app_name", undefined, "The app's name")}
+                hint={tr(
+                  "cloud_app_name_hint",
+                  undefined,
+                  "As you named it when you made the key. Only its own folder can be opened: put your games there.",
+                )}
+                value={v.share}
+                autoComplete="off"
+                onChange={(e) => set({ share: e.target.value })}
+              />
+            )}
+          </div>
+        </div>
       )}
-      {v.protocol === "webdav" && (
-        <p className="flex items-start gap-2 text-xs text-[var(--color-warn)]">
-          <ShieldAlert size={14} className="mt-0.5 shrink-0" />
-          {tr(
-            "conn_webdav_unencrypted",
-            undefined,
-            "Unencrypted — use WebDAV (HTTPS) where the server supports it.",
-          )}
-        </p>
-      )}
-      {isWebdav(v.protocol) && (
-        <p className="text-xs text-[var(--color-muted)]">
-          {tr(
-            "conn_webdav_root_hint",
-            undefined,
-            "Put the server's WebDAV root in Start folder: /remote.php/dav/files/USER for Nextcloud, /dav for Alist, / for rclone serve webdav. Sign-in is Basic authentication.",
-          )}
-        </p>
-      )}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <Input
-          label={tr("conn_name", undefined, "Name")}
-          value={v.name}
-          placeholder={tr("conn_name_placeholder", undefined, "NAS")}
-          onChange={(e) => set({ name: e.target.value })}
-        />
-        <div className="grid grid-cols-[1fr_6rem] gap-2">
+
+      {!cloud && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Input
             label={tr("conn_host", undefined, "Server address")}
             value={v.host}
-            placeholder="192.168.1.20"
+            placeholder={v.place === "nextcloud" ? "https://cloud.example.com" : "192.168.1.20"}
+            autoComplete="off"
+            spellCheck={false}
             onChange={(e) => set({ host: e.target.value })}
             onBlur={tidyOnBlur}
           />
-          <Input
-            label={tr("conn_port", undefined, "Port")}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={65535}
-            value={v.port}
-            onChange={(e) => set({ port: parseInt(e.target.value, 10) || DEFAULT_PORT[v.protocol] })}
-          />
-        </div>
-        {v.protocol === "nfs" && (
-          <Input
-            label={tr("conn_nfs_export", undefined, "Export (empty: all of them)")}
-            value={v.share}
-            placeholder="/volume1/games"
-            onChange={(e) => set({ share: e.target.value })}
-          />
-        )}
-        {v.protocol === "smb" && (
-          <div>
+          {v.protocol === "nfs" && (
             <Input
-              label={tr("conn_share", undefined, "Share")}
+              label={tr("conn_nfs_export", undefined, "Export (empty: all of them)")}
               value={v.share}
-              list="conn-shares"
-              placeholder={tr("conn_share_placeholder", undefined, "games")}
+              placeholder="/volume1/games"
               onChange={(e) => set({ share: e.target.value })}
-              onBlur={tidyOnBlur}
-              rightSlot={
-                <button
-                  type="button"
-                  className="text-xs text-[var(--color-accent)] hover:underline"
-                  onClick={p.onListShares}
-                >
-                  {tr("conn_list_shares", undefined, "List shares")}
-                </button>
-              }
             />
-            <datalist id="conn-shares">
-              {p.shares.map((s) => (
-                <option key={s} value={s} />
-              ))}
-            </datalist>
-          </div>
-        )}
-        <Input
-          label={tr("conn_start_path", undefined, "Start folder (optional)")}
-          value={v.startPath}
-          placeholder={
-            isWebdav(v.protocol)
-              ? "/remote.php/dav/files/USER"
-              : hasServerRoot(v.protocol) && v.fromRoot
-                ? "/mnt/games"
-                : "/games"
-          }
-          onChange={(e) => set({ startPath: e.target.value })}
-          data-testid="conn-start-path"
-        />
-      </div>
-
-      {isWebdav(v.protocol) && (
-        <Input
-          label={tr("conn_user_agent", undefined, "User-Agent (optional)")}
-          value={v.userAgent}
-          placeholder={DEFAULT_USER_AGENT}
-          autoComplete="off"
-          spellCheck={false}
-          hint={tr(
-            "conn_user_agent_hint",
-            undefined,
-            "Leave blank to use the default: ps5upload. Applies only to this WebDAV connection.",
           )}
-          onChange={(e) => set({ userAgent: e.target.value })}
-          data-testid="conn-user-agent"
-        />
-      )}
-
-      {hasServerRoot(v.protocol) && (
-        <div className="space-y-1" data-testid="conn-from-root">
-          <Toggle
-            checked={v.fromRoot}
-            onChange={(fromRoot) => set({ fromRoot })}
-            label={tr("conn_from_root", undefined, "Browse the whole server")}
-            hint={
-              v.fromRoot
-                ? tr(
-                    "conn_from_root_on",
-                    undefined,
-                    "Folders are the server's own paths, as an SSH or FTP client shows them (/home/you, /mnt/games): the start folder and browsing can be anywhere this account may read. With no start folder, it opens where the server signs you in.",
-                  )
-                : tr(
-                    "conn_from_root_off",
-                    undefined,
-                    "Only the folder the server signs you in to and what is inside it: / is that folder, and the start folder is inside it.",
-                  )
-            }
-          />
-          {p.savedFromRoot === false && v.fromRoot && (
-            <p className="flex items-start gap-1.5 text-xs text-[var(--color-warn)]" data-testid="conn-from-root-relink">
-              <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-              {tr(
-                "conn_from_root_relink",
-                undefined,
-                "Games, favorites and links already saved from this server use the old paths: add them again after this change.",
-              )}
-            </p>
+          {v.protocol === "smb" && (
+            <div>
+              <Input
+                label={tr("conn_share", undefined, "Share")}
+                value={v.share}
+                list="conn-shares"
+                placeholder={tr("conn_share_placeholder", undefined, "games")}
+                onChange={(e) => set({ share: e.target.value })}
+                onBlur={tidyOnBlur}
+                rightSlot={
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--color-accent)] hover:underline"
+                    onClick={p.onListShares}
+                  >
+                    {tr("conn_list_shares", undefined, "List shares")}
+                  </button>
+                }
+              />
+              <datalist id="conn-shares">
+                {p.shares.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
           )}
         </div>
       )}
 
-      {v.protocol === "webdavs" && (
-        <Toggle
-          checked={v.insecureTls}
-          onChange={(insecureTls) => set({ insecureTls })}
-          label={tr("conn_insecure_tls", undefined, "Accept a self-signed certificate")}
-          hint={tr(
-            "conn_insecure_tls_hint",
-            undefined,
-            "Only for a NAS on your own network whose certificate is self-signed. Anyone between this computer and the server could then read the connection.",
-          )}
-        />
-      )}
-
-      {v.protocol !== "sftp" && v.protocol !== "nfs" && (
+      {!cloud && v.protocol !== "sftp" && v.protocol !== "nfs" && (
         <Toggle checked={v.guest} onChange={(guest) => set({ guest })} label={guestLabel} />
       )}
 
@@ -405,13 +429,13 @@ export function ConnectionFormView(p: ConnectionFormProps) {
           hint={tr(
             "conn_nfs_ids_hint",
             undefined,
-            "NFS has no passwords: the server trusts these IDs, and the export decides who may connect. Exports marked \"secure\" also need a port only an administrator can open, so mark yours \"insecure\" if it refuses this computer.",
+            'NFS has no passwords: the server trusts these IDs, and the export decides who may connect. Exports marked "secure" also need a port only an administrator can open, so mark yours "insecure" if it refuses this computer.',
           )}
           onChange={(e) => set({ user: e.target.value })}
         />
       )}
 
-      {!v.guest && v.protocol !== "nfs" && (
+      {!cloud && !v.guest && v.protocol !== "nfs" && (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Input
             label={tr("conn_user", undefined, "User")}
@@ -450,32 +474,172 @@ export function ConnectionFormView(p: ConnectionFormProps) {
               type="password"
               autoComplete="off"
               value={v.password}
-              placeholder={p.hasSavedSecret ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""}
+              placeholder={
+                p.hasSavedSecret ? tr("conn_password_kept", undefined, "Saved — leave empty to keep it") : ""
+              }
               onChange={(e) => set({ password: e.target.value })}
             />
           )}
         </div>
       )}
 
-      {p.testResult?.ok && (
-        <p className="flex items-center gap-2 text-sm text-[var(--color-good)]">
-          <CheckCircle2 size={16} />
-          {tr("conn_test_ok", undefined, "Connected.")}
+      {!cloud && place.secure && place.secure !== place.protocol && (
+        <Toggle
+          checked={v.protocol === place.secure}
+          onChange={(on) => p.onChange(switchProtocol(v, on ? place.secure! : place.protocol))}
+          label={tr("conn_encrypted", undefined, "Encrypted connection")}
+          hint={v.protocol === "ftps" ? "FTPS" : v.protocol === "webdavs" ? "HTTPS" : undefined}
+        />
+      )}
+      {(v.protocol === "ftp" || v.protocol === "webdav") && (
+        <p className="flex items-start gap-2 text-xs text-[var(--color-warn)]">
+          <ShieldAlert size={14} className="mt-0.5 shrink-0" />
+          {tr("conn_unencrypted", undefined, "Unencrypted: use this on your own network only.")}
         </p>
       )}
+
+      <Input
+        label={tr("conn_name_optional", undefined, "Name (optional)")}
+        value={v.name}
+        placeholder={autoName}
+        onChange={(e) => set({ name: e.target.value })}
+      />
+
+      <div>
+        <button
+          type="button"
+          className="flex min-h-9 items-center gap-1 text-sm font-medium text-[var(--color-muted)] hover:text-[var(--color-text)]"
+          aria-expanded={showOptions}
+          onClick={() => setOpened(!showOptions)}
+          data-testid="conn-more"
+        >
+          <ChevronRight
+            size={16}
+            className={`transition-transform rtl:-scale-x-100 ${showOptions ? "rotate-90 rtl:-rotate-90" : ""}`}
+          />
+          {tr("conn_more", undefined, "More options")}
+        </button>
+        {showOptions && (
+          <div className="mt-2 space-y-4 border-s-2 border-[var(--color-border)] ps-4">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {!cloud && (
+                <Input
+                  label={tr("conn_port", undefined, "Port")}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={65535}
+                  value={v.port}
+                  onChange={(e) => set({ port: parseInt(e.target.value, 10) || DEFAULT_PORT[v.protocol] })}
+                />
+              )}
+              <Input
+                label={tr("conn_start_path", undefined, "Start folder (optional)")}
+                value={v.startPath}
+                placeholder={
+                  isWebdav(v.protocol)
+                    ? "/remote.php/dav/files/USER"
+                    : hasServerRoot(v.protocol) && v.fromRoot
+                      ? "/mnt/games"
+                      : "/games"
+                }
+                onChange={(e) => set({ startPath: e.target.value })}
+                data-testid="conn-start-path"
+              />
+            </div>
+            {isWebdav(v.protocol) && (
+              <p className="text-xs text-[var(--color-muted)]">
+                {tr(
+                  "conn_webdav_root_hint",
+                  undefined,
+                  "Put the server's WebDAV root in Start folder: /remote.php/dav/files/USER for Nextcloud, /dav for Alist, / for rclone serve webdav. Sign-in is Basic authentication.",
+                )}
+              </p>
+            )}
+            {isWebdav(v.protocol) && (
+              <Input
+                label={tr("conn_user_agent", undefined, "User-Agent (optional)")}
+                value={v.userAgent}
+                placeholder={DEFAULT_USER_AGENT}
+                autoComplete="off"
+                spellCheck={false}
+                hint={tr(
+                  "conn_user_agent_hint",
+                  undefined,
+                  "Leave blank to use the default: ps5upload. Applies only to this WebDAV connection.",
+                )}
+                onChange={(e) => set({ userAgent: e.target.value })}
+                data-testid="conn-user-agent"
+              />
+            )}
+
+            {hasServerRoot(v.protocol) && (
+              <div className="space-y-1" data-testid="conn-from-root">
+                <Toggle
+                  checked={v.fromRoot}
+                  onChange={(fromRoot) => set({ fromRoot })}
+                  label={tr("conn_from_root", undefined, "Browse the whole server")}
+                  hint={
+                    v.fromRoot
+                      ? tr(
+                          "conn_from_root_on",
+                          undefined,
+                          "Folders are the server's own paths, as an SSH or FTP client shows them (/home/you, /mnt/games): the start folder and browsing can be anywhere this account may read. With no start folder, it opens where the server signs you in.",
+                        )
+                      : tr(
+                          "conn_from_root_off",
+                          undefined,
+                          "Only the folder the server signs you in to and what is inside it: / is that folder, and the start folder is inside it.",
+                        )
+                  }
+                />
+                {p.savedFromRoot === false && v.fromRoot && (
+                  <p
+                    className="flex items-start gap-1.5 text-xs text-[var(--color-warn)]"
+                    data-testid="conn-from-root-relink"
+                  >
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    {tr(
+                      "conn_from_root_relink",
+                      undefined,
+                      "Games, favorites and links already saved from this server use the old paths: add them again after this change.",
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {v.protocol === "webdavs" && (
+              <Toggle
+                checked={v.insecureTls}
+                onChange={(insecureTls) => set({ insecureTls })}
+                label={tr("conn_insecure_tls", undefined, "Accept a self-signed certificate")}
+                hint={tr(
+                  "conn_insecure_tls_hint",
+                  undefined,
+                  "Only for a NAS on your own network whose certificate is self-signed. Anyone between this computer and the server could then read the connection.",
+                )}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
       {failed && (
-        <div className="space-y-1 text-sm">
+        <div className="space-y-1 text-sm" role="alert">
           <p className="flex items-start gap-2 text-[var(--color-bad)]">
             <XCircle size={16} className="mt-0.5 shrink-0" />
-            {noShare
-              ? tr(
-                  "conn_smb_no_share",
-                  { share: noShare },
-                  `No share named '${noShare}' on this server. The share is the first folder name only (for example Media in \\\\nas\\Media\\Games); folders inside it go in Start folder. List shares shows the names this server offers.`,
-                )
-              : failed.error}
+            {said ?? failed.error}
           </p>
           {failed.hint && !noShare && <p className="text-xs text-[var(--color-muted)]">{failed.hint}</p>}
+          {said && !noShare && (
+            <details className="text-xs text-[var(--color-muted)]">
+              <summary className="cursor-pointer">{tr("conn_error_details", undefined, "Details")}</summary>
+              <p className="mt-1 break-words" dir="ltr">
+                {failed.error}
+              </p>
+            </details>
+          )}
           {failed.host_key && (
             <div className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-[var(--glass-edge)] p-2 text-xs">
               <AlertTriangle size={14} className="text-[var(--color-warn)]" />
@@ -494,16 +658,24 @@ export function ConnectionFormView(p: ConnectionFormProps) {
       )}
 
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="ghost" onClick={p.onCancel}>
+        <Button type="button" variant="ghost" onClick={p.onCancel}>
           {tr("cancel", undefined, "Cancel")}
         </Button>
-        <Button variant="secondary" disabled={!canTest || p.busy} loading={p.busy} onClick={p.onTest}>
-          {tr("conn_test", undefined, "Test")}
-        </Button>
-        <Button variant="primary" disabled={!p.testResult?.ok || p.busy} onClick={p.onSave}>
-          {tr("conn_save", undefined, "Save")}
+        {failed && !failed.host_key && !cloud && (
+          <Button type="button" variant="secondary" disabled={!canConnect || p.busy} onClick={p.onSave}>
+            {tr("conn_save_anyway", undefined, "Save anyway")}
+          </Button>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={!canConnect || p.busy}
+          loading={p.busy}
+          data-testid="conn-connect"
+        >
+          {cloud ? tr("cloud_sign_in", undefined, "Sign in") : tr("conn_connect", undefined, "Connect")}
         </Button>
       </div>
-    </div>
+    </form>
   );
 }
