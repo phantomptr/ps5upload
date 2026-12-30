@@ -15,6 +15,7 @@ What's new in ps5upload, written for humans.
 - **PlayStation Portal: the on-screen controller also goes away after an update (#1358).** Older versions saved it as on, and that setting stayed. It is now dropped once on a Portal. If you switch it on again, it stays on. Not tried on a real Portal.
 - **PlayStation Portal: no more "Connect a controller" in a friend's room (#1358).** The Portal has its own controller, so the hint is gone there. The PS buttons stay: we can't be sure that the Portal's own PS button reaches the friend's PS5. Not tried on a real Portal.
 - **Bug Report: "PlayStation Portal" is in the Platform list (#1358).** On a Portal it's already chosen.
+- **Bug Report: "Where reports go" is easy to read on a PlayStation Portal (#1358).** Its text sat in a narrow column beside the buttons. Now the buttons go below it when there isn't enough room.
 
 ## 14.0.18
 
