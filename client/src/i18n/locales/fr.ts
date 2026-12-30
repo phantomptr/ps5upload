@@ -11141,6 +11141,7 @@ payload_refused_outdated: "Ce fichier est une ancienne version du payload, rempl
 "restore_rollback_body": "Le paquet revient là où il était avant la restauration, et le jeu reste absent de l'écran d'accueil. Ne faites cela que si la PS5 n'affiche aucun téléchargement ni aucune installation de ce jeu en cours.",
 "restore_rollback_title": "Remettre le paquet de {name} en place ?",
 "restore_rolled_back": "{name} n'a pas pu être restauré : {why} Son paquet est revenu à sa place ; rien d'autre n'a changé.",
+"restore_update_package": "son paquet est une mise à jour du jeu, et la PS5 n'installe une mise à jour que sur le jeu déjà installé. Réinstallez le jeu depuis son paquet d'origine, puis sa mise à jour.",
 "restore_running_title": "Restauration de {name} sur l'écran d'accueil",
 "restore_state_ambiguous": "{name} a un paquet installé sur deux disques, PS5Upload ne peut donc pas savoir lequel utiliser. Rien n'a été modifié.",
 "restore_state_cross_device": "{name} n'est pas sur l'écran d'accueil de la PS5. PS5Upload n'a pas pu mettre son paquet de côté sur son propre disque et ne peut donc pas le restaurer. Rien n'a été modifié.",

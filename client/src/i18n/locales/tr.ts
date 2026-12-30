@@ -11133,6 +11133,7 @@ payload_refused_outdated: "Bu dosya payload'un eski bir sürümü; yerini daha y
 "restore_rollback_body": "Paket geri yüklemeden önceki yerine döner ve oyun ana ekranda olmaz. Bunu yalnızca PS5 bu oyun için süren bir indirme ya da yükleme göstermiyorsa yapın.",
 "restore_rollback_title": "{name} paketi yerine geri konsun mu?",
 "restore_rolled_back": "{name} geri yüklenemedi: {why} Paketi yerine geri kondu; başka hiçbir şey değişmedi.",
+"restore_update_package": "paketi oyunun bir güncellemesi ve PS5 güncellemeyi yalnızca yüklü oyunun üzerine kurar. Oyunu özgün paketinden yeniden yükle, ardından güncellemesini yükle.",
 "restore_running_title": "{name} ana ekrana geri yükleniyor",
 "restore_state_ambiguous": "{name} için iki sürücüde yüklü paket var, bu yüzden PS5Upload hangisini kullanacağını bilemiyor. Hiçbir şey değiştirilmedi.",
 "restore_state_cross_device": "{name} PS5'in ana ekranında yok. PS5Upload paketini kendi sürücüsünde kenara alamadı, bu yüzden geri yükleyemiyor. Hiçbir şey değiştirilmedi.",

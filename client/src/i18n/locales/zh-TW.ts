@@ -11080,6 +11080,7 @@ payload_refused_outdated: "此檔案是該載荷的舊版本，已被新版本�
 "restore_rollback_body": "套件會回到還原前的位置，遊戲仍不在主畫面上。僅當 PS5 上沒有該遊戲正在下載或安裝時才這麼做。",
 "restore_rollback_title": "要把 {name} 的套件放回嗎？",
 "restore_rolled_back": "無法還原 {name}：{why} 它的套件已放回原處，其他內容沒有更動。",
+"restore_update_package": "它的安裝包是遊戲的更新包,而 PS5 只能在已安裝的遊戲上安裝更新。請先用原始安裝包重新安裝遊戲,再安裝更新。",
 "restore_running_title": "正在把 {name} 還原到主畫面",
 "restore_state_ambiguous": "{name} 在兩個硬碟上都有已安裝的套件，PS5Upload 無法判斷該用哪一個。沒有做任何更動。",
 "restore_state_cross_device": "{name} 不在 PS5 主畫面上。PS5Upload 無法在其所在硬碟上移開套件，因此無法還原。沒有做任何更動。",

@@ -11134,6 +11134,7 @@ payload_refused_outdated: "Diese Datei ist eine alte Version des Payloads, die d
 "restore_rollback_body": "Das Paket kommt wieder dorthin, wo es vor der Wiederherstellung war, und das Spiel bleibt vom Startbildschirm weg. Mach das nur, wenn die PS5 keinen Download und keine Installation dieses Spiels anzeigt.",
 "restore_rollback_title": "Paket von {name} zurücklegen?",
 "restore_rolled_back": "{name} konnte nicht wiederhergestellt werden: {why} Das Paket ist wieder an seinem Platz; sonst hat sich nichts geändert.",
+"restore_update_package": "das Paket ist ein Update des Spiels, und die PS5 installiert ein Update nur über das installierte Spiel. Installiere das Spiel erneut aus seinem Originalpaket und danach das Update.",
 "restore_running_title": "{name} wird auf dem Startbildschirm wiederhergestellt",
 "restore_state_ambiguous": "{name} hat ein installiertes Paket auf zwei Laufwerken, deshalb kann PS5Upload nicht erkennen, welches zu verwenden ist. Es wurde nichts geändert.",
 "restore_state_cross_device": "{name} ist nicht auf dem Startbildschirm der PS5. PS5Upload konnte sein Paket auf dem eigenen Laufwerk nicht beiseitelegen und kann es deshalb nicht wiederherstellen. Es wurde nichts geändert.",

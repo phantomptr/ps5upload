@@ -11080,6 +11080,7 @@ payload_refused_outdated: "Questo file è una vecchia versione del payload, sost
 "restore_rollback_body": "Il pacchetto torna dov'era prima del ripristino e il gioco resta fuori dalla schermata Home. Fallo solo se la PS5 non mostra download o installazioni di questo gioco in corso.",
 "restore_rollback_title": "Rimettere a posto il pacchetto di {name}?",
 "restore_rolled_back": "Non è stato possibile ripristinare {name}: {why} Il suo pacchetto è tornato al suo posto; non è cambiato altro.",
+"restore_update_package": "il suo pacchetto è un aggiornamento del gioco, e la PS5 installa un aggiornamento solo sopra il gioco installato. Installa di nuovo il gioco dal suo pacchetto originale, poi l'aggiornamento.",
 "restore_running_title": "Ripristino di {name} nella schermata Home",
 "restore_state_ambiguous": "{name} ha un pacchetto installato su due unità, quindi PS5Upload non può sapere quale usare. Non è stato modificato nulla.",
 "restore_state_cross_device": "{name} non è nella schermata Home della PS5. PS5Upload non è riuscito a mettere da parte il suo pacchetto sulla stessa unità, quindi non può ripristinarlo. Non è stato modificato nulla.",

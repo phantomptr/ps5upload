@@ -11363,6 +11363,7 @@ payload_refused_outdated: "Ten plik to stara wersja payloadu, zastąpiona nowsz�
 "restore_rollback_body": "Pakiet wraca tam, gdzie był przed przywracaniem, a gry nadal nie będzie na ekranie głównym. Zrób to tylko wtedy, gdy PS5 nie pokazuje trwającego pobierania ani instalacji tej gry.",
 "restore_rollback_title": "Odłożyć pakiet gry {name} na miejsce?",
 "restore_rolled_back": "Nie udało się przywrócić {name}: {why} Pakiet jest z powrotem na swoim miejscu; nic więcej się nie zmieniło.",
+"restore_update_package": "jej pakiet to aktualizacja gry, a PS5 instaluje aktualizację tylko na zainstalowanej grze. Zainstaluj grę ponownie z oryginalnego pakietu, a potem jej aktualizację.",
 "restore_running_title": "Przywracanie {name} na ekran główny",
 "restore_state_ambiguous": "{name} ma zainstalowany pakiet na dwóch dyskach, więc PS5Upload nie wie, którego użyć. Nic nie zmieniono.",
 "restore_state_cross_device": "{name} nie ma na ekranie głównym PS5. PS5Upload nie mógł odłożyć pakietu na bok na jego dysku, więc nie może przywrócić gry. Nic nie zmieniono.",

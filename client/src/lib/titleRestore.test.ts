@@ -83,6 +83,15 @@ describe("Restore to home screen (#961)", () => {
     const code = restoreOutcome({ phase: "rolled_back", install_code: 0x80990036 }, "Astro").body;
     expect(code).toContain("the PS5 did not install it. Error 0x80990036.");
     expect(restoreOutcome({ phase: "rolled_back", install_code: 0 }, "Astro").body).toContain("no error code");
+    // #1378: the package had become an update package; the same code of a game's own package says nothing about it.
+    const run = normalizeRestoreRun({ phase: "rolled_back", install_code: 0x80020002, update_package: true }, "PPSA01234");
+    expect(restoreOutcome(run, "Astro").body).toContain("only over the installed game");
+    expect(restoreOutcome({ phase: "rolled_back", install_code: 0x80020002 }, "Astro").body).toContain("Error 0x80020002");
+    // #1378: no room on the drive the PS5 chose was told as "does not accept this package".
+    const short = reply("prepared", { size: 159197495296, free_volume: 161005436928, free_internal: 55088250880 });
+    const full = restoreOutcome({ phase: "rolled_back", install_code: 0x80b21104, prepared: short }, "Astro").body;
+    expect(full).toContain("lack of space");
+    expect(full).not.toContain("does not accept");
     expect(normalizeRestoreRun({ phase: "rolled_back", install_code: 5 }, "PPSA01234").install_code).toBe(5);
     expect(restoreOutcome({ phase: "pending" }, "Astro").level).toBe("info");
     expect(restoreOutcome({ phase: "failed", error: "restore_unsupported: old" }, "Astro").body).toContain(

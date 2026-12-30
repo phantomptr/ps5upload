@@ -76,6 +76,8 @@ export interface RestoreRun {
   install_hint?: string;
   /** Sony's error code of an install that did not take; 0 when it gave none. */
   install_code?: number;
+  /** The package is an update of the game, which the PS5 may refuse without the installed game. */
+  update_package?: boolean;
   error?: string;
   /** The console's unfinished copy of a failed install was removed before the package went back. */
   cleared?: boolean;

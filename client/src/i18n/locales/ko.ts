@@ -11142,6 +11142,7 @@ payload_refused_outdated: "이 파일은 더 새 버전으로 대체된 페이�
 "restore_rollback_body": "패키지는 복원 전 위치로 돌아가고 게임은 홈 화면에 없는 상태로 남습니다. PS5에 이 게임의 다운로드나 설치가 진행 중이 아닐 때만 하세요.",
 "restore_rollback_title": "{name}의 패키지를 되돌릴까요?",
 "restore_rolled_back": "{name}을(를) 복원하지 못했습니다: {why} 패키지는 원래 자리에 되돌렸고, 다른 것은 바뀌지 않았습니다.",
+"restore_update_package": "이 패키지는 게임의 업데이트이며, PS5는 설치된 게임 위에만 업데이트를 설치합니다. 원본 패키지로 게임을 다시 설치한 다음 업데이트를 설치하세요.",
 "restore_running_title": "{name}을(를) 홈 화면에 복원하는 중",
 "restore_state_ambiguous": "{name}의 설치된 패키지가 두 드라이브에 있어 PS5Upload가 어느 것을 쓸지 알 수 없습니다. 아무것도 바꾸지 않았습니다.",
 "restore_state_cross_device": "{name}이(가) PS5 홈 화면에 없습니다. PS5Upload가 패키지를 같은 드라이브의 다른 곳으로 옮길 수 없어 복원할 수 없습니다. 아무것도 바꾸지 않았습니다.",

@@ -11135,6 +11135,7 @@ payload_refused_outdated: "File ini adalah rilis lama payload yang sudah diganti
 "restore_rollback_body": "Paket kembali ke tempat sebelum pemulihan, dan game tetap tidak ada di layar beranda. Lakukan ini hanya jika PS5 tidak menampilkan unduhan atau pemasangan game ini yang sedang berjalan.",
 "restore_rollback_title": "Kembalikan paket {name}?",
 "restore_rolled_back": "{name} tidak bisa dipulihkan: {why} Paketnya sudah kembali ke tempatnya; tidak ada hal lain yang berubah.",
+"restore_update_package": "paketnya adalah pembaruan gim, dan PS5 hanya memasang pembaruan di atas gim yang sudah terpasang. Pasang lagi gim dari paket aslinya, lalu pembaruannya.",
 "restore_running_title": "Memulihkan {name} ke layar beranda",
 "restore_state_ambiguous": "{name} punya paket terpasang di dua drive, jadi PS5Upload tidak tahu mana yang harus dipakai. Tidak ada yang diubah.",
 "restore_state_cross_device": "{name} tidak ada di layar beranda PS5. PS5Upload tidak bisa menyisihkan paketnya di drive yang sama, jadi tidak bisa memulihkannya. Tidak ada yang diubah.",

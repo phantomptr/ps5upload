@@ -11128,6 +11128,7 @@ payload_refused_outdated: "Tệp này là bản phát hành cũ của payload, �
 "restore_rollback_body": "Gói trở về đúng chỗ trước khi khôi phục, và game vẫn không có trên màn hình chính. Chỉ làm việc này khi PS5 không hiện lượt tải hay cài đặt nào của game này đang diễn ra.",
 "restore_rollback_title": "Đặt gói của {name} trở lại?",
 "restore_rolled_back": "Không khôi phục được {name}: {why} Gói của nó đã trở lại chỗ cũ; không có gì khác thay đổi.",
+"restore_update_package": "gói của nó là bản cập nhật của trò chơi, và PS5 chỉ cài bản cập nhật đè lên trò chơi đã cài. Hãy cài lại trò chơi từ gói gốc, rồi cài bản cập nhật.",
 "restore_running_title": "Đang khôi phục {name} lên màn hình chính",
 "restore_state_ambiguous": "{name} có gói đã cài trên hai ổ, nên PS5Upload không biết dùng cái nào. Chưa thay đổi gì.",
 "restore_state_cross_device": "{name} không có trên màn hình chính của PS5. PS5Upload không dời được gói của nó sang một bên trên cùng ổ nên không khôi phục được. Chưa thay đổi gì.",

@@ -11418,6 +11418,7 @@ payload_refused_outdated: "Ez a fájl a payload egy régi kiadása, amelyet egy 
 "restore_rollback_body": "A csomag visszakerül oda, ahol a visszaállítás előtt volt, a játék pedig nem lesz a kezdőképernyőn. Csak akkor tedd ezt, ha a PS5 nem mutat folyamatban lévő letöltést vagy telepítést ennél a játéknál.",
 "restore_rollback_title": "Visszateszed a(z) {name} csomagját?",
 "restore_rolled_back": "A(z) {name} visszaállítása nem sikerült: {why} A csomagja visszakerült a helyére; semmi más nem változott.",
+"restore_update_package": "a csomagja a játék frissítése, és a PS5 frissítést csak a telepített játékra telepít. Telepítsd újra a játékot az eredeti csomagjából, majd a frissítését.",
 "restore_running_title": "A(z) {name} visszaállítása a kezdőképernyőre",
 "restore_state_ambiguous": "A(z) {name} telepített csomagja két meghajtón is megvan, ezért a PS5Upload nem tudja, melyiket használja. Semmi nem változott.",
 "restore_state_cross_device": "A(z) {name} nincs a PS5 kezdőképernyőjén. A PS5Upload nem tudta félretenni a csomagot a saját meghajtóján, ezért nem tudja visszaállítani. Semmi nem változott.",

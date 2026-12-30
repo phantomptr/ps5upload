@@ -155,6 +155,10 @@ pub struct RestoreRun {
     /// Sony's error code of an install that did not take, 0 when it gave none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_code: Option<u32>,
+    /// The package is an update of the game (a PS5 game's own package becomes one when the game is
+    /// updated). The PS5 installs it only over the installed game, so it may refuse it here.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub update_package: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// The console's unfinished copy of a failed install was removed (Sony's uninstall) before
@@ -176,6 +180,7 @@ impl RestoreRun {
             install_verdict: None,
             install_hint: None,
             install_code: None,
+            update_package: false,
             error: None,
             cleared: false,
             updated_at: install::status::now_unix(),
@@ -885,6 +890,16 @@ async fn clear_and_put_back(mgmt: &str, id: &str, tries: u32) -> anyhow::Result<
     result
 }
 
+/// The package's header has the patch flag: the PS5's installer then looks for the installed game,
+/// whose package the restore has just moved aside, and ends with 0x80020002, "no such file"
+/// (#1378, FW 10.01: "content_type: PPR_PATCH ... PATCHDATA and app is installed").
+fn is_update_package(header: Option<&ps5upload_pkg::ReaderMetadata>) -> bool {
+    header.is_some_and(|h| {
+        ps5upload_pkg::kind::classify(h.content_type, h.content_flags, &h.category).0
+            == ps5upload_pkg::kind::Kind::Patch
+    })
+}
+
 /// Sony's code for the person, when the install did not take (#1378: "the PS5 did not install it"
 /// was all a restore said about a code the engine has no words for).
 fn refused_code(decision: AfterInstall, st: Option<&InstallStatus>) -> Option<u32> {
@@ -912,9 +927,22 @@ async fn run_one(
             .release_unstarted(&job, "the restore could not be prepared");
         return false;
     };
+    let mgmt = crate::pkg_install::normalize_mgmt_addr(addr);
+    let source = Source::ConsolePath(path);
+    let header = install::read_source_header(&source, &mgmt, false).await;
+    let update_package = is_update_package(header.as_ref());
+    if update_package {
+        crate::log_at!(
+            Info,
+            "install",
+            "restore {id} on {addr}: its package is an update package (content flags {:#010x}); the console may refuse it, so it is asked once",
+            header.as_ref().map_or(0, |h| h.content_flags)
+        );
+        update_run(addr, id, |r| r.update_package = true);
+    }
     let req = InstallRequest {
         ps5_addr: addr.to_string(),
-        source: Source::ConsolePath(path),
+        source,
         content_id: String::new(),
         title_id: Some(id.to_string()),
         package_app_ver: None,
@@ -923,7 +951,7 @@ async fn run_one(
         mode: None,
         lease_client: None,
     };
-    install::run_reserved_asking_again(state.clone(), job.clone(), req).await;
+    install::run_reserved_asking_again(state.clone(), job.clone(), req, !update_package).await;
     let st = state.jobs.get(&job);
     let mut decision = after_install(st.as_ref());
     let stuck = installer_stuck(st.as_ref());
@@ -944,7 +972,6 @@ async fn run_one(
         };
         r.install_code = refused_code(decision, st.as_ref());
     });
-    let mgmt = crate::pkg_install::normalize_mgmt_addr(addr);
     let mut result: anyhow::Result<RestoreReply> = Err(anyhow::anyhow!("not asked"));
     match decision {
         AfterInstall::Finish => {
@@ -1368,6 +1395,19 @@ mod tests {
         ] {
             assert!(!rollback_needs_clear(&reply(state, why)), "{state} {why:?}");
         }
+    }
+
+    #[test]
+    fn a_package_with_the_patch_flag_is_an_update() {
+        let header = |content_flags| ps5upload_pkg::ReaderMetadata {
+            content_type: 0x20,
+            content_flags,
+            ..Default::default()
+        };
+        assert!(is_update_package(Some(&header(0x4000_0000))));
+        assert!(is_update_package(Some(&header(0x0010_0000))));
+        assert!(!is_update_package(Some(&header(0x0602_0000))));
+        assert!(!is_update_package(None));
     }
 
     #[test]

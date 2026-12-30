@@ -349,8 +349,14 @@ int main(void) {
 
     /* ---- room: the console's own storage costs more than the package's size ---- */
     fresh();
-    g_free = 4096; /* the M.2 package: its drive takes exactly what is written */
-    CHECK(run("check", ID, 0) > 0 && says("restorable") && says("\"need_volume\":4096"));
+    /* #1378: 161.0 GB free on the M.2 drive, the package 159.2 GB: the PS5 wanted 161.2 GB. */
+    CHECK(title_restore_volume_need(159197495296ull) >= 161198543872ull);
+    CHECK(161005436928ull < title_restore_volume_need(159197495296ull));
+    g_free = 4096; /* the M.2 package: enough for what is written, not for the installer's margin */
+    CHECK(run("check", ID, 0) > 0 && says("\"state\":\"no_room\"") && says("\"need_volume\":2147487744"));
+    CHECK(run("prepare", ID, 0) > 0 && says("restore_no_room") && has(PKG) && g_backups == 0);
+    g_free = title_restore_volume_need(4096);
+    CHECK(run("check", ID, 0) > 0 && says("restorable"));
     rm(PKG);
     rm(PATCH);
     put_file("/user/app/" ID "/app.pkg", FAKE, sizeof FAKE, 1000);
@@ -361,7 +367,7 @@ int main(void) {
     g_free = title_restore_internal_need(1000);
     CHECK(run("check", ID, 0) > 0 && says("restorable"));
     CHECK(title_restore_internal_need(10ull << 30) == 13ull << 30);
-    printf("✓ room: the internal drive is asked for 1.2x the package plus 1 GiB, extended storage for its size\n");
+    printf("✓ room: the internal drive is asked for 1.2x the package plus 1 GiB, extended storage for its size plus 2 GiB\n");
 
     /* ---- clear: an install that failed after the console took it (#961, stuck at 99.9%) ---- */
     fresh();

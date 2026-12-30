@@ -1746,13 +1746,16 @@ fn refused_for_now(st: &InstallStatus) -> bool {
 ///
 /// A refusal "for now" is waited out and asked again: one job, and one slot held to the end, so no other
 /// install gets in between and a refusal that is asked again is not told as a failed install.
+/// `can_pass`: whether that code can pass by itself for this package at all; if not it is asked once.
 pub(crate) async fn run_reserved_asking_again(
     state: PkgInstallStateHandle,
     job: String,
     req: InstallRequest,
+    can_pass: bool,
 ) {
     let _slot = SlotRelease::new(state.clone(), job.clone());
-    for left in (0..=NOT_NOW_TRIES).rev() {
+    let tries = if can_pass { NOT_NOW_TRIES } else { 0 };
+    for left in (0..=tries).rev() {
         state.jobs.set_asks_again(&job, left > 0);
         run_install(state.clone(), job.clone(), req.clone()).await;
         if left == 0 || !state.jobs.get(&job).as_ref().is_some_and(refused_for_now) {
@@ -4802,7 +4805,7 @@ pub(crate) mod certainly_a_game_tests {
 
 /// The package's header, read from wherever the install takes it. Asked for only when a
 /// refusal is about to be given, so it costs a few ranged reads on that path alone.
-async fn read_source_header(
+pub(crate) async fn read_source_header(
     source: &Source,
     mgmt: &str,
     insecure_tls: bool,

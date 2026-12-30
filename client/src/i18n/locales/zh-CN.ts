@@ -11086,6 +11086,7 @@ payload_refused_outdated: "此文件是该载荷的旧版本，已被新版本�
 "restore_rollback_body": "软件包会回到恢复前的位置，游戏仍不在主屏幕上。仅当 PS5 上没有该游戏正在下载或安装时才这样做。",
 "restore_rollback_title": "要把 {name} 的软件包放回吗？",
 "restore_rolled_back": "无法恢复 {name}：{why} 它的软件包已放回原处，其他内容没有改动。",
+"restore_update_package": "它的安装包是游戏的更新包,而 PS5 只能在已安装的游戏上安装更新。请先用原始安装包重新安装游戏,再安装更新。",
 "restore_running_title": "正在把 {name} 恢复到主屏幕",
 "restore_state_ambiguous": "{name} 在两个硬盘上都有已安装的软件包，PS5Upload 无法判断该用哪一个。没有做任何改动。",
 "restore_state_cross_device": "{name} 不在 PS5 主屏幕上。PS5Upload 无法在其所在硬盘上移开软件包，因此无法恢复。没有做任何改动。",

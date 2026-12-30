@@ -4,6 +4,10 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+- **Putting an uninstalled game back says at once when it can't work (#1378).** The PS5 wants about 2 GB more free than the game's size on an M.2 or USB drive. PS5Upload didn't count that, so the PS5 refused and the message was misleading. And when a game was updated, its package can become an update that the PS5 installs only over the installed game: PS5Upload now tries that once instead of four times and tells you to install the game from its original package. Not tried on a real PS5.
+
 ## 14.0.18
 
 - **Updates also work where github.com can't be reached.** In some networks, for example in many places in China, github.com doesn't answer, so the app couldn't look for an update or download one. Now it gets the same release from GitHub's other address when github.com stays silent for 8 seconds, on computers and on Android. A download that breaks off goes on from there too. With github.com answering, nothing changes. This helps from the next update on.
