@@ -9,6 +9,7 @@ import {
   captureState,
   isCaptured,
   onBrowserUnlock,
+  takenDelta,
   releaseCapture,
   requestCapture,
   subscribeCapture,
@@ -284,6 +285,44 @@ describe("captureDelta", () => {
     // Under the macOS grab the cursor stands still: the deltas are movementX/Y.
     expect(captureDelta({ movementX: 5, movementY: 1, screenX: 104, screenY: 99 })).toEqual([5, 1]);
     expect(captureDelta({ movementX: 0, movementY: 0, screenX: 104, screenY: 99 })).toEqual([0, 0]);
+  });
+});
+
+describe("the mouse after the web view ended the lock on Esc (#1414)", () => {
+  const box = { left: 0, top: 0, width: 1000, height: 500, right: 1000, bottom: 500 };
+  const el = { getBoundingClientRect: () => box } as unknown as Element;
+  const at = (x: number, y: number) => ({ movementX: 0, movementY: 0, screenX: x, screenY: y, clientX: x, clientY: y });
+
+  it("puts the cursor back in the middle before it reaches the edge, and that jump turns nothing", () => {
+    const sent: [number, number][] = [];
+    _resetCaptureForTest({ warp: async (x, y) => void sent.push([x, y]) });
+    expect(takenDelta(at(500, 250), el, 0)).toEqual([0, 0]);
+    expect(takenDelta(at(300, 250), el, 1)).toEqual([-200, 0]);
+    expect(sent).toEqual([]);
+    // Near the left edge: this move still counts, the cursor goes back.
+    expect(takenDelta(at(100, 250), el, 2)).toEqual([-200, 0]);
+    expect(sent).toEqual([[500, 250]]);
+    // A move that was under way before the jump, then the jump itself: neither turns the game.
+    expect(takenDelta(at(90, 250), el, 3)).toEqual([0, 0]);
+    expect(takenDelta(at(500, 250), el, 4)).toEqual([0, 0]);
+    // And on: the same way again, as far as one likes.
+    expect(takenDelta(at(400, 250), el, 5)).toEqual([-100, 0]);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("goes on when the cursor could not be moved, and moves nothing outside the Windows app", () => {
+    let asked = 0;
+    _resetCaptureForTest({ warp: async () => void asked++ });
+    takenDelta(at(500, 250), el, 0);
+    takenDelta(at(100, 250), el, 1);
+    expect(takenDelta(at(80, 250), el, 100)).toEqual([0, 0]);
+    expect(takenDelta(at(70, 250), el, 400)).toEqual([0, 0]);
+    expect(takenDelta(at(90, 250), el, 401)).toEqual([20, 0]);
+    expect(asked).toBe(2);
+    _resetCaptureForTest();
+    takenDelta(at(500, 250), el, 0);
+    expect(takenDelta(at(10, 250), el, 1)).toEqual([-490, 0]);
+    expect(asked).toBe(2);
   });
 });
 

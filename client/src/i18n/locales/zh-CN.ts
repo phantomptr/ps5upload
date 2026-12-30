@@ -3987,7 +3987,6 @@ conn_webdav_unencrypted: "未加密 — 服务器支持时请使用 WebDAV (HTTP
 conn_webdav_root_hint: "把服务器的 WebDAV 根目录填到“起始文件夹”：Nextcloud 为 /remote.php/dav/files/用户名，Alist 为 /dav，rclone serve webdav 为 /。登录使用 Basic 认证。",
 conn_user_agent: "User-Agent（可选）",
 conn_user_agent_hint: "留空使用默认值：ps5upload。仅应用于此 WebDAV 连接。",
-conn_user_agent_placeholder: "ps5upload",
 conn_insecure_tls: "接受自签名证书",
 conn_insecure_tls_hint: "仅用于自己网络中使用自签名证书的 NAS。此时本机与服务器之间的任何人都可能读取连接内容。",
 conn_no_signin: "不登录（公开共享）",

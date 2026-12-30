@@ -41,13 +41,14 @@ async function app(page: Page, view: WebView): Promise<Engine> {
     // The app's native side: the window's full screen, and Esc as WebView2 hands it over.
     const callbacks = new Map<number, (e: unknown) => void>();
     const listeners = new Map<string, number>();
-    const seen = { windowFull: false, keepEsc: false, locks: 0 };
+    const seen = { windowFull: false, keepEsc: false, locks: 0, warps: 0 };
     w.__seen = seen;
     let id = 0;
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         if (cmd === "plugin:window|set_fullscreen") seen.windowFull = !!args.value;
         if (cmd === "capture_guard_set") seen.keepEsc = !!args.on && !!args.keepEsc;
+        if (cmd === "plugin:window|set_cursor_position") seen.warps++;
         if (cmd === "plugin:event|listen") listeners.set(String(args.event), Number(args.handler));
         return null;
       },
@@ -158,7 +159,7 @@ const clickPicture = async (page: Page) => {
 };
 const locked = (page: Page) => page.evaluate(() => !!document.pointerLockElement);
 const seen = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __seen: { windowFull: boolean; keepEsc: boolean; locks: number } }).__seen);
+  page.evaluate(() => (window as unknown as { __seen: { windowFull: boolean; keepEsc: boolean; locks: number; warps: number } }).__seen);
 const keysOf = (r: number[]) => r.slice(8).filter((k) => k !== 0);
 /** Times this HID key went down on the PS5's keyboard. */
 const presses = (e: Engine, key: number) =>
@@ -224,6 +225,30 @@ test("only the first keydown taken: holding Esc still leaves in one go", async (
   await expect(stage).not.toHaveAttribute("data-full", "bar", { timeout: 3_000 });
   await page.keyboard.up("Escape");
   expect((await seen(page)).windowFull).toBe(false);
+});
+
+test("after a quick Esc the mouse is still the game's: no menu bar, and the cursor is kept off the edge (#1414)", async ({ page }) => {
+  const engine = await app(page, "takes_esc");
+  await playFull(page, "native");
+  // The bar goes away by itself first: only a move after Esc may not bring it back.
+  await expect(page.getByTestId("rp-toolbar")).toHaveCSS("opacity", "0", { timeout: 6_000 });
+  await page.keyboard.press("Escape");
+  await expect.poll(() => presses(engine, ESC)).toBe(1);
+  expect(await locked(page)).toBe(false);
+
+  const box = (await page.getByTestId("rp-stage").filter({ visible: true }).boundingBox())!;
+  const y = box.y + box.height / 2;
+  // The click was in the corner: into the middle first, and past the wait for a cursor put back.
+  await page.mouse.move(box.x + box.width / 2, y, { steps: 4 });
+  await page.waitForTimeout(400);
+  const before = (await seen(page)).warps;
+  await page.mouse.move(box.x + box.width / 2 - 120, y, { steps: 6 });
+  await page.waitForTimeout(400);
+  // Read once, not waited for: the bar goes away by itself after a moment.
+  expect(await page.getByTestId("rp-toolbar").evaluate((e) => getComputedStyle(e).opacity)).toBe("0");
+  expect((await seen(page)).warps).toBe(before);
+  await page.mouse.move(box.x + 20, y, { steps: 8 });
+  await expect.poll(async () => (await seen(page)).warps).toBeGreaterThan(before);
 });
 
 test("one click takes the mouse again after a quick Esc", async ({ page }) => {

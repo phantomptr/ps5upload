@@ -4733,7 +4733,6 @@ conn_webdav_unencrypted: "Unencrypted — use WebDAV (HTTPS) where the server su
 conn_webdav_root_hint: "Put the server's WebDAV root in Start folder: /remote.php/dav/files/USER for Nextcloud, /dav for Alist, / for rclone serve webdav. Sign-in is Basic authentication.",
 conn_user_agent: "User-Agent (optional)",
 conn_user_agent_hint: "Leave blank to use the default: ps5upload. Applies only to this WebDAV connection.",
-conn_user_agent_placeholder: "ps5upload",
 conn_insecure_tls: "Accept a self-signed certificate",
 conn_insecure_tls_hint: "Only for a NAS on your own network whose certificate is self-signed. Anyone between this computer and the server could then read the connection.",
 conn_no_signin: "No sign-in (public share)",

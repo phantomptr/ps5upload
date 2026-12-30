@@ -33,6 +33,9 @@ export interface CaptureState {
    *  set by requestCapture whatever the answer (a refused lock still gives the keys), cleared by
    *  releaseCapture and by a lock the browser ends itself (its Esc). */
   engaged: Element | null;
+  /** The browser ended the lock by itself (Esc in the Windows app's full screen) and `engaged` keeps
+   *  the keyboard and the mouse until the lock is back: the person did not leave the game (#1414). */
+  taken?: boolean;
 }
 
 /** How long a lock may take to arrive before the desktop app grabs instead. */
@@ -91,7 +94,16 @@ let keepsKeys: ((el: Element) => boolean) | null = null;
 
 function set(next: Partial<CaptureState>): void {
   const s = { ...state, ...next };
-  if (s.kind === state.kind && s.el === state.el && s.failed === state.failed && s.engaged === state.engaged) return;
+  // Only said where the lock ended by itself; any later change of the capture ends it.
+  s.taken = next.taken === true || (!("kind" in next) && !("engaged" in next) && state.taken === true);
+  if (
+    s.kind === state.kind &&
+    s.el === state.el &&
+    s.failed === state.failed &&
+    s.engaged === state.engaged &&
+    s.taken === !!state.taken
+  )
+    return;
   state = s;
   for (const fn of [...subs]) fn();
 }
@@ -154,7 +166,7 @@ function onLockChange(): void {
     // the game's own menu (#1414).
     if (!inRelease && el && keepsKeys?.(el)) {
       hideCursor(el as HTMLElement);
-      set({ kind: "none", el: null, failed: true });
+      set({ kind: "none", el: null, failed: true, taken: true });
     }
     else set({ kind: "none", el: null, engaged: null });
   }
@@ -262,6 +274,57 @@ export function releaseCapture(reason = "app"): void {
   set({ kind: "none", el: null, engaged: null });
 }
 
+/** Puts the desktop app's cursor at a place in the page (CSS pixels). */
+export type CursorWarp = (x: number, y: number) => Promise<void>;
+const tauriWarp: CursorWarp = async (x, y) => {
+  const [{ getCurrentWindow }, { LogicalPosition }] = await Promise.all([
+    import("@tauri-apps/api/window"),
+    import("@tauri-apps/api/dpi"),
+  ]);
+  await getCurrentWindow().setCursorPosition(new LogicalPosition(x, y));
+};
+let warpImpl: CursorWarp = tauriWarp;
+/** The Windows app: the one place where Esc takes a lock that a click gets back. */
+const warpHere = () => isTauriEnv() && !isMacOrLinuxDesktop() && !hasAndroidMouse();
+let canWarp: () => boolean = warpHere;
+/** Where the cursor was sent, until it is seen there (or for WARP_WAIT_MS). */
+let warp: { x: number; y: number; until: number } | null = null;
+const WARP_WAIT_MS = 200;
+/** This near the edge (a part of the picture's size) the cursor goes back to the middle. */
+const EDGE = 0.15;
+
+/** The movement in a mousemove over `el` while its lock was taken (see CaptureState.taken): the
+ *  computer's own cursor moves then, and it stops at the edge of the screen, so the game could not
+ *  be turned any further that way until a click brought the lock back (#1414). Before it gets there
+ *  it is put back in the middle; that jump is no movement. */
+export function takenDelta(
+  e: Pick<MouseEvent, "movementX" | "movementY" | "screenX" | "screenY" | "clientX" | "clientY">,
+  el: Element,
+  now = Date.now(),
+): [number, number] {
+  if (!canWarp()) return captureDelta(e);
+  const r = el.getBoundingClientRect();
+  const mid = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  if (warp) {
+    const there = Math.abs(e.clientX - warp.x) < r.width / 4 && Math.abs(e.clientY - warp.y) < r.height / 4;
+    if (!there && now < warp.until) return [0, 0];
+    warp = null;
+    lastScreen = { x: e.screenX, y: e.screenY };
+    return [0, 0];
+  }
+  const d = captureDelta(e);
+  const atEdge =
+    e.clientX < r.left + r.width * EDGE ||
+    e.clientX > r.right - r.width * EDGE ||
+    e.clientY < r.top + r.height * EDGE ||
+    e.clientY > r.bottom - r.height * EDGE;
+  if (atEdge) {
+    warp = { ...mid, until: now + WARP_WAIT_MS };
+    void warpImpl(mid.x, mid.y).catch((err) => console.warn("[pointerCapture] cursor not moved", err));
+  }
+  return d;
+}
+
 /** The mouse's movement in a mousemove: movementX/Y, or (where those are 0 and the cursor moves,
  *  as under a grab that does not hold the cursor) the change of its screen position. */
 export function captureDelta(e: Pick<MouseEvent, "movementX" | "movementY" | "screenX" | "screenY">): [number, number] {
@@ -274,7 +337,7 @@ export function captureDelta(e: Pick<MouseEvent, "movementX" | "movementY" | "sc
 }
 
 /** Tests: the grab and "is this the desktop app" without Tauri, and a clean slate. */
-export function _resetCaptureForTest(opts: { grab?: NativeGrab; desktop?: boolean } = {}): void {
+export function _resetCaptureForTest(opts: { grab?: NativeGrab; desktop?: boolean; warp?: CursorWarp } = {}): void {
   clearTimer();
   hideCursor(null);
   grabImpl = opts.grab ?? appGrab;
@@ -288,6 +351,9 @@ export function _resetCaptureForTest(opts: { grab?: NativeGrab; desktop?: boolea
   listening = false;
   endReason = "none";
   keepsKeys = null;
+  warp = null;
+  warpImpl = opts.warp ?? tauriWarp;
+  canWarp = opts.warp ? () => true : warpHere;
 }
 
 /** Tests: waits for queued grab calls. */

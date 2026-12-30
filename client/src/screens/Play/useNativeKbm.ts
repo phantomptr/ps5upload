@@ -33,6 +33,7 @@ import { rpInput } from "../../state/remotePlay";
 import { trStatic } from "../../lib/trStatic";
 import {
   captureDelta,
+  takenDelta,
   captureState,
   onBrowserUnlock,
   releaseCapture,
@@ -473,7 +474,8 @@ export function useNativeKbm({
     const native = (e: Event) => route(over(e)).mouse === "native";
     const move = (e: MouseEvent) => {
       // Read on every move: the screen position is the delta where a grab leaves the cursor free.
-      const [dx, dy] = captureDelta(e);
+      // The web view ended the lock on Esc: the cursor itself moves, and is kept off the edges (#1414).
+      const [dx, dy] = captureState().taken && stage.current ? takenDelta(e, stage.current) : captureDelta(e);
       if (native(e)) sender.move(dx, dy);
     };
     const down = (e: MouseEvent) => {
@@ -618,6 +620,7 @@ export function useNativeKbm({
     captured: engaged,
     pointerHeld,
     locked,
+    taken: !!cap.taken && engaged,
     noteKey,
     keysToApp,
     hint,

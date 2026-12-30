@@ -1355,7 +1355,7 @@ export function StreamPanel({
   }
 
   const elsewhereProfile = elsewhere ? profiles.find((p) => p.host === elsewhere) : null;
-  const showBar = !playing || (chrome && !kbm.locked) || settingsOpen || fitOpen || gameOpen;
+  const showBar = !playing || (chrome && !kbm.locked && !kbm.taken) || settingsOpen || fitOpen || gameOpen;
   const muted = prefs.muted || prefs.volume === 0;
   // Full screen on an upright phone: the picture across the top, the controller below it.
   const portraitFull = compact && full && portrait;

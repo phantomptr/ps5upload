@@ -43,6 +43,9 @@ export function hasServerRoot(p: Protocol): boolean {
   return p === "sftp" || p === "ftp" || p === "ftps";
 }
 
+/** What the engine and the helper call themselves to a WebDAV server. */
+export const DEFAULT_USER_AGENT = "ps5upload";
+
 /** Both WebDAV flavours. */
 export function isWebdav(p: Protocol): boolean {
   return p === "webdav" || p === "webdavs";
@@ -326,7 +329,7 @@ export function ConnectionFormView(p: ConnectionFormProps) {
         <Input
           label={tr("conn_user_agent", undefined, "User-Agent (optional)")}
           value={v.userAgent}
-          placeholder={tr("conn_user_agent_placeholder", undefined, "ps5upload")}
+          placeholder={DEFAULT_USER_AGENT}
           autoComplete="off"
           spellCheck={false}
           hint={tr(
