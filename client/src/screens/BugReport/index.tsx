@@ -217,10 +217,11 @@ function BugReportPage({ host }: { host: string }) {
           />
           {/* Where the report goes, up front: both places are read. */}
           <div
-            className="surface-panel flex flex-col gap-3 p-5 sm:flex-row sm:items-center"
+            className="surface-panel flex flex-wrap items-center gap-3 p-5"
             data-testid="br-where"
           >
-            <div className="min-w-0 flex-1">
+            {/* The buttons go below when beside them the text would be a narrow column (#1358). */}
+            <div className="min-w-0 flex-[1_1_24rem]">
               <div className="text-sm font-medium">{tr("br_where_title", undefined, "Where reports go")}</div>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--color-muted)]">
                 {tr(
@@ -237,7 +238,7 @@ function BugReportPage({ host }: { host: string }) {
                 )}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 sm:shrink-0">
+            <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="secondary" leftIcon={<ExternalLink size={14} />} onClick={() => void openExternalUrl(GITHUB_ISSUES_URL)}>
                 {tr("br_where_github", undefined, "GitHub issues")}
               </Button>

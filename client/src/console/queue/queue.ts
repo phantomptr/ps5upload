@@ -128,6 +128,9 @@ export const installTaken = (i: QueueItem) => i.kind === "install" && i.state ==
 /** A taken install that Stop can cancel on the console (the helper says it can: consoleStop). */
 export const stopsOnConsole = (q: Queue, i: QueueItem) => q.consoleStop === true && installTaken(i) && !i.cancel;
 
+/** What an item's speed is kept under: its job, as in Tasks, so both show the same one (#1017). */
+export const rateId = (i: QueueItem) => i.job || `q:${i.id}`;
+
 /** Where a pending item stands in line (1: next), or 0. */
 export function linePosition(q: Queue, id: number): number {
   const line = q.items.filter((i) => i.state === "pending");
@@ -229,7 +232,7 @@ async function read(): Promise<void> {
   try {
     const q = await fetchQueue(current);
     if (order.take(n)) {
-      current = q;
+      current = Date.now() - fedAt < FED_MS ? keepNewer(current, q) : q;
       loaded = true;
       emit();
     }
@@ -255,6 +258,37 @@ export function queueMoved(n: FeedNotice): boolean {
   if (!("events" in n)) return true;
   return n.events.some((e) => e.kind === "queue.changed" || e.kind === "task.started" || e.kind === "task.ended");
 }
+
+/** The progress the feed brings of the running item's job, put on the item: with the feed live the
+ *  queue itself is read every five seconds only. The same queue when nothing in it moved. */
+export function applyProgress(q: Queue, n: FeedNotice): Queue {
+  if (!("events" in n)) return q;
+  let items = q.items;
+  for (const e of n.events) {
+    if (e.kind !== "task.progress" || !str(e.data.id)) continue;
+    const at = items.findIndex((i) => i.state === "running" && i.job.toLowerCase() === str(e.data.id).toLowerCase());
+    const done = num(e.data.bytes_done);
+    if (at < 0 || done <= items[at].bytes_done) continue;
+    items = items.slice();
+    items[at] = { ...items[at], bytes_done: done, bytes_total: num(e.data.bytes_total) || items[at].bytes_total };
+  }
+  return items === q.items ? q : { ...q, items };
+}
+
+/** The helper copies the job's count onto its item once a second, so a read right after the feed's
+ *  news can be a moment behind it: the newer count stays, or the bar would go back a little with
+ *  every read. */
+export function keepNewer(shown: Queue, read: Queue): Queue {
+  const items = read.items.map((i) => {
+    const s = i.state === "running" && i.job ? shown.items.find((x) => x.id === i.id && x.job === i.job) : undefined;
+    return s && s.bytes_done > i.bytes_done ? { ...i, bytes_done: s.bytes_done } : i;
+  });
+  return { ...read, items };
+}
+
+/** When the feed last moved an item. */
+let fedAt = -Infinity;
+const FED_MS = 3000;
 
 let unfeed: (() => void) | null = null;
 
@@ -287,6 +321,12 @@ export function watchQueue(fn: () => void): () => void {
   listeners.add(fn);
   if (listeners.size === 1) {
     unfeed = consoleFeed().subscribe((n) => {
+      const moved = applyProgress(current, n);
+      if (moved !== current) {
+        current = moved;
+        fedAt = Date.now();
+        emit();
+      }
       if (queueMoved(n)) void read();
     });
     void read();

@@ -496,7 +496,7 @@ export function NpSignInSection({
             : tr(
                 "profile.np.build_none",
                 undefined,
-                "Sign in gets the newest PS5 build of np-fake-signin from its project page.",
+                "Sign in gets the newest PS5 build of np-fake-signin from its project page. Only this computer needs internet for that, not the PS5.",
               )}
         </span>
         {/* Engine-only, so the web UI offers it too. */}

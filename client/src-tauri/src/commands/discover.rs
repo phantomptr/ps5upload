@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use ps5upload_core::discover::{discover, DiscoverOptions, DiscoverResult};
+use ps5upload_ava1::helper_probe::find_consoles;
+use ps5upload_core::discover::{DiscoverOptions, DiscoverResult};
 
 /// `timeout_secs` is clamped to 1..=10; 0 or absent is the default. `ask_consoles`: the person
 /// asked for this search, so the PS5s themselves are asked too.
@@ -25,9 +26,10 @@ pub async fn discover_ps5(
         extra_subnets: Vec::new(),
         ask_consoles: ask_consoles.unwrap_or(false),
     };
-    let result = tokio::task::spawn_blocking(move || discover(&opts))
+    let result = tokio::task::spawn_blocking(move || find_consoles(&opts))
         .await
-        .map_err(|e| format!("discover task: {e}"));
+        .map_err(|e| format!("discover task: {e}"))
+        .and_then(|r| r.map_err(|e| e.to_string()));
 
     #[cfg(target_os = "android")]
     {

@@ -31,6 +31,7 @@ pub mod c2c_record;
 pub mod console;
 pub mod copy;
 pub mod download;
+pub mod helper_probe;
 mod kept;
 pub mod mgmt;
 pub mod mgmt_convert;

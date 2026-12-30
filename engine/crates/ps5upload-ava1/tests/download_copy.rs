@@ -744,6 +744,8 @@ struct Fake {
     copies: u32,
     /// Release the job once this many copies have been issued (0 = never).
     release_at: u32,
+    /// The last file has its name: a cancel is answered, and changes nothing (AVA1 1.0.33).
+    too_late_to_cancel: bool,
     /// Hold every `job.status` reply for this long (a console that has wedged).
     hang_status: Duration,
 }
@@ -814,7 +816,7 @@ fn fake_rpc(f: Arc<Mutex<Fake>>) -> RpcHandler {
                 }
             }
             gen::METHOD_JOB_CANCEL => {
-                f.issued = false;
+                f.issued &= f.too_late_to_cancel;
                 RpcReply {
                     status: gen::STATUS_OK,
                     body: vec![],
@@ -1408,7 +1410,10 @@ async fn a_cancel_that_never_reaches_the_console_deletes_nothing() {
         msg.contains("may still be finishing") && msg.contains("nothing was deleted"),
         "{msg}"
     );
-    assert!(msg.contains("source is untouched"), "a move says so: {msg}");
+    assert!(
+        msg.contains("removes the source") && !msg.contains("untouched"),
+        "a move that may have finished says so: {msg}"
+    );
     assert!(
         rec.0.lock().unwrap().is_empty(),
         "no cleanup after an undelivered cancel"
@@ -1534,6 +1539,43 @@ async fn a_confirmed_cancel_cleans_up_only_after_the_console_accepted_this_copy(
         "cancelled"
     );
     assert_eq!(*rec.0.lock().unwrap(), [("/data/b".to_string(), true)]);
+}
+
+/// A move of many files deletes its source at the end, which takes a while: a cancel in that time
+/// is told how the move ended, not that it was cancelled, and nothing is cleaned up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_that_comes_too_late_tells_how_the_copy_ended() {
+    for (op, end_state) in [(7036, 1), (7037, 2)] {
+        let d = temp(&format!("copy-cancel-late-{end_state}"));
+        let fake = Arc::new(Mutex::new(Fake {
+            end_state,
+            too_late_to_cancel: true,
+            ..Default::default()
+        }));
+        let pool = fake_pool(&d, fake.clone()).await;
+        let rec = Arc::new(Recorder::default());
+        let (p, r) = (pool.clone(), rec.clone());
+        let job = tokio::task::spawn_blocking(move || {
+            console_copy_with(&p, &*r, "c", "/data/a", "/data/b", op, true, false)
+        });
+        wait_until("the move is running", || {
+            op_snapshot(op).is_some_and(|s| s.bytes_copied == 1000)
+        })
+        .await;
+        assert!(op_cancel(op));
+        // Longer than the five seconds it used to be asked for.
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        assert!(!job.is_finished(), "it still runs on the console");
+        fake.lock().unwrap().release = true;
+        match (end_state, within(30, job).await.unwrap()) {
+            (1, r) => r.unwrap(),
+            (_, r) => {
+                let e = r.unwrap_err().to_string();
+                assert!(e.contains("disk full") && !e.contains("cancel"), "{e}");
+            }
+        }
+        assert!(rec.0.lock().unwrap().is_empty(), "nothing is cleaned up");
+    }
 }
 
 // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).

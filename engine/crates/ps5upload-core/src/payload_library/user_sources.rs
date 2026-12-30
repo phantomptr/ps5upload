@@ -1198,19 +1198,13 @@ impl Library {
         // The checksum first: a file that lists it but can't be read fails before the download.
         let expected = match checksum_asset(release, &asset.name) {
             Some((sums, own)) => {
-                let text = self.read_checksum_file(entry, &sums.browser_download_url)?;
+                let text = self.read_checksum_file(entry, sums)?;
                 expected_sha256(&text, &asset.name, own)
             }
             None => None,
         };
 
-        let resp = fetch(
-            self.http.as_ref(),
-            entry,
-            &asset.browser_download_url,
-            None,
-            FetchKind::Download,
-        )?;
+        let resp = self.fetch_asset(entry, asset, FetchKind::Download)?;
         if resp.status == 403 {
             // Some hosts put a browser check (JavaScript and cookies) in front of release
             // files: a program is refused while a person in a browser gets the file (#1112).
@@ -1354,14 +1348,44 @@ impl Library {
         })
     }
 
-    fn read_checksum_file(&self, entry: &ResolvedEntry, url: &str) -> Result<String, SourceError> {
+    /// A release's file. Where github.com gives no answer (in many networks in China, while
+    /// api.github.com does), GitHub hands out the same file by its number from there.
+    fn fetch_asset(
+        &self,
+        entry: &ResolvedEntry,
+        file: &GithubAsset,
+        kind: FetchKind,
+    ) -> Result<super::http::HttpResponse, SourceError> {
+        let http = self.http.as_ref();
+        let usual = fetch(http, entry, &file.browser_download_url, None, kind);
+        let silent = matches!(&usual, Err(e) if e.code == "fetch_failed");
+        if !silent || entry.repo_host != "github.com" || file.id == 0 {
+            return Ok(usual?);
+        }
+        let other = format!(
+            "https://api.github.com/repos/{}/{}/releases/assets/{}",
+            entry.repo_owner, entry.repo_name, file.id
+        );
+        match fetch(http, entry, &other, Some("application/octet-stream"), kind) {
+            Ok(r) if (200..300).contains(&r.status) => Ok(r),
+            // What is wrong with the usual address says more.
+            _ => Ok(usual?),
+        }
+    }
+
+    fn read_checksum_file(
+        &self,
+        entry: &ResolvedEntry,
+        file: &GithubAsset,
+    ) -> Result<String, SourceError> {
         let unreadable = |why: String| {
             SourceError::new(
                 "checksum_unreadable",
                 format!("The release's checksum file couldn't be read ({why})."),
             )
         };
-        let resp = fetch(self.http.as_ref(), entry, url, None, FetchKind::Metadata)
+        let resp = self
+            .fetch_asset(entry, file, FetchKind::Metadata)
             .map_err(|e| unreadable(e.message))?;
         if !(200..300).contains(&resp.status) {
             return Err(unreadable(format!("HTTP {}", resp.status)));

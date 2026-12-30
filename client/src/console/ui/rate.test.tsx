@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { STALL_MS } from "../../lib/transferRate";
 import { t } from "../strings";
-import { RateLine, _resetRates, rateText, trackJob } from "./rate";
+import { BEHIND_MS, RateLine, _resetRates, rateText, trackJob } from "./rate";
 
 const MiB = 2 ** 20;
 
@@ -37,6 +37,34 @@ describe("trackJob", () => {
     expect(v.bytesPerSec).toBeCloseTo(2 * MiB);
     expect(v.etaSeconds).toBeCloseTo(45);
     expect(trackJob("j", 5000 + STALL_MS, 10 * MiB, 100 * MiB).stalled).toBe(true);
+  });
+
+  it("a job shown from two lists, one five seconds behind, has one speed (#1017)", () => {
+    const total = 90_000 * MiB;
+    for (let s = 0; s <= 40; s++) {
+      const tasks = trackJob("j", s * 1000, s * 100 * MiB, total);
+      const queue = trackJob("j", s * 1000 + 300, Math.floor(s / 5) * 500 * MiB, total);
+      if (s < 4) continue;
+      expect(tasks.bytesPerSec).toBeCloseTo(100 * MiB);
+      expect(queue.bytesPerSec).toBe(tasks.bytesPerSec);
+      expect(queue.etaSeconds).toBe(tasks.etaSeconds);
+    }
+    // Then only the list that is behind is on the screen (Games): the speed goes on.
+    for (let s = 41; s <= 80; s++) {
+      const v = trackJob("j", s * 1000, Math.floor(s / 5) * 500 * MiB, total);
+      // Its first step looks late, so the speed dips once; then it is as steady as before.
+      expect(v.bytesPerSec).toBeGreaterThan(60 * MiB);
+      expect(v.bytesPerSec).toBeLessThan(125 * MiB);
+      if (s >= 60) expect(v.bytesPerSec).toBeCloseTo(100 * MiB);
+    }
+  });
+
+  it("a job that started over is measured from there", () => {
+    for (let s = 0; s <= 10; s++) trackJob("j", s * 1000, s * 100 * MiB, 9000 * MiB);
+    let v = trackJob("j", 11_000, 0, 9000 * MiB);
+    for (let s = 1; s <= 30; s++) v = trackJob("j", 11_000 + s * 1000, s * 10 * MiB, 9000 * MiB);
+    expect(BEHIND_MS).toBeLessThan(15_000);
+    expect(v.bytesPerSec).toBeCloseTo(10 * MiB);
   });
 
   it("an unseen job is forgotten after a while", () => {

@@ -5,9 +5,12 @@ import { isStagingCancelled } from "./browserStaging";
 import {
   picksFromDrop,
   picksFromInput,
+  canPickFolder,
+  sendablePicks,
   stagePicks,
   stagePicksWithTask,
   type DropEntry,
+  type DevicePick,
   type StagePicksDeps,
 } from "./devicePick";
 import { useTaskStore } from "../state/tasks";
@@ -106,10 +109,60 @@ describe("picksFromDrop", () => {
       "Game/sce_sys/param.json",
     ]);
     expect(loose.kind === "file" && loose.file.name).toBe("loose.txt");
+    // `empty` can't be sent, which is said.
+    expect(folder.kind === "folder" && folder.emptyFolders).toBe(1);
+  });
+
+  it("stops reading a folder that is cancelled", async () => {
+    const controller = new AbortController();
+    const read = picksFromDrop([{ entry: dirEntry("Game", [fileEntry("a")]), file: null }], controller.signal);
+    controller.abort();
+    expect(isStagingCancelled(await read.catch((e) => e))).toBe(true);
+  });
+
+  it("leaves empty folders out and says so, inside a folder too", () => {
+    const full = { kind: "folder" as const, name: "Game", files: [{ file: file("a", 1), relPath: "Game/a" }] };
+    expect(sendablePicks([full])).toEqual({ sendable: [full], leftOut: false });
+    expect(sendablePicks([{ ...full, emptyFolders: 2 }])).toMatchObject({ sendable: [{ name: "Game" }], leftOut: true });
+    const empty = { kind: "folder" as const, name: "Empty", files: [], emptyFolders: 1 };
+    expect(sendablePicks([empty, full])).toEqual({ sendable: [full], leftOut: true });
+  });
+});
+
+describe("canPickFolder", () => {
+  const can = (userAgent: string, maxTouchPoints = 0) => canPickFolder({ userAgent, maxTouchPoints }, true);
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+  const phone = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko)";
+
+  it("is so on computers", () => {
+    expect(can("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0")).toBe(true);
+    expect(can(`${mac} Version/17.0 Safari/605.1.15`)).toBe(true);
+    expect(canPickFolder({ userAgent: "old" }, false)).toBe(false);
+  });
+
+  it("is so only on phones whose picker takes folders", () => {
+    expect(can(`${phone} Chrome/131.0.0.0 Mobile Safari/537.36`)).toBe(false);
+    expect(can(`${phone} Chrome/132.0.0.0 Mobile Safari/537.36`)).toBe(true);
+    expect(can("Mozilla/5.0 (Android 15; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0")).toBe(false);
+    expect(can("Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) Version/17.6 Mobile Safari/604.1")).toBe(false);
+    expect(can("Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) Version/18.4 Mobile Safari/604.1")).toBe(true);
+    expect(can(`${mac} Version/18.3 Safari/605.1.15`, 5)).toBe(false);
+    expect(can(`${mac} Version/26.0 Safari/605.1.15`, 5)).toBe(true);
   });
 });
 
 describe("stagePicks", () => {
+  it("tells the server the size of everything with the first file only", async () => {
+    const { deps } = fakeEngine();
+    await stagePicks(
+      picksFromInput([file("a.bin", 3, "Game/a.bin"), file("b.bin", 2, "Game/b.bin"), file("c", 4)]),
+      new AbortController().signal,
+      () => {},
+      deps,
+    );
+    expect(vi.mocked(deps.stage).mock.calls.map(([, o]) => o?.totalBytes)).toEqual([9, undefined, undefined]);
+  });
+
   it("stages single files, one upload each, and notes them for cleanup", async () => {
     const { deps, calls } = fakeEngine();
     const seen: number[] = [];
@@ -121,7 +174,9 @@ describe("stagePicks", () => {
     );
     expect(paths).toEqual(["/stage/u0/a.pkg", "/stage/u1/b.bin"]);
     expect(calls.every((c) => c.uploadId === undefined && c.relPath === undefined)).toBe(true);
-    expect(deps.note).toHaveBeenCalledTimes(2);
+    // Noted in one go: one by one, thousands of dropped files froze the page.
+    expect(deps.note).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(deps.note).mock.calls[0][0]).toHaveLength(2);
     expect(seen[seen.length - 1]).toBe(5);
   });
 
@@ -142,7 +197,9 @@ describe("stagePicks", () => {
       { name: "param.json", uploadId: "u0", relPath: "Game/sce_sys/param.json" },
     ]);
     // The folder is what the release watches: its root, under the folder's upload.
-    expect(deps.note).toHaveBeenCalledWith(expect.objectContaining({ uploadId: "u0", path: "/stage/u0/Game" }));
+    expect(deps.note).toHaveBeenCalledWith([
+      expect.objectContaining({ uploadId: "u0", path: "/stage/u0/Game" }),
+    ]);
   });
 
   it("removes every copy it made when cancelled part-way, and sends nothing on", async () => {
@@ -186,6 +243,35 @@ describe("stagePicks", () => {
     );
     expect(paths).toEqual([]);
     expect(deps.stage).not.toHaveBeenCalled();
+  });
+
+  it("keeps what arrived whole when asked to, and removes only the folder in the making", async () => {
+    const picks: DevicePick[] = [
+      { kind: "file", file: file("big.pkg", 3) },
+      { kind: "folder", name: "Done", files: [{ relPath: "Done/a.bin", file: file("a.bin", 1) }] },
+      {
+        kind: "folder",
+        name: "Half",
+        files: [
+          { relPath: "Half/b.bin", file: file("b.bin", 1) },
+          { relPath: "Half/bad.bin", file: file("bad.bin", 1) },
+        ],
+      },
+    ];
+    const controller = new AbortController();
+    for (const how of [{ failOn: "bad.bin" }, { abortOn: "bad.bin", controller }]) {
+      const { deps } = fakeEngine(how);
+      const keep = vi.fn();
+      await expect(stagePicks(picks, new AbortController().signal, () => {}, deps, keep)).rejects.toThrow();
+      expect(keep).toHaveBeenCalledExactlyOnceWith(["/stage/u0/big.pkg", "/stage/u1/Done"]);
+      expect(vi.mocked(deps.remove).mock.calls).toEqual([["u2"]]);
+      expect(vi.mocked(deps.note).mock.calls[0][0]).toHaveLength(2);
+    }
+    // Nothing whole yet: nothing to go on with.
+    const { deps } = fakeEngine({ failOn: "big.pkg" });
+    const keep = vi.fn();
+    await expect(stagePicks(picks, controller.signal, () => {}, deps, keep)).rejects.toThrow();
+    expect(keep).not.toHaveBeenCalled();
   });
 });
 

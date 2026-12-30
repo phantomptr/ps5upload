@@ -18,7 +18,11 @@ async function join(page: Page, { pad = false, always = false, picture = false }
     ({ pad, always }) => {
       window.localStorage.setItem("ps5upload.join.name", "Ben");
       window.localStorage.setItem("ps5upload.join.guided", "1");
-      if (always) window.localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ touchControls: "on" }));
+      if (always) {
+        window.localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ touchControls: "on" }));
+        // Chosen with this version: only one an older version saved is dropped.
+        window.localStorage.setItem("ps5upload.rp_portal_pad.v1", "1");
+      }
       const own = {
         id: "Wireless Controller (Vendor: 054c Product: 0ce6)",
         index: 0,
@@ -60,6 +64,27 @@ async function join(page: Page, { pad = false, always = false, picture = false }
 const onScreen = (page: Page) => page.getByTestId("rp-touch");
 const offer = (page: Page) => page.getByRole("button", { name: "Show the on-screen controller" });
 
+test("the page's PS button goes once the controller's own gets through, and comes back without it (#1358)", async ({ page }) => {
+  await join(page, { pad: true });
+  const ps = page.getByTestId("join-ps");
+  await expect(ps).toBeVisible();
+  const press = (down: boolean) =>
+    page.evaluate((down) => {
+      const b = navigator.getGamepads()[0]!.buttons[16] as { pressed: boolean; value: number };
+      b.pressed = down;
+      b.value = down ? 1 : 0;
+    }, down);
+  await press(true);
+  await expect(ps).toHaveCount(0);
+  await press(false);
+  await expect(ps).toHaveCount(0);
+  // Another controller, whose PS button nobody has seen here.
+  await page.evaluate(() => {
+    Object.assign(navigator.getGamepads()[0]!, { id: "Some other pad" });
+  });
+  await expect(ps).toBeVisible();
+});
+
 test.describe("a PlayStation Portal", () => {
   test.use({ userAgent: PORTAL, viewport: { width: 960, height: 540 }, hasTouch: true, isMobile: true });
 
@@ -96,6 +121,10 @@ test.describe("a PlayStation Portal", () => {
     await join(page);
     await expect(offer(page)).toBeVisible();
     await expect(onScreen(page)).toHaveCount(0);
+    // It has a controller: nothing about connecting one. PS stays: the device may keep its own.
+    await expect(page.getByTestId("join-pad")).not.toContainText("Connect a controller");
+    await expect(page.getByTestId("join-pad-keys")).toHaveCount(0);
+    await expect(page.getByTestId("join-ps").first()).toBeAttached();
     // It stays while the other buttons are hidden: there is nothing else to press.
     await expect(page.getByTestId("join-show-controls")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("join-pad")).toHaveCSS("opacity", "1");

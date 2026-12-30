@@ -514,7 +514,9 @@ pub fn prune(dir: &Path) -> u64 {
 fn write_manifest(root: &Path, m: &Manifest) -> Result<(), String> {
     let text = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
     let tmp = root.join(format!("{MANIFEST}.tmp"));
+    // On the disk before it takes the name: a power loss right after must not leave an empty list.
     std::fs::write(&tmp, text)
+        .and_then(|()| crate::save_backup::sync_file(&tmp))
         .and_then(|()| std::fs::rename(&tmp, root.join(MANIFEST)))
         .map_err(|e| crate::state_io::describe("the backup folder", root, &e))
 }

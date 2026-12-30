@@ -27,6 +27,7 @@ import { chordKey } from "../lib/room/padChords";
 import { backgroundPadsAvailable, dedupeAppPads, gamepadsOf, padsLive } from "../lib/nativePad";
 import { deadzonesFor, padKind, profileFor } from "../lib/padProfiles";
 import { describePads, padActive, padFromMessage, type PadInput } from "../lib/padFrom";
+import { isPlayStationPortal } from "../lib/platform";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { discardBody } from "../lib/discardBody";
 import { setGameMode } from "../lib/gameMode";
@@ -204,6 +205,19 @@ export function soundToggle(p: Pick<RpPrefs, "muted" | "volume">): Partial<RpPre
 }
 
 const PREFS_KEY = "ps5upload.rp_prefs.v1";
+/** Set once a PlayStation Portal's old "on" was looked at ([dropOldPortalPad]). */
+const PORTAL_PAD_KEY = "ps5upload.rp_portal_pad.v1";
+
+/** Older versions saved the on-screen controller as on, on a PlayStation Portal too, and that came
+ *  before its default (off) after an update (#1358). Such an "on" is dropped once; one chosen
+ *  after that stays. */
+function dropOldPortalPad(): void {
+  if (!isPlayStationPortal() || safeGetItem(PORTAL_PAD_KEY)) return;
+  safeSetItem(PORTAL_PAD_KEY, "1");
+  const saved = JSON.parse(safeGetItem(PREFS_KEY) ?? "{}") as Partial<RpPrefs>;
+  if (saved.touchControls === "on")
+    safeSetItem(PREFS_KEY, JSON.stringify({ ...saved, touchControls: "auto" }));
+}
 
 /** The bitrates Settings › Picture offers (kbit/s; 0 = Auto), highest first. The engine takes
  *  2000..=50000 (rp_stream_api.rs MAX_BITRATE_KBPS). */
@@ -226,6 +240,7 @@ export function refusedAtBitrate(code: string, askedKbps: number, played: boolea
 
 export function loadRpPrefs(): RpPrefs {
   try {
+    dropOldPortalPad();
     const raw = safeGetItem(PREFS_KEY);
     const p = { ...DEFAULT_RP_PREFS, ...(raw ? (JSON.parse(raw) as Partial<RpPrefs>) : {}) };
     const codec: CodecPref = p.codec === "h264" || p.codec === "hdr" ? p.codec : "auto";

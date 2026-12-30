@@ -3844,6 +3844,11 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
                     turn_on ? "on" : "off");
     }
     pthread_mutex_unlock(&g_apply_lock);
+    /* What a report needs to tell "it was refused" from "it was written and did nothing" (#1401). */
+    fprintf(stderr, "[cheats] %s #%d \"%.80s\" %s by hand (pid %d, base 0x%lx, %d places%s%s): %s\n", title_id, mod_index,
+            mod->name, is_button ? "pressed" : turn_on ? "on" : "off", (int)pid, (long)mod_base, mod->mem_count,
+            mod->module_name[0] ? ", module " : "", mod->module_name,
+            rc != 0 ? (err && err[0] ? err : "refused") : locked_out || absent || stays ? "only the switch saved" : "written");
     /* Off/On by hand starts this cheat's status over (#627): on is applied now, off is not
      * tracked; the watcher keeps it from here. */
     if (rc == 0 && strcmp(mod->type, "button") != 0)

@@ -7,6 +7,7 @@
 // the package already on the console is installed again by the PS5's own installer.
 
 import type { RestorePhase, RestoreReply, RestoreRun } from "../api/titleRestore";
+import { installSpaceFailureText, type InstallDrive } from "./installSpace";
 import { formatBytes } from "./format";
 import { sonyCodeLine } from "./installDecline";
 import { trStatic } from "./trStatic";
@@ -85,6 +86,7 @@ export function normalizeRestoreRun(raw: unknown, titleId: string): RestoreRun {
   const result = normalizeRestoreReply(r.result);
   if (result) run.result = result;
   if (r.cleared === true) run.cleared = true;
+  if (r.update_package === true) run.update_package = true;
   const install = obj(r.install);
   if (install) {
     const m = obj(install.metrics);
@@ -235,9 +237,31 @@ export function restorePendingWhy(result: RestoreReply | undefined, name: string
   }
 }
 
+/** 0x80020002, "no such file": what the installer says when an update package finds no game (#1378). */
+const NO_SUCH_FILE = 0x80020002;
+
+/** Why the PS5 did not take the package, when the code and what is known about it say so. */
+function restoreRefusedWhy(run: Pick<RestoreRun, "install_code" | "update_package" | "prepared">): string | null {
+  if (run.install_code === undefined) return null;
+  if (run.update_package && (run.install_code >>> 0) === NO_SUCH_FILE) {
+    return trStatic(
+      "restore_update_package",
+      "its package is an update of the game, and the PS5 installs an update only over the installed game. Install the game again from its original package, then its update.",
+    );
+  }
+  const p = run.prepared;
+  if (!p?.size) return null;
+  const drives: InstallDrive[] = [];
+  if (p.free_internal !== undefined) drives.push({ path: "/user", kind: "internal", freeBytes: p.free_internal });
+  if (p.free_volume !== undefined && p.where !== "internal") {
+    drives.push({ path: p.volume ?? "", kind: p.where === "m2" ? "m2" : "usb", freeBytes: p.free_volume });
+  }
+  return installSpaceFailureText(run.install_code, drives, p.size);
+}
+
 /** What a finished restore says: the notification's level and words. */
 export function restoreOutcome(
-  run: Pick<RestoreRun, "phase" | "result" | "error" | "install_hint" | "install_code" | "cleared">,
+  run: Pick<RestoreRun, "phase" | "result" | "error" | "install_hint" | "install_code" | "cleared" | "update_package" | "prepared">,
   name: string,
 ): { level: "success" | "info" | "error"; body: string } {
   switch (run.phase) {
@@ -255,6 +279,7 @@ export function restoreOutcome(
     case "rolled_back": {
       const refused = trStatic("restore_install_failed", "the PS5 did not install it.");
       const why =
+        restoreRefusedWhy(run) ||
         run.install_hint?.trim() ||
         (run.install_code === undefined ? refused : `${refused} ${sonyCodeLine(run.install_code)}`);
       return {

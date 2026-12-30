@@ -8,8 +8,4 @@ ignore = [
     # and no such flags, so the affected code is not in the binary. Remove this once snow moves
     # to curve25519-dalek 5.1 or later.
     "RUSTSEC-2026-0620",
-    # zbus, an unknown header field cuts the program off from D-Bus (Linux only). Fixed here: our own
-    # code uses 6.9 from crates.io, and the 5.19.0 of the Tauri plugins is our copy with the fix
-    # (third_party/zbus/README.md), which cargo audit can't see. Remove this with that copy.
-    "RUSTSEC-2026-0724",
 ]

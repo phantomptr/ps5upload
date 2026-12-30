@@ -579,6 +579,25 @@ button {
   flex: none;
   margin-inline-start: 0.8rem;
 }
+/* A phone (#1017): the text keeps the row's width and the buttons go below it, wrapping. Beside it
+   they left the name a column one word wide, and two of them ran off the screen. */
+@media (max-width: 40rem) {
+  .cw-task {
+    flex-wrap: wrap;
+    padding-inline-end: 0;
+  }
+  .cw-task > .cw-task-main {
+    flex: 1 1 100%;
+  }
+  .cw-task-title {
+    overflow-wrap: anywhere;
+  }
+  .cw-task > .cw-button {
+    flex: 0 1 auto;
+    max-width: calc(100% - 1.6rem);
+    margin-bottom: 0.5rem;
+  }
+}
 .cw-volumes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));

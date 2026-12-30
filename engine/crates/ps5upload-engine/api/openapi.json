@@ -4074,7 +4074,7 @@
             "type": "boolean"
           },
           "payload_port_open": {
-            "description": ":9120 reachable: our payload is already running.",
+            "description": "Our payload answers on :9120 (not merely an open port).",
             "type": "boolean"
           },
           "power": {
@@ -15909,6 +15909,10 @@
           "title_id": {
             "type": "string"
           },
+          "update_package": {
+            "description": "The package is an update of the game (a PS5 game's own package becomes one when the game is\nupdated). The PS5 installs it only over the installed game, so it may refuse it here.",
+            "type": "boolean"
+          },
           "updated_at": {
             "minimum": 0,
             "type": "integer"
@@ -27322,7 +27326,7 @@
     },
     "/api/discover": {
       "post": {
-        "description": "POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and\nby sweeping each /24 for the helper's port, and with `ask_consoles` by the PS5's own discovery. The body is optional.",
+        "description": "POST /api/discover {timeout_ms?, subnets?, ask_consoles?}: consoles on the network, by mDNS and\nby asking each address of a /24 for the helper, and with `ask_consoles` by the PS5's own discovery. The body is optional.",
         "requestBody": {
           "content": {
             "application/octet-stream": {
@@ -29453,6 +29457,19 @@
             "schema": {
               "type": [
                 "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "Bytes of everything the browser is about to send, on its first file: refused at once when\nthat does not fit, not after hours of copying (#1423).",
+            "in": "query",
+            "name": "total_bytes",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             }

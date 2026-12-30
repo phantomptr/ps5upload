@@ -44,7 +44,8 @@
  *
  * Room: the console's own storage loses about 1.2 times what is written plus about 1 GiB
  * (measured on FW 13.60, both consoles: its reserve grows with every write), USB and M.2 extended
- * storage exactly what is written. A check that asked the internal drive for the package's size
+ * storage what is written, but the installer only starts with 2 GB more than that free there
+ * (#1378, FW 10.01: "FreeSpace Shortage M.2: required(... + [m]2000000000)"). A check that asked the internal drive for the package's size
  * only let a restore start that the PS5 could then fail near the end, when the reserve ran out.
  *
  * The file operations and the decisions are here; the database answers come through callbacks so
@@ -87,6 +88,8 @@ typedef struct {
 
 /* Bytes the console's own storage needs to take `size` more bytes (see Room above). */
 uint64_t title_restore_internal_need(uint64_t size);
+/* The same for USB and M.2 extended storage. */
+uint64_t title_restore_volume_need(uint64_t size);
 
 /* finish's flags. INSTALL_ENDED: the caller knows the install of the copy aside has ended (the
  * engine's install job reached its verdict, or the user saw the game start); only then is the copy

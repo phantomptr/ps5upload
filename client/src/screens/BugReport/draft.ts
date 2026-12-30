@@ -3,7 +3,7 @@
  * closing the app mid-report loses nothing. Everything recorded in the time frame goes in: the
  * only choice about the logs is how far back.
  */
-import { isIOS } from "../../lib/platform";
+import { isIOS, isPlayStationPortal } from "../../lib/platform";
 import { issuePlatform, type ReportForm } from "../../lib/reportOutputs";
 
 export type RangeKey = "15m" | "1h" | "6h" | "24h" | "3d" | "7d" | "custom";
@@ -26,6 +26,7 @@ export const PLATFORMS = [
   "Linux (x64)",
   "Linux (ARM64)",
   "Android",
+  "PlayStation Portal",
   "iOS / iPadOS",
   "Browser (web UI or Docker engine)",
 ] as const;
@@ -116,6 +117,7 @@ export function whatIsMissing(d: ReportDraft): "description" | "doing_other" | n
 export function detectPlatform(isTauri: boolean): string {
   if (!isTauri) return "Browser (web UI or Docker engine)";
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (isPlayStationPortal()) return "PlayStation Portal";
   if (/Android/i.test(ua)) return "Android";
   // Before Mac: an iPhone's user agent says "like Mac OS X" (and an iPad's can say Macintosh).
   if (isIOS()) return "iOS / iPadOS";
@@ -137,7 +139,7 @@ export function platformFromHost(h: { os: string; arch: string }): string | null
     case "linux":
       return arm ? "Linux (ARM64)" : "Linux (x64)";
     case "android":
-      return "Android";
+      return isPlayStationPortal() ? "PlayStation Portal" : "Android";
     case "ios":
       return "iOS / iPadOS";
     default:

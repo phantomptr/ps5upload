@@ -1629,6 +1629,7 @@ export function StreamPanel({
                 // keys (the release key too) stop reaching the picture.
                 stage.current?.focus();
                 kbm.dismissHint();
+                useKbmStore.getState().markReleaseKnown();
               }}
             />
           )}

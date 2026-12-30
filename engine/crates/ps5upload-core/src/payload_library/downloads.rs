@@ -326,6 +326,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_comes_from_githubs_other_address_when_github_com_is_silent() {
+        let (_dir, http, lib) = library("dl-other-address");
+        let list = |id: &str| {
+            format!(
+                r#"{{"tag_name":"0.4","assets":[{{"name":"nanodns.elf"{id},"browser_download_url":"{FILES}/0.4/nanodns.elf","size":64}}]}}"#
+            )
+        };
+        let usual = format!("{FILES}/0.4/nanodns.elf");
+        http.unreachable(&usual);
+        let cdn = "https://release-assets.githubusercontent.com/x/nanodns.elf?sig=s";
+        http.redirect(&format!("{API}/releases/assets/77"), cdn);
+        http.ok(cdn, &elf(4));
+        // A list from before the number was kept: the usual address's own reason.
+        http.ok(&format!("{API}/releases/latest"), list("").as_bytes());
+        let e = lib.download_payload(ID, None, None).unwrap_err();
+        assert!(e.message.contains("github.com/drakmor"), "{}", e.message);
+
+        let (_dir, http, lib) = library("dl-other-address-2");
+        http.unreachable(&usual);
+        http.redirect(&format!("{API}/releases/assets/77"), cdn);
+        http.ok(cdn, &elf(4));
+        http.ok(
+            &format!("{API}/releases/latest"),
+            list(r#","id":77"#).as_bytes(),
+        );
+        let d = lib.download_payload(ID, None, None).unwrap();
+        assert_eq!(d.local.version, "0.4");
+        assert_eq!(std::fs::read(&d.local.path).unwrap(), elf(4));
+    }
+
+    #[test]
     fn a_bad_download_leaves_the_copy_here() {
         let (_dir, http, lib) = library("dl-catalog-bad");
         http.ok(

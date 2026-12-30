@@ -126,8 +126,17 @@ describe("pointer capture", () => {
     // The keys stay, the mouse goes on over the picture, and it can be taken again.
     expect(captureState()).toMatchObject({ kind: "none", el: null, failed: true, engaged: el });
     expect(captureEndReason()).toBe("browser");
+    // This computer's cursor does not come back over the game (its menu, opened with Esc).
+    expect(el.style.cursor).toBe("none");
     await lock();
     expect(captureState()).toMatchObject({ kind: "lock", failed: false, engaged: el });
+    expect(el.style.cursor).toBe("");
+    // Given back in between, by the shortcut: the cursor too.
+    doc.exitPointerLock();
+    expect(el.style.cursor).toBe("none");
+    releaseCapture("release_keys");
+    expect(el.style.cursor).toBe("");
+    await lock();
     // A release is never kept.
     releaseCapture("release_keys");
     expect(captureState()).toMatchObject({ kind: "none", engaged: null });

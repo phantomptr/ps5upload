@@ -120,3 +120,20 @@ for (const touch of [true, false]) {
     });
   });
 }
+
+// #1358: on a PlayStation Portal's screen the three buttons left the text a narrow column.
+for (const [width, height] of [[960, 540], [390, 844]] as const) {
+  test(`"Where reports go" reads across the card at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.route(
+      (u) => u.pathname.startsWith("/api/"),
+      (route) => json(route, new URL(route.request().url()).pathname === "/api/version" ? { caps: {}, version: "14.0.19" } : {}),
+    );
+    await page.goto("/bug-report", { waitUntil: "domcontentloaded" });
+    const card = page.getByTestId("br-where");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    const inner = (await card.boundingBox())!.width;
+    const text = (await card.locator("p").first().boundingBox())!.width;
+    expect(text / inner).toBeGreaterThan(0.8);
+  });
+}

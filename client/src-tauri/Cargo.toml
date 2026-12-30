@@ -1,6 +1,6 @@
 [package]
 name = "ps5upload-desktop"
-version = "14.0.17"
+version = "14.0.18"
 description = "The all-in-one PS5 companion app."
 license = "GPL-3.0-or-later"
 edition = "2021"
@@ -17,7 +17,7 @@ blake3 = "1"
 
 [dependencies]
 # Same version as engine/Cargo.toml (the third_party/ava1 submodule's tag).
-ava1 = "=1.0.31"
+ava1 = "=1.0.33"
 # Tauri core + the native file dialogs. File reads/writes go through our
 # own commands (see commands/save_text_file.rs), and links open through
 # tauri-plugin-opener below.
@@ -70,6 +70,7 @@ ring = "0.17"
 # (no HTTP hop). Same workspace, different manifest root.
 # "mdns": console discovery, core's discover.rs.
 ps5upload-core = { path = "../../engine/crates/ps5upload-core", features = ["mdns"] }
+ps5upload-ava1 = { path = "../../engine/crates/ps5upload-ava1" }
 ps5upload-pkg = { path = "../../engine/crates/ps5upload-pkg" }
 
 # BLAKE3 for hash-stamping the extracted engine binary + payload.
@@ -256,5 +257,3 @@ opt-level = 3
 [patch.crates-io]
 # 32-bit fix: archive sizes stay u64 (third_party/sevenz-rust2/README.md, #434).
 sevenz-rust2 = { path = "../../third_party/sevenz-rust2" }
-# RUSTSEC-2026-0724 for the Tauri plugins, which are still on 5.x (third_party/zbus/README.md).
-zbus = { path = "../../third_party/zbus" }

@@ -100,6 +100,12 @@ uint64_t title_restore_internal_need(uint64_t size) {
     return size + size / 5 + (1ull << 30);
 }
 
+uint64_t title_restore_volume_need(uint64_t size) {
+    /* The installer's own margin is 2,000,000,000 bytes, and it counts about 1 MiB more than the
+     * package has: 2 GiB covers both. */
+    return size + (2ull << 30);
+}
+
 static int free_of(const title_restore_env_t *env, const char *dir, uint64_t *out) {
     char p[TR_PATH];
     *out = 0;
@@ -249,7 +255,7 @@ static void inspect(const title_restore_env_t *env, const char *id, tr_vol_t *v,
     int fi = free_of(env, "/user", &in->free_internal);
     in->free_known = fv == 0 || fi == 0;
     in->need_internal = title_restore_internal_need(in->size);
-    in->need_volume = pv->vol[0] ? in->size : in->need_internal;
+    in->need_volume = pv->vol[0] ? title_restore_volume_need(in->size) : in->need_internal;
     if (in->free_known && !((fv == 0 && in->free_volume >= in->need_volume) ||
                             (fi == 0 && in->free_internal >= in->need_internal))) {
         in->state = "no_room";

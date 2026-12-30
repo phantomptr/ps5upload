@@ -39,6 +39,7 @@ describe("checking a batch before it is added", () => {
   it("flags both rows that would land in the same place, and blocks", () => {
     const r = validateBatch([row("a", "/data/homebrew/G", 1), row("b", "/data/homebrew/G", 1)], [], new Map());
     expect(r.blocked).toBe(true);
+    expect([...r.blocking]).toEqual(["a", "b"]);
     expect(r.issues.get("a")?.[0].text).toMatch(/same destination/);
     expect(r.issues.get("b")?.[0].key).toBe("batch_same_dest");
   });

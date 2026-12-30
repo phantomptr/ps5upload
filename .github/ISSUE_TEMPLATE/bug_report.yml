@@ -58,7 +58,7 @@ body:
     id: platform
     attributes:
       label: The app runs on
-      description: "One of: macOS (Apple Silicon) · macOS (Intel) · Windows (x64) · Windows (ARM64) · Linux (x64) · Linux (ARM64) · Android · iOS / iPadOS · Browser (web UI or Docker engine)"
+      description: "One of: macOS (Apple Silicon) · macOS (Intel) · Windows (x64) · Windows (ARM64) · Linux (x64) · Linux (ARM64) · Android · PlayStation Portal · iOS / iPadOS · Browser (web UI or Docker engine)"
     validations:
       required: true
   - type: input
