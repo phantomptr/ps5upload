@@ -78,6 +78,17 @@ describe("removing parts of games", () => {
     expect(result(game())).toEqual({ state: "failed", why: { why: "running_unknown" } });
     await runParts("h", [game()], deps({ busy: async () => true }));
     expect(result(game())).toEqual({ state: "failed", why: { why: "busy" } });
+    // An install that begins while the parts go: the ones after it wait for another try.
+    calls = [];
+    let asked = 0;
+    await runParts("h", [game(), other], deps({ busy: async () => ++asked > 2 }));
+    expect(calls).toEqual(["uninstall PPSA00001 -"]);
+    expect(result(other)).toEqual({ state: "failed", why: { why: "busy" } });
+    // Not known whether something moves files: nothing is removed, and nothing is thrown.
+    calls = [];
+    await runParts("h", [game()], deps({ busy: async () => Promise.reject(new Error("down")) }));
+    expect(calls).toEqual([]);
+    expect(result(game())).toEqual({ state: "failed", why: { why: "busy" } });
     expect(calls).toEqual([]);
   });
 

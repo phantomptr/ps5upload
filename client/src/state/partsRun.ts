@@ -41,7 +41,7 @@ export interface PartJob {
 
 /** Why a part stayed: a token the screen puts into words, with what it needs for that. */
 export type Why =
-  | { why: "busy" | "game_running" | "running_unknown" | "still_present" | "unverified" | "open_page" }
+  | { why: "busy" | "game_running" | "running_unknown" | "still_present" | "unverified" | "open_page" | "listed" }
   | { why: "cleanup"; reason: string; code?: string }
   | { why: "addon"; name: string; reason: string }
   | { why: "source_kept"; path: string; reason: string }
@@ -126,8 +126,19 @@ export async function runParts(host: string, jobs: PartJob[], deps: PartsRunDeps
   });
   const put = (id: string, r: PartResult) => usePartsRun.setState((st) => ({ results: { ...st.results, [id]: r } }));
   const fail = (id: string, why: Why) => put(id, { state: "failed", why });
-  /** Whether the part may go now: asked again before each one, a game can start in between. */
+  /** An upload, install, copy or backup is under way, or that could not be asked. */
+  const held = async (): Promise<Why | null> => {
+    try {
+      return (await deps.busy()) ? { why: "busy" } : null;
+    } catch {
+      return { why: "busy" };
+    }
+  };
+  /** Whether the part may go now: asked again before each one, a game or an install can start in
+   *  between. */
   const refused = async (titleId: string): Promise<Why | null> => {
+    const busy = await held();
+    if (busy) return busy;
     try {
       return (await deps.running()).has(titleId.toUpperCase()) ? { why: "game_running" } : null;
     } catch {
@@ -135,7 +146,7 @@ export async function runParts(host: string, jobs: PartJob[], deps: PartsRunDeps
     }
   };
   try {
-    if (await deps.busy()) {
+    if (await held()) {
       for (const j of jobs) fail(j.id, { why: "busy" });
       return;
     }

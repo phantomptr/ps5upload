@@ -1177,7 +1177,7 @@ The PS5's own page (Minion › Saves) lists the games kept in step for that user
 stands; changes are made in the app.
 
 **Q: How do I make room for a big game?**
-Open Clean up and press Make room, or follow "Plan space" when an install says there isn't enough
+Open Clean Up and press Make room, or follow "Plan space" when an install says there isn't enough
 room. Enter the size and pick the drive. The plan only suggests safe steps: removing leftovers,
 moving games to another PS5 drive, and uninstalling games your Collection on this computer has a
 copy of. It never deletes a game you have no copy of and never moves games to the computer.
@@ -1359,8 +1359,9 @@ so overlapping work (a temperature read during an install) cannot crash the help
 **Q: Can I pin the screens I use most?**
 Yes. Hover a screen in the sidebar and press the pin, use the pin on its row in **More**, or
 "Pin …" in the command palette (Cmd/Ctrl + K). Pinned screens appear in a **Pinned** group near
-the top, in the order you pinned them. To change the order, drag them in the sidebar, or press
-**Edit** beside **Pinned** (in the sidebar or in More) and use the arrows. Up to 12. Nothing changes
+the top, in the order you pinned them. To change the order, press **Edit** beside **Pinned** (in the
+sidebar or in More) and use the arrows; dragging them in the sidebar works too, except in the
+Windows app. Up to 12. Nothing changes
 until you pin something. What you don't use can be hidden with the eye beside it, **Play** and
 **Rooms** too; hidden screens stay in **More**.
 
@@ -1715,20 +1716,28 @@ build it. The commands for each system are in the README:
 [Build it yourself](https://github.com/phantomptr/ps5upload#build-it-yourself). In short:
 
 1. **Get the source** with `git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git`,
-   then `git checkout v<version>` for a released version.
+   then `git checkout v<version>` for a released version. On a fresh Ubuntu or Debian, first run
+   `sudo apt-get update && sudo apt-get install -y git make curl`; on Windows install Git
+   (`winget install Git.Git`) and work in a Git Bash window.
 2. **Install the tools** once: `make install-macos` on a Mac, `make install-ubuntu` on Ubuntu, Debian or
    WSL2. On Windows, in a PowerShell opened as administrator, run
    `Set-ExecutionPolicy -Scope Process Bypass -Force` and then `.\scripts\install-windows.ps1`. The
    scripts are short text files: read them before you run them.
-3. **Tell it where the PS5 SDK is**: `export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"`.
+3. **Open a new terminal window** in the same folder, so that the tools just installed are found, and
+   **tell it where the PS5 SDK is**: `export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"`.
 4. **Build**: `make dist-win`, `make dist-mac` (`make dist-mac-x64` for an Intel Mac) or
-   `make dist-linux`. The finished app is under `client/src-tauri/target/`, in `release/bundle`.
+   `make dist-linux`. The finished app is under `client/src-tauri/target/`, in `release/bundle`
+   (on Windows the installer, in `bundle/nsis`).
 
 The first build downloads a few gigabytes and takes a while; later ones are much faster.
 
 **Q: The build stops with an error. What now?**
 
 - **"SDK files not found"**: step 3 is missing in this terminal window, or the SDK is somewhere else.
+- **"rustc is not installed", or `cargo` or `node` isn't found**: open a new terminal window after
+  step 2, then do step 3 again there.
+- **It stops in the PS5 helper on Windows**: we build the helper on Linux and have not tried it on
+  Windows itself. Build it in WSL2 (`make payload` in the same folder), then run `make dist-win` again.
 - **`make` isn't found (Windows)**: run `winget install ezwinports.make`, open a new Git Bash window and
   try again.
 - **A folder under `third_party` is empty**: run `git submodule update --init --recursive`.
@@ -3676,7 +3685,7 @@ transfers, package temp copies older than an hour and old speed-test files, and 
 before deleting anything.
 
 **Q: How do I get space back on the PS5?**
-Open **Clean up** (in the sidebar; also in PS5Upload Minion on the console). It finds what takes
+Open **Clean Up** (in the sidebar; also in PS5Upload Minion on the console). It finds what takes
 space for no reason: updates of games that are gone, leftover `.pkg` files on any drive (your
 package library is skipped), ps5upload's own temp files, download files of removed games and
 leftovers of removed games. Updates of games you still have are listed too, unticked, with a
@@ -3684,7 +3693,7 @@ warning that the game goes back to its base version. You see sizes and a total f
 is removed without a confirm, and saves are never touched.
 
 **Q: How much room does each game really take, and can I remove only a part of it?**
-Open **Clean up** and press **Show games by size**. Every installed game is listed, largest first,
+Open **Clean Up** and press **Show games by size**. Every installed game is listed, largest first,
 with the size of each part: the game, its update, its add-ons, the saves of all users, and its
 screenshots and clips. A game that runs from a folder shows **Size not known** until you press
 **Measure size**. "At least" before a size means that the PS5 could not read everything.
@@ -5133,7 +5142,7 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Cheats** for the running game, including **Find cheats** to download them to the console.
 - **System**, with three views. **Fan**: temperatures, fan speed and the fan target.
   **Processes**: what runs now; stop a game or a payload (system processes cannot be stopped).
-  **Clean up**: get space back from updates of removed games, leftover packages, temp files and
+  **Clean Up**: get space back from updates of removed games, leftover packages, temp files and
   leftovers of removed games (the same as the desktop's Clean Up screen).
 - **Settings**: theme, language, full screen, the tips, the USB Ethernet adapter, Thanks &
   Support, and the switches below.
@@ -5472,7 +5481,7 @@ server. It isn't ours, and your sign-in is kept by it, not by PS5Upload.
 For large Baidu files PS5Upload uses the name (User-Agent) Baidu asks for by itself. Speed and limits are
 those of your drive and membership. Tested with a stand-in, not with a real account.
 
-**Q：怎样使用夸克、阿里云盘、115、123云盘、迅雷，或者不申请密钥使用百度网盘？**
+**Q: 怎样使用夸克、阿里云盘、115、123云盘、迅雷，或者不申请密钥使用百度网盘？**
 可以通过 OpenList 或 AList：它是一个小程序，登录这些网盘，并把它们显示为 WebDAV 服务器。它不是我们的
 程序，网盘登录信息保存在它那里，不在 PS5Upload 里。
 

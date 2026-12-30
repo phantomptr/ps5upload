@@ -368,10 +368,14 @@ export function OnThisPs5Card({
     setBusy("uninstall");
     setActionError(null);
     try {
+      // The question spoke of this folder or image title alone (its files stay, or go with it):
+      // then only its registration is taken off. A package of the same game that the check
+      // above could not see is refused by the PS5's helper, by name, instead of uninstalled.
+      const ownRowOnly = t.origin === "registered" && !packageToo && !krakenTitle && !smpTitle;
       const res = await appUnregister(
         transferAddr(probe.host),
         t.titleId,
-        deleteSource ? { deleteSource } : undefined,
+        deleteSource ? { deleteSource } : ownRowOnly ? { registrationOnly: true } : undefined,
       );
       audit("app_uninstall", withConsolePrefix(probe.host, t.titleName), {
         context: t.titleId,

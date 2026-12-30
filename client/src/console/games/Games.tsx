@@ -44,7 +44,7 @@ import {
   type Show,
   type SortMode,
 } from "./model";
-import { deleteSource, PACKAGE_INSTALLED, planSource, type SourcePlan } from "./uninstallSource";
+import { deleteSource, mountedByShadowMount, PACKAGE_INSTALLED, planSource, type SourcePlan } from "./uninstallSource";
 
 /** The process list (which game runs) is read this often while Games is open. */
 export const GAMES_POLL_MS = 5_000;
@@ -105,6 +105,8 @@ export function uninstallErrorText(err: unknown): string | null {
   const sony = refusedCode(code);
   if (sony) return t("cw_games_err_uninstall_refused", { code: sony });
   if (code === "uninstall_unavailable") return t("cw_games_err_uninstall_unavailable");
+  // A package of the same game is installed too, and the question was about the folder alone.
+  if (code?.startsWith("unregister_title_installed")) return t("cw_games_err_also_installed");
   return errorText(err);
 }
 
@@ -683,9 +685,14 @@ export function Games({ ctx, switcher, cards, initialOpen = null }: { ctx: Secti
       } else {
         const plan = deleteIt && ask.source && ask.source !== PACKAGE_INSTALLED ? ask.source : null;
         // Deleting its files never comes with the uninstall of a console-installed game of the same id (#884).
+        // Nor does a question that said its files stay: a package the look could not see is refused
+        // by the helper, by name, instead of uninstalled.
+        const ownRowOnly =
+          plan !== null ||
+          (asksAboutSource(ask.game) && ask.source !== PACKAGE_INSTALLED && !mountedByShadowMount(ask.game.source));
         const r = await call<{ still_present?: boolean } | null>(
           "/api/apps/uninstall",
-          plan ? { title_id: ask.game.titleId, registration_only: true } : { title_id: ask.game.titleId },
+          ownRowOnly ? { title_id: ask.game.titleId, registration_only: true } : { title_id: ask.game.titleId },
         );
         if (plan) {
           // Only once the uninstall is done: the files of a title still listed stay.

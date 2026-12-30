@@ -15,6 +15,8 @@ interface World {
   addonRefused?: boolean;
   /** The first uninstall takes the title off the list and leaves its package. */
   packageStays?: boolean;
+  /** The uninstall takes the title off the list and leaves its folder. */
+  folderStays?: boolean;
 }
 
 async function open(page: Page, world: World = {}) {
@@ -89,6 +91,8 @@ async function open(page: Page, world: World = {}) {
           world.packageStays = false;
           return { ok: true, still_present: true };
         }
+        // The PS5 had not finished: the engine leaves the folder where it is.
+        if (world.folderStays) return { ok: true, still_present: true, source_deleted: false, source_error: "uninstall_not_finished" };
         base = base && body.title_id !== "PPSA00001";
         free += (body.delete_source ? 40 : 90) * GIB;
         return { ok: true, still_present: false, ...(body.delete_source ? { source_deleted: true } : {}) };
@@ -99,6 +103,8 @@ async function open(page: Page, world: World = {}) {
         shots = shots.filter((s) => s.path !== p);
         return { ok: true };
       }
+      case "/api/ps5/fs/stat":
+        return body.path === "/data/homebrew/Folder" ? { kind: "dir", size: 0, mtime: 1, mode: 0o755, dev: 1 } : { exists: false };
       case "/api/ps5/cleanup/scan":
         return { scan_id: 7 };
       case "/api/ps5/cleanup/scan/7":
@@ -241,6 +247,19 @@ test("a game gone from the list with its package still there is not called done:
   await results(page).getByRole("button", { name: "Try again" }).click();
   await expect(results(page)).toHaveAttribute("data-state", "done");
   expect(removals().map((p) => p.path)).toEqual(["/api/ps5/app/unregister", "/api/ps5/app/unregister"]);
+});
+
+test("a folder game gone from the list with its folder still there is not called done", async ({ page }) => {
+  const { removals } = await open(page, { folderStays: true });
+  await tickBox(page, "Folder game: Game").check();
+  await (await confirm(page)).getByRole("button", { name: /^Remove/ }).click();
+  await expect(results(page)).toContainText("the game is still there");
+  await results(page).getByRole("button", { name: "Try again" }).click();
+  // The title left the list; the folder the question named did not.
+  await expect(results(page)).toContainText("/data/homebrew/Folder is still there");
+  await expect(results(page)).toHaveAttribute("data-state", "failed");
+  await expect(results(page).getByRole("button", { name: "Show in Files" })).toBeVisible();
+  expect(removals()).toHaveLength(1);
 });
 
 test("nothing of a running game is touched, nor anything while an install or backup runs", async ({ page }) => {

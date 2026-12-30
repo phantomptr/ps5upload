@@ -15,6 +15,8 @@ export interface DataFolderProblem {
   command?: string | null;
   /** The folder can be written again; the engine still needs a restart. */
   restart: boolean;
+  /** It is mounted read-only: no change of owner helps. */
+  read_only?: boolean;
 }
 
 /** null: nothing wrong, or an engine without the route. Throws when the engine can't be asked. */
@@ -39,24 +41,28 @@ export function dataFolderText(p: DataFolderProblem, tr: Tr): { title: string; b
     ),
     body: p.restart
       ? ""
-      : tr(
-          "data_folder_body",
-          { dir: p.dir, owner: p.owner || "?", user: p.user || "?" },
-          "The folder {dir} belongs to user {owner}, but PS5Upload runs as {user}.",
-        ),
+      : p.read_only
+        ? tr("data_folder_readonly", { dir: p.dir }, "The folder {dir} is mounted read-only.")
+        : tr(
+            "data_folder_body",
+            { dir: p.dir, owner: p.owner || "?", user: p.user || "?" },
+            "The folder {dir} belongs to user {owner}, but PS5Upload runs as {user}.",
+          ),
     todo: p.restart
       ? tr("data_folder_restart", undefined, "The folder can be written now. Restart PS5Upload.")
-      : p.command
+      : p.read_only
         ? tr(
-            "data_folder_docker",
+            "data_folder_readonly_todo",
             undefined,
-            "Run this on the server (ps5upload is the container's name), then restart the container:",
+            'Mount it so that it can be written (in Docker: a volume there without ":ro"), then restart PS5Upload.',
           )
-        : tr(
-            "data_folder_other",
-            undefined,
-            "Give this user write access to the folder, then restart PS5Upload.",
-          ),
+        : p.command
+          ? tr(
+              "data_folder_docker",
+              undefined,
+              "Run this on the server (ps5upload is the container's name), then restart the container:",
+            )
+          : tr("data_folder_other", undefined, "Give this user write access to the folder, then restart PS5Upload."),
   };
 }
 

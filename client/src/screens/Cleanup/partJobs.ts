@@ -25,7 +25,7 @@ export interface GameRow {
 
 export interface PartsContext {
   /** The finished clean-up scan: it names the updates that can be removed. Null while it runs. */
-  scan: { id: number; items: readonly CleanupItem[] } | null;
+  scan: { id: number; items: readonly CleanupItem[]; cut?: boolean } | null;
   /** Whether the helper can remove an add-on; null while asked. */
   canAddons: boolean | null;
   /** Titles Kraken Mount keeps on the home screen (upper case); null while asked. */

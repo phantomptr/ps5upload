@@ -92,32 +92,19 @@ pub fn describe(what: &str, path: &Path, err: &io::Error) -> String {
     format!("{what}: cannot write {dir}: {who}{theirs}. To fix: {fix}. ({err})")
 }
 
-/// The folder a path inside the container is mounted from, out of `/proc/self/mountinfo`: the
-/// longest mount point `dir` is in. `None` when only the root is.
-fn mount_of(mountinfo: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    mountinfo
-        .lines()
-        .filter_map(|l| l.split(' ').nth(4))
-        .map(|m| std::path::PathBuf::from(m.replace("\\040", " ")))
-        .filter(|m| m != Path::new("/") && dir.starts_with(m))
-        .max_by_key(|m| m.as_os_str().len())
-}
-
 /// One command, run on the server, that gives a folder of the container to the engine's user. It
 /// works for a named volume, which has no folder of its own to `chown`, and for a mounted one.
-fn docker_command(dir: &Path, exists: bool, mount: Option<&Path>, user: (u32, u32)) -> String {
-    // A folder the engine could not even make: the one it is mounted in is what needs a new owner.
-    let (flag, target) = if exists {
-        ("-R ", dir)
-    } else {
-        ("", mount.unwrap_or(dir))
-    };
-    format!(
-        "docker run --rm --user 0 --volumes-from ps5upload alpine chown {flag}{}:{} '{}'",
-        user.0,
-        user.1,
-        target.display()
-    )
+fn docker_command(dir: &Path, exists: bool, user: (u32, u32)) -> String {
+    // In single quotes for the shell it is pasted into; a quote in the name closes them for itself.
+    let quoted = format!("'{}'", dir.display().to_string().replace('\'', "'\\''"));
+    let (u, g) = user;
+    let run = "docker run --rm --user 0 --volumes-from ps5upload alpine";
+    if exists {
+        return format!("{run} chown -R {u}:{g} {quoted}");
+    }
+    // A folder the engine could not even make: it is made and handed over, and nothing above it
+    // changes hands (the folder it would be in can be a whole share).
+    format!("{run} sh -c 'mkdir -p \"$1\" && chown {u}:{g} \"$1\"' sh {quoted}")
 }
 
 /// Why the engine keeps nothing: its data folder does not take writes. Without it there is no
@@ -134,28 +121,33 @@ pub(crate) struct DataFolderProblem {
     pub command: Option<String>,
     /// The folder can be written by now, but the engine started without it and still has no key.
     pub restart: bool,
+    /// It is on a filesystem mounted read-only: no change of owner helps.
+    pub read_only: bool,
 }
 
 impl DataFolderProblem {
+    /// `at`: what could not be written (the data folder, or the pairing key's folder or file in
+    /// it); `dir`: the data folder, which the repair is for.
     fn new(
+        at: &Path,
         dir: &Path,
         err: Option<&io::Error>,
         ids: Option<(u32, u32)>,
         owner: Option<(u32, u32)>,
         in_container: bool,
-        mount: Option<&Path>,
     ) -> Self {
         let show = |(u, g): (u32, u32)| format!("{u}:{g}");
         let denied = err.is_some_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
         DataFolderProblem {
-            dir: dir.display().to_string(),
+            dir: at.display().to_string(),
             owner: owner.map(show),
             user: ids.map(show),
             error: err.map(io::Error::to_string).unwrap_or_default(),
             command: ids
                 .filter(|_| in_container && denied)
-                .map(|ids| docker_command(dir, dir.exists(), mount, ids)),
+                .map(|ids| docker_command(dir, dir.exists(), ids)),
             restart: err.is_none(),
+            read_only: err.is_some_and(|e| e.kind() == io::ErrorKind::ReadOnlyFilesystem),
         }
     }
 
@@ -168,12 +160,28 @@ impl DataFolderProblem {
                 self.dir
             );
         }
+        if self.read_only {
+            return format!(
+                "The data folder {} is on a filesystem that is mounted read-only, so pairing with \
+                 a PS5, settings and the queue cannot be kept. To fix: mount it so it can be \
+                 written (in Docker: a volume at that folder without `:ro`), then restart \
+                 PS5Upload. ({})",
+                self.dir, self.error
+            );
+        }
         let owner = self.owner.as_deref().unwrap_or("unknown");
         let user = self.user.as_deref().unwrap_or("unknown");
+        // Never the advice to run as root.
+        let as_owner = match self.owner.as_deref() {
+            Some(o) if !o.starts_with("0:") => {
+                format!(", or set `user: \"{o}\"` in the compose file")
+            }
+            _ => String::new(),
+        };
         let fix = match &self.command {
             Some(command) => format!(
-                "on the server, run `{command}` (ps5upload is the container's name), or set \
-                 `user: \"{owner}\"` in the compose file; then restart the container"
+                "on the server, run `{command}` (ps5upload is the container's name){as_owner}; \
+                 then restart the container"
             ),
             None => "give that user write access to the folder, then restart PS5Upload".to_string(),
         };
@@ -193,24 +201,51 @@ pub(crate) fn data_folder_problem() -> Option<DataFolderProblem> {
 
 fn data_folder_check(has_key: impl FnOnce() -> bool) -> Option<DataFolderProblem> {
     let dir = ps5upload_core::state_dir::state_dir()?;
-    let err = probe_write(&dir).err();
-    if err.is_none() && has_key() {
-        return None;
+    data_folder_check_in(&dir, has_key)
+}
+
+/// What keeps the engine from its pairing key although its data folder takes writes: the key's
+/// own folder or file is not its to use (a folder handed over at the top only). A restart would
+/// change nothing then.
+fn key_trouble(dir: &Path) -> Option<(std::path::PathBuf, io::Error)> {
+    let ava = dir.join("ava");
+    if let Err(e) = probe_write(&ava) {
+        return Some((ava, e));
     }
-    let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let key = ava.join("identity");
+    match std::fs::File::open(&key) {
+        Ok(_) => None,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => Some((key, e)),
+    }
+}
+
+fn data_folder_check_in(dir: &Path, has_key: impl FnOnce() -> bool) -> Option<DataFolderProblem> {
+    let mut at = dir.to_path_buf();
+    let mut err = probe_write(dir).err();
+    if err.is_none() {
+        if has_key() {
+            return None;
+        }
+        if let Some((path, e)) = key_trouble(dir) {
+            (at, err) = (path, Some(e));
+        }
+    }
     Some(DataFolderProblem::new(
-        &dir,
+        &at,
+        dir,
         err.as_ref(),
         process_ids(),
-        owner_of(&dir),
+        owner_of(&at),
         crate::pkg_install::in_container(),
-        mount_of(&mounts, &dir).as_deref(),
     ))
 }
 
 /// GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being
-/// `{dir, owner?, user?, error, command?, restart}` (owner and user as `uid:gid`; `command` repairs
-/// it in Docker; `restart` when only a restart is missing). The app shows it on every screen.
+/// `{dir, owner?, user?, error, command?, restart, read_only}` (`dir` is what can't be written: the
+/// data folder, or the pairing key's folder or file in it; owner and user as `uid:gid`; `command`
+/// repairs it in Docker; `restart` when only a restart is missing; `read_only` when it is mounted
+/// that way). The app shows it on every screen.
 pub(crate) async fn data_folder_handler() -> axum::Json<serde_json::Value> {
     let problem = tokio::task::spawn_blocking(data_folder_problem)
         .await
@@ -345,15 +380,14 @@ mod tests {
     #[test]
     fn an_unwritable_data_folder_names_the_folder_both_users_and_the_command() {
         let e = io::Error::from(io::ErrorKind::PermissionDenied);
-        let mount = Path::new("/data");
         let made = |dir: &Path, container| {
             DataFolderProblem::new(
+                dir,
                 dir,
                 Some(&e),
                 Some((1000, 1000)),
                 Some((65532, 65532)),
                 container,
-                Some(mount),
             )
         };
         let existing = crate::test_tmp::temp_path(format!("ps5u-owned-{}", std::process::id()));
@@ -375,39 +409,79 @@ mod tests {
         ] {
             assert!(m.contains(part), "{part}: {m}");
         }
-        // The engine could not even make it: the mounted folder is what has the wrong owner.
-        let missing = made(Path::new("/data/.ps5upload-not-there"), true);
-        assert!(missing
-            .command
-            .unwrap()
-            .ends_with("chown 1000:1000 '/data'"));
+        // The engine could not even make it: it is made and handed over, and the folder it is in
+        // (which can be a whole share) keeps its owner.
+        let missing = made(Path::new("/data/it's/.ps5upload-not-there"), true);
+        let command = missing.command.unwrap();
+        assert!(
+            command.ends_with(
+                "sh -c 'mkdir -p \"$1\" && chown 1000:1000 \"$1\"' sh '/data/it'\\''s/.ps5upload-not-there'"
+            ),
+            "{command}"
+        );
+        assert!(!command.contains("chown -R") && !command.contains("'/data'"));
         let outside = made(Path::new("/srv/state"), false);
         assert!(outside.command.is_none() && !outside.message().contains("docker"));
     }
 
     #[test]
     fn a_folder_repaired_while_the_engine_runs_asks_for_a_restart() {
-        let p = DataFolderProblem::new(
-            Path::new("/data/.ps5upload"),
-            None,
-            Some((1000, 1000)),
-            Some((1000, 1000)),
-            true,
-            None,
-        );
+        let dir = Path::new("/data/.ps5upload");
+        let p =
+            DataFolderProblem::new(dir, dir, None, Some((1000, 1000)), Some((1000, 1000)), true);
         assert!(p.restart && p.command.is_none());
         assert!(p.message().contains("restart PS5Upload"));
     }
 
+    /// Root's folder is no reason to run as root, and a read-only one no reason to change owners.
     #[test]
-    fn the_mount_a_folder_is_in_is_the_nearest_one() {
-        let info = "1 0 0:1 / / rw - overlay o rw\n\
-                    2 1 0:2 / /data rw - ext4 /dev/a rw\n\
-                    3 1 0:3 / /data/my\\040games rw - ext4 /dev/b rw\n";
-        let of = |d: &str| mount_of(info, Path::new(d));
-        assert_eq!(of("/data/.ps5upload"), Some("/data".into()));
-        assert_eq!(of("/data/my games/x"), Some("/data/my games".into()));
-        assert_eq!(of("/database"), None);
+    fn the_advice_fits_whose_folder_it_is_and_how_it_is_mounted() {
+        let dir = Path::new("/data/.ps5upload-not-there");
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let me = Some((1000, 1000));
+        let roots = DataFolderProblem::new(dir, dir, Some(&denied), me, Some((0, 0)), true);
+        assert!(roots.command.is_some());
+        assert!(
+            !roots.message().contains("user: \"0:0\""),
+            "{}",
+            roots.message()
+        );
+        let ro = io::Error::from(io::ErrorKind::ReadOnlyFilesystem);
+        let fixed = DataFolderProblem::new(dir, dir, Some(&ro), me, Some((0, 0)), true);
+        assert!(fixed.read_only && fixed.command.is_none() && !fixed.restart);
+        let m = fixed.message();
+        assert!(
+            m.contains("read-only") && !m.contains("chown") && !m.contains("write access"),
+            "{m}"
+        );
+    }
+
+    /// The data folder was handed over at the top only: it takes writes, the key in it does not.
+    /// Saying "restart" would go round in circles.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_that_is_not_the_engines_is_named_instead_of_a_restart() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_tmp::temp_path(format!("ps5u-key-{}", std::process::id()));
+        let ava = dir.join("ava");
+        std::fs::create_dir_all(&ava).unwrap();
+        // All fine but no key yet: a restart makes one.
+        let p = data_folder_check_in(&dir, || false).unwrap();
+        assert!(p.restart, "{p:?}");
+        assert!(data_folder_check_in(&dir, || true).is_none());
+        // Root reads and writes anything: the rest can only be seen as another user.
+        if process_ids().is_some_and(|(u, _)| u != 0) {
+            std::fs::write(ava.join("identity"), b"k").unwrap();
+            std::fs::set_permissions(ava.join("identity"), std::fs::Permissions::from_mode(0))
+                .unwrap();
+            let p = data_folder_check_in(&dir, || false).unwrap();
+            assert!(!p.restart && p.dir.ends_with("identity"), "{p:?}");
+            std::fs::set_permissions(&ava, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let p = data_folder_check_in(&dir, || false).unwrap();
+            assert!(!p.restart && p.dir.ends_with("ava"), "{p:?}");
+            std::fs::set_permissions(&ava, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -458,7 +458,10 @@ You don't have to use our downloads: everything in them can be built on your own
 source, on Windows, macOS and Linux. The FAQ has the same steps with more help:
 [Can I build PS5Upload myself?](FAQ.md#build-it-yourself)
 
-**1. Get the source.** Take a released version, not the newest work in progress:
+**1. Get the source.** Take a released version, not the newest work in progress. You need `git` (and
+on Linux `make` and `curl`) for these first steps: on Ubuntu or Debian
+`sudo apt-get update && sudo apt-get install -y git make curl`; on Windows
+`winget install Git.Git`, then work in a **Git Bash** window; a Mac asks to install them by itself.
 
 ```bash
 git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git
@@ -473,11 +476,12 @@ git submodule update --init --recursive
 |---|---|---|
 | **Windows 11** | In PowerShell, opened as administrator: `Set-ExecutionPolicy -Scope Process Bypass -Force`, then `.\scripts\install-windows.ps1` | Node.js, Rust, Visual Studio 2022 Build Tools (C++), WebView2, 7-Zip, LLVM, the PS5 Payload SDK. For the `make` commands below also GNU Make: `winget install ezwinports.make`, and a Git Bash window |
 | **macOS** | `make install-macos` | Xcode's command line tools, Homebrew, Node.js, LLVM, Rust, the PS5 Payload SDK |
-| **Ubuntu, Debian, WSL2** | `make install-ubuntu` | the Tauri libraries through `apt`, Node.js 26, Rust, the PS5 Payload SDK |
+| **Ubuntu, Debian, WSL2** | `make install-ubuntu` | the Tauri libraries through `apt`, Node.js 26, Rust, LLVM, the PS5 Payload SDK |
 
 The SDK is checked against the SHA-256 in `scripts/ps5-sdk.env`, the same one our releases use. Then
-say where it is, and keep the line in your shell's profile (without it the build stops with "SDK files
-not found"):
+**open a new terminal window** in the same folder, so that the tools just installed are found, and
+say where the SDK is. Keep the line in your shell's profile (without it the build stops with "SDK
+files not found"):
 
 ```bash
 export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
@@ -494,7 +498,11 @@ export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
 | Linux (x64) | `make dist-linux` | `x86_64-unknown-linux-gnu/release/bundle/` |
 | Linux (ARM) | `make dist-linux-arm` | `aarch64-unknown-linux-gnu/release/bundle/` |
 
-Build on the system the app is for. **Only the PS5 helper:** `make payload` makes
+Build on the system the app is for. On Windows the result is the installer, in `bundle/nsis/`.
+**Tried on a clean machine:** the Linux steps, on Ubuntu 24.04. **Not tried on a clean machine:** the
+Mac and Windows steps. On Windows we have never built the PS5 helper itself (our releases build it on
+Ubuntu): if `make dist-win` stops in the helper, build it in WSL2 with `make payload` in the same
+folder, then run `make dist-win` again. **Only the PS5 helper:** `make payload` makes
 `payload/ps5upload.elf`. **Android:** `make android-build`. **To work on the code:** `make build`, then
 `make run-client`.
 

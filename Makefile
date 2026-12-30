@@ -73,6 +73,15 @@ ifeq ($(shell uname -s),Linux)
   endif
 endif
 
+# rustup puts cargo in ~/.cargo/bin, and a terminal only finds it there once it was opened anew:
+# right after `make install-ubuntu` or `make install-macos`, the same window would stop at
+# "rustc is not installed". (Not on Windows: its make takes PATH in Windows' own form.)
+ifneq ($(OS),Windows_NT)
+  ifneq ($(wildcard $(HOME)/.cargo/bin),)
+    export PATH := $(HOME)/.cargo/bin:$(PATH)
+  endif
+endif
+
 PAYLOAD_DIR := payload
 PAYLOAD_ELF := $(PAYLOAD_DIR)/ps5upload.elf
 # The PS5Upload installer daemon (our own; :9115, FW 11+ pkg installs).
@@ -717,14 +726,16 @@ dist-linux: ENGINE_TARGET := x86_64-unknown-linux-gnu
 dist-linux: payload setup-client
 	@$(MAKE) _engine-release ENGINE_TARGET=$(ENGINE_TARGET)
 	@echo "Building Linux x64 distribution (Tauri)..."
-	@cd $(CLIENT_DIR) && npm run dist:linux
+	@# As our releases build it: the AppImage tools run unpacked (no FUSE needed, so also in a
+	@# container) and leave the libraries as they are (their own strip stops at newer ones).
+	@cd $(CLIENT_DIR) && APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true npm run dist:linux
 	@echo "✓ Linux x64 packages built: $(CLIENT_DIR)/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/"
 
 dist-linux-arm: ENGINE_TARGET := aarch64-unknown-linux-gnu
 dist-linux-arm: payload setup-client
 	@$(MAKE) _engine-release ENGINE_TARGET=$(ENGINE_TARGET)
 	@echo "Building Linux ARM64 distribution (Tauri)..."
-	@cd $(CLIENT_DIR) && npm run dist:linux-arm
+	@cd $(CLIENT_DIR) && APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true npm run dist:linux-arm
 	@echo "✓ Linux ARM64 packages built: $(CLIENT_DIR)/src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/"
 
 #──────────────────────────────────────────────────────────────────────────────

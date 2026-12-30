@@ -35,6 +35,11 @@ const RESERVED_TOP = ["user", "ps5upload", "system", "system_ex", "preinst"];
 const clean = (p: string) => p.replace(/\/+$/, "") || "/";
 const within = (a: string, b: string) => a === b || a.startsWith(`${b}/`);
 
+/** A title ShadowMount+ mounted: its registration is that tool's, and so is taking it off. */
+export function mountedByShadowMount(source: string): boolean {
+  return within(clean(source), "/mnt/shadowmnt");
+}
+
 /** A path Uninstall may delete as a game's own (see the module comment). */
 export function deletable(p: string): boolean {
   if (!p.startsWith("/")) return false;

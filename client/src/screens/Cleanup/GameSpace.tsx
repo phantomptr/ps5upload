@@ -4,7 +4,13 @@ import { useNavigate } from "react-router";
 
 import { consoleCanUninstallAddon } from "../../api/addonUninstall";
 import type { CleanupItem } from "../../api/cleanup";
-import { appUninstallSource, pkgInstalledInventory, type InstalledPkgArtifact, type InstalledTitle } from "../../api/ps5";
+import {
+  appUninstallSource,
+  fsPathPresent,
+  pkgInstalledInventory,
+  type InstalledPkgArtifact,
+  type InstalledTitle,
+} from "../../api/ps5";
 import { Button, Spinner } from "../../components";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { hostOf, mgmtAddr, transferAddr } from "../../lib/addr";
@@ -191,8 +197,8 @@ export function GameSpace({
   titles: readonly InstalledTitle[];
   /** The list of titles is whole: only then can a game be called not installed. */
   allKnown: boolean;
-  /** Clean up's finished scan; null while it runs. */
-  scan: { id: number; items: readonly CleanupItem[] } | null;
+  /** Clean up's finished scan; null while it runs. `cut`: there was more than its list holds. */
+  scan: { id: number; items: readonly CleanupItem[]; cut?: boolean } | null;
   /** Clean up itself is removing something. */
   disabled: boolean;
   /** Something was removed: read the console again. */
@@ -303,17 +309,20 @@ export function GameSpace({
   const deps = useMemo(() => consolePartsDeps(host), [host]);
   const start = async (jobs: PartJob[], retry = false) => {
     await runParts(host, jobs, deps, retry);
-    // Another PS5 is shown by now, or none: its list is not read again for this one's sake.
-    if (shown.current !== host) return;
-    const st = usePartsRun.getState();
-    const done = jobs.filter((j) => st.results[j.id]?.state === "done");
-    setPicked((s) => new Set([...s].filter((id) => !done.some((j) => j.id === id))));
-    // Each game touched is read again, also where a part stayed.
-    for (const id of new Set(jobs.map((j) => j.titleId))) {
-      const t = games.find((g) => g.titleId === id);
-      if (t) again(t);
+    // Another PS5 is shown by now, or this list was closed: nothing of it is read again here.
+    if (shown.current === host) {
+      const st = usePartsRun.getState();
+      const done = jobs.filter((j) => st.results[j.id]?.state === "done");
+      setPicked((s) => new Set([...s].filter((id) => !done.some((j) => j.id === id))));
+      // Each game touched is read again, also where a part stayed.
+      for (const id of new Set(jobs.map((j) => j.titleId))) {
+        const t = games.find((g) => g.titleId === id);
+        if (t) again(t);
+      }
+      setTick((n) => n + 1);
     }
-    setTick((n) => n + 1);
+    // Clean up reads the PS5 again, also when this list was closed meanwhile; a read asked for
+    // another PS5 than the one it shows is dropped there.
     onChanged();
   };
 
@@ -388,10 +397,19 @@ export function GameSpace({
   /** "Try again" of one part: only what is left of it, and only what was confirmed. */
   const retry = async (job: PartJob) => {
     let next: PartJob | null = job;
-    if (job.action.do === "update") next = scan && updateAgain(job, scan);
     const end = (r: PartResult) => {
       if (shown.current === host) usePartsRun.setState((s) => ({ results: { ...s.results, [job.id]: r } }));
     };
+    if (job.action.do === "update") {
+      next = scan && updateAgain(job, scan);
+      if (scan && !next) {
+        // No longer an update that can be removed here. Gone only when a whole scan has none of its
+        // files: after its game went, an update that stayed is listed under another heading.
+        const was = new Set(job.action.items.map((i) => i.path));
+        if (scan.items.some((i) => was.has(i.path))) return end({ state: "failed", why: { why: "listed" } });
+        if (scan.cut) return end({ state: "failed", why: { why: "unverified" } });
+      }
+    }
     if (job.action.do === "uninstall") {
       const row = rows.find((r) => r.row?.titleId === job.titleId)?.row;
       if (row) {
@@ -405,7 +423,19 @@ export function GameSpace({
         // the title (#1416). The PS5 is asked; "Done" only when no package of the game is left.
         const left = await gamePackageLeft(host, job.titleId);
         if (left === null) return end({ state: "failed", why: { why: "unverified" } });
-        if (!left) next = null;
+        if (!left) {
+          // The folder or image the question named has to be gone as well: an uninstall the PS5
+          // had not finished leaves it where it is.
+          const source = job.action.deleteSource;
+          // The read that says when it could not look: a "no" here ends as Done.
+          const there = source ? await fsPathPresent(transferAddr(host), source).catch(() => null) : false;
+          if (there === null) return end({ state: "failed", why: { why: "unverified" } });
+          if (there && source) {
+            const reason = tr("installed_uninstall_not_finished", undefined, "the PS5 still lists the game");
+            return end({ state: "failed", why: { why: "source_kept", path: source, reason } });
+          }
+          next = null;
+        }
       }
     }
     if (!next) return end({ state: "done" });
@@ -628,6 +658,8 @@ export function whyText(tr: Tr, w: Why): string {
       return tr("cleanup_parts_unverified", undefined, "the PS5 accepted it, but the app couldn't check that it is gone");
     case "open_page":
       return tr("cleanup_parts_open_page", undefined, "Its files can't be removed from this list. Open the game's page to uninstall it.");
+    case "listed":
+      return tr("cleanup_parts_listed", undefined, "it is still on the PS5, and the list above now has it under another heading. Remove it there.");
     case "cleanup":
       return refusalText(tr, w.reason) ?? reasonText(tr, w.reason, w.code);
     case "addon":
@@ -700,7 +732,8 @@ function PartResults({
                 </Button>
               ) : (
                 failed &&
-                failed.why !== "open_page" && (
+                failed.why !== "open_page" &&
+                failed.why !== "listed" && (
                   <Button variant="secondary" size="sm" leftIcon={<RotateCw size={12} />} disabled={!canRetry(j)} onClick={() => onRetry(j)}>
                     {tr("games_retry", undefined, "Try again")}
                   </Button>

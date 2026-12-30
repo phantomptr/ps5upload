@@ -33,7 +33,7 @@ export function NotPlayedCard({
 }: {
   host: string;
   /** Clean up's finished scan; null while it runs. */
-  scan: { id: number; items: readonly CleanupItem[] } | null;
+  scan: { id: number; items: readonly CleanupItem[]; cut?: boolean } | null;
   disabled: boolean;
   onRemoved: () => void;
 }) {
