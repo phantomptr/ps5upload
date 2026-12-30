@@ -452,45 +452,60 @@ never during a transfer:
 **Settings → Updates** has the switches, and **Get pre-release versions**. Afterwards, the app offers
 to update the helper.
 
-Building from source:
+### Build it yourself
+
+You don't have to use our downloads: everything in them can be built on your own computer, from this
+source, on Windows, macOS and Linux. The FAQ has the same steps with more help:
+[Can I build PS5Upload myself?](FAQ.md#build-it-yourself)
+
+**1. Get the source.** Take a released version, not the newest work in progress:
 
 ```bash
 git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git
 cd ps5upload
-make install       # bootstrap dev env (auto-detects host OS); prints the next line
-export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"   # where it put the SDK; add it to your shell's profile
-make build         # payload ELF + engine + client UI
-make run-client    # launch the Tauri dev app
+git checkout v<version>      # for example the number on the Releases page
+git submodule update --init --recursive
 ```
 
-`make build` needs that `export`: without it, the build looks in `/opt/ps5-payload-sdk` and stops with
-"SDK files not found".
+**2. Install the tools**, once. Read the script first if you like; it can be run again safely.
 
-`make install` auto-detects your OS and runs one of:
+| System | Run | It installs |
+|---|---|---|
+| **Windows 11** | `.\scripts\install-windows.ps1` in PowerShell, opened as administrator | Node.js, Rust, Visual Studio 2022 Build Tools (C++), WebView2, 7-Zip, LLVM, the PS5 Payload SDK. For the `make` commands below also GNU Make: `winget install ezwinports.make`, and a Git Bash window |
+| **macOS** | `make install-macos` | Xcode's command line tools, Homebrew, Node.js, LLVM, Rust, the PS5 Payload SDK |
+| **Ubuntu, Debian, WSL2** | `make install-ubuntu` | the Tauri libraries through `apt`, Node.js 26, Rust, the PS5 Payload SDK |
 
-- **`make install-ubuntu`** — Debian / Ubuntu / WSL2: `apt` deps for Tauri
-  (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`,
-  `libayatana-appindicator3-dev`, `libxdo-dev`, `libasound2-dev`, `libssl-dev`,
-  `build-essential`), Node.js 26 LTS via NodeSource (only if missing),
-  Rust via rustup, and checksum-verified PS5 Payload SDK v0.50 →
-  `~/ps5-payload-sdk`.
-- **`make install-macos`** — macOS: Xcode CLT, Homebrew, `node`, current
-  `llvm` (LLVM 23 at this release), Rust via rustup, and checksum-verified
-  PS5 Payload SDK v0.50.
-- **`.\scripts\install-windows.ps1`** — Windows 11: Node.js LTS, Rust, VS 2022 Build
-  Tools (C++ workload), WebView2 Runtime, 7-Zip, LLVM, and PS5 Payload SDK
-  via `winget`. Run it from an elevated PowerShell. The `make` targets also need GNU Make
-  (Git Bash, MSYS2 or `winget install ezwinports.make`), and then `make install-windows` does the same.
+The SDK is checked against the SHA-256 in `scripts/ps5-sdk.env`, the same one our releases use. Then
+say where it is, and keep the line in your shell's profile (without it the build stops with "SDK files
+not found"):
 
-All three install scripts are idempotent — re-running them after a partial
-setup is safe. A stale or unmarked SDK is upgraded to the repository pin and
-moved to a timestamped backup instead of being deleted. Local and GitHub
-Actions builds read the same tag and official release checksum from
-`scripts/ps5-sdk.env`.
+```bash
+export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
+```
 
-For per-platform bundles only (no full dev env): `make dist-mac`,
-`make dist-mac-x64`, `make dist-linux`, `make dist-linux-arm`,
-`make dist-win`, and `make dist-win-arm`.
+**3. Build the app for your system.** Each command builds the PS5 helper, the engine and the app:
+
+| For | Command | Result, under `client/src-tauri/target/` |
+|---|---|---|
+| Windows (x64) | `make dist-win` | `x86_64-pc-windows-msvc/release/bundle/` |
+| Windows (ARM) | `make dist-win-arm` | `aarch64-pc-windows-msvc/release/bundle/` |
+| Mac (Apple chip) | `make dist-mac` | `aarch64-apple-darwin/release/bundle/` |
+| Mac (Intel) | `make dist-mac-x64` | `x86_64-apple-darwin/release/bundle/` |
+| Linux (x64) | `make dist-linux` | `x86_64-unknown-linux-gnu/release/bundle/` |
+| Linux (ARM) | `make dist-linux-arm` | `aarch64-unknown-linux-gnu/release/bundle/` |
+
+Build on the system the app is for. **Only the PS5 helper:** `make payload` makes
+`payload/ps5upload.elf`. **Android:** `make android-build`. **To work on the code:** `make build`, then
+`make run-client`.
+
+**What to expect.** Your files won't be byte for byte the same as ours: ours are packed on GitHub's
+computers, and the Mac app is signed with our certificate. Two parts are built in Docker and are left out
+without them: converting games on the PS5 itself (`make console-convert`) and the PS5Upload Play package
+that the app installs (`make play-app`). Run those before step 3 if you want them.
+
+**Or check ours.** `gh attestation verify <file> -R phantomptr/ps5upload` proves that a download was
+built from this source by this repository's [release workflow](.github/workflows/publish.yml) and not
+changed since.
 
 ## Quick start
 

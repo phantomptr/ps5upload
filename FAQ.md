@@ -1606,6 +1606,45 @@ WEBKIT_DISABLE_DMABUF_RENDERER=0 ps5upload-desktop      # .deb / .rpm
 
 ---
 
+## Build it yourself
+
+**Q: Can I build PS5Upload myself instead of downloading it?**
+Yes, on Windows, macOS and Linux. All of the source is public, and nothing in our downloads is needed to
+build it. The commands for each system are in the README:
+[Build it yourself](https://github.com/phantomptr/ps5upload#build-it-yourself). In short:
+
+1. **Get the source** with `git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git`,
+   then `git checkout v<version>` for a released version.
+2. **Install the tools** once: `.\scripts\install-windows.ps1` in an administrator PowerShell on Windows,
+   `make install-macos` on a Mac, `make install-ubuntu` on Ubuntu, Debian or WSL2. The scripts are short
+   text files: read them before you run them.
+3. **Tell it where the PS5 SDK is**: `export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"`.
+4. **Build**: `make dist-win`, `make dist-mac` (`make dist-mac-x64` for an Intel Mac) or
+   `make dist-linux`. The finished app is under `client/src-tauri/target/`, in `release/bundle`.
+
+The first build downloads a few gigabytes and takes a while; later ones are much faster.
+
+**Q: The build stops with an error. What now?**
+
+- **"SDK files not found"**: step 3 is missing in this terminal window, or the SDK is somewhere else.
+- **`make` isn't found (Windows)**: run `winget install ezwinports.make`, open a new Git Bash window and
+  try again.
+- **A folder under `third_party` is empty**: run `git submodule update --init --recursive`.
+- **A library is missing (Linux)**: run `make install-ubuntu` again. On another distribution, install the
+  packages it names under your system's names for them.
+- Something else: open an issue with your system and the last 30 lines of the output.
+
+**Q: Is the app I built the same as yours?**
+It is built from the same source, but the files aren't byte for byte the same: ours are packed on GitHub's
+computers, and the Mac app is signed. An app you built can still update itself to our releases; turn that
+off under **Settings → Updates** if you only want your own.
+
+**Q: How do I know that a download was really built from this source?**
+Every release file has a signed record of how it was made. With the
+[GitHub CLI](https://cli.github.com), `gh attestation verify <file> -R phantomptr/ps5upload` shows that it
+was built by this repository's release workflow and not changed since. The workflow is public too:
+[publish.yml](https://github.com/phantomptr/ps5upload/blob/main/.github/workflows/publish.yml).
+
 ## Android
 
 **Q: The Android app says "Port 9021 is not open" (or can't connect at all) on 6.x, but 5.41 worked.**
