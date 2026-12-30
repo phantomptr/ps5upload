@@ -230,7 +230,7 @@ int main(void) {
         long guard = pos_in(body, "register_title_installed_by_console(");
         assert(guard >= 0);
         assert(pos_in(body, "unmount_title_nullfs(") > guard);
-        assert(pos_in(body, "g_reg.app_uninstall(") > guard);
+        assert(pos_in(body, "sony_uninstall(") > guard);
         assert(pos_in(body, "(void)unlink(lnk)") > guard);
     }
     printf("✓ register, re-bind and a registration-only unregister check before touching anything\n");
