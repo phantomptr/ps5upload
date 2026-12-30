@@ -4,11 +4,12 @@ import {
   type BrowserPkgUpload,
   type StageOptions,
 } from "../api/pkgUpload";
-import { noteStaged, runStagingTask } from "./browserStaging";
+import { noteAllStaged, runStagingTask } from "./browserStaging";
 import { trStatic } from "./trStatic";
 
 /**
- * Files and folders from the device the browser runs on (#730), for the web UI's Files view.
+ * Files and folders from the device the browser runs on (#730), for the web UI's Files
+ * view and Upload screen (#1423).
  *
  * A browser cannot hand the engine a path, so each file is uploaded to the engine's staging
  * area first and the engine-side path goes on into the normal copy to the PS5. A folder keeps
@@ -27,7 +28,33 @@ export interface FolderFile {
 /** One thing picked or dropped on this device. */
 export type DevicePick =
   | { kind: "file"; file: File }
-  | { kind: "folder"; name: string; files: FolderFile[] };
+  | {
+      kind: "folder";
+      name: string;
+      files: FolderFile[];
+      /** Folders with nothing in them somewhere below: a file per request can't carry them. */
+      emptyFolders?: number;
+    };
+
+/** Can this browser pick a whole folder? The attribute alone doesn't tell: phones had it for years
+ *  while their picker only took files. Chrome on Android does since 132, iPhone and iPad since 18.4. */
+export function canPickFolder(
+  nav: { userAgent: string; maxTouchPoints?: number } = navigator,
+  hasAttribute = typeof document !== "undefined" &&
+    "webkitdirectory" in document.createElement("input"),
+): boolean {
+  if (!hasAttribute) return false;
+  const ua = nav.userAgent;
+  const atLeast = (m: RegExpMatchArray | null, major: number, minor = 0) =>
+    !!m && (Number(m[1]) > major || (Number(m[1]) === major && Number(m[2] ?? 0) >= minor));
+  if (/android/i.test(ua))
+    return !/; wv\)/.test(ua) && atLeast(ua.match(/Chrome\/(\d+)/), 132);
+  if (/iPhone|iPad|iPod/.test(ua)) return atLeast(ua.match(/OS (\d+)_(\d+)/), 18, 4);
+  // An iPad asking for desktop pages says it is a Mac.
+  if (/Macintosh/.test(ua) && (nav.maxTouchPoints ?? 0) > 1)
+    return atLeast(ua.match(/Version\/(\d+)\.(\d+)/), 18, 4);
+  return true;
+}
 
 /** What `<input type="file">` gave: with `webkitdirectory` each file carries its path inside the
  *  picked folder (`webkitRelativePath`); without it, they are loose files. */
@@ -84,30 +111,42 @@ function entryFile(e: DropEntry): Promise<File> {
   return new Promise((ok, fail) => e.file?.(ok, fail) ?? fail(new Error("not a file")));
 }
 
-/** Every file under a dropped folder, with its path. `readEntries` answers in batches: it is
- *  called until it gives nothing more. */
-async function walk(dir: DropEntry, prefix: string, out: FolderFile[]): Promise<void> {
+/** Every file under a dropped folder, with its path; returns how many folders held nothing.
+ *  `readEntries` answers in batches: it is called until it gives nothing more. */
+async function walk(
+  dir: DropEntry,
+  prefix: string,
+  out: FolderFile[],
+  signal?: AbortSignal,
+): Promise<number> {
   const reader = dir.createReader?.();
-  if (!reader) return;
+  if (!reader) return 0;
+  let seen = 0;
+  let empty = 0;
   for (;;) {
     const batch = await new Promise<DropEntry[]>((ok, fail) => reader.readEntries(ok, fail));
-    if (batch.length === 0) return;
+    signal?.throwIfAborted?.();
+    if (batch.length === 0) return seen === 0 ? 1 : empty;
+    seen += batch.length;
     for (const e of batch) {
       const rel = `${prefix}/${e.name}`;
-      if (e.isDirectory) await walk(e, rel, out);
+      if (e.isDirectory) empty += await walk(e, rel, out, signal);
       else if (e.isFile) out.push({ file: await entryFile(e), relPath: rel });
     }
   }
 }
 
 /** A drop's items as picks: a folder is read through (recursively), a file is itself. */
-export async function picksFromDrop(items: readonly DroppedItem[]): Promise<DevicePick[]> {
+export async function picksFromDrop(
+  items: readonly DroppedItem[],
+  signal?: AbortSignal,
+): Promise<DevicePick[]> {
   const out: DevicePick[] = [];
   for (const { entry, file } of items) {
     if (entry?.isDirectory) {
       const files: FolderFile[] = [];
-      await walk(entry, entry.name, files);
-      out.push({ kind: "folder", name: entry.name, files });
+      const emptyFolders = await walk(entry, entry.name, files, signal);
+      out.push({ kind: "folder", name: entry.name, files, emptyFolders });
     } else if (file) {
       out.push({ kind: "file", file });
     } else if (entry?.isFile) {
@@ -117,19 +156,34 @@ export async function picksFromDrop(items: readonly DroppedItem[]): Promise<Devi
   return out;
 }
 
+/** The picks that have something to send, and whether an empty folder, or one inside a picked
+ *  folder, is left out: the caller says so. */
+export function sendablePicks(picks: readonly DevicePick[]): {
+  sendable: DevicePick[];
+  leftOut: boolean;
+} {
+  const sendable = picks.filter((p) => p.kind === "file" || p.files.length > 0);
+  return {
+    sendable,
+    leftOut:
+      sendable.length < picks.length ||
+      sendable.some((p) => p.kind === "folder" && !!p.emptyFolders),
+  };
+}
+
 export const pickBytes = (p: DevicePick): number =>
   p.kind === "file" ? p.file.size : p.files.reduce((n, f) => n + f.file.size, 0);
 
 export interface StagePicksDeps {
   stage: (file: File, opts?: StageOptions) => Promise<BrowserPkgUpload>;
   remove: (uploadId: string) => Promise<void>;
-  note: (u: BrowserPkgUpload) => void;
+  note: (uploads: readonly BrowserPkgUpload[]) => void;
 }
 
 const defaultDeps: StagePicksDeps = {
   stage: stageBrowserFile,
   remove: deleteBrowserPkgUpload,
-  note: (u) => noteStaged(u),
+  note: (uploads) => noteAllStaged(uploads),
 };
 
 /**
@@ -146,14 +200,18 @@ export async function stagePicks(
 ): Promise<string[]> {
   const total = picks.reduce((n, p) => n + pickBytes(p), 0);
   let done = 0;
+  let first = true;
   const made: BrowserPkgUpload[] = [];
   const paths: string[] = [];
   const send = async (file: File, extra: Pick<StageOptions, "uploadId" | "relPath">) => {
     const staged = await deps.stage(file, {
       ...extra,
+      ...(first ? { totalBytes: total } : {}),
       signal,
-      onProgress: (sent) => progress(done + sent, total),
+      // The request is a little larger than the file it carries.
+      onProgress: (sent) => progress(done + Math.min(sent, file.size), total),
     });
+    first = false;
     done += file.size;
     progress(done, total);
     return staged;
@@ -182,7 +240,7 @@ export async function stagePicks(
     await Promise.allSettled(made.map((u) => deps.remove(u.uploadId)));
     throw e;
   }
-  for (const u of made) deps.note(u);
+  if (made.length) deps.note(made);
   return paths;
 }
 
@@ -190,6 +248,8 @@ export async function stagePicks(
 export function stagePicksWithTask(
   picks: readonly DevicePick[],
   deps: StagePicksDeps = defaultDeps,
+  onProgress?: (sent: number, total: number) => void,
+  outerSignal?: AbortSignal,
 ): Promise<string[]> {
   const one = picks.length === 1 ? picks[0] : null;
   const label = one
@@ -205,5 +265,7 @@ export function stagePicksWithTask(
     label,
     picks.reduce((n, p) => n + pickBytes(p), 0),
     (signal, progress) => stagePicks(picks, signal, progress, deps),
+    onProgress,
+    outerSignal,
   );
 }

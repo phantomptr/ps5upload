@@ -757,6 +757,10 @@ struct FileUploadQuery {
     /// (`Game/sce_sys/param.json`). The answer's `root` is then the folder's own path.
     #[serde(default)]
     relpath: Option<String>,
+    /// Bytes of everything the browser is about to send, on its first file: refused at once when
+    /// that does not fit, not after hours of copying (#1423).
+    #[serde(default)]
+    total_bytes: Option<u64>,
 }
 
 async fn file_upload_handler(
@@ -851,7 +855,7 @@ async fn stage_browser_upload(
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    if let Some(want) = announced {
+    if let Some(want) = announced.max(q.total_bytes) {
         let room = dir.clone();
         let free = tokio::task::spawn_blocking(move || ps5upload_fpkg::build::free_bytes(&room))
             .await
@@ -7459,6 +7463,13 @@ mod browser_file_intake_tests {
             assert_eq!(status, 400);
             let (status, _) = send(&format!("upload_id={}&relpath=a", Uuid::new_v4()), "a", "a");
             assert_eq!(status, 404);
+            // The first file of a folder that can't fit as a whole: refused before it is stored.
+            let (status, refused) = send(
+                &format!("relpath=Huge%2Fa&total_bytes={}", u64::MAX),
+                "a",
+                "a",
+            );
+            assert_eq!(status, 507, "{refused}");
             ureq::delete(format!("http://{address}/api/files/upload/{id}")).call().unwrap();
             assert!(!root.exists());
         })

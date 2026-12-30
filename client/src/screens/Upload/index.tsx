@@ -1231,10 +1231,17 @@ export default function UploadScreen({
 
       {!isTauriEnv() && (
         <BrowserFilePicker
-          onFiles={(paths) => {
-            if (paths.length === 1 && !source && batchRows.length === 0)
-              void pickFile(paths[0]);
-            else addToBatch(paths.map((path) => ({ path, isDir: false })));
+          onDropActive={setDropActive}
+          onPicked={(entries) => {
+            // What is chosen now, not when the copy to the server began: that can be an hour ago.
+            const [one] = entries;
+            if (
+              entries.length === 1 &&
+              !useUploadStore.getState().source &&
+              useUploadBatch.getState().rows.length === 0
+            )
+              void (one.isDir ? pickFolder(one.path) : pickFile(one.path));
+            else addToBatch(entries);
           }}
         />
       )}

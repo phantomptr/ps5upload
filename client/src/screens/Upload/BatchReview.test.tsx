@@ -132,3 +132,14 @@ describe("the Upload review list", () => {
     expect(out).toContain("Copy as a file");
   });
 });
+
+describe("a list of thousands", () => {
+  it("draws the first rows, and any that waits for an answer", () => {
+    const rows = Array.from({ length: 3000 }, (_, i) => row(`f${i}`));
+    rows[2500] = row("locked", { status: "needs-password", source: null, path: "/dl/locked.rar", isDir: false });
+    const html = renderToStaticMarkup(<BatchReview {...props({ rows })} />);
+    expect(html.match(/<li/g)).toHaveLength(101);
+    expect(html).toContain("locked.rar");
+    expect(html).toContain("Show more rows (2899 left)");
+  });
+});

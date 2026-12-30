@@ -1,3 +1,4 @@
+import { trStatic } from "../lib/trStatic";
 import { getEngineUrl } from "../state/engine";
 
 export interface BrowserPkgUpload {
@@ -13,7 +14,15 @@ async function responseError(response: Response): Promise<string> {
   const body = (await response.json().catch(() => null)) as {
     error?: unknown;
   } | null;
-  return body?.error ? String(body.error) : `engine HTTP ${response.status}`;
+  const raw = body?.error ? String(body.error) : `engine HTTP ${response.status}`;
+  // The disk that is full is the engine's computer's, not this browser's and not the PS5's.
+  const room = raw.match(/Not enough space: needs (.+?), (.+?) free\./);
+  if (!room) return raw;
+  return trStatic(
+    "browserFile.no_space",
+    "The server doesn't have enough free space: it needs {need}, and {free} is free. Free some space there and try again.",
+    { need: room[1], free: room[2] },
+  );
 }
 
 /** What a caller can do with a staging upload that may take hours. */
@@ -24,6 +33,9 @@ export interface StageOptions {
   uploadId?: string;
   /** Files only: the file's place in a folder being sent (`Game/sce_sys/param.json`). */
   relPath?: string;
+  /** Files only, on the first file: the bytes of everything that will be sent, so that a server
+   *  without the room for it says so now. */
+  totalBytes?: number;
 }
 
 /**
@@ -82,6 +94,7 @@ async function stageBrowserFileAt(file: File, endpoint: string, opts?: StageOpti
   const query = new URLSearchParams();
   if (opts?.uploadId) query.set("upload_id", opts.uploadId);
   if (opts?.relPath) query.set("relpath", opts.relPath);
+  if (opts?.totalBytes) query.set("total_bytes", String(opts.totalBytes));
   const qs = query.toString();
   const response = await send(`${getEngineUrl()}${endpoint}${qs ? `?${qs}` : ""}`, form, opts);
   if (!response.ok) throw new Error(await responseError(response));

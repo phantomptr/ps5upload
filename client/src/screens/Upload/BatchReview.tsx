@@ -139,7 +139,19 @@ function ArchiveChoiceField({
   );
 }
 
+/** Rows drawn at first, and with each "Show more": thousands of files dropped at once would freeze
+ *  the page. */
+const ROWS_STEP = 100;
+
 export function BatchReview(p: BatchReviewProps) {
+  const [shown, setShown] = useState(ROWS_STEP);
+  // A row that holds the list back until it is answered is always there to be answered.
+  const drawn = p.rows.filter(
+    (r, i) =>
+      i < shown ||
+      r.status === "needs-password" ||
+      (r.include && r.status === "ready" && r.source?.kind === "archive" && !r.archiveChoice),
+  );
   const installs = !!p.onInstall && (p.installCount ?? 0) > 0;
   const rest = p.restCount ?? 0;
   const tr = useTr();
@@ -183,7 +195,7 @@ export function BatchReview(p: BatchReviewProps) {
           </div>
         </header>
         <ul className="divide-y divide-[var(--color-border)]">
-          {p.rows.map((r) => {
+          {drawn.map((r) => {
             const issues = p.check.issues.get(r.id) ?? [];
             const skipped = p.check.skip.has(r.id);
             const dest = p.destFor(r);
@@ -282,6 +294,18 @@ export function BatchReview(p: BatchReviewProps) {
             );
           })}
         </ul>
+        {drawn.length < p.rows.length && (
+          <div className="border-t border-[var(--color-border)] px-4 py-2 text-center">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setShown((n) => n + ROWS_STEP)}
+              data-testid="batch-show-more"
+            >
+              {tr("cw_files_rows_more", { n: p.rows.length - drawn.length }, "Show more rows ({n} left)")}
+            </Button>
+          </div>
+        )}
       </div>
 
       {p.destination}

@@ -29460,6 +29460,19 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "Bytes of everything the browser is about to send, on its first file: refused at once when\nthat does not fit, not after hours of copying (#1423).",
+            "in": "query",
+            "name": "total_bytes",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "requestBody": {
