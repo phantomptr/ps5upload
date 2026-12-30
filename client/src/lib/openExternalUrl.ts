@@ -30,10 +30,12 @@ export async function openExternalUrl(url: string): Promise<boolean> {
     await openUrl(url);
     return true;
   } catch (e) {
+    const bare = url.replace(/[?#].*$/s, "");
     log.warn(
       "ui",
-      `failed to open external url ${url}: ${
-        e instanceof Error ? e.message : String(e)
+      `failed to open external url ${bare}: ${
+        // A sign-in's page has its code or state after the "?", and the opener repeats the address.
+        (e instanceof Error ? e.message : String(e)).split(url).join(bare)
       }`,
     );
     return false;

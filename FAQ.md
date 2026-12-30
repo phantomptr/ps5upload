@@ -5253,6 +5253,59 @@ computer first. The Collection can also scan a saved server in place. Its **Serv
 card manages the SMB shares and FTP, FTPS and WebDAV servers PS5Upload Minion uses on the console
 (see "PS5Upload Minion").
 
+**Q: Can I use Google Drive, OneDrive or Baidu Pan as a source?**
+Yes, to read from: add the drive under **Shared Folders** and pick files from it as from a NAS.
+PS5Upload never writes, renames or deletes anything there. It uses each service's official interface
+and a key that belongs to you, so you make a small "app" of your own at the service once. It has only
+been tested with stand-ins, not with real accounts yet: tell us if a step looks different.
+
+*Google Drive*
+1. Open <https://console.cloud.google.com/auth/overview/personal> (Personal mode: only for your own
+   Google account, no review, no warning page).
+2. Choose **Desktop app**, accept the terms, **Continue**, and copy the client ID and client secret.
+   The secret is shown only once.
+3. Turn on the **Google Drive API** for that project:
+   <https://console.cloud.google.com/apis/library/drive.googleapis.com>
+4. Enter both in PS5Upload and sign in. If the engine runs on another computer or in Docker, the
+   browser ends on a page that can't be opened: copy that page's address and paste it.
+
+An older kind of project ("External", in testing) works too, but Google ends its sign-in after 7
+days. Google Docs, Sheets and the like have no file to download and aren't shown. For a folder
+somebody shared with you, make a shortcut to it in My Drive.
+
+*OneDrive*
+1. You need a Microsoft Azure account with an active subscription (it can be a free one).
+2. In <https://entra.microsoft.com> open **App registrations**, **New registration**, and choose **Any
+   Entra ID Tenant + Personal Microsoft accounts**.
+3. Under **Authentication** set **Allow public client flows** to **Yes**.
+4. Copy the **Application (client) ID** into PS5Upload, and type the code it shows on Microsoft's
+   page. There is no secret.
+
+Folders that others shared with you and OneNote notebooks aren't shown.
+
+*Baidu Pan*
+1. Baidu wants a check of your real name (with an ID number) before you can make an app:
+   <https://pan.baidu.com/union>
+2. Create an app of the type software, for **personal use** (个人使用). It can be used at once, by up to
+   10 people.
+3. Copy its **AppKey** and **SecretKey** into PS5Upload, and the app's name exactly as you typed it.
+4. Scan the QR code, or type the code on Baidu's page.
+
+PS5Upload sees only the app's own folder, 我的应用数据/<app name>: move your files there. How fast Baidu
+sends them depends on your membership. Baidu names a limit of 10 requests an hour for apps it has not
+reviewed, and doesn't say whether that includes personal use. So PS5Upload keeps a folder's list for
+10 minutes (refresh it to see new files) and asks for the addresses of 100 files at once. Signing in,
+opening a folder and installing a package from it takes three or four requests, however big the package
+is. When the limit is reached, it says so and doesn't try again by itself.
+
+**Signing out** and removing the connection delete the sign-in from PS5Upload. Google is told as well.
+For the others, also remove the app in your account: at Microsoft under
+<https://account.live.com/consent/Manage>, in the Baidu Pan app under **设置 › 账号管理 › 授权管理**.
+
+**Q: What about Dropbox, iCloud, Nextcloud and other cloud storage?**
+Dropbox isn't offered yet: it wants one registered app for all of PS5Upload. iCloud Drive has no
+official way to do this. Storage that offers WebDAV, such as Nextcloud, works as a **WebDAV** server.
+
 **Q: My SFTP or FTP start folder says "No such file", or I can't leave my home folder.**
 Before 9.11, SFTP and FTP servers were browsed from the folder the server signs you in to: `/`
 meant that folder, so a start folder like `/mnt/games` was looked for inside it and nothing above
