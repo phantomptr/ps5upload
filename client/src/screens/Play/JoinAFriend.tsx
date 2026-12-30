@@ -534,7 +534,7 @@ export function JoinAFriend({
         </h3>
         {nearby.length === 0 ? (
           <p className="text-xs text-[var(--color-muted)]">
-            {tr("join_nearby_none", undefined, "No one on this network is hosting a Play Room right now.")}
+            {tr("join_nearby_none", undefined, "No one on this network is hosting a Play Room right now. On a guest Wi-Fi, devices often can't find each other: use the room code or the link instead.")}
           </p>
         ) : (
           <ul className="space-y-2">

@@ -163,6 +163,9 @@ const HOST_RESTART_WINDOW: Duration = Duration::from_secs(60);
 pub(crate) const MAX_GUESTS: u8 = 3;
 /// How long a guest waits for the host's answer.
 const ASK_WAIT: Duration = Duration::from_secs(90);
+/// How long an ask waits for an answer before it goes on the TV as well. A notification there can't
+/// be taken back: a host who answers in the app at once got one that asked for what was done (#1358).
+const NOTICE_AFTER: Duration = Duration::from_secs(5);
 /// A guest must say hello this soon after connecting.
 const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// How long the helper may take to make a guest's pad.
@@ -7210,13 +7213,31 @@ async fn wait_for_host<S: GuestSocket>(
         with_party(key, |p| p.pending.retain(|a| a.id != id));
         return Asked::Gone;
     }
-    notice_ask(console, name, ip, viewer);
     let mut gave_up = false;
-    let d = tokio::select! {
-        // Err: Play Together closed and the asks were dropped with it
-        a = rx => a.ok(),
-        _ = tokio::time::sleep(ASK_WAIT) => Some(Decision::NoAnswer),
-        _ = closed(socket) => { gave_up = true; Some(Decision::Deny) }
+    let d = {
+        let answer = async {
+            let (tv, end) = (
+                tokio::time::sleep(NOTICE_AFTER),
+                tokio::time::sleep(ASK_WAIT),
+            );
+            tokio::pin!(rx, tv, end);
+            let mut on_tv = false;
+            loop {
+                tokio::select! {
+                    // Err: Play Together closed and the asks were dropped with it
+                    a = &mut rx => return a.ok(),
+                    _ = &mut end => return Some(Decision::NoAnswer),
+                    _ = &mut tv, if !on_tv => {
+                        on_tv = true;
+                        notice_ask(console, name, ip, viewer);
+                    }
+                }
+            }
+        };
+        tokio::select! {
+            a = answer => a,
+            _ = closed(socket) => { gave_up = true; Some(Decision::Deny) }
+        }
     };
     with_party(key, |p| p.pending.retain(|a| a.id != id));
     crate::log_at!(
@@ -14889,6 +14910,14 @@ mod tests {
         assert_eq!(next(&mut ann).await["stage"], "asking");
         allow_next(console, false).await;
         assert_eq!(next(&mut ann).await["why"], "denied");
+        // Answered in the app before the TV was told: it never is (#1358).
+        tokio::time::sleep(NOTICE_AFTER + Duration::from_millis(500)).await;
+        assert!(!f
+            .toasts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(t, _)| t.starts_with("Ann")));
 
         // A "Playing nearby" join carries no credential: a Private room takes none (13.1.10),
         // whatever "Show on this network" says, and the host is not asked.

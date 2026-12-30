@@ -9691,7 +9691,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
 "join_scan_denied": "코드를 스캔하려면 PS5Upload에 카메라가 필요합니다. 다시 시도를 눌러 허용하거나, 설정에서 카메라를 켜세요.",
 "join_scan_settings": "설정 열기",
 "join_nearby_title": "근처에서 플레이 중",
-"join_nearby_none": "지금 이 네트워크에서 플레이 룸을 호스트 중인 사람이 없습니다.",
+"join_nearby_none": "지금 이 네트워크에서 플레이 룸을 호스트 중인 사람이 없습니다. 게스트 Wi-Fi에서는 기기끼리 서로 찾지 못하는 경우가 많습니다. 대신 룸 코드나 링크를 사용하세요.",
 "join_nearby_host": "{name} 님의 {console}",
 "join_nearby_players": "{n}/{max}명",
   "golive_custom": "사용자 지정 서버",

@@ -9912,7 +9912,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
 "join_scan_denied": "PS5Upload potrzebuje aparatu, aby zeskanować kod. Naciśnij Spróbuj ponownie i zezwól albo włącz aparat w ustawieniach.",
 "join_scan_settings": "Otwórz ustawienia",
 "join_nearby_title": "Gry w pobliżu",
-"join_nearby_none": "Nikt w tej sieci nie prowadzi teraz Pokoju gry.",
+"join_nearby_none": "Nikt w tej sieci nie prowadzi teraz Pokoju gry. W sieci Wi-Fi dla gości urządzenia często się nie znajdują: użyj kodu pokoju albo linku.",
 "join_nearby_host": "{console} – {name}",
 "join_nearby_players": "Gracze: {n}/{max}",
   "golive_custom": "Własny serwer",

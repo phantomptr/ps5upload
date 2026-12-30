@@ -9635,7 +9635,7 @@ helper_copies_failed_body: "仍是旧助手：{list}。PS5 每次重启后都会
 "join_scan_denied": "PS5Upload 需要使用相机来扫描二维码。请点“重试”并允许，或在设置中打开相机权限。",
 "join_scan_settings": "打开设置",
 "join_nearby_title": "附近正在玩",
-"join_nearby_none": "目前此网络中没有人在主持畅玩房间。",
+"join_nearby_none": "目前此网络中没有人在主持畅玩房间。在访客 Wi-Fi 上,设备通常无法互相发现:请改用房间代码或链接。",
 "join_nearby_host": "{name} 的 {console}",
 "join_nearby_players": "{n}/{max} 名玩家",
   "golive_custom": "自定义服务器",

@@ -9689,7 +9689,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
 "join_scan_denied": "O PS5Upload precisa da câmera para ler o código. Toque em Tentar de novo e permita, ou ative a câmera nas configurações.",
 "join_scan_settings": "Abrir configurações",
 "join_nearby_title": "Jogando por perto",
-"join_nearby_none": "Ninguém nesta rede está com uma Sala de jogo aberta agora.",
+"join_nearby_none": "Ninguém nesta rede está com uma Sala de jogo aberta agora. Em um Wi-Fi de convidados, os aparelhos muitas vezes não se encontram: use o código da sala ou o link.",
 "join_nearby_host": "{console} de {name}",
 "join_nearby_players": "{n}/{max} jogadores",
   "golive_custom": "Servidor personalizado",

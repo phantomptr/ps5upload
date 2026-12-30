@@ -180,6 +180,7 @@ fn seal_folder(folder: &Path, key: Option<&[u8; 32]>) {
         let written = serde_json::to_vec(&bundle)
             .map_err(anyhow::Error::from)
             .and_then(|body| Ok(std::fs::write(&tmp, body)?))
+            .and_then(|()| Ok(crate::save_backup::sync_file(&tmp)?))
             .and_then(|()| Ok(std::fs::rename(&tmp, &path)?));
         if let Err(e) = written {
             let _ = std::fs::remove_file(&tmp);
@@ -323,6 +324,8 @@ fn save_now(mut req: SaveReq) -> Result<Value> {
     }
     let tmp = d.join(format!("{id}.tmp"));
     std::fs::write(&tmp, &body)?;
+    // On the disk before it takes the name: the oldest copies go right after.
+    crate::save_backup::sync_file(&tmp)?;
     std::fs::rename(&tmp, d.join(&id))?;
     for (p, _) in entries().into_iter().skip(KEEP) {
         let _ = std::fs::remove_file(p);

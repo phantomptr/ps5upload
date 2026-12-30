@@ -9715,7 +9715,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
 "join_scan_denied": "PS5Upload braucht die Kamera, um den Code zu scannen. Tippe auf „Erneut versuchen“ und erlaube sie, oder schalte die Kamera in den Einstellungen ein.",
 "join_scan_settings": "Einstellungen öffnen",
 "join_nearby_title": "In der Nähe wird gespielt",
-"join_nearby_none": "Gerade hostet niemand in diesem Netzwerk einen Spieleraum.",
+"join_nearby_none": "Gerade hostet niemand in diesem Netzwerk einen Spieleraum. In einem Gast-WLAN finden sich Geräte oft nicht: Nimm dann den Raumcode oder den Link.",
 "join_nearby_host": "{console} von {name}",
 "join_nearby_players": "{n}/{max} Spieler",
   "golive_custom": "Eigener Server",

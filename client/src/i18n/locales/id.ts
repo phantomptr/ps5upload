@@ -9684,7 +9684,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
 "join_scan_denied": "PS5Upload perlu kamera untuk memindai kode. Tekan Coba lagi lalu izinkan, atau nyalakan kamera di pengaturan.",
 "join_scan_settings": "Buka pengaturan",
 "join_nearby_title": "Main di dekat sini",
-"join_nearby_none": "Saat ini tidak ada yang membuka Ruang Main di jaringan ini.",
+"join_nearby_none": "Saat ini tidak ada yang membuka Ruang Main di jaringan ini. Di Wi-Fi tamu, perangkat sering tidak bisa saling menemukan: gunakan kode ruang atau tautannya.",
 "join_nearby_host": "{console} milik {name}",
 "join_nearby_players": "{n}/{max} pemain",
   "golive_custom": "Server kustom",

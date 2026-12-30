@@ -1163,7 +1163,8 @@ export function JoinView({
   const banner = !viewer && !onSeat && !playsAs && !padRefused && !reconnecting ? pickerBanner(tr, status, snap.host) : null;
   // The page's own PS button: players only (a viewer sends nothing), and not once the host took PS
   // from them (they keep it while they pick a user on the TV, which needs it).
-  const canPs = !viewer && !reconnecting && !(status?.blockSystem && status.state === "playing");
+  // Nor for a controller whose own PS button gets through.
+  const canPs = !viewer && !reconnecting && !snap.ownPs && !(status?.blockSystem && status.state === "playing");
   const askedSeat = !!viewer && (viewer.askedSeat || !!snap.seatAsk?.ok);
   const leftS = reconnecting ? (stage.deadline - now) / 1000 : 0;
   const toggleFull = () => setFullscreen(!full);

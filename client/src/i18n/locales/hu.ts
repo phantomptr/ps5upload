@@ -9967,7 +9967,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
 "join_scan_denied": "A PS5Uploadnak kamera kell a kód beolvasásához. Nyomd meg az Újra gombot és engedélyezd, vagy kapcsold be a kamerát a beállításokban.",
 "join_scan_settings": "Beállítások megnyitása",
 "join_nearby_title": "Játék a közelben",
-"join_nearby_none": "Most senki sem tart nyitva Játékszobát ezen a hálózaton.",
+"join_nearby_none": "Most senki sem tart nyitva Játékszobát ezen a hálózaton. Vendég Wi-Fi-n az eszközök gyakran nem találják meg egymást: használd inkább a szobakódot vagy a linket.",
 "join_nearby_host": "{name} {console} konzolja",
 "join_nearby_players": "{n}/{max} játékos",
   "golive_custom": "Egyéni szerver",

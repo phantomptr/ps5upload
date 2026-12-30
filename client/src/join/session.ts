@@ -5,6 +5,7 @@
 // the LAN, or over a WebRTC data channel for an internet invite (rtcTransport.ts): the same
 // messages either way, so the picture, the sound, the pad and the stages are the same.
 
+import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { useSyncExternalStore } from "react";
 
 import { JoinClient, type JoinStage } from "../lib/joinClient";
@@ -49,6 +50,8 @@ export interface JoinSnapshot {
   noSound: boolean;
   /** The host's name: from the link, then from the engine's status. */
   host: string | null;
+  /** The controller in use sends its own PS button from here: the page needs none (#1358). */
+  ownPs: boolean;
   /** The guest muted the game's sound (remembered on this device). */
   muted: boolean;
   /** Which way the connection goes while joined (join/netPath), when it is known. */
@@ -67,6 +70,10 @@ export interface JoinSnapshot {
 }
 
 const MUTED_KEY = "ps5upload.join.muted";
+/** The controller (its id) whose PS button this page has seen pressed. */
+const OWN_PS_KEY = "ps5upload.join.own_ps";
+/** PS in the standard layout. */
+const PS_INDEX = 16;
 
 export interface JoinSessionOptions {
   /** The page shows the game now (the app: its Play screen). Absent: always. */
@@ -248,6 +255,7 @@ export class JoinSession {
       noSound: false,
       host: opts.host,
       muted: readMuted(),
+      ownPs: false,
       path: null,
       tier: null,
       viewer: null,
@@ -310,8 +318,11 @@ export class JoinSession {
       onVoice: (d) => this.room.onVoice?.(d),
       WebSocketImpl: opts.transport,
       // The room's controller shortcuts (TOUCHPAD + L1 / R1 / △) are this page's, not the game's.
-      readPad: () =>
-        this.room.padThroughChords(devicePad(), chordKey(gamepadsOf(typeof navigator === "undefined" ? undefined : navigator)), performance.now()),
+      readPad: () => {
+        const pads = gamepadsOf(typeof navigator === "undefined" ? undefined : navigator);
+        this.noteOwnPs(pads);
+        return this.room.padThroughChords(devicePad(), chordKey(pads), performance.now());
+      },
       onStage: (stage) => {
         this.set({ stage });
         if (stage.kind === "joined") void this.readPath();
@@ -504,6 +515,19 @@ export class JoinSession {
   get snapshot(): JoinSnapshot {
     return this.snap;
   }
+
+  /** Many systems keep a controller's PS button for themselves, and nothing says so beforehand.
+   *  One that was seen pressed here gets through, and is sent to the game like any other. */
+  private noteOwnPs(pads: ReadonlyArray<Gamepad | null>): void {
+    const pressed = pads.find((g) => g?.connected && g.mapping === "standard" && g.buttons[PS_INDEX]?.pressed);
+    if (pressed && pressed.id !== this.psPad) {
+      this.psPad = pressed.id;
+      safeSetItem(OWN_PS_KEY, pressed.id);
+    }
+    const ownPs = !!this.psPad && pads.some((g) => g?.connected && g.id === this.psPad);
+    if (ownPs !== this.snap.ownPs) this.set({ ownPs });
+  }
+  private psPad = safeGetItem(OWN_PS_KEY);
 
   private set(p: Partial<JoinSnapshot>): void {
     this.snap = { ...this.snap, ...p };

@@ -9693,7 +9693,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
 "join_scan_denied": "PS5Upload がコードを読み取るにはカメラが必要です。「再試行」を押して許可するか、設定でカメラをオンにしてください。",
 "join_scan_settings": "設定を開く",
 "join_nearby_title": "近くでプレイ中",
-"join_nearby_none": "このネットワークで今プレイルームをホストしている人はいません。",
+"join_nearby_none": "このネットワークで今プレイルームをホストしている人はいません。ゲスト用Wi-Fiでは機器どうしが見つからないことがよくあります。その場合はルームコードかリンクを使ってください。",
 "join_nearby_host": "{name}さんの{console}",
 "join_nearby_players": "{n}/{max}人",
   "golive_custom": "カスタムサーバー",

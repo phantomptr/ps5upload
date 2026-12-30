@@ -9690,7 +9690,7 @@ helper_copies_failed_body: "Toujours l'ancien assistant : {list}. La PS5 le rela
 "join_scan_denied": "PS5Upload a besoin de l’appareil photo pour scanner le code. Appuyez sur Réessayer et autorisez-le, ou activez l’appareil photo dans les réglages.",
 "join_scan_settings": "Ouvrir les réglages",
 "join_nearby_title": "Parties à proximité",
-"join_nearby_none": "Personne sur ce réseau n'héberge de Salle de jeu pour le moment.",
+"join_nearby_none": "Personne sur ce réseau n'héberge de Salle de jeu pour le moment. Sur un Wi-Fi invité, les appareils ne se trouvent souvent pas : utilisez plutôt le code de salle ou le lien.",
 "join_nearby_host": "{console} de {name}",
 "join_nearby_players": "{n}/{max} joueurs",
   "golive_custom": "Serveur personnalisé",

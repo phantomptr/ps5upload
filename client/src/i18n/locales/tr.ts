@@ -9682,7 +9682,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
 "join_scan_denied": "PS5Upload'ın kodu taraması için kamera gerekiyor. Tekrar dene'ye basıp izin verin veya kamerayı ayarlardan açın.",
 "join_scan_settings": "Ayarları aç",
 "join_nearby_title": "Yakında oynananlar",
-"join_nearby_none": "Şu anda bu ağda Oyun Odası açan kimse yok.",
+"join_nearby_none": "Şu anda bu ağda Oyun Odası açan kimse yok. Misafir Wi-Fi'sinde cihazlar çoğu zaman birbirini bulamaz: bunun yerine oda kodunu veya bağlantıyı kullanın.",
 "join_nearby_host": "{name} adlı kişinin {console} cihazı",
 "join_nearby_players": "{n}/{max} oyuncu",
   "golive_custom": "Özel sunucu",

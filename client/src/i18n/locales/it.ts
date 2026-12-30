@@ -9629,7 +9629,7 @@ helper_copies_failed_body: "Ancora il vecchio helper: {list}. La PS5 lo riavvia 
 "join_scan_denied": "PS5Upload ha bisogno della fotocamera per scansionare il codice. Premi Riprova e consentila, oppure attiva la fotocamera nelle impostazioni.",
 "join_scan_settings": "Apri impostazioni",
 "join_nearby_title": "Partite nelle vicinanze",
-"join_nearby_none": "Al momento nessuno su questa rete ospita una Stanza di gioco.",
+"join_nearby_none": "Al momento nessuno su questa rete ospita una Stanza di gioco. Su una Wi-Fi per ospiti i dispositivi spesso non si trovano: usa il codice della stanza o il link.",
 "join_nearby_host": "{console} di {name}",
 "join_nearby_players": "{n}/{max} giocatori",
   "golive_custom": "Server personalizzato",

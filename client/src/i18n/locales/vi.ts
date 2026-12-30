@@ -9677,7 +9677,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
 "join_scan_denied": "PS5Upload cần camera để quét mã. Nhấn Thử lại và cho phép, hoặc bật camera trong cài đặt.",
 "join_scan_settings": "Mở cài đặt",
 "join_nearby_title": "Đang chơi ở gần",
-"join_nearby_none": "Hiện không ai trong mạng này đang mở Phòng chơi.",
+"join_nearby_none": "Hiện không ai trong mạng này đang mở Phòng chơi. Trên Wi-Fi dành cho khách, các thiết bị thường không tìm thấy nhau: hãy dùng mã phòng hoặc liên kết.",
 "join_nearby_host": "{console} của {name}",
 "join_nearby_players": "{n}/{max} người chơi",
   "golive_custom": "Máy chủ tùy chỉnh",

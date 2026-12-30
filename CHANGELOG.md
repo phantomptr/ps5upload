@@ -17,6 +17,10 @@ What's new in ps5upload, written for humans.
 - **Bug Report: "PlayStation Portal" is in the Platform list (#1358).** On a Portal it's already chosen.
 - **Bug Report: "Where reports go" is easy to read on a PlayStation Portal (#1358).** Its text sat in a narrow column beside the buttons. Now the buttons go below it when there isn't enough room.
 - **A copy or move cancelled in its last moment now says how it really ended.** It could say "cancelled" although everything was already in its place. Now the app waits for the PS5's answer: cancelled, done, or what went wrong. Needs the new helper. Not tried on a real PS5.
+- **Play Together: no more leftover "wants to join" card on the TV when you answer in the app (#1358).** The PS5's notification can't be taken back, so it now comes only when nobody has answered for 5 seconds.
+- **Play Together: the page's PS buttons go away once your controller's own PS button works there (#1358).** Many devices keep that button for themselves, so the page can only find out when you press it. Until then its buttons stay.
+- **Playing nearby says what to do on a guest Wi-Fi:** devices often can't find each other there, but the room code and the link work.
+- **Backups of your settings and the list of a console backup are safely on the drive before older ones go.** A power cut at the wrong moment could leave an empty file.
 
 ## 14.0.18
 

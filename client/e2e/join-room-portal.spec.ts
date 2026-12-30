@@ -64,6 +64,27 @@ async function join(page: Page, { pad = false, always = false, picture = false }
 const onScreen = (page: Page) => page.getByTestId("rp-touch");
 const offer = (page: Page) => page.getByRole("button", { name: "Show the on-screen controller" });
 
+test("the page's PS button goes once the controller's own gets through, and comes back without it (#1358)", async ({ page }) => {
+  await join(page, { pad: true });
+  const ps = page.getByTestId("join-ps");
+  await expect(ps).toBeVisible();
+  const press = (down: boolean) =>
+    page.evaluate((down) => {
+      const b = navigator.getGamepads()[0]!.buttons[16] as { pressed: boolean; value: number };
+      b.pressed = down;
+      b.value = down ? 1 : 0;
+    }, down);
+  await press(true);
+  await expect(ps).toHaveCount(0);
+  await press(false);
+  await expect(ps).toHaveCount(0);
+  // Another controller, whose PS button nobody has seen here.
+  await page.evaluate(() => {
+    Object.assign(navigator.getGamepads()[0]!, { id: "Some other pad" });
+  });
+  await expect(ps).toBeVisible();
+});
+
 test.describe("a PlayStation Portal", () => {
   test.use({ userAgent: PORTAL, viewport: { width: 960, height: 540 }, hasTouch: true, isMobile: true });
 
