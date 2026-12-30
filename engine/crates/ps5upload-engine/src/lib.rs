@@ -31,11 +31,10 @@ mod app_icon;
 mod archive_build_tests;
 mod archive_choose;
 mod archive_free;
-#[cfg(test)]
 mod archive_links;
+#[cfg(test)]
 mod archive_links_tests;
 mod archive_slices;
-||||||| parent of 541a264f7 (Archive links: the engine works through the list, with no page open and the PS5 off)
 mod archive_tree;
 mod ava1_api;
 mod browser_payload;
