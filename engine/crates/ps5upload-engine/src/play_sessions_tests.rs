@@ -287,6 +287,52 @@ fn a_row_becomes_a_session_or_is_left_out() {
     assert_eq!(s.id, "");
 }
 
+/// Two pages as the helper writes them for the log of its own self-test
+/// (payload/tests/activity_json_selftest.c, `play_sessions:0:4` and `play_sessions:20:3`), word for
+/// word but for the second one's `more`, which ends the reading here: what one side writes, the
+/// other reads.
+#[test]
+fn pages_as_the_helper_writes_them_are_read() {
+    let pages = [
+        r#"{"sessions":[{"title_id":"PPSA09999","created_date":"2026-12-30 08:01:12.004","app_session_id":"63902592072000000","fg_seconds":5400,"users":["268435458","-1","-1","-1"]},{"title_id":"PPSA01234","created_date":"2026-09-30 10:00:00.000","app_session_id":"","fg_seconds":7,"users":["268435457","-1","-1","-1"]},{"title_id":"PPSA01234","created_date":"","app_session_id":"","fg_seconds":33,"users":[]}],"next":20,"more":true,"not_games":0,"unreadable":1,"has_date":true,"user_columns":4,"source":"sl2_log"}"#,
+        r#"{"sessions":[{"title_id":"PPSA01234","created_date":"2026\"09\\27","app_session_id":"","fg_seconds":32,"users":["268435457","-1","-1","-1"]}],"next":17,"more":false,"not_games":0,"unreadable":2,"has_date":true,"user_columns":4,"source":"sl2_log"}"#,
+    ];
+    let mut asked = Vec::new();
+    let read = ask(&BTreeSet::new(), AT, &mut |q| {
+        asked.push(q.to_string());
+        serde_json::from_str(pages[asked.len() - 1]).map_err(|e| e.to_string())
+    });
+    assert_eq!(asked, ["play_sessions:0:64", "play_sessions:20"]);
+    let Asked::Read(r) = read else {
+        panic!("not read: {read:?}");
+    };
+    assert_eq!(
+        r.rows,
+        [
+            Session {
+                id: "63902592072000000".to_string(),
+                title: "PPSA09999".to_string(),
+                end: on(363, 8) + 72,
+                secs: 5400,
+                users: vec![U2],
+            },
+            Session {
+                id: String::new(),
+                title: "PPSA01234".to_string(),
+                end: on(272, 10),
+                secs: 7,
+                users: vec![U1],
+            },
+        ]
+    );
+    // Two rows have no day that can be read: one has none, one has a day that is no date.
+    assert_eq!((r.received, r.undated, r.unreadable, r.pages), (4, 2, 3, 2));
+    assert_eq!(
+        (r.whole, r.has_date, r.user_columns),
+        (true, Some(true), Some(4))
+    );
+}
+
 #[test]
 fn a_first_reading_goes_down_to_the_oldest_row_and_a_later_one_stops_at_what_is_kept() {
     let mut log = Log::new(ten(), 3);
