@@ -9904,6 +9904,7 @@ helper_copies_failed_body: "По-прежнему старый помощник:
   "thanks_count_named": "{n} поддержавших",
   "thanks_count_anonymous": "+{n} анонимно",
   "thanks_support_title": "Поддержать PS5Upload",
+  "thanks_family": "Пожертвование поддерживает все проекты PhantomPtr, а не одно приложение. Поэтому каждый из них благодарит одних и тех же людей.",
   "thanks_wall_title": "Стена благодарности",
   "thanks_listing_note": "Имена показаны так, как вы указали их на Ko-fi, и список растёт с каждым выпуском. Хотите изменить или убрать своё? Просто напишите в Discord.",
   "thanks_kofi_sub": "Карта или PayPal, разово или ежемесячно",

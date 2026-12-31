@@ -1,0 +1,101 @@
+/* The night sky of the page that thanks the supporters, with starHeart.js in it. The same in every
+ * theme on purpose: it is a picture. Shared with site/ and PhantomPtr's other projects. */
+.thanks-sky {
+  --night: #140a22;
+  --plum: #45163f;
+  --rose: #ff4f7b;
+  --amber: #ffb45e;
+  --starlight: #fff0df;
+  --lilac: #c3a6ff;
+  position: relative;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  padding: 2.5rem 1.25rem 2.75rem;
+  color: var(--starlight);
+  text-align: center;
+  background:
+    radial-gradient(48rem 26rem at 50% 15rem, rgb(255 79 123 / 0.26), transparent 70%),
+    radial-gradient(60rem 30rem at 50% 105%, rgb(255 180 94 / 0.2), transparent 70%),
+    linear-gradient(180deg, var(--night), #271031 55%, var(--plum));
+}
+.star-heart {
+  position: relative;
+  width: min(100%, 30rem);
+  margin-inline: auto;
+}
+.star-heart-sky {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.star-heart .dust { fill: var(--lilac); opacity: 0.45; }
+.star-heart .lines {
+  fill: none;
+  stroke: var(--lilac);
+  stroke-width: 0.06;
+  opacity: 0.4;
+  animation: star-lines 1200ms ease-out 1400ms backwards;
+}
+@keyframes star-lines {
+  from { opacity: 0; }
+}
+.star-heart .core { stop-color: #fff; }
+.star-heart .glow { stop-opacity: 0.6; }
+.star-heart .far { stop-opacity: 0.2; }
+.star-heart .edge { stop-opacity: 0; }
+.star-heart :is(.glow, .far, .edge) { stop-color: var(--lilac); }
+.star-heart :is(.glow, .far, .edge).tone-1 { stop-color: var(--rose); }
+.star-heart :is(.glow, .far, .edge).tone-2 { stop-color: var(--amber); }
+.star-heart .star {
+  animation: star-gather 1500ms cubic-bezier(0.16, 1, 0.3, 1) var(--wait) backwards;
+}
+@keyframes star-gather {
+  from { opacity: 0; transform: translate(var(--from-x), var(--from-y)); }
+}
+.star-heart .lit { opacity: 0; transition: opacity 400ms; }
+.star-heart .lit.on { opacity: 1; }
+.star-heart .halo { opacity: 0.8; }
+.star-heart .spark { fill: #fff; }
+.star-heart-name {
+  position: absolute;
+  inset: 27% 25% 38%;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: clamp(0.9rem, 3.2vw, 1.4rem);
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.star-heart-name > span { animation: star-name 700ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes star-name {
+  from { opacity: 0; transform: scale(0.94); }
+}
+.star-heart.is-still * { animation: none; transition: none; }
+
+/* Everyone, in words: one running text, all the same size. */
+.thanks-names {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem 1.4rem;
+  max-width: 54rem;
+  margin: 1.75rem auto 0;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(0.95rem, 2.2vw, 1.1rem);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.thanks-names li {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  cursor: default;
+  transition: color 160ms, text-shadow 160ms;
+}
+.thanks-names li:nth-child(3n + 2) { color: #ffc3d2; }
+.thanks-names li:nth-child(3n) { color: #ffd9a8; }
+.thanks-names li:hover { color: #fff; text-shadow: 0 0 1.1rem var(--rose); }

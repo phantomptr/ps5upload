@@ -40,7 +40,9 @@ pub(crate) fn note(addr: &str, title_id: &str, failed: Option<(Option<u32>, Stri
                 key,
                 FailedUninstall {
                     title_id: title_id.to_string(),
-                    sony_rc: rc.map(|rc| format!("0x{rc:08X}")),
+                    sony_rc: rc
+                        .or_else(|| refused_code(&outcome))
+                        .map(|rc| format!("0x{rc:08X}")),
                     outcome: outcome.chars().take(200).collect(),
                     at_ms,
                 },
@@ -126,6 +128,16 @@ pub async fn title_records(
     Json(reply).into_response()
 }
 
+/// Sony's code out of the helper's refusal: a plain refusal comes as an error, with the code only in
+/// its words (`uninstall_refused:0x80B21B02`).
+fn refused_code(outcome: &str) -> Option<u32> {
+    let (_, rest) = outcome.split_once("uninstall_refused:0x")?;
+    let end = rest
+        .find(|c: char| !c.is_ascii_hexdigit())
+        .unwrap_or(rest.len());
+    u32::from_str_radix(&rest[..end], 16).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +155,21 @@ mod tests {
         assert!(last("192.0.2.69").is_none());
         note(host, "PPSA99078", None);
         assert!(last(host).is_none());
+    }
+
+    #[test]
+    fn the_code_of_a_refusal_is_read_from_its_words() {
+        for (said, code) in [
+            ("uninstall_refused:0x80B21B02", Some(0x80B2_1B02)),
+            (
+                "helper said uninstall_refused:0x80b21b02 (title)",
+                Some(0x80B2_1B02),
+            ),
+            ("uninstall_refused:0x", None),
+            ("uninstall_refused:0x123456789", None),
+            ("the PS5 did not answer", None),
+        ] {
+            assert_eq!(refused_code(said), code, "{said}");
+        }
     }
 }

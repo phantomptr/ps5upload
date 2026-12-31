@@ -9964,6 +9964,7 @@ helper_copies_failed_body: "Ainda é o auxiliar antigo: {list}. O PS5 o inicia d
   "thanks_count_named": "{n} apoiadores",
   "thanks_count_anonymous": "+{n} anônimos",
   "thanks_support_title": "Apoie o PS5Upload",
+  "thanks_family": "Uma doação apoia todos os projetos do PhantomPtr, não só um aplicativo. Por isso, todos eles agradecem às mesmas pessoas.",
   "thanks_wall_title": "Mural de agradecimentos",
   "thanks_listing_note": "Os nomes aparecem como você colocou no Ko-fi, e a lista cresce a cada versão. Quer mudar ou tirar o seu? É só avisar no Discord.",
   "thanks_kofi_sub": "Cartão ou PayPal, uma vez ou todo mês",

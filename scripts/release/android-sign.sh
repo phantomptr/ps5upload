@@ -11,7 +11,7 @@
 # `apksigner` (after `zipalign`, which v2+ signatures require first).
 #
 # Keystore selection:
-#   * If ANDROID_KEYSTORE_BASE64 (+ password/alias) repo secrets are set,
+#   * If ANDROID_KEYSTORE_BASE64 (+ password/alias) secrets are set,
 #     use that keystore — a STABLE signature, so users get seamless
 #     in-place updates across releases. This is what you want for a real
 #     distribution channel.
@@ -35,7 +35,8 @@ apk_dir="client/src-tauri/gen/android/app/build/outputs/apk"
 # updater and the site already use), 32-bit ARM as PS5Upload-android-armv7.apk.
 # `-print -quit` (not `| head`) so `find` is never SIGPIPE-killed under pipefail.
 unsigned_for() {
-  find "$apk_dir/$1" -name '*-release-unsigned.apk' -print -quit 2>/dev/null
+  # An ABI that was not built has no folder: that is an empty answer, not the end of the script.
+  find "$apk_dir/$1" -name '*-release-unsigned.apk' -print -quit 2>/dev/null || true
 }
 arm64="$(unsigned_for arm64)"
 armv7="$(unsigned_for arm)"
@@ -50,6 +51,10 @@ work="$(mktemp -d)"
 # The decoded release keystore lives here: never leave it behind in the temp folder.
 trap 'rm -rf "$work"' EXIT
 keystore="$work/release.jks"
+# The certificate of every APK published so far. Android updates an installed app only from the same
+# one, so a release signed with another key stops here.
+release_cert=f402e4970b6f906b3237f6983bfeb606b237823d370c4cb60104105bc73a51c2
+expect_cert=""
 
 if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
   echo "Signing with the release keystore from repo secrets."
@@ -57,6 +62,7 @@ if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
   store_pass="${ANDROID_KEYSTORE_PASSWORD:?ANDROID_KEYSTORE_PASSWORD is required when ANDROID_KEYSTORE_BASE64 is set}"
   key_alias="${ANDROID_KEY_ALIAS:?ANDROID_KEY_ALIAS is required when ANDROID_KEYSTORE_BASE64 is set}"
   key_pass="${ANDROID_KEY_PASSWORD:-$store_pass}"
+  expect_cert="$release_cert"
 elif [ "${ANDROID_ALLOW_THROWAWAY_KEY:-}" != 1 ]; then
   # A release APK signed with any other key cannot update the app people already have: Android
   # refuses it ("App not installed") until they uninstall, which deletes their settings. Shipping
@@ -82,17 +88,27 @@ if [ -z "$bt" ]; then
 fi
 echo "Using build-tools: $bt"
 
+# By name, not on the command line, which every process on the machine can read.
+export KS_PASS="$store_pass" KEY_PASS="$key_pass"
+
 sign_one() {
   local unsigned="$1" out="$2" aligned="$work/aligned.apk"
   "$bt/zipalign" -f -p 4 "$unsigned" "$aligned"
   "$bt/apksigner" sign \
     --ks "$keystore" \
     --ks-key-alias "$key_alias" \
-    --ks-pass "pass:$store_pass" \
-    --key-pass "pass:$key_pass" \
+    --ks-pass env:KS_PASS \
+    --key-pass env:KEY_PASS \
     --out "$out" \
     "$aligned"
   "$bt/apksigner" verify --verbose "$out"
+  local certs
+  certs="$("$bt/apksigner" verify --print-certs "$out")"
+  if [ -n "$expect_cert" ] && ! grep -qi "SHA-256 digest: $expect_cert" <<<"$certs"; then
+    rm -f "$out"
+    echo "::error::$out was not signed with PS5Upload's release certificate: it could not update the app people have. Check the ANDROID_KEYSTORE_* values in the release environment."
+    exit 1
+  fi
   echo "✓ signed APK: $out"
   ls -la "$out"
 }

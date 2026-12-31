@@ -276,7 +276,7 @@ static void make_records_db(int blanks) {
         "CREATE TABLE tbl_other (contentId TEXT);"
         "INSERT INTO tbl_contentinfo VALUES"
         " ('CUSA00900','Bloodborne','UP9000-CUSA00900_00-BLOODBORNE000000','gd','/user/a',1,'x'),"
-        " ('PPSA99078','Secret name','UP1004-PPSA99078_00-REDEMPTION000001','gd','/user/b',7,'bob');"
+        " ('PPSA99078','Hidden title','UP1004-PPSA99078_00-REDEMPTION000001','gd','/user/b',7,'bob');"
         "INSERT INTO tbl_iconinfo_268435456 VALUES ('PPSA99078',1,268435456);"
         "INSERT INTO tbl_info_268435456 VALUES ('CUSA00900','Bloodborne');"
         "INSERT INTO tbl_keyed VALUES ('PPSA99078','x'), ('  ','y');");

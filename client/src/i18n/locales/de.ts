@@ -9990,6 +9990,7 @@ helper_copies_failed_body: "Weiterhin der alte Helfer: {list}. Die PS5 startet i
   "thanks_count_named": "{n} Unterstützer",
   "thanks_count_anonymous": "+{n} anonym",
   "thanks_support_title": "PS5Upload unterstützen",
+  "thanks_family": "Eine Spende unterstützt alle Projekte von PhantomPtr, nicht nur eine App. Deshalb danken sie alle denselben Menschen.",
   "thanks_wall_title": "Wand des Dankes",
   "thanks_listing_note": "Namen stehen hier so, wie ihr sie bei Ko-fi angegeben habt, und die Liste wächst mit jedem Release. Soll deiner geändert oder entfernt werden? Sag einfach auf Discord Bescheid.",
   "thanks_kofi_sub": "Karte oder PayPal, einmalig oder monatlich",

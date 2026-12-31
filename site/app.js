@@ -522,22 +522,37 @@ function setupThanks() {
   });
 }
 
-/** The wall, from supporters.json (names only, most first: scripts/supporters.mjs). */
+let starHeart = null;
+
+/** The heart of stars and the names, from supporters.json (names only: scripts/supporters.mjs). */
 async function loadSupporters() {
   try {
     const res = await fetch("supporters.json", { cache: "no-cache" });
     if (!res.ok) return;
     const list = await res.json();
-    const names = Array.isArray(list.names) ? list.names : [];
-    const named = names.length;
-    document.getElementById("thanks-wall").innerHTML = `<ul>${names.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>`;
+    const names = (Array.isArray(list.names) ? list.names : []).filter((n) => typeof n === "string" && n);
+    if (!names.length) return;
+    const count = t("thanks.count_named", "{n} supporters", { n: names.length });
     const anon = Number(list.anonymous) || 0;
-    document.getElementById("thanks-counts").innerHTML =
-      `<span>♥ ${esc(t("thanks.count_named", "{n} supporters", { n: named }))}</span>` +
-      (anon ? `<span>✦ ${esc(t("thanks.count_anonymous", "+{n} anonymous", { n: anon }))}</span>` : "");
+    const wall = document.getElementById("thanks-names");
+    wall.innerHTML = names.map((n) => `<li dir="auto">${esc(n)}</li>`).join("");
+    document.getElementById("thanks-counts").textContent =
+      count + (anon ? ` · ${t("thanks.count_anonymous", "+{n} anonymous", { n: anon })}` : "");
     document.getElementById("thanks-anon").textContent = anon
       ? t("thanks.anonymous", "…and {n} more who chose to stay anonymous. Thank you too.", { n: anon })
       : "";
+    document.getElementById("thanks-people").hidden = false;
+    // The heart of stars; without it (an old browser) the names stand alone.
+    const { drawStarHeart } = await import("./starHeart.js");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    starHeart?.end();
+    const heart = drawStarHeart(document.getElementById("thanks-heart"), { names, anonymous: anon, rest: count, still });
+    starHeart = heart;
+    wall.onpointerover = (e) => {
+      const li = e.target.closest("li");
+      if (li) heart.light([...wall.children].indexOf(li));
+    };
+    wall.onpointerleave = () => heart.light(null);
   } catch {
     /* the support ways still show */
   }

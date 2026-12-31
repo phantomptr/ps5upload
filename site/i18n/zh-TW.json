@@ -569,6 +569,7 @@
   "thanks.copy": "複製",
   "thanks.count_anonymous": "+{n} 位匿名",
   "thanks.count_named": "{n} 位支持者",
+  "thanks.family": "每一份支持都會幫助 PhantomPtr 的所有專案，而不只是某一個應用程式。因此，每個專案都感謝同樣的這些人。",
   "thanks.crypto_sub": "直接轉入我的硬體錢包",
   "thanks.crypto_title": "加密貨幣",
   "thanks.intro": "PS5Upload 是免費的，正因為下面這些朋友，它才不斷變得更好。每一杯咖啡都支撐著測試設備、熬夜和下一個版本。謝謝你們每一位。",

@@ -9952,6 +9952,7 @@ helper_copies_failed_body: "Vẫn là trình trợ giúp cũ: {list}. PS5 sẽ c
   "thanks_count_named": "{n} người ủng hộ",
   "thanks_count_anonymous": "+{n} ẩn danh",
   "thanks_support_title": "Ủng hộ PS5Upload",
+  "thanks_family": "Mỗi khoản ủng hộ giúp tất cả dự án của PhantomPtr, không chỉ một ứng dụng. Vì vậy dự án nào cũng cảm ơn cùng những người này.",
   "thanks_wall_title": "Bức tường cảm ơn",
   "thanks_listing_note": "Tên được hiển thị đúng như bạn đã ghi trên Ko-fi, và danh sách dài thêm mỗi bản phát hành. Muốn đổi hoặc gỡ tên? Cứ nói trên Discord.",
   "thanks_kofi_sub": "Thẻ hoặc PayPal, một lần hoặc hàng tháng",

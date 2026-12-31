@@ -569,6 +569,7 @@
   "thanks.copy": "Kopyala",
   "thanks.count_anonymous": "+{n} isimsiz",
   "thanks.count_named": "{n} destekçi",
+  "thanks.family": "Bir bağış yalnızca tek bir uygulamayı değil, PhantomPtr'nin tüm projelerini destekler. Bu yüzden hepsi aynı insanlara teşekkür eder.",
   "thanks.crypto_sub": "Doğrudan donanım cüzdanıma",
   "thanks.crypto_title": "Kripto",
   "thanks.intro": "PS5Upload ücretsiz ve aşağıdaki insanlar sayesinde gelişmeye devam ediyor. Her kahve test donanımını, uykusuz geceleri ve bir sonraki sürümü karşılıyor. Hepinize teşekkürler.",

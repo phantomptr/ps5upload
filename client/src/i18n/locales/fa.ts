@@ -10228,6 +10228,7 @@ helper_copies_failed_body: "هنوز کمک‌یار قدیمی است: {list}. 
   "thanks_count_named": "{n} حامی",
   "thanks_count_anonymous": "+{n} ناشناس",
   "thanks_support_title": "از PS5Upload حمایت کنید",
+  "thanks_family": "هر هدیه از همهٔ پروژه‌های PhantomPtr حمایت می‌کند، نه فقط یک برنامه. برای همین همهٔ آن‌ها از همین افراد تشکر می‌کنند.",
   "thanks_wall_title": "دیوار سپاس",
   "thanks_listing_note": "نام‌ها همان‌طور که در Ko-fi نوشته‌اید نمایش داده می‌شوند و فهرست با هر نسخه بزرگ‌تر می‌شود. می‌خواهید نامتان عوض یا حذف شود؟ در Discord بگویید.",
   "thanks_kofi_sub": "کارت یا PayPal، یک‌باره یا ماهانه",

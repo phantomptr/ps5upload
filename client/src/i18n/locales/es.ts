@@ -9904,6 +9904,7 @@ helper_copies_failed_body: "Sigue siendo el ayudante antiguo: {list}. La PS5 lo 
   "thanks_count_named": "{n} colaboradores",
   "thanks_count_anonymous": "+{n} anónimos",
   "thanks_support_title": "Apoya PS5Upload",
+  "thanks_family": "Cada donación apoya todos los proyectos de PhantomPtr, no solo una aplicación. Por eso todos dan las gracias a las mismas personas.",
   "thanks_wall_title": "Muro de agradecimientos",
   "thanks_listing_note": "Los nombres aparecen tal como los pusiste en Ko-fi, y la lista crece con cada versión. ¿Quieres cambiar o quitar el tuyo? Dímelo en Discord.",
   "thanks_kofi_sub": "Tarjeta o PayPal, una vez o cada mes",
