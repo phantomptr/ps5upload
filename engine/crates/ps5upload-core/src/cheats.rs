@@ -96,10 +96,27 @@ pub struct CheatMod {
     pub applied_late: bool,
 }
 
+/// One of the cheat files a title's cheats come from (#1453).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheatFile {
+    pub name: String,
+    /// How many of the title's cheats are in this file: the files' cheats follow each other in
+    /// `mods`, in this order. 0 for a file that could not be read.
+    #[serde(default)]
+    pub cheats: u32,
+    /// It is in PS5Upload's own folder, so [`cheats_delete_file`] may remove it. Another tool's
+    /// files are only read.
+    #[serde(default)]
+    pub ours: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheatsGetResponse {
     #[serde(default)]
     pub mods: Vec<CheatMod>,
+    /// The files the cheats come from. Absent from helpers that can't remove one file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<CheatFile>>,
     #[serde(default)]
     pub error: Option<String>,
     /// The title has more cheats than one reply holds: `mods` ends at the last whole one. A
@@ -216,6 +233,44 @@ pub fn cheats_delete(addr: &str, title_id: &str) -> Result<bool> {
     )?;
     let v: serde_json::Value = serde_json::from_slice(&resp)?;
     Ok(v.get("ok").and_then(|o| o.as_bool()).unwrap_or(false))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheatsDeleteFileResponse {
+    #[serde(default)]
+    pub ok: bool,
+    /// Why nothing was removed: `cheats_on` (its cheats are on in the running game), `not_ours`
+    /// (another tool's file), `no_such_file`, `bad_request` or `io_error`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub err: Option<String>,
+    /// The file is gone, but the other files' switches could not be saved and are off now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub switches_cleared: bool,
+}
+
+/// Remove one of a title's cheat files, `file` being a name from [`cheats_get`]'s `files` (#1453).
+/// A method of its own: a helper that hasn't got it refuses and removes nothing, where
+/// [`cheats_delete`] with one more field would have removed them all. Never falls back to that.
+pub fn cheats_delete_file(
+    addr: &str,
+    title_id: &str,
+    file: &str,
+) -> Result<CheatsDeleteFileResponse> {
+    let body = serde_json::json!({ "title_id": title_id, "file": file });
+    let resp = send_recv(
+        addr,
+        m::CHEATS_DELETE_FILE,
+        "CheatsDeleteFile",
+        Some(&serde_json::to_vec(&body)?),
+    )
+    .map_err(|e| {
+        if crate::console_files::is_unsupported(&e) {
+            anyhow::anyhow!("the PS5 helper is an older version; send the helper again")
+        } else {
+            e
+        }
+    })?;
+    Ok(serde_json::from_slice(&resp)?)
 }
 
 pub fn cheats_reload(addr: &str) -> Result<bool> {

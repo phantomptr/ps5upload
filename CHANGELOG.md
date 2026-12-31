@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 
 - **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
 - **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+- **Remove one cheat file and keep the others (#1453).** Cheats now stand under the file they came from, in the app and in Minion, each with its own **Remove**. The switches of your other files stay as they are. If cheats of that file are on in the running game, switch them off first. Send the helper again after updating. Not tried on a real PS5.
 - **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
 - **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
@@ -31,6 +32,7 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **Minion's Cheats page fits a phone (#1451).** One cheat a row with its whole name, and the buttons under the game's name instead of over it. The running game on Minion's Home had the same trouble and is fixed too. In the app's Cheats, long button texts no longer run past a small screen's edge.
 - **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
 - **Play Rooms: somebody you block on this computer is listed once,** not twice.
 - **The names on the Thanks page are in alphabetical order.**

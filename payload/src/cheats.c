@@ -62,6 +62,7 @@
 #include "cheats_plan.h"
 #include "cheats_guard.h"
 #include "cheats_session.h"
+#include "cheats_remove.h"
 #include "game_patch.h" /* PS-Game-Patch XML game patches (#527) */
 #include "content_db.h"
 #include "fw_spoof.h"
@@ -120,7 +121,6 @@ static const char *const XML_DIRS[] = {
 };
 #define N_XML_DIRS ((int)(sizeof XML_DIRS / sizeof XML_DIRS[0]))
 
-#define MAX_CHEAT_FILEPATH  300
 #define MAX_TITLE_ID        16
 #define MAX_CHEAT_NAME      256
 #define MAX_MODS_PER_FILE   64
@@ -1163,12 +1163,6 @@ static int filename_matches_title(const char *filename, const char *title_id) {
     char next = filename[tlen];
     return (next == '.' || next == '_');
 }
-
-typedef struct {
-    char path[MAX_CHEAT_FILEPATH];
-    int  format;  /* 1=json, 2=shn, 3=mc4, 4=xml */
-    int  ours;    /* in a ps5upload folder (another tool's patch folder is never deleted from) */
-} found_file_t;
 
 /* Scan all cheat directories for files matching the title_id.
  * Returns count found (0 to N). */
@@ -3461,8 +3455,15 @@ int cheats_list_mods(const char *title_id, char *buf, size_t cap,
      * used to be cut where the buffer ended, which the engine could not parse at all. */
     if (cap < 256 + CHEATS_MODS_TAIL_ROOM) return -1;
     int truncated = 0;
+    /* The files the cheats come from, in list order, each with how many of them are its own (0: it
+     * could not be read): added at the end, so its room is kept back too. */
+    size_t files_cap = cap >= 4 * CHEATS_FILES_ROOM ? CHEATS_FILES_ROOM : 0;
+    char *files_buf = files_cap ? (char *)malloc(files_cap) : NULL;
+    if (!files_buf) files_cap = 0;
+    jbuf_t fj;
+    if (files_buf) jb_init(&fj, files_buf, files_cap);
     jbuf_t jb;
-    jb_init(&jb, buf, cap - CHEATS_MODS_TAIL_ROOM);
+    jb_init(&jb, buf, cap - CHEATS_MODS_TAIL_ROOM - files_cap);
     jb_raw(&jb, "{\"title_id\":\"");
     jb_str(&jb, title_id);
     jb_raw(&jb, "\",\"mods\":[");
@@ -3488,10 +3489,11 @@ int cheats_list_mods(const char *title_id, char *buf, size_t cap,
         pthread_mutex_unlock(&g_sess_lock);
     }
 
-    for (int fi = 0; fi < n && !truncated; fi++) {
+    for (int fi = 0; fi < n; fi++) {
         cheat_file_t *cf = cheat_file_new();
-        if (!cf) continue;
-        if (load_cheat_file(files[fi].path, files[fi].format, cf) != 0) {
+        int loaded = cf && load_cheat_file(files[fi].path, files[fi].format, cf) == 0;
+        if (files_buf) cheats_file_entry(&fj, files[fi].path, loaded ? cf->mod_count : 0, files[fi].ours);
+        if (!loaded || truncated) { /* cut before this file: only its entry above */
             cheat_file_free(cf);
             continue;
         }
@@ -3571,7 +3573,14 @@ int cheats_list_mods(const char *title_id, char *buf, size_t cap,
     }
 
     jb.cap = cap; /* the tail's room */
-    jb_raw(&jb, truncated ? "],\"truncated\":true}" : "]}");
+    jb_raw(&jb, "]");
+    if (files_buf) {
+        jb_raw(&jb, ",\"files\":[");
+        jb_raw(&jb, files_buf);
+        jb_raw(&jb, "]");
+    }
+    jb_raw(&jb, truncated ? ",\"truncated\":true}" : "}");
+    free(files_buf);
     free(snap);
 
     if (written) *written = jb.off;
@@ -3929,6 +3938,105 @@ int cheats_delete(const char *title_id, char *err, size_t err_cap) {
     atomic_fetch_add(&g_switch_gen, 1);
 
     return 0;
+}
+
+/* The game's cheat files with how many cheats each lists. A file listed in `ctx` before keeps the
+ * count it had: only one not seen then is read. */
+typedef struct {
+    const char         *title;
+    const found_file_t *old;
+    int                 n_old;
+    cheat_file_t       *cf;
+} relist_ctx_t;
+
+static int relist_counted(void *vctx, found_file_t *out, int max) {
+    relist_ctx_t *c = (relist_ctx_t *)vctx;
+    int n = find_cheat_files(c->title, out, max, 0);
+    for (int i = 0; i < n; i++) {
+        int k = 0;
+        while (k < c->n_old && strcmp(c->old[k].path, out[i].path) != 0) k++;
+        if (k < c->n_old) out[i].mods = c->old[k].mods;
+        else out[i].mods = load_cheat_file(out[i].path, out[i].format, c->cf) == 0 ? c->cf->mod_count : 0;
+    }
+    return n;
+}
+
+typedef struct {
+    found_file_t files[CHEATS_FILES_MAX], now[CHEATS_FILES_MAX];
+    int          map[MAX_MODS_PER_FILE * CHEATS_FILES_MAX];
+    char         out[STATE_FILE_MAX];
+} remove_buf_t;
+
+/* cheats_delete_file with g_pass_lock and g_apply_lock held. */
+static const char *delete_file_locked(const char *title_id, const char *name, int running, remove_buf_t *b,
+                                      cheat_file_t *cf, char *state, int *switches_cleared) {
+    relist_ctx_t none = { title_id, NULL, 0, cf };
+    int n = relist_counted(&none, b->files, CHEATS_FILES_MAX);
+    int t = cheats_found_pick(b->files, n, name);
+    if (t < 0) return "no_such_file";
+    if (!b->files[t].ours) return "not_ours";
+    /* On in the running game: what it wrote can only be taken out with this file, and another cheat
+     * switched off later could not see that they share code. So it is switched off first. */
+    if (running && b->files[t].mods > 0) {
+        int flat = 0;
+        for (int i = 0; i < t; i++) flat += b->files[i].mods;
+        if (load_cheat_file(b->files[t].path, b->files[t].format, cf) != 0) return "io_error";
+        for (int m = 0; m < cf->mod_count; m++)
+            if (strcmp(cf->mods[m].type, "button") != 0 &&
+                cheats_effective_on(state, flat + m, cf->mods[m].enabled, offs_has(title_id, flat + m)))
+                return "cheats_on";
+    }
+    char sp[MAX_CHEAT_FILEPATH];
+    state_path(title_id, sp, sizeof(sp));
+    relist_ctx_t seen = { title_id, b->files, n, cf };
+    int n_map = 0;
+    int rc = cheats_remove_one(sp, state, b->files, n, t, relist_counted, &seen, b->now, b->map,
+                               (int)(sizeof b->map / sizeof b->map[0]), &n_map, b->out, sizeof b->out);
+    if (rc < 0) {
+        fprintf(stderr, "[cheats] could not remove %s: %s\n", b->files[t].path, strerror(errno));
+        return "io_error";
+    }
+    pthread_mutex_lock(&g_offs_lock);
+    cheats_offs_remap(&g_offs, title_id, b->map, n_map);
+    pthread_mutex_unlock(&g_offs_lock);
+    atomic_fetch_add(&g_switch_gen, 1);
+    fprintf(stderr, "[cheats] removed %s%s\n", b->files[t].path,
+            rc ? "; the saved switches of the other files could not be kept and are off" : "");
+    *switches_cleared = rc;
+    return NULL;
+}
+
+/* Delete one of a title's cheat files (#1453); the other files' switches stay as they are. */
+const char *cheats_delete_file(const char *title_id, const char *name, int *switches_cleared) {
+    *switches_cleared = 0;
+    if (!title_id || !title_id[0] || !name || !name[0]) return "bad_request";
+
+    invalidate_rg_cache(); /* a game started a moment ago counts */
+    char rg_title[MAX_TITLE_ID] = "";
+    pid_t pid = get_running_game_cached(rg_title, sizeof rg_title, NULL);
+    int running = pid > 0 && strcasecmp(rg_title, title_id) == 0;
+
+    remove_buf_t *b = (remove_buf_t *)calloc(1, sizeof *b);
+    cheat_file_t *cf = cheat_file_new();
+    const char *why = "io_error";
+    if (b && cf) {
+        /* The watcher works by the same positions: it waits, then lists the files again. */
+        pthread_mutex_lock(&g_pass_lock);
+        pthread_mutex_lock(&g_apply_lock);
+        char *state = state_read(title_id);
+        if (state) why = delete_file_locked(title_id, name, running, b, cf, state, switches_cleared);
+        free(state);
+        pthread_mutex_unlock(&g_apply_lock);
+        if (!why && g_sess.pid > 0 && strcasecmp(g_sess.title, title_id) == 0) {
+            uint64_t none_ms = 0;
+            g_slots_sig = 0;
+            full_pass_locked(&none_ms);
+        }
+        pthread_mutex_unlock(&g_pass_lock);
+    }
+    cheat_file_free(cf);
+    free(b);
+    return why;
 }
 
 /* Force re-apply: an explicit request from the app. A fresh session for the running game, run

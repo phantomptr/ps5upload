@@ -5,6 +5,7 @@ import {
   cheatsGet,
   cheatsToggle,
   cheatsDelete,
+  cheatsDeleteFile,
   cheatsReload,
   cheatsStatus,
   cheatsCodeSet,
@@ -74,6 +75,15 @@ describe("cheats API", () => {
     expect(mockedInvoke).toHaveBeenCalledWith("cheats_delete", {
       req: { addr: null, title_id: "CUSA00001" },
     });
+  });
+
+  it("cheatsDeleteFile is a command of its own, and a refusal keeps its reason", async () => {
+    mockedInvoke.mockResolvedValueOnce({ ok: false, err: "cheats_on" });
+    expect(await cheatsDeleteFile("CUSA00001", "CUSA00001_01.00.json")).toEqual({ ok: false, err: "cheats_on" });
+    expect(mockedInvoke).toHaveBeenCalledWith("cheats_delete_file", {
+      req: { addr: null, title_id: "CUSA00001", file: "CUSA00001_01.00.json" },
+    });
+    expect(mockedInvoke).not.toHaveBeenCalledWith("cheats_delete", expect.anything());
   });
 
   it("a refused delete or engine switch rejects instead of reading as success", async () => {

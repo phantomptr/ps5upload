@@ -224,6 +224,7 @@ methods! {
     (APP_LINK, 216, "APP_LINK"),
     (INSTALL_HELP, 217, "INSTALL_HELP"),
     (PKG_NAME, 218, "PKG_NAME"),
+    (CHEATS_DELETE_FILE, 219, "CHEATS_DELETE_FILE"),
 }
 
 /// A management call the payload refused.

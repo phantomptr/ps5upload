@@ -517,6 +517,24 @@ int cheats_state_build(const char *old, int flat, int value, int max_keys, char 
     return (int)off;
 }
 
+int cheats_state_remap(const char *old, const int *map, int n, char *out, size_t cap) {
+    size_t off = 0;
+    if (!out || cap < 3) return -1;
+    out[off++] = '{';
+    for (int i = 0; i < n; i++) {
+        int v = map[i] < 0 ? CHEATS_SW_UNSET : cheats_state_get(old, i);
+        if (v != CHEATS_SW_ON && v != CHEATS_SW_OFF) continue;
+        int k = snprintf(out + off, cap - off, "%s\"%d\":%s", off > 1 ? "," : "", map[i],
+                         v == CHEATS_SW_ON ? "true" : "false");
+        if (k < 0 || (size_t)k >= cap - off) return -1;
+        off += (size_t)k;
+    }
+    if (off + 2 > cap) return -1;
+    out[off++] = '}';
+    out[off] = '\0';
+    return (int)off;
+}
+
 int cheats_switch_on(int saved, int from_file, int pending_off) {
     if (pending_off) return 0;
     switch (saved) {
@@ -560,6 +578,16 @@ int cheats_offs_has(const cheats_offs_t *o, const char *title, int flat) {
     for (int i = 0; i < o->n; i++)
         if (o->flat[i] == flat) return 1;
     return 0;
+}
+
+void cheats_offs_remap(cheats_offs_t *o, const char *title, const int *map, int n) {
+    if (!offs_same(o, title)) return;
+    int kept = 0;
+    for (int i = 0; i < o->n; i++) {
+        int f = o->flat[i];
+        if (f >= 0 && f < n && map[f] >= 0) o->flat[kept++] = map[f];
+    }
+    o->n = kept;
 }
 
 void cheats_offs_session(cheats_offs_t *o, int pid, const char *title) {

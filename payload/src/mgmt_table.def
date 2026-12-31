@@ -234,3 +234,5 @@ MGMT_H1(AVA1_METHOD_APP_LINK, MGMT_FRAME_APP_LINK, MGMT_FRAME_APP_LINK_ACK, MGMT
 MGMT_H1(AVA1_METHOD_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP, MGMT_FRAME_INSTALL_HELP_ACK, 0, handle_install_help, mgmt_call_text)
 /* ---- Name on the PS5 for the app (#1230): a package file's name, read and changed here (webui_pkg.c; file work, no Sony call) ---- */
 MGMT_H1(AVA1_METHOD_PKG_NAME, MGMT_FRAME_PKG_NAME, MGMT_FRAME_PKG_NAME_ACK, 0, handle_pkg_name, mgmt_call_text)
+/* ---- remove one of a game's cheat files (#1453; cheats.c; file work, then a watcher pass, which can send a notice) ---- */
+MGMT_H1(AVA1_METHOD_CHEATS_DELETE_FILE, MGMT_FRAME_CHEATS_DELETE_FILE, MGMT_FRAME_CHEATS_DELETE_FILE_ACK, MGMT_SONY, handle_cheats_delete_file, mgmt_call_text_keep)

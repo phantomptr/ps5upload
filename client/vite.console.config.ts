@@ -49,8 +49,8 @@ import react from "@vitejs/plugin-react";
 import { splitLangLists } from "./postcss/langLists.mjs";
 import { appcacheManifest, serviceWorkerSource } from "./src/console/offline/offlineCopy.ts";
 
-const RAW_BUDGET = 976 * 1024; // 784 until 13.0.0 (free-space extract, save sync, console queue), 816 until Play Rooms, 848 until the Games grid, 872 until 13.1.0, 968 until 13.1.45 (the thank-you list grew past it: 968.1 KiB)
-const GZIP_BUDGET = 280 * 1024; // ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms, 240 until the Games grid, 248 until 13.1.0, 276 until 14.0.14 (the program-code cheat switch, #1389: 276.4 KiB)
+const RAW_BUDGET = 984 * 1024; // 784 until 13.0.0 (free-space extract, save sync, console queue), 816 until Play Rooms, 848 until the Games grid, 872 until 13.1.0, 968 until 13.1.45 (the thank-you list grew past it: 968.1 KiB), 976 until 14.0.22
+const GZIP_BUDGET = 284 * 1024; // ruling R19 (was 150 KiB), 220 until the converter's sentences, 224 until 13.0.0, 232 until Play Rooms, 240 until the Games grid, 248 until 13.1.0, 276 until 14.0.14 (the program-code cheat switch, #1389: 276.4 KiB), 280 until 14.0.22 (removing one cheat file, #1453: 280.0 KiB, just over)
 const TOKENS_ID = "virtual:pc-tokens.css";
 
 /** The `{…}` body that starts at `open` (the index of a "{"), braces balanced. */

@@ -53,6 +53,13 @@ int cheats_toggle(const char *title_id, int mod_index, int turn_on,
 /* Delete all cheat files for a title. Returns 0 on success. */
 int cheats_delete(const char *title_id, char *err, size_t err_cap);
 
+/* Delete one of a title's cheat files (#1453): `name` is a file name from cheats_list_mods' "files",
+ * looked up in the list the helper makes itself. The other files' switches keep their cheats; when
+ * they could not be saved they are off and *switches_cleared is 1.
+ * NULL when done, else why not (nothing changed): "bad_request", "no_such_file", "not_ours" (another
+ * tool's folder), "cheats_on" (its cheats are on in the running game), "io_error". */
+const char *cheats_delete_file(const char *title_id, const char *name, int *switches_cleared);
+
 /* Force re-apply of patches + enabled cheats for the running game. */
 int cheats_reload(char *err, size_t err_cap);
 

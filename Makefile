@@ -1753,6 +1753,12 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/tests/cheats_session_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-session-selftest
 	@echo "✓ saved cheats apply once the game's code is loaded, are put back when the game undoes them, and say why when they cannot"
+	@echo "Running cheat file removal self-test (host build)..."
+	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-cheats-remove-selftest \
+		$(PAYLOAD_DIR)/tests/cheats_remove_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-cheats-remove-selftest
+	@echo "✓ removing one cheat file leaves the other files' switches on their own cheats"
 	@echo "Running XML game patch self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-game-patch-selftest \

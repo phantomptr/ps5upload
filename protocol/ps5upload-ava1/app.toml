@@ -678,6 +678,11 @@ value = 217
 name = "METHOD_PKG_NAME"
 ty = "u16"
 value = 218
+# Remove one of a game's cheat files, #1453 (payload/src/cheats.c)
+[[const]]
+name = "METHOD_CHEATS_DELETE_FILE"
+ty = "u16"
+value = 219
 [[const]]
 name = "JOB_OP_DELETE"
 ty = "u8"

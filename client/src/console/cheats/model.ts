@@ -6,6 +6,7 @@
  *   /api/cheats/status            → {engine, game: {title_id} | null}   (CHEATS_STATUS)
  *   /api/cheats/list   {title_id} → {mods: [{index,name,desc,button,on,applied?,applied_reason?}], truncated} (CHEATS_GET)
  *   /api/cheats/toggle {title_id, index, on} → {ok, on}                  (CHEATS_TOGGLE)
+ *   /api/cheats/delete_file {title_id, file} → {ok}, one of the list's `files` (CHEATS_DELETE_FILE)
  *   /api/cheats/engine {enabled}  → {ok, enabled}                       (CHEATS_ENGINE_SET)
  *   /api/cheats/engine {code_cheats} → {ok, code_cheats}, only where the status has code_cheats
  * A toggle needs that game running (the helper patches the live process); a
@@ -14,6 +15,7 @@
  */
 import { ApiError, call, isOffline } from "../api";
 import { codeCheatError } from "../../lib/cheatCode";
+import type { CheatFileInfo } from "../../lib/cheatFiles";
 import { t } from "../strings";
 
 export interface CheatsStatus {
@@ -81,6 +83,8 @@ export function appliedText(mod: CheatMod): string | null {
 export interface CheatList {
   title: string;
   mods: CheatMod[];
+  /** The files they come from (#1453); absent when the helper didn't say. */
+  files?: CheatFileInfo[];
   /** The helper's reply was cut: not every cheat is listed. */
   truncated: boolean;
 }
@@ -94,7 +98,7 @@ export interface CheatsState {
   /** The running game's cheats; null while not read (or no game runs). */
   list: CheatList | null;
   listError: string | null;
-  /** The index of the cheat being switched, or null. */
+  /** The index of the cheat being switched, REMOVING while a file is removed, or null. */
   busy: number | null;
   /** The last toggle's failure, one translated line. */
   message: string | null;
@@ -109,6 +113,9 @@ export type CheatsPhase =
   | { kind: "exited"; title: string }
   | { kind: "none"; title: string }
   | { kind: "list"; title: string; list: CheatList };
+
+/** `busy` while a cheat file is removed: no cheat's index, and nothing can be switched. */
+export const REMOVING = -1;
 
 export const EMPTY_STATE: CheatsState = {
   status: null,
@@ -128,7 +135,7 @@ export function cheatsPhase(s: CheatsState): CheatsPhase {
   if (!game) return s.seen ? { kind: "exited", title: s.seen } : { kind: "no_game" };
   const title = game.title_id;
   if (s.list && s.list.title === title) {
-    return s.list.mods.length ? { kind: "list", title, list: s.list } : { kind: "none", title };
+    return s.list.mods.length || s.list.files?.length ? { kind: "list", title, list: s.list } : { kind: "none", title };
   }
   if (s.listError) return { kind: "error", text: s.listError };
   return { kind: "loading" };
@@ -161,6 +168,17 @@ export function toggleErrorText(err: unknown): string | null {
   return t("cw_cheats_err_toggle", { code: err instanceof Error ? err.message : String(err) });
 }
 
+/** Why a cheat file was not removed, one line; null for a 401 (the reload banner says it). */
+export function removeErrorText(name: string, err: unknown): string | null {
+  if (err instanceof ApiError) {
+    if (err.status === 401) return null;
+    if (isOffline(err)) return t("cw_home_err_offline");
+    if (err.code === "cheats_on") return t("cw_cheats_err_file_on", { name });
+    return t("cw_cheats_err_file_remove", { name, code: err.code });
+  }
+  return t("cw_cheats_err_file_remove", { name, code: err instanceof Error ? err.message : String(err) });
+}
+
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
 /** The status reply, checked (a helper that answered nonsense reads as "no game"). */
@@ -178,7 +196,7 @@ export function readStatus(r: unknown): CheatsStatus {
 
 /** The list reply, checked: entries without an index or a name are dropped. */
 export function readList(title: string, r: unknown): CheatList {
-  const o = (r ?? {}) as { mods?: unknown; truncated?: unknown };
+  const o = (r ?? {}) as { mods?: unknown; files?: unknown; truncated?: unknown };
   const mods: CheatMod[] = [];
   if (Array.isArray(o.mods)) {
     for (const m of o.mods as Record<string, unknown>[]) {
@@ -201,7 +219,12 @@ export function readList(title: string, r: unknown): CheatList {
       });
     }
   }
-  return { title, mods, truncated: o.truncated === true };
+  const files = Array.isArray(o.files)
+    ? (o.files as Record<string, unknown>[])
+        .filter((f) => f && str(f.name) && typeof f.cheats === "number" && f.cheats >= 0)
+        .map((f) => ({ name: str(f.name), cheats: f.cheats as number, ours: f.ours === true }))
+    : undefined;
+  return { title, mods, ...(files ? { files } : {}), truncated: o.truncated === true };
 }
 
 export interface CheatsController {
@@ -211,6 +234,8 @@ export interface CheatsController {
   loadList(): Promise<void>;
   /** Switch `mod` (a one-shot cheat is applied); ignored while another switch runs. */
   toggle(mod: CheatMod): Promise<void>;
+  /** Remove one of the game's cheat files. Why it was not removed (nothing changed), or null. */
+  removeFile(name: string): Promise<string | null>;
   /** Turn the helper's cheat engine on or off (it remembers it across restarts). */
   setEngine(on: boolean): Promise<void>;
   /** Allow cheats that change program code, or refuse them again (the PS5 keeps it). */
@@ -308,6 +333,22 @@ export function createCheatsController(onChange: (s: CheatsState) => void): Chea
     else await loadList();
   };
 
+  const removeFile = async (name: string) => {
+    const tid = title();
+    if (s.busy !== null || !tid) return null;
+    set({ busy: REMOVING, message: null });
+    let why: string | null = null;
+    try {
+      await call("/api/cheats/delete_file", { title_id: tid, file: name });
+    } catch (e) {
+      why = removeErrorText(name, e);
+    }
+    set({ busy: null });
+    // The switches work by position, and the positions moved.
+    await loadList();
+    return why;
+  };
+
   const setEngine = async (on: boolean) => {
     if (s.engineBusy) return;
     set({ engineBusy: true, message: null });
@@ -337,6 +378,7 @@ export function createCheatsController(onChange: (s: CheatsState) => void): Chea
     loadStatus,
     loadList,
     toggle,
+    removeFile,
     setEngine,
     setCode,
     refresh: async () => {

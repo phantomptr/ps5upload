@@ -52,6 +52,7 @@ export function LocalCheatImport({
       <Button
         size="sm"
         variant="secondary"
+        className="max-md:max-w-full max-md:[&>span]:whitespace-normal"
         onClick={() => void pick()}
         disabled={busy}
       >

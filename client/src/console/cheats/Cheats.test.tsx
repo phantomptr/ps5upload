@@ -19,6 +19,7 @@ import {
   EMPTY_STATE,
   readList,
   readStatus,
+  removeErrorText,
   toggleErrorText,
   type CheatMod,
   type CheatsState,
@@ -515,5 +516,57 @@ describe("cheats section", () => {
     // one empty status read is not enough (a transient answer); two in a row are
     expect(finderClosesFor(GAME, null, 1)).toBe(false);
     expect(finderClosesFor(GAME, null, 2)).toBe(true);
+  });
+});
+
+describe("a game's cheat files (#1453)", () => {
+  const files = [
+    { name: "PPSA01650_01.00.json", cheats: 1, ours: true },
+    { name: "PPSA01650.xml", cheats: 1, ours: false },
+  ];
+  const list = () => ({ title: GAME, mods: [mod(), mod({ index: 1, name: "60 FPS" })], files, truncated: false });
+  const running = { engine: true, game: { title_id: GAME } };
+
+  it("read_from_the_reply_and_absent_when_the_helper_does_not_say", () => {
+    expect(readList(GAME, { mods: [], files: [...files, { cheats: 1 }, null], truncated: false }).files).toEqual(files);
+    expect(readList(GAME, { mods: [], truncated: false }).files).toBeUndefined();
+    // A file with nothing readable in it is still shown: it can be removed.
+    expect(cheatsPhase({ ...EMPTY_STATE, status: running, list: { ...list(), mods: [] } }).kind).toBe("list");
+  });
+
+  it("only_ours_has_a_remove_button", () => {
+    const html = view({ status: running, list: list() }, { onRemoveFile: () => {} });
+    expect(html).toContain("PPSA01650.xml");
+    expect(html.match(/data-action="cheats-file-remove"/g)).toHaveLength(1);
+    expect(html).toContain(`${t("cw_files_smb_remove")}: PPSA01650_01.00.json`);
+  });
+
+  it("removing_names_the_file_and_reads_the_list_again", async () => {
+    let now = files;
+    mockCall.mockImplementation(async (route: string) => {
+      if (route === "/api/cheats/status") return { engine: true, game: { title_id: GAME } } as never;
+      if (route === "/api/cheats/list") return { mods: now.map((f, index) => mod({ index, name: f.name })), files: now, truncated: false } as never;
+      if (route === "/api/cheats/delete_file") {
+        now = [files[1]];
+        return { ok: true } as never;
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+    const c = createCheatsController(() => {});
+    await c.loadStatus();
+    const removing = c.removeFile(files[0].name);
+    // Positions are moving: nothing can be switched meanwhile.
+    await c.toggle(mod());
+    expect(await removing).toBeNull();
+    expect(mockCall.mock.calls.filter(([r]) => r === "/api/cheats/toggle")).toEqual([]);
+    expect(mockCall).toHaveBeenCalledWith("/api/cheats/delete_file", { title_id: GAME, file: files[0].name });
+    expect(c.get().list?.files).toEqual([files[1]]);
+    expect(c.get().busy).toBeNull();
+  });
+
+  it("a_refusal_says_why", () => {
+    expect(removeErrorText("a.json", new ApiError(409, "cheats_on"))).toBe(t("cw_cheats_err_file_on", { name: "a.json" }));
+    expect(removeErrorText("a.json", new ApiError(500, "io_error"))).toBe(t("cw_cheats_err_file_remove", { name: "a.json", code: "io_error" }));
+    expect(removeErrorText("a.json", new ApiError(401, "unauthorized"))).toBeNull();
   });
 });

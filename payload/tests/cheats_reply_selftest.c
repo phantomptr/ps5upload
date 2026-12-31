@@ -269,7 +269,30 @@ static void shn_elements_end_at_their_own_tags(void) {
     CHECK(cheats_xml_element_end(open, strchr(open, '>') + 1, "</Cheat>", &body) == NULL);
 }
 
+/* The files a game's cheats come from (#1453): names escaped, commas between, and 16 of the longest
+ * fit the room kept for them. */
+static void file_entries(void) {
+    static char buf[CHEATS_FILES_ROOM];
+    jbuf_t jb;
+    jb_init(&jb, buf, sizeof buf);
+    cheats_file_entry(&jb, "/data/x/json/CUSA00001_01.00.json", 3, 1);
+    cheats_file_entry(&jb, "/other/CUSA00001 \"q\".xml", 0, 0);
+    CHECK(strcmp(buf, "{\"name\":\"CUSA00001_01.00.json\",\"cheats\":3,\"ours\":true},"
+                      "{\"name\":\"CUSA00001 \\\"q\\\".xml\",\"cheats\":0,\"ours\":false}") == 0);
+    char longest[2 + 255 + 1];
+    memset(longest, '"', sizeof longest);
+    longest[1] = '/';
+    longest[sizeof longest - 1] = '\0';
+    jb_init(&jb, buf, sizeof buf);
+    for (int i = 0; i < 16; i++) {
+        size_t before = jb.off;
+        cheats_file_entry(&jb, longest, 64, 1);
+        CHECK(jb.off > before && !jb.over);
+    }
+}
+
 int main(void) {
+    file_entries();
     shn_elements_end_at_their_own_tags();
     xml_attr_finds_whole_names();
     xml_attr_stops_at_the_end();

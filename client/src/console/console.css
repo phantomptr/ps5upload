@@ -406,6 +406,19 @@ button {
 .cw-dialog-buttons .cw-button {
   margin-inline-start: 0.8rem;
 }
+/* A phone with large text: a file's long name and both buttons stay inside. */
+@media (max-width: 40rem) {
+  .cw-dialog h2 {
+    overflow-wrap: anywhere;
+  }
+  .cw-dialog-buttons {
+    flex-wrap: wrap;
+    margin-top: -0.4rem;
+  }
+  .cw-dialog-buttons .cw-button {
+    margin-top: 0.4rem;
+  }
+}
 /* A better choice than the confirm button comes first (ConfirmDialog lead): then it, then Cancel. */
 .cw-dialog-buttons.has-lead {
   flex-wrap: wrap;
@@ -522,6 +535,32 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A phone (#1451): the game's name keeps the row and the buttons go below it, wrapping. Beside it they
+   left the name a column one word wide, under the first of them, and ran off the screen. */
+@media (max-width: 40rem) {
+  .cw-game {
+    flex-wrap: wrap;
+  }
+  .cw-game > .cw-game-text {
+    flex: 1 1 calc(100% - 6rem);
+  }
+  .cw-game > .cw-game-text > .cw-game-title {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .cw-game .cw-button,
+  .cw-game .cw-button + .cw-button {
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-top: 0.5rem;
+    margin-inline-start: 0;
+    margin-inline-end: 0.5rem;
+  }
+}
+/* The game's id under its name in Arabic and Persian too. */
+.cw-game-text > .cw-mono {
+  display: table;
 }
 .cw-home-section {
   margin-bottom: 0.8rem;
@@ -1220,6 +1259,26 @@ button {
   margin: 0;
   padding: 0;
 }
+/* The file a group of cheats comes from, with its Remove (#1453). */
+.cw-cheats-group + .cw-cheats-group {
+  margin-top: 0.8rem;
+}
+.cw-cheats-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.35rem;
+}
+.cw-cheats-file > .cw-mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cw-cheats-file > .cw-button {
+  flex: none;
+  margin-inline-start: 0.8rem;
+  padding: 0.25rem 0.8rem;
+  font-size: 0.85rem;
+}
 .cw-cheat-item {
   display: flex;
   min-width: 0;
@@ -1326,6 +1385,39 @@ button {
 .cw-cheats-empty-buttons .cw-button + .cw-button,
 .cw-cheats-game-buttons .cw-button + .cw-button {
   margin-inline-start: 0.7rem;
+}
+
+/* A phone (#1451): one cheat a row with its whole name. */
+@media (max-width: 40rem) {
+  .cw-cheats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cw-cheat-name,
+  .cw-cheat-desc {
+    display: block;
+    -webkit-line-clamp: none;
+  }
+  /* There is no controller here (as with the hints along the bottom). */
+  .cw-cheats-pad-hint {
+    display: none;
+  }
+  .cw-cheats-game-buttons {
+    flex: 1 1 100%;
+  }
+  .cw-cheats-game-buttons,
+  .cw-cheats-empty-buttons {
+    flex-wrap: wrap;
+    margin-inline-start: 0;
+  }
+  .cw-cheats-game-buttons .cw-button + .cw-button,
+  .cw-cheats-empty-buttons .cw-button,
+  .cw-cheats-empty-buttons .cw-button + .cw-button {
+    flex: 0 1 auto;
+    max-width: 100%;
+    margin-top: 0.5rem;
+    margin-inline-start: 0;
+    margin-inline-end: 0.5rem;
+  }
 }
 
 /* ---- Games ---- */
