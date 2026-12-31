@@ -64,6 +64,7 @@ What's new in ps5upload, written for humans.
 - **The security notes match what the app does.** SECURITY.md, the FAQ and the notes on hosting it yourself now say which ports of the PS5 are not encrypted, list every address of the engine that other devices can reach, and explain that joining a Play Room by its code or from the list trusts the hub, while an invite link doesn't.
 - **Send now no longer brings back an upload you were stopping.** In **Files**, pressing **Send now** while another upload was still being paused or cancelled made that one carry on by itself afterwards. A paused one now waits for you, and a cancelled one stays cancelled.
 - **After sending the helper, the app goes on as soon as any of its checks sees it.** When the PS5 restarted right after the helper had come up, **Starting the helper…** could stay up for a minute or more.
+- **Restore from USB takes the newest whole backup.** When a save backup to the USB drive was cut short (the drive pulled out, the PS5 switched off), its empty folder was taken for the newest backup and the restore failed. The newest one that is complete is used now. Not tried on a real PS5.
 
 ## 14.0.20
 
