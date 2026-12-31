@@ -763,7 +763,11 @@ fn unreachable_message(e: &ureq::Error) -> String {
         ureq::Error::TooManyRedirects => format!(
             "the link redirects more than {LINK_MAX_REDIRECTS} times without reaching a file"
         ),
-        e => format!("could not reach the package URL: {e}"),
+        // It can quote where a redirect led, with the key of a signed link.
+        e => {
+            ps5upload_core::secret_text::log_line(&format!("could not reach the package URL: {e}"))
+                .into_owned()
+        }
     }
 }
 

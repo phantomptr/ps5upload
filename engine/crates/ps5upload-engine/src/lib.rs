@@ -627,7 +627,8 @@ fn job_failed_from_err(started_at_ms: u64, completed_at_ms: u64, err: &anyhow::E
         started_at_ms,
         completed_at_ms,
         elapsed_ms: completed_at_ms.saturating_sub(started_at_ms),
-        error: format!("{err:#}"),
+        // Every browser reads it, and an error of the network library can quote a link.
+        error: ps5upload_core::secret_text::log_line(&format!("{err:#}")).into_owned(),
         error_reason: reason,
         error_detail: detail,
         error_console: None,
@@ -9060,6 +9061,18 @@ async fn source_access_refusal(paths: Vec<String>) -> Option<axum::response::Res
         .map(|msg| json_err(StatusCode::FORBIDDEN, msg).into_response())
 }
 
+/// A transfer's source for the log: of a link the host alone, for its path can be a key too.
+fn log_source(src: &str) -> String {
+    let link = ["http://", "https://"].iter().any(|s| {
+        src.get(..s.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(s))
+    });
+    match link {
+        true => format!("a link to {}", remote_pkg::log_host(src)),
+        false => src.to_string(),
+    }
+}
+
 /// POST /api/transfer/file
 async fn transfer_file_handler(
     State(state): State<AppState>,
@@ -9091,7 +9104,7 @@ async fn transfer_file_handler(
     let started_at_ms = now_ms();
     crate::log_info!(
         "transfer_file: job={job_id} addr={addr} src={} dest={} resume={caller_supplied_tx_id}",
-        req.src,
+        log_source(&req.src),
         req.dest
     );
     // Pre-stat the source — used both for the progress-bar denominator
@@ -9361,7 +9374,7 @@ async fn transfer_dir_handler(
     let started_at_ms = now_ms();
     crate::log_info!(
         "transfer_dir: job={job_id} addr={addr} src_dir={} dest_root={} resume={} excludes={}",
-        req.src_dir,
+        log_source(&req.src_dir),
         req.dest_root,
         caller_supplied_tx_id,
         req.excludes.len()
@@ -18662,6 +18675,16 @@ mod helpers_tests {
     }
 
     // ── job_failed_from_err integration ────────────────────────────────────
+
+    #[test]
+    fn a_link_is_logged_by_its_host() {
+        assert_eq!(
+            log_source("HTTPS://me:pw@cdn.example:8443/dl/KEY/g.pkg?h=KEY"),
+            "a link to cdn.example"
+        );
+        assert_eq!(log_source("/pc/games/g.pkg"), "/pc/games/g.pkg");
+        assert_eq!(log_source("remote://nas/g.pkg"), "remote://nas/g.pkg");
+    }
 
     #[test]
     fn job_failed_from_err_populates_reason_and_detail() {

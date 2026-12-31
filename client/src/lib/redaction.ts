@@ -316,5 +316,18 @@ const secretsOnly = createRedactor({ redact: false });
 /** Secrets out of a log line where it is written (state/logs.ts): keys, tokens, passwords, pairing
  *  PINs. Addresses stay; a report numbers them when it is made. */
 export function scrubSecrets(s: string): string {
-  return secretsOnly.text(s);
+  return withoutLinkKeys(secretsOnly.text(s));
+}
+
+/** Links in a log line lose what comes after `?` or `#`: on a signed or premium link that is its
+ *  key, whatever it is named. The engine's own addresses keep theirs. So does the token of a
+ *  package the engine serves go (`/pkg-host/<token>/`). */
+function withoutLinkKeys(s: string): string {
+  if (!s.includes("://") && !s.includes("/pkg-host/")) return s;
+  return s
+    .replace(
+      /\b(https?:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])[:/?])[^\s"'`<>?#\\]+[?#])[^\s"'`<>\\]*[^\s"'`<>\\),;:.\]]/gi,
+      "$1<removed>",
+    )
+    .replace(/(\/pkg-host\/(?:(?:link|icon)\/)?)[^\s"'`<>\\/?),:]+/g, "$1<removed>");
 }

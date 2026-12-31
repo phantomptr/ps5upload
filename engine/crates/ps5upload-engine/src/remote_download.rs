@@ -518,7 +518,8 @@ async fn start_handler(
                 // The partial stays: the next try of the same link resumes from it.
                 Err(e) => {
                     crate::log_warn!("link-download failed: host={} err={}", dl.url_host, e);
-                    *dl.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.to_string());
+                    *dl.error.lock().unwrap_or_else(|x| x.into_inner()) =
+                        Some(ps5upload_core::secret_text::log_line(&e.to_string()).into_owned());
                 }
                 Ok(true) => {
                     dl.done.store(true, Ordering::Relaxed);

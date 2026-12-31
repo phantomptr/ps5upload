@@ -277,6 +277,82 @@ pub fn without_secrets(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// A line for the log or the journal: [`without_secrets`], and of a link to another computer what
+/// comes after `?` or `#` too, which on a signed or premium link is its key whatever it is named,
+/// and the token of a package this engine serves (`/pkg-host/<token>/`). The engine's own
+/// addresses keep their query.
+pub fn log_line(text: &str) -> Cow<'_, str> {
+    let clean = without_secrets(text);
+    if !clean.contains("://") && !clean.contains(PKG_HOST) {
+        return clean;
+    }
+    let out = without_package_tokens(&without_queries(&clean));
+    if out == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+const PKG_HOST: &str = "/pkg-host/";
+
+fn ends_url(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\')
+}
+
+fn without_queries(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        let (url, tail) = after.split_at(after.find(ends_url).unwrap_or(after.len()));
+        let host = url.rsplit_once('@').map_or(url, |(_, h)| h);
+        let own = ["127.0.0.1", "localhost", "[::1]"].iter().any(|h| {
+            host.strip_prefix(h)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/', '?']))
+        });
+        match url.find(['?', '#']).filter(|i| !own && i + 1 < url.len()) {
+            Some(i) => {
+                out.push_str(&url[..=i]);
+                out.push_str(MARK);
+                // What closes the sentence around the link is not part of it.
+                let end = url.trim_end_matches([')', ',', ';', ':', '.', ']']).len();
+                out.push_str(&url[end.max(i + 1)..]);
+            }
+            None => out.push_str(url),
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn without_package_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PKG_HOST) {
+        let mut cut = at + PKG_HOST.len();
+        // `/pkg-host/link/<token>`, `/pkg-host/icon/<token>`.
+        for kind in ["link/", "icon/"] {
+            if rest[cut..].starts_with(kind) {
+                cut += kind.len();
+            }
+        }
+        out.push_str(&rest[..cut]);
+        rest = &rest[cut..];
+        let end = rest
+            .find(|c: char| ends_url(c) || matches!(c, '/' | '?' | ')' | ',' | ':' | '{'))
+            .unwrap_or(rest.len());
+        if end > 0 {
+            out.push_str(MARK);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// [`without_secrets`] on every string of a JSON value, and a secret-named string field goes
 /// whatever it holds.
 pub fn value_without_secrets(value: &mut serde_json::Value) -> bool {
@@ -332,6 +408,53 @@ mod tests {
         );
         gone(&format!("smb://{S}@nas/share"));
         gone(&format!("\"ftp://u:{S}@h/\""));
+    }
+
+    #[test]
+    fn a_log_line_keeps_a_links_host_and_not_its_key() {
+        for (line, kept) in [
+            (
+                format!("GET https://cdn.example/a/g.pkg?e=17&h={S} failed"),
+                "GET https://cdn.example/a/g.pkg?•••• failed",
+            ),
+            (
+                format!("error sending (https://cdn.example/g.pkg?{S}): reset"),
+                "error sending (https://cdn.example/g.pkg?••••): reset",
+            ),
+            (
+                format!(r#"{{"m":"http://h:81/x#{S}"}}"#),
+                r#"{"m":"http://h:81/x#••••"}"#,
+            ),
+            (format!("https://me:{S}@h/x?a={S}"), "https://••••@h/x?••••"),
+            (
+                format!("http://192.0.2.4:19113/pkg-host/{S}/g.pkg: 404"),
+                "http://192.0.2.4:19113/pkg-host/••••/g.pkg: 404",
+            ),
+            (
+                format!("GET /pkg-host/link/{S} -> 302"),
+                "GET /pkg-host/link/•••• -> 302",
+            ),
+        ] {
+            assert_eq!(log_line(&line), kept);
+        }
+        for same in [
+            "http://127.0.0.1:19113/api/ps5/status?addr=192.0.2.4 -> 502",
+            "http://localhost:19113/api/x?a=1",
+            "https://github.com/a/b/releases/latest: HTTP 404",
+            "the /pkg-host/ route, https://example.com/a?",
+            "nothing here",
+        ] {
+            assert!(
+                matches!(log_line(same), Cow::Borrowed(_)),
+                "{same} -> {}",
+                log_line(same)
+            );
+        }
+        // A name that only begins like this computer's is another's.
+        assert_eq!(
+            log_line("http://localhost.example/x?k=1"),
+            "http://localhost.example/x?••••"
+        );
     }
 
     #[test]
