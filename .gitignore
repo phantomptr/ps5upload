@@ -57,6 +57,7 @@ client/.vite/
 client/out/
 client/.cache/
 client/release/
+client/tsconfig.tsbuildinfo
 client/src-tauri/target/
 client/src-tauri/gen/schemas/
 

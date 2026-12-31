@@ -60,17 +60,36 @@ in the handshake, in approval and blocking, or in AVA1's message parsers are in
 scope. The helper also serves PS5Upload Minion on port 9180: to the PS5's own
 browser, and to other devices once **Allow other devices on the network** is on.
 
+The helper starts an **installer daemon on port 9115**, which the
+engine reaches across the LAN during an install. It is a plaintext JSON line
+protocol with no keys of its own. It follows the same choices as port 9120: the
+address of a blocked device is refused, and with **Ask before a new device can
+connect** on, only addresses of allowed devices get in. By default any device on
+the network can start an install through it, as through the helper. An address is
+not proof of identity, so someone who can take over an allowed device's address
+on your network gets past this check.
+
 **The engine.** The engine listens on every interface (`0.0.0.0:19113`), in the
 desktop app, in Docker and in the Android and iPhone apps, so the PS5 can fetch
 packages from it. A guard answers only loopback callers and addresses listed in
-`PS5UPLOAD_ALLOW_IP`. Four things are open to any peer, and each checks for
-itself:
+`PS5UPLOAD_ALLOW_IP`. A set of routes is open to any peer, and each checks for
+itself (the full list is `loopback_allows` in the engine):
 
-- `/pkg-host/`: packages for the PS5, each behind its own unguessable address.
+- `/pkg-host/` and `/app-icon/`: packages for the PS5, each behind its own
+  unguessable address, and the Home Screen icons the pages below link to.
 - `/pad` and `/api/pad/ws`: a phone as a controller. The socket checks the QR
   code's key or waits for the computer to allow it.
-- `/join` and `/api/join/ws`: a friend joining Play Together. The socket checks
-  the invite or the resume token.
+- `/join`, its per-language files and `/api/join/ws`: a friend joining Play
+  Together. The socket checks the invite or the resume token.
+- `/api/join/signal`, `/api/join/probe`, `/api/join/preview` and
+  `/api/join/bridge`: signalling, reachability checks and the preview for an
+  internet Play Room, plus the bridge a PS5 uses to reach a friend's room
+  through this engine. Each still checks the link's fingerprint and key; the
+  bridge therefore opens outbound sessions on a LAN peer's behalf.
+- `/api/play/app`: PS5Upload Play on the host's PS5, which checks its own token.
+- `/share` and `/api/share/ws`: a friend receiving a Share, served only what the
+  sender allowed.
+- `/api/support`: public names and links for PS5Upload Play.
 
 A way past that guard or past those checks is in scope. The engine API has no
 sign-in of its own: anyone the guard lets through can use all of it.

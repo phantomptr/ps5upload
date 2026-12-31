@@ -216,6 +216,11 @@ impl SevenzSource {
             }
         })?;
         f.seek(SeekFrom::Start(0))?;
+        // Bound the header before sevenz-rust2 recurses on it: a crafted encoded-header
+        // coder chain can overflow the stack, and an unbounded unpack size can exhaust
+        // memory. (The Convert path already does this; the upload path missed it.)
+        ps5upload_core::archive_stream::guard_7z_header(&mut f, meta.len())
+            .map_err(|e| fault(SevenzFault::Corrupt(e.to_string())))?;
         let archive = Archive::read(&mut f, &Password::empty()).map_err(map_open_error)?;
         // The next header lists every file's name, size and CRC-32: with the start
         // header and the length it names this archive's contents.

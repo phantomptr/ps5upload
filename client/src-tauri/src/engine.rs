@@ -1048,6 +1048,9 @@ async fn start_unlocked(app: &AppHandle) -> Result<String> {
         // install_panic_logger). Without this a panic is just a one-line
         // message with no call site, which is little help in a bug report.
         .env("RUST_BACKTRACE", "1")
+        // `tauri dev`: the page comes from Vite on another loopback port, which the engine (a release
+        // build here too) refuses otherwise (loopback_cross_origin_trusted, #1441).
+        .envs(cfg!(debug_assertions).then_some(("PS5UPLOAD_TRUST_LOOPBACK_ORIGIN", "1")))
         // kill_on_drop is the GRACEFUL teardown path (Drop on the
         // Child runs when the desktop shell exits cleanly); the
         // stdin-EOF watcher above is the BACKUP for ungraceful exits

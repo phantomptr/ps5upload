@@ -80,6 +80,9 @@ pub enum InstallReply {
     SourceUnreadable,
     /// The daemon could not start its local server for the file (1.6.0+). Sony was never called.
     LoopbackFailed,
+    /// The owner blocked this device, or has not allowed it yet (1.6.6+, #1440). Sony was never
+    /// called.
+    NotAllowed,
     Sony {
         code: u32,
         hint: Option<String>,
@@ -159,8 +162,16 @@ fn talk(addr: &str, read_timeout: Duration, request: &str) -> Result<String, Str
     Ok(line.lines().next().unwrap_or("").to_string())
 }
 
+/// The daemon's word for a device the owner blocked or has not allowed yet (1.6.6+).
+const NOT_ALLOWED: &str = "device_not_allowed";
+/// What that is called in a job's error.
+pub const NOT_ALLOWED_TEXT: &str = "the PS5 doesn't let this device install: it is blocked, or not allowed yet (Connection, Devices). If its address changed, connect to the PS5 again and retry";
+
 fn parse_hello(line: &str) -> Result<Hello, String> {
     let v: Value = serde_json::from_str(line).map_err(|e| format!("bad hello: {e}"))?;
+    if v["error"].as_str() == Some(NOT_ALLOWED) {
+        return Err(NOT_ALLOWED_TEXT.into());
+    }
     Ok(Hello {
         version: v["version"].as_str().unwrap_or("").to_string(),
         fw: v["fw"].as_str().unwrap_or("").to_string(),
@@ -194,6 +205,7 @@ fn parse_install_reply(line: &str) -> InstallReply {
             "bad_request" => InstallReply::BadRequest,
             "source_unreadable" => InstallReply::SourceUnreadable,
             "loopback_failed" => InstallReply::LoopbackFailed,
+            NOT_ALLOWED => InstallReply::NotAllowed,
             other => InstallReply::Unknown(other.to_string()),
         };
     }
@@ -970,6 +982,16 @@ mod tests {
             }
             other => panic!("got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_device_the_owner_did_not_allow_is_told_so() {
+        let line = r#"{"ok":false,"error":"device_not_allowed"}"#;
+        assert!(matches!(
+            parse_install_reply(line),
+            InstallReply::NotAllowed
+        ));
+        assert_eq!(parse_hello(line).unwrap_err(), NOT_ALLOWED_TEXT);
     }
 
     #[test]

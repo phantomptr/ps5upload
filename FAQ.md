@@ -889,7 +889,10 @@ straight to the console is a Public network.
 To see every port in use on your PS5, and which payload usually sits on it, open **Payloads →
 Running**.
 
-Every connection is encrypted, and the console remembers each device the first time it connects.
+The AVA1 connection on 9120 is encrypted, and the console remembers each device the first time it
+connects. The installer the helper starts (9115) is not encrypted; it refuses devices you blocked, and
+with **Ask before a new device can connect** on, devices you haven't allowed. The ELF loader (9021)
+isn't part of PS5Upload: it is not encrypted and checks nobody.
 With **Ask before a new device can connect** on (on the PS5's card, or **Connection → Devices**),
 a new device waits for an Allow, or types the 6-digit code the TV shows. If a different PS5
 answers at an address you reuse, forget the old one and connect again.

@@ -567,6 +567,20 @@ fn check_7z_header(source: &mut (impl Read + Seek), len: u64) -> Result<()> {
     }
 }
 
+/// Guard the raw `.7z` header before handing the file to `sevenz_rust2::Archive::read`
+/// (or `ArchiveReader::new`) directly. This is the same pre-read check `sevenz_open`
+/// below applies, exposed for the other crates that open `.7z` files themselves
+/// (uploads, transfer inspect/extract, Convert extract): it refuses a truncated
+/// archive and an encoded header whose coder chain or dictionary is too large,
+/// before the vendored reader recurses on it (a crafted chain can otherwise
+/// overflow the stack, and an unbounded unpack size can exhaust memory). Leaves
+/// `source` seeked back to the start, ready for the reader.
+pub fn guard_7z_header<R: Read + Seek>(source: &mut R, len: u64) -> Result<()> {
+    check_7z_header(&mut *source, len)?;
+    source.seek(SeekFrom::Start(0))?;
+    Ok(())
+}
+
 fn seven_err(path: &Path, e: sevenz_rust2::Error) -> anyhow::Error {
     let msg = e.to_string();
     let lower = msg.to_ascii_lowercase();

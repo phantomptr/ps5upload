@@ -37,5 +37,6 @@ License texts kept next to the code:
 | Source file headers | ps5-app-dumper (including its GPU companion under `payload/gpudec/`), PS5 Dump Forge, ampr_emu and elf-arsenal ports (GPL-3.0-or-later / GPL-3.0); the ProsperoSunshine `/dev/hid` pad requests in `payload/src/vpad.c` (GPL-3.0-only, Darkatek7); FreeBSD `newfs` portions (BSD-3-Clause) |
 
 Every release's complete source is this repository at the release's tag; clone it with
-`git clone --recursive --branch <tag>` so the `third_party/ava1`, `third_party/bearssl` and
-`third_party/lwip` submodules come too (GitHub's "Source code" downloads leave them out).
+`git clone --recursive --branch <tag>` so the `third_party/ava1` and `third_party/lwip`
+submodules come too (GitHub's "Source code" downloads leave them out). `third_party/bearssl` is
+vendored (its files are committed here), so it comes with an ordinary clone.

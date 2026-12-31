@@ -16,6 +16,7 @@
 #include <time.h>
 #include <pthread.h>
 #include <sys/socket.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 
@@ -28,6 +29,7 @@
 #include "escalate.h"
 #include "listen_guard.h"
 #include "log_rotate.h"
+#include "peer_gate.h"
 #include "thread_name.h"
 #include "authid.h"          /* ps5_detect_firmware_major */
 
@@ -431,6 +433,19 @@ static int open_listener(void) {
     return fd;
 }
 
+/* Turn away a device the owner blocked or has not allowed (peer_gate.h). Never waits for it. */
+static void refuse_peer(int c, uint32_t ip) {
+    static const char k_no[] = "{\"ok\":false,\"error\":\"device_not_allowed\"}\n";
+    static uint32_t s_last; /* the accept loop's alone: one line for each address, not each try */
+    char text[INET_ADDRSTRLEN];
+    struct in_addr a = { ip };
+    if (ip != s_last && inet_ntop(AF_INET, &a, text, sizeof(text)))
+        fprintf(stderr, "[installer] %s refused: blocked, or not allowed yet\n", text);
+    s_last = ip;
+    (void)send(c, k_no, sizeof(k_no) - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    close(c);
+}
+
 /* Hand one accepted connection to a worker, or turn it away when full. */
 static void dispatch(int c) {
     /* BSD hands the listener's O_NONBLOCK to the accepted socket; the worker
@@ -546,7 +561,10 @@ int main(void) {
             inst_nap_ms(INST_LISTEN_BACKOFF_MS);
             continue;
         }
-        int c = accept(server_fd, NULL, NULL);
+        struct sockaddr_in from;
+        socklen_t from_len = sizeof(from);
+        memset(&from, 0, sizeof(from));
+        int c = accept(server_fd, (struct sockaddr *)&from, &from_len);
         if (c < 0) {
             int e = errno;
             inst_accept_action_t act = inst_accept_classify(e);
@@ -567,6 +585,10 @@ int main(void) {
             continue;
         }
         err_since = 0;
+        if (!inst_peer_allowed(INST_PEER_DIR, from.sin_addr.s_addr)) {
+            refuse_peer(c, from.sin_addr.s_addr);
+            continue;
+        }
         dispatch(c);
     }
     if (server_fd >= 0) close(server_fd);

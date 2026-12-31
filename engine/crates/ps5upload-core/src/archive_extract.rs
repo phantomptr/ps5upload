@@ -462,6 +462,8 @@ fn read_7z_header(archive: &Path) -> Result<sevenz_rust2::Archive> {
     let mut src = std::io::BufReader::new(
         File::open(archive).with_context(|| format!("open {}", archive.display()))?,
     );
+    let len = src.get_ref().metadata()?.len();
+    ps5upload_archive::stream::guard_7z_header(&mut src, len).map_err(|e| anyhow!("{e:#}"))?;
     let header = sevenz_rust2::Archive::read(&mut src, &sevenz_rust2::Password::from(""))
         .map_err(|e| seven_err(archive, e))?;
     // The same refusal the upload path makes: the per-block walk below would silently
@@ -480,13 +482,13 @@ fn seven_err(archive: &Path, e: sevenz_rust2::Error) -> anyhow::Error {
 }
 
 fn extract_7z(archive: &Path, sink: &mut Sink) -> Result<()> {
-    let mut reader = sevenz_rust2::ArchiveReader::new(
-        std::io::BufReader::new(
-            File::open(archive).with_context(|| format!("open {}", archive.display()))?,
-        ),
-        sevenz_rust2::Password::from(""),
-    )
-    .map_err(|e| seven_err(archive, e))?;
+    let mut src = std::io::BufReader::new(
+        File::open(archive).with_context(|| format!("open {}", archive.display()))?,
+    );
+    let len = src.get_ref().metadata()?.len();
+    ps5upload_archive::stream::guard_7z_header(&mut src, len).map_err(|e| anyhow!("{e:#}"))?;
+    let mut reader = sevenz_rust2::ArchiveReader::new(src, sevenz_rust2::Password::from(""))
+        .map_err(|e| seven_err(archive, e))?;
     sevenz_check_layout(reader.archive())?;
     reader.set_thread_count(sevenz_decode_threads());
     // The closure's error type is 7z's; ours are carried out beside it.
