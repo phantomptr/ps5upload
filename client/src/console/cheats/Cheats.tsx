@@ -89,7 +89,7 @@ function CheatRow({
         }}
       >
         <span className="cw-cheat-text">
-          <span className="cw-cheat-name">{mod.name}</span>
+          <span className="cw-cheat-name"><bdi>{mod.name}</bdi></span>
           {mod.desc ? <span className="cw-dim cw-cheat-desc">{mod.desc}</span> : null}
           {mod.otherVersion ? <span className="cw-dim cw-cheat-desc">{t("cw_cheats_other_version")}</span> : null}
           {lock ? (

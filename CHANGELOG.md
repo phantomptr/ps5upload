@@ -6,14 +6,6 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
-### New
-
-- **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
-- **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
-- **Remove one cheat file and keep the others (#1453).** Cheats now stand under the file they came from, in the app and in Minion, each with its own **Remove**. The switches of your other files stay as they are. If cheats of that file are on in the running game, switch them off first. Send the helper again after updating. Not tried on a real PS5.
-- **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
-- **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
-
 ### Play
 
 - **A sharper picture, up to 4K.** **Play › Settings › Picture** starts with two choices now. **Sharpest** brings the picture up to your screen's own size with a small neural network on your graphics card; **As it comes** leaves it alone. PS5Upload times your graphics card first, takes the best way it has time for, and drops a late picture instead of showing it late. New installs on a computer start with Sharpest where the card is quick enough; what you had set stays, under **Set it up yourself**. Tried on one Linux PC with recorded game pictures, not yet with a real PS5, on Windows, on a Mac or on a phone.
@@ -21,6 +13,14 @@ What's new in ps5upload, written for humans.
 - **Compare what the picture tools do.** Turn on **Compare** in **Play › Settings › Picture**: left of the line is what the PS5 sent, right of it is your picture. Move the line where you like.
 - **Smooth dark backgrounds.** A new switch in the picture tools takes the visible steps out of a night sky or fog. Text and film grain stay; very faint texture can go with it, so it is off until you turn it on.
 - **The picture can follow a 120 Hz screen in the Mac and Linux apps.** They drew at most 60 times a second, also on a faster screen, so each picture waited longer than it had to. Not tried on a Mac or on a faster Linux screen yet.
+
+### New
+
+- **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
+- **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+- **Remove one cheat file and keep the others (#1453).** Cheats now stand under the file they came from, in the app and in Minion, each with its own **Remove**. The switches of your other files stay as they are. If cheats of that file are on in the running game, switch them off first. Send the helper again after updating. Not tried on a real PS5.
+- **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
+- **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
 ### Saves
 
@@ -32,6 +32,7 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **The helper no longer writes to the PS5's drive by itself while the console goes to rest or wakes (For #1454).** One person measured that the PS5 sometimes did not wake with the helper loaded. We haven't proven that these writes were the cause. Not tried on a real PS5.
 - **Minion's Cheats page fits a phone (#1451).** One cheat a row with its whole name, and the buttons under the game's name instead of over it. The running game on Minion's Home had the same trouble and is fixed too. In the app's Cheats, long button texts no longer run past a small screen's edge.
 - **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
 - **Play Rooms: somebody you block on this computer is listed once,** not twice.
@@ -42,7 +43,6 @@ What's new in ps5upload, written for humans.
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
-- **The helper no longer writes to the PS5's drive by itself while the console goes to rest or wakes (For #1454).** One person measured that the PS5 sometimes did not wake with the helper loaded. We haven't proven that these writes were the cause. Not tried on a real PS5.
 - **A bug report about a game that can't be removed (#1368) now says what the PS5 has on record of it.** Not tried on a real PS5.
 
 ### For scripts and AI agents
