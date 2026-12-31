@@ -2750,6 +2750,7 @@ saves_usb_restore_no_users: "PS5 này chưa có người dùng nào. Đăng nh�
 saves_usb_restore_list_failed: "Không đọc được ổ: {error}",
 saves_usb_restore_loading: "Đang tìm bản sao lưu trên ổ…",
 saves_usb_restore_none: "Không tìm thấy bản sao lưu nào tại {path}.",
+saves_usb_cut_short: "Bản sao lưu này bị ngắt giữa chừng và không có bản lưu nào bên trong. Hãy chọn bản khác.",
 saves_usb_restore_to: "Khôi phục cho…",
 saves_usb_restore_show_all: "Hiện mọi trò chơi",
   "saves_loose_hint": "Bạn có tệp lưu (sdimg_…) không nằm trong danh sách này, chẳng hạn tệp tự sao chép?",

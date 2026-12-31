@@ -11,6 +11,7 @@ import { create } from "zustand";
 
 import { archiveLinksApi, NoArchiveLinks, type ArchiveLinkList, type ArchiveUnit } from "../api/archiveLinks";
 import { hostOf } from "../lib/addr";
+import { missingRarVolume } from "../lib/humanizeError";
 import { partsErrorText } from "../lib/pkgParts";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { isTerminal, useTaskStore, type Task, type TaskProgress } from "./tasks";
@@ -66,10 +67,12 @@ export function archiveListDetail(l: ArchiveLinkList): string {
 }
 
 /** What went wrong, for the page: what the helper said of a package in parts (`pkg_part_missing: …`)
- *  in the app's own words, anything else as the engine put it. */
+ *  and a part of a RAR that is not there in the app's own words, anything else as the engine put it. */
 export function archiveErrorText(error: string): string {
   const parts = partsErrorText(error);
   if (parts) return tx(parts.key, parts.vars, error);
+  const volume = missingRarVolume(error);
+  if (volume) return tx("err_rar_missing_volume", { file: volume }, error);
   if (error.includes("pkg_install_parts_unsupported"))
     return trStatic("fs_extract_free_old", "The helper on this PS5 is too old for this. Update the helper.");
   if (error.includes("pkg_install_already_installed"))

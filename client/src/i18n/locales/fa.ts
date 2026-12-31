@@ -2107,6 +2107,7 @@ saves_usb_restore_no_users: "این PS5 هنوز هیچ کاربری را نشا
 saves_usb_restore_list_failed: "خواندن درایو ممکن نشد: {error}",
 saves_usb_restore_loading: "در حال جستجوی نسخه‌های پشتیبان روی درایو…",
 saves_usb_restore_none: "هیچ نسخهٔ پشتیبانی در {path} پیدا نشد.",
+saves_usb_cut_short: "این نسخهٔ پشتیبان پیش از کامل شدن قطع شده و ذخیره‌ای در آن نیست. نسخهٔ دیگری انتخاب کنید.",
 saves_usb_restore_to: "بازیابی برای…",
 saves_usb_restore_show_all: "نمایش همهٔ بازی‌ها",
   "saves_loose_hint": "فایل ذخیره (‎sdimg_…‎) دارید که در این فهرست نیست، مثلاً دستی کپی شده؟",

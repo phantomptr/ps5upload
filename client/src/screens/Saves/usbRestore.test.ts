@@ -1,10 +1,13 @@
 // Restoring USB backups after a factory reset: the backup was made by a user (and account) this
 // console no longer has, and the same person now signs in as a new user with no saves.
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { ProfileUser, SaveEntry } from "../../api/ps5";
 import type { Translator } from "../../state/lang";
 import {
+  holdsBackupZip,
   latestUsbBackup,
   listUsbBackups,
   newSavePath,
@@ -13,7 +16,7 @@ import {
   usbRestoreTargets,
   userHex,
 } from "./saveUsers";
-import { usbOwnerLabel, usbStampLabel } from "./UsbBackupsDialog";
+import { UsbBackupRow, usbOwnerLabel, usbStampLabel } from "./UsbBackupsDialog";
 
 const tr = ((key: string, vars?: Record<string, string | number> | string, fallback?: string) => {
   const text = typeof vars === "string" ? vars : (fallback ?? key);
@@ -66,6 +69,30 @@ describe("USB backups after a factory reset", () => {
     expect(all[0]).toMatchObject({ ownerHex: "1e24b13c", ownerName: null });
     // One made before backups had a folder per user: nobody known.
     expect(all[3]).toMatchObject({ ownerHex: null, ownerName: null });
+  });
+
+  it("tells a backup that was cut short by its folder: no zip, or an empty one", () => {
+    const zip = (over = {}) => ({ name: "PPSA01650.zip", kind: "file", size: 9, ...over });
+    const other = { name: "PPSA01650.openable.zip", kind: "file", size: 9 };
+    expect(holdsBackupZip([other, zip()], "PPSA01650")).toBe(true);
+    expect(holdsBackupZip([], "PPSA01650")).toBe(false);
+    expect(holdsBackupZip([other], "PPSA01650")).toBe(false);
+    expect(holdsBackupZip([zip({ size: 0 })], "PPSA01650")).toBe(false);
+    expect(holdsBackupZip([zip({ kind: "dir" })], "PPSA01650")).toBe(false);
+  });
+
+  it("says so on the backup that was picked and holds no save, and offers it no more", async () => {
+    const [b] = await listUsbBackups(listDir);
+    const row = (cutShort: boolean) =>
+      renderToStaticMarkup(
+        createElement(UsbBackupRow, {
+          b, users: afterReset, gameName: (id: string) => id, cutShort, checking: false, disabled: false, onPick: () => {},
+        }),
+      );
+    expect(row(false)).not.toContain("cut short");
+    expect(row(false)).not.toMatch(/<button[^>]* disabled=""/);
+    expect(row(true)).toContain("cut short");
+    expect(row(true)).toMatch(/<button[^>]* disabled=""/);
   });
 
   it("limits the search to one game", async () => {

@@ -431,12 +431,14 @@ pub async fn get_settings() -> Response {
     .into_response()
 }
 
-pub async fn put_settings(Json(s): Json<store::Settings>) -> Response {
-    let s = match s.validated() {
+/// `PUT /api/collection/settings`: what is left out stays as it is.
+pub async fn put_settings(Json(p): Json<store::CollectionSettingsPatch>) -> Response {
+    let now = settings();
+    let before = now.roots.clone();
+    let s = match p.onto(now) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::BAD_REQUEST, e),
     };
-    let before = settings().roots;
     for r in &s.roots {
         // Only a folder being added is checked. One already in the list may have been deleted or
         // be on an unplugged drive; checking it again made every save fail, removing that very

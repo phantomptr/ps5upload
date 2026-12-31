@@ -2788,6 +2788,7 @@ saves_usb_restore_no_users: "Diese PS5 nennt noch keine Benutzer. Melde dich an 
 saves_usb_restore_list_failed: "Das Laufwerk konnte nicht gelesen werden: {error}",
 saves_usb_restore_loading: "Suche nach Sicherungen auf dem Laufwerk…",
 saves_usb_restore_none: "Keine Sicherungen unter {path} gefunden.",
+saves_usb_cut_short: "Diese Sicherung wurde vorzeitig abgebrochen und enthält keinen Spielstand. Wähle eine andere.",
 saves_usb_restore_to: "Wiederherstellen für…",
 saves_usb_restore_show_all: "Alle Spiele zeigen",
   "saves_loose_hint": "Hast du Spielstand-Dateien (sdimg_…), die hier nicht stehen, zum Beispiel von Hand kopierte?",

@@ -2220,6 +2220,7 @@ saves_usb_restore_no_users: "This PS5 lists no users yet. Sign in on the PS5, st
 saves_usb_restore_list_failed: "Couldn't read the drive: {error}",
 saves_usb_restore_loading: "Looking for backups on the drive…",
 saves_usb_restore_none: "No backups found at {path}.",
+saves_usb_cut_short: "This backup was cut short and has no save in it. Pick another one.",
 saves_usb_restore_to: "Restore to…",
 saves_usb_restore_show_all: "Show every game",
   "saves_loose_hint": "Save files (sdimg_…) that aren't in this list, copied by hand for example?",

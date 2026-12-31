@@ -273,16 +273,36 @@ impl Library {
         ids: &[String],
         autoload_ids: &[String],
     ) -> Result<PmSyncChoice, LibraryError> {
+        self.change_pm_sync_choice(host, Some(ids), Some(autoload_ids))
+    }
+
+    /// The same, where a list that is not given stays as it is. A payload taken out of `ids`
+    /// is not loaded at boot any more either.
+    pub fn change_pm_sync_choice(
+        &self,
+        host: &str,
+        ids: Option<&[String]>,
+        autoload_ids: Option<&[String]>,
+    ) -> Result<PmSyncChoice, LibraryError> {
         let host = host_key(host);
         if host.is_empty() {
             return Err(LibraryError::new("bad_host", "no console address"));
         }
-        for id in ids.iter().chain(autoload_ids) {
+        for id in ids.iter().chain(&autoload_ids).copied().flatten() {
             self.resolve_entry(id)?;
         }
         let _g = super::updates::choices_lock();
         let mut file = self.read_choices();
         let c = file.consoles.entry(host).or_default();
+        let ids = ids.map_or_else(|| c.ids.clone(), <[String]>::to_vec);
+        let autoload_ids = &autoload_ids.map_or_else(
+            || {
+                let mut kept = c.autoload_ids.clone();
+                kept.retain(|id| ids.contains(id));
+                kept
+            },
+            <[String]>::to_vec,
+        );
         let mut new_ids: Vec<String> = Vec::new();
         for id in ids.iter().chain(autoload_ids) {
             if !new_ids.contains(id) {
@@ -1089,6 +1109,27 @@ mod tests {
             .files
             .borrow()
             .contains_key("/data/pldmgr/payloads/local/kstuff/kstuff.elf"));
+    }
+
+    #[test]
+    fn a_list_that_is_not_given_stays_as_it_is() {
+        let (_d, _h, lib) = library("pm-partial");
+        lib.set_pm_sync_choice(HOST, &ids(&[KSTUFF, SMP]), &ids(&[KSTUFF]))
+            .unwrap();
+        // Only what to keep, then only what to load at boot.
+        let c = lib
+            .change_pm_sync_choice(HOST, Some(&ids(&[KSTUFF])), None)
+            .unwrap();
+        assert_eq!((c.ids, c.autoload_ids), (ids(&[KSTUFF]), ids(&[KSTUFF])));
+        let c = lib
+            .change_pm_sync_choice(HOST, None, Some(&ids(&[SMP])))
+            .unwrap();
+        assert_eq!((c.ids, c.autoload_ids), (ids(&[KSTUFF, SMP]), ids(&[SMP])));
+        // No longer kept: not loaded at boot either.
+        let c = lib
+            .change_pm_sync_choice(HOST, Some(&ids(&[KSTUFF])), None)
+            .unwrap();
+        assert_eq!((c.ids, c.autoload_ids), (ids(&[KSTUFF]), Vec::new()));
     }
 
     #[test]

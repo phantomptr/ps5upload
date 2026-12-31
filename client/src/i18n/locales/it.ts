@@ -2702,6 +2702,7 @@ saves_usb_restore_no_users: "Questa PS5 non elenca ancora utenti. Accedi sulla P
 saves_usb_restore_list_failed: "Impossibile leggere l'unità: {error}",
 saves_usb_restore_loading: "Ricerca dei backup sull'unità…",
 saves_usb_restore_none: "Nessun backup trovato in {path}.",
+saves_usb_cut_short: "Questo backup si è interrotto prima della fine e non contiene alcun salvataggio. Scegline un altro.",
 saves_usb_restore_to: "Ripristina per…",
 saves_usb_restore_show_all: "Mostra tutti i giochi",
   "saves_loose_hint": "Hai file di salvataggio (sdimg_…) che non sono in questo elenco, per esempio copiati a mano?",

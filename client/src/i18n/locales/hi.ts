@@ -2761,6 +2761,7 @@ saves_usb_restore_no_users: "यह PS5 अभी कोई उपयोगक�
 saves_usb_restore_list_failed: "ड्राइव पढ़ी नहीं जा सकी: {error}",
 saves_usb_restore_loading: "ड्राइव पर बैकअप खोजे जा रहे हैं…",
 saves_usb_restore_none: "{path} पर कोई बैकअप नहीं मिला।",
+saves_usb_cut_short: "यह बैकअप पूरा होने से पहले रुक गया और इसमें कोई सेव नहीं है। कोई दूसरा चुनें।",
 saves_usb_restore_to: "इसमें बहाल करें…",
 saves_usb_restore_show_all: "सभी गेम दिखाएँ",
   "saves_loose_hint": "क्या आपके पास ऐसी सेव फ़ाइलें (sdimg_…) हैं जो इस सूची में नहीं हैं, जैसे हाथ से कॉपी की हुई?",

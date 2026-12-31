@@ -558,9 +558,17 @@ impl<'a> Schemas<'a> {
                 .deserialize_with
                 .as_deref()
                 .is_some_and(|f| f.ends_with("together_guard::de_confirm"));
+        // `alerts::given` reads what the type says; it only tells `null` from left out.
+        let given = dir == Dir::In
+            && serde
+                .deserialize_with
+                .as_deref()
+                .is_some_and(|f| f == "given" || f.ends_with("alerts::given"));
         let schema = if confirm {
             // The engine's "friends playing" confirm: `true` (also read: 1, "1", "true", "yes").
             json!({ "type": "boolean" })
+        } else if let Some(ty) = first_type_arg(&field.ty).filter(|_| given) {
+            self.of_type(ty, module, dir, generics)
         } else if custom {
             // Its own (de)serializer: the Rust type says nothing about the JSON.
             opaque(&field.ty)
@@ -728,6 +736,18 @@ impl<'a> Schemas<'a> {
         }
         Some(out)
     }
+}
+
+/// The `T` of `Name<T>`.
+fn first_type_arg(ty: &Type) -> Option<&Type> {
+    let Type::Path(p) = ty else { return None };
+    let syn::PathArguments::AngleBracketed(args) = &p.path.segments.last()?.arguments else {
+        return None;
+    };
+    args.args.iter().find_map(|a| match a {
+        syn::GenericArgument::Type(t) => Some(t),
+        _ => None,
+    })
 }
 
 pub fn generic_names(generics: &syn::Generics) -> Vec<String> {

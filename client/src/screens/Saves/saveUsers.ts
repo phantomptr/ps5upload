@@ -133,6 +133,12 @@ export interface UsbBackup {
   ownerName: string | null;
 }
 
+/** Whether a backup's folder has its zip. One that was cut short (the drive pulled out, the PS5
+ *  off) has none, or an empty one. */
+export function holdsBackupZip(folder: readonly { name: string; kind: string; size: number }[], titleId: string): boolean {
+  return folder.some((e) => e.name === `${titleId}.zip` && e.kind !== "dir" && e.size > 0);
+}
+
 /** A title folder's name: four capitals and five digits (PPSA01234, CUSA01234). */
 const TITLE_DIR = /^[A-Z]{4}\d{5}$/;
 

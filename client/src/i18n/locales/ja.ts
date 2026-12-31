@@ -2766,6 +2766,7 @@ saves_usb_restore_no_users: "この PS5 にはまだユーザーがいません�
 saves_usb_restore_list_failed: "ドライブを読み取れませんでした: {error}",
 saves_usb_restore_loading: "ドライブのバックアップを探しています…",
 saves_usb_restore_none: "{path} にバックアップは見つかりませんでした。",
+saves_usb_cut_short: "このバックアップは途中で止まっていて、セーブが入っていません。別のものを選んでください。",
 saves_usb_restore_to: "復元先…",
 saves_usb_restore_show_all: "すべてのゲームを表示",
   "saves_loose_hint": "この一覧にないセーブファイル（sdimg_…）がありますか？手動でコピーしたものなどです。",

@@ -2754,6 +2754,7 @@ saves_usb_restore_no_users: "PS5 นี้ยังไม่มีผู้ใ�
 saves_usb_restore_list_failed: "อ่านไดรฟ์ไม่ได้: {error}",
 saves_usb_restore_loading: "กำลังค้นหาข้อมูลสำรองในไดรฟ์…",
 saves_usb_restore_none: "ไม่พบข้อมูลสำรองที่ {path}",
+saves_usb_cut_short: "ข้อมูลสำรองนี้หยุดไปก่อนเสร็จและไม่มีเซฟอยู่ข้างใน เลือกอันอื่น",
 saves_usb_restore_to: "กู้คืนให้…",
 saves_usb_restore_show_all: "แสดงทุกเกม",
   "saves_loose_hint": "มีไฟล์เซฟ (sdimg_…) ที่ไม่อยู่ในรายการนี้ไหม เช่น ไฟล์ที่คัดลอกเอง",

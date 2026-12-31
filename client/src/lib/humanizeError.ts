@@ -33,6 +33,13 @@ function te(key: string, vars?: Record<string, string | number>): string {
   return t(useLangStore.getState().lang, key, vars);
 }
 
+/** The missing part of a RAR set that an engine message names (`rar_missing_volume: …`), whole:
+ *  such names have spaces. */
+export function missingRarVolume(raw: string): string | null {
+  const m = /rar_missing_volume:\s*([^\r\n"]+?\.(?:rar|[a-z]\d\d))(?!\w|\.\w)/i.exec(raw);
+  return m ? m[1] : null;
+}
+
 /** The text of anything a `catch` can receive. A rejection is not always an Error: Tauri commands
  *  reject with strings, some with an object, where `String(e)` prints "[object Object]". */
 export function caughtText(e: unknown): string {
@@ -407,9 +414,9 @@ export function humanizePs5Error(
   // A specific missing volume beats the generic "check your set" advice —
   // users hit that message having already put every part in one folder.
   {
-    const m = /rar_missing_volume:\s*(\S+)/i.exec(raw);
-    if (m) {
-      return te("err_rar_missing_volume", { file: m[1] });
+    const file = missingRarVolume(raw);
+    if (file) {
+      return te("err_rar_missing_volume", { file });
     }
   }
   if (/rar_large_dictionary/i.test(raw)) {

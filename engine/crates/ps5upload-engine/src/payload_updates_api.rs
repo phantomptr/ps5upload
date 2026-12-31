@@ -149,17 +149,17 @@ async fn get_choice(State(api): State<Api>, Query(q): Query<HostQuery>) -> Respo
 struct ChoiceReq {
     #[serde(alias = "console", alias = "addr")]
     host: String,
-    #[serde(default)]
-    ids: Vec<String>,
-    #[serde(default)]
-    autoload_ids: Vec<String>,
+    ids: Option<Vec<String>>,
+    autoload_ids: Option<Vec<String>>,
 }
 
 /// PUT /api/payloads/pm-sync `{host, ids, autoload_ids}`: the payloads Payload Manager keeps,
-/// and those it loads at boot. Takes effect on the next sync.
+/// and those it loads at boot. A list left out stays as it is. Takes effect on the next sync.
 async fn put_choice(State(api): State<Api>, Json(req): Json<ChoiceReq>) -> Response {
-    api.run(move |lib, _| lib.set_pm_sync_choice(&req.host, &req.ids, &req.autoload_ids))
-        .await
+    api.run(move |lib, _| {
+        lib.change_pm_sync_choice(&req.host, req.ids.as_deref(), req.autoload_ids.as_deref())
+    })
+    .await
 }
 
 #[derive(Deserialize)]

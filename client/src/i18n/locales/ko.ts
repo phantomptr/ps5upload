@@ -2764,6 +2764,7 @@ saves_usb_restore_no_users: "이 PS5에는 아직 사용자가 없습니다. PS5
 saves_usb_restore_list_failed: "드라이브를 읽을 수 없습니다: {error}",
 saves_usb_restore_loading: "드라이브에서 백업을 찾는 중…",
 saves_usb_restore_none: "{path}에서 백업을 찾지 못했습니다.",
+saves_usb_cut_short: "이 백업은 도중에 끊겨 저장 데이터가 들어 있지 않습니다. 다른 백업을 선택하세요.",
 saves_usb_restore_to: "복원 대상…",
 saves_usb_restore_show_all: "모든 게임 보기",
   "saves_loose_hint": "이 목록에 없는 세이브 파일(sdimg_…)이 있나요? 예를 들어 직접 복사한 파일입니다.",

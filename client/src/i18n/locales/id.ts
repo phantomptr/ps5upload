@@ -2757,6 +2757,7 @@ saves_usb_restore_no_users: "PS5 ini belum menampilkan pengguna. Masuk di PS5, j
 saves_usb_restore_list_failed: "Tidak dapat membaca drive: {error}",
 saves_usb_restore_loading: "Mencari cadangan di drive…",
 saves_usb_restore_none: "Tidak ada cadangan di {path}.",
+saves_usb_cut_short: "Cadangan ini terhenti sebelum selesai dan tidak berisi simpanan. Pilih yang lain.",
 saves_usb_restore_to: "Pulihkan ke…",
 saves_usb_restore_show_all: "Tampilkan semua game",
   "saves_loose_hint": "Punya file simpanan (sdimg_…) yang tidak ada di daftar ini, misalnya yang disalin manual?",

@@ -2748,6 +2748,7 @@ saves_usb_restore_no_users: "এই PS5-এ এখনও কোনো ব্য�
 saves_usb_restore_list_failed: "ড্রাইভ পড়া গেল না: {error}",
 saves_usb_restore_loading: "ড্রাইভে ব্যাকআপ খোঁজা হচ্ছে…",
 saves_usb_restore_none: "{path}-এ কোনো ব্যাকআপ পাওয়া যায়নি।",
+saves_usb_cut_short: "এই ব্যাকআপ শেষ হওয়ার আগেই থেমে গেছে, এতে কোনো সেভ নেই। অন্য একটি বেছে নিন।",
 saves_usb_restore_to: "পুনরুদ্ধার করুন…",
 saves_usb_restore_show_all: "সব গেম দেখান",
   "saves_loose_hint": "এই তালিকায় নেই এমন সেভ ফাইল (sdimg_…) আছে, যেমন হাতে কপি করা?",

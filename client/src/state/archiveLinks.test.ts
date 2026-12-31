@@ -101,6 +101,9 @@ describe("the engine's lists of links, in Activity", () => {
     expect(missing).not.toContain("pkg_part_missing");
     expect(archiveErrorText("pkg_install_parts_unsupported")).toMatch(/too old/);
     expect(archiveErrorText("pkg_install_already_installed")).toMatch(/installed already/);
+    const volume = archiveErrorText("rar_missing_volume: My Game.part2.rar");
+    expect(volume).toContain("My Game.part2.rar");
+    expect(volume).not.toContain("rar_missing_volume");
     expect(archiveErrorText("files.example: refused")).toBe("files.example: refused");
     // In the row that ended, too.
     const unit = {

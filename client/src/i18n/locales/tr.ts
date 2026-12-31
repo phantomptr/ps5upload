@@ -2755,6 +2755,7 @@ saves_usb_restore_no_users: "Bu PS5 henüz hiç kullanıcı göstermiyor. PS5'te
 saves_usb_restore_list_failed: "Sürücü okunamadı: {error}",
 saves_usb_restore_loading: "Sürücüde yedekler aranıyor…",
 saves_usb_restore_none: "{path} konumunda yedek bulunamadı.",
+saves_usb_cut_short: "Bu yedek tamamlanmadan kesilmiş ve içinde kayıt yok. Başka birini seçin.",
 saves_usb_restore_to: "Şuraya geri yükle…",
 saves_usb_restore_show_all: "Tüm oyunları göster",
   "saves_loose_hint": "Bu listede olmayan kayıt dosyaların (sdimg_…) mı var, örneğin elle kopyaladıkların?",

@@ -2708,6 +2708,7 @@ saves_usb_restore_no_users: "这台 PS5 还没有列出任何用户。请在 PS5
 saves_usb_restore_list_failed: "无法读取驱动器：{error}",
 saves_usb_restore_loading: "正在查找驱动器上的备份…",
 saves_usb_restore_none: "在 {path} 没有找到备份。",
+saves_usb_cut_short: "此备份中途中断，里面没有存档。请选择其他备份。",
 saves_usb_restore_to: "恢复给…",
 saves_usb_restore_show_all: "显示所有游戏",
   "saves_loose_hint": "有不在此列表中的存档文件（sdimg_…）吗？例如手动复制的文件。",

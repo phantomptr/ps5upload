@@ -289,6 +289,15 @@ describe("Saves section", () => {
     expect(h).toContain(t("cw_saves_backups_n", { n: 2 }));
   });
 
+  it("shows each game's title ID beside its name, however many backups it has (once, for a game without a name)", () => {
+    const ids = (over: Partial<SavesViewProps>) => html(over).match(/>PPSA04609</g)?.length;
+    expect(ids({})).toBe(1);
+    expect(ids({ backups: new Map() })).toBe(1);
+    expect(ids({ backups: new Map([["PPSA04609", []]]) })).toBe(1);
+    expect(ids({ names: new Map() })).toBe(1);
+    expect(html({ names: new Map() })).toContain(t("cw_saves_backups_n", { n: 2 }));
+  });
+
   it("opens a game with Back up now and each backup's Restore and Delete; marks the one made before a restore", () => {
     const h = html({ open: "PPSA04609" });
     expect(h).toContain(t("cw_saves_back_up"));
