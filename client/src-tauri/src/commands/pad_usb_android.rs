@@ -70,9 +70,9 @@ fn with_class<R>(
 }
 
 /// Ask Kotlin for the controller, with Android's dialog when it has to be; `open` opens it.
-/// [answer, asked, allowed, refused, fd, product, interface, endpoint in, endpoint out].
-fn call(which: Which, open: bool) -> Option<[jint; 9]> {
-    let out = with_class(|env, class| {
+/// [answer, fd, product, interface, endpoint in, endpoint out].
+fn call(which: Which, open: bool) -> Option<[jint; 6]> {
+    with_class(|env, class| {
         let array = env
             .call_static_method(
                 class,
@@ -85,16 +85,10 @@ fn call(which: Which, open: bool) -> Option<[jint; 9]> {
                 ],
             )?
             .l()?;
-        let mut v = [0 as jint; 9];
+        let mut v = [0 as jint; 6];
         env.get_int_array_region(JIntArray::from(array), 0, &mut v)?;
         Ok(v)
-    })?;
-    BOOK.with(|s| {
-        s.asked = out[1] as u32;
-        s.allowed = out[2] as u32;
-        s.refused = out[3] as u32;
-    });
-    Some(out)
+    })
 }
 
 fn look(which: Which) -> Look<UsbFs> {
@@ -102,7 +96,7 @@ fn look(which: Which) -> Look<UsbFs> {
         Some([NONE, ..]) => Look::None,
         Some([ASKING, ..]) => Look::Asking,
         Some([REFUSED, ..]) => Look::Refused,
-        Some([ALLOWED, _, _, _, fd, product, interface, ep_in, ep_out]) if fd >= 0 => {
+        Some([ALLOWED, fd, product, interface, ep_in, ep_out]) if fd >= 0 => {
             // SAFETY: Kotlin detached this descriptor for us; nothing else closes it.
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
             Look::Open(
@@ -227,9 +221,22 @@ pub fn ask(which: Which) -> &'static str {
     }
 }
 
-pub fn portal_here() -> bool {
-    with_class(|env, class| env.call_static_method(class, "portalHere", "()Z", &[])?.z())
-        .unwrap_or(false)
+/// What Kotlin knows now, for [`pad_usb_state`]: the answers so far, and a Portal's controller.
+pub fn look_again() {
+    let about = with_class(|env, class| {
+        let array = env.call_static_method(class, "about", "()[I", &[])?.l()?;
+        let mut v = [0 as jint; 4];
+        env.get_int_array_region(JIntArray::from(array), 0, &mut v)?;
+        Ok(v)
+    });
+    if let Some([portal, asked, allowed, refused]) = about {
+        BOOK.with(|s| {
+            s.portal_here = portal != 0;
+            s.asked = asked as u32;
+            s.allowed = allowed as u32;
+            s.refused = refused as u32;
+        });
+    }
 }
 
 fn wait_given_back() {

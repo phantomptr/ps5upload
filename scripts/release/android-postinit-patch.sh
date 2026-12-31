@@ -4095,17 +4095,20 @@ object PadUsb {
     }
   }
 
-  /** Android lists a PlayStation Portal's own controller, whether or not the app may use it. */
+  /** [1 when Android lists a PlayStation Portal's own controller (the app need not be allowed it),
+   *  asked, allowed, refused]. */
   @JvmStatic
-  fun portalHere(): Boolean {
-    val manager = synchronized(lock) { app }?.getSystemService(Context.USB_SERVICE) as? UsbManager
-    return manager != null && find(manager) { it == PORTAL } != null
+  fun about(): IntArray {
+    synchronized(lock) {
+      val manager = app?.getSystemService(Context.USB_SERVICE) as? UsbManager
+      val portal = manager != null && find(manager) { it == PORTAL } != null
+      return intArrayOf(if (portal) 1 else 0, asked, allowed, refused)
+    }
   }
 
   /**
    * The controller to use: asks for it when Android has not allowed it yet, and with `open` opens
-   * it. [answer, asked, allowed, refused, fd, product, interface, endpoint in, endpoint out]; the
-   * descriptor is the caller's.
+   * it. [answer, fd, product, interface, endpoint in, endpoint out]; the descriptor is the caller's.
    */
   @JvmStatic
   fun open(dualsense: Boolean, portal: Boolean, open: Boolean): IntArray {
@@ -4146,8 +4149,8 @@ object PadUsb {
   }
 
   private fun answer(what: Int, vararg more: Int): IntArray {
-    val out = intArrayOf(what, asked, allowed, refused, -1, 0, 0, 0, 0)
-    more.copyInto(out, 4)
+    val out = intArrayOf(what, -1, 0, 0, 0, 0)
+    more.copyInto(out, 1)
     return out
   }
 

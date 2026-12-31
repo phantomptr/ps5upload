@@ -628,6 +628,15 @@ pub fn take_pause(transport: Transport) -> Option<Vec<u8>> {
     report
 }
 
+/// The triggers free and the motors stopped, for a pad left with effects nobody remembers (the
+/// app's process ended while it had it, pad_usb.rs).
+pub fn all_off(transport: Transport) -> Vec<u8> {
+    let mut st = [0u8; STATE_LEN];
+    put_triggers(&mut st, TRIGGER_OFF, TRIGGER_OFF, 0);
+    put_rumble(&mut st, 0, 0);
+    wrap(transport, &st)
+}
+
 /// What undoes the effects a pad was left with; None when there is nothing to undo.
 fn let_go_report(e: &Effects, transport: Transport) -> Option<Vec<u8>> {
     if !e.engaged && !e.rumble_on && !e.light_on && !e.player_on {

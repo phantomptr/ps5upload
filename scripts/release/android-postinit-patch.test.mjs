@@ -338,6 +338,7 @@ test("a DualSense on USB is asked for, opened for Rust alone and given back as t
       assert.ok(rust.includes(`fn Java_com_phantomptr_ps5upload_PadUsb_${f}(`), f);
     }
     assert.ok(rust.includes('"(ZZZ)[I"') && usb.includes("fun open(dualsense: Boolean, portal: Boolean, open: Boolean): IntArray"));
+    assert.ok(rust.includes('"about", "()[I"') && usb.includes("fun about(): IntArray"));
     for (const [name, value] of [["NONE", 0], ["ASKING", 1], ["REFUSED", 2], ["ALLOWED", 4]]) {
       assert.ok(usb.includes(`const val ${name} = ${value}\n`) && rust.includes(`const ${name}: jint = ${value};`), name);
     }

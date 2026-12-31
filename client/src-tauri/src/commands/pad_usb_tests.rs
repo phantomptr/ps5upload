@@ -449,10 +449,12 @@ fn a_controller_left_without_a_driver_is_healed_and_no_other_is_touched() {
         assert!(!heal(&c.usb, &c.book));
         assert_eq!(*c.usb.driver.borrow(), Some(theirs));
     }
-    assert_eq!(c.count("connect"), 0);
+    assert!(c.log.borrow().is_empty(), "{:?}", c.log);
     *c.usb.driver.borrow_mut() = None;
     assert!(heal(&c.usb, &c.book));
     assert_eq!(*c.usb.driver.borrow(), Some("usbhid"));
+    // The triggers a game left stiff are free before the system has it.
+    assert_eq!(*c.log.borrow(), ["take", "write off", "release", "connect"]);
     assert_eq!(c.book.read().healed, 1);
 }
 

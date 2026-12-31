@@ -331,11 +331,22 @@ fn has_driver_again(port: &impl Port, book: &Book) -> bool {
     matches!(port.driver(), Ok(Some(_)))
 }
 
-/// A controller with no driver at all: the app had it and its process ended. Give it back. One the
-/// system or another app has is left alone. True when it was given back now.
+/// A controller with no driver at all: the app had it and its process ended. Let its triggers go (a
+/// game may have left them stiff) and give it back. One the system or another app has is left
+/// alone. True when it was given back now.
 pub fn heal(port: &impl Port, book: &Book) -> bool {
     if !matches!(port.driver(), Ok(None)) {
         return false;
+    }
+    if let Err(e) = port.take() {
+        book.failed("heal", &e);
+    } else {
+        if let Err(e) = port.write(&pad_dualsense::all_off(Transport::Usb)) {
+            book.failed("let_go", &e);
+        }
+        if let Err(e) = port.release() {
+            book.failed("release", &e);
+        }
     }
     let back = has_driver_again(port, book);
     if back {
@@ -677,9 +688,9 @@ pub fn pad_usb_set(app: tauri::AppHandle, on: bool, dualsense: bool, portal: boo
 /// Where the app stands with the controller, for a bug report.
 #[tauri::command]
 pub fn pad_usb_state() -> UsbPadState {
+    #[cfg(target_os = "android")]
+    android::look_again();
     UsbPadState {
-        #[cfg(target_os = "android")]
-        portal_here: android::portal_here(),
         effects: pad_dualsense::stats(),
         ..BOOK.read()
     }
