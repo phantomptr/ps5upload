@@ -114,6 +114,14 @@ describe("helper log collection", () => {
     expect(payload_logs.map((f) => f.name)).toContain("ava1_ends.log");
   });
 
+  /* The installer daemon writes a log of its own on the PS5; no report held it until 14.0.21. */
+  it("takes the installer daemon's log and its earlier part", async () => {
+    const reads = consoleWith({ "/data/ps5upload": ["installer.log", "installer.log.old"] });
+    const { payload_logs } = await buildPs5Snapshot({ redact: true });
+    expect(reads).toContain("/data/ps5upload/installer.log");
+    expect(payload_logs.map((f) => f.name)).toEqual(expect.arrayContaining(["installer.log", "installer_old.log"]));
+  });
+
   /* Reads go through the engine's ranged fs.read (48 KiB pages joined behind one call), capped
    * at 256 KiB. A log longer than the cap is read from its END with an offset. */
   it("bundle_reads_logs_through_fs_read_pages: a short log from 0, a long one as its tail", async () => {

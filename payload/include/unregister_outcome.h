@@ -115,7 +115,8 @@ typedef struct {
     int appdb_icon_visible; /* app.db has a visible icon row: a home-screen tile */
     int package;     /* a package install's app.pkg is still on a drive (#1319): in no list, yet
                       * the game's whole size. A folder registration has none, unless
-                      * the same game was installed from a package as well (#1416). */
+                      * the same game was installed from a package as well (#1416); a
+                      * ShadowMount+ title can have one too. */
 } unregister_presence_t;
 
 static const char *const UNREGISTER_APP_ROOTS[] = {
@@ -137,17 +138,130 @@ static inline int unregister_still_present(const unregister_presence_t *p) {
     return unregister_still_listed(p) || (p->appdb_known && p->appdb_icon_visible) || p->package;
 }
 
-/* Whether this uninstall is judged by the package too: every one but ShadowMount+'s titles. Our
- * mount.lnk is no proof that there is none (#1416): it can be left from a folder registration of a
- * game that was installed from a package later. Such an uninstall took the icon away and called
- * itself done, and the package kept the game's whole size. */
-static inline int unregister_checks_package(const unregister_outcome_t *o) { return !o->smp; }
+/* Whether this uninstall is judged by the package too: every one. Our mount.lnk is no proof that
+ * there is none (#1416): it can be left from a folder registration of a game that was installed
+ * from a package later. Such an uninstall took the icon away and called itself done, and the
+ * package kept the game's whole size.
+ *
+ * A ShadowMount+ title is judged by it as well. Its mounts and links are that tool's and are never
+ * touched, but looking for a package touches nothing, and one Sony did not take away is still the
+ * game's whole size on a drive: the outcome says so (still_present) instead of calling the title
+ * gone. Before, such a title was not looked at at all. */
+static inline int unregister_checks_package(const unregister_outcome_t *o) {
+    (void)o;
+    return 1;
+}
+
+/* What the looks at a package that is still on a drive have seen, one look after another: whether
+ * Sony is taking it away right now. A removal that runs makes the file smaller (its size, or what
+ * it takes on the drive) or empties its folder; a file nobody is removing stays as it is. */
+typedef struct {
+    int seen;        /* a look found the package */
+    uint64_t bytes;  /* its size at the last look that found it */
+    uint64_t blocks; /* and what it took on the drive (st_blocks) */
+    long entries;    /* entries in its folder then; -1 when the folder could not be read */
+    int going;       /* since an earlier look it got smaller, or its folder emptier: for good */
+} unregister_watch_t;
+
+static inline void unregister_watch_look(unregister_watch_t *w, uint64_t bytes, uint64_t blocks,
+                                         long entries) {
+    if (w->seen) {
+        if (bytes < w->bytes || blocks < w->blocks) w->going = 1;
+        if (entries >= 0 && w->entries >= 0 && entries < w->entries) w->going = 1;
+    }
+    w->seen = 1;
+    w->bytes = bytes;
+    w->blocks = blocks;
+    w->entries = entries;
+}
 
 /* Whether Sony is asked once more while the package is still there: a title that was registered and
- * installed has two install records, and one uninstall takes one of them (measured for AppInstallAll
- * on 13.60, see sony_uninstall). Only when Sony accepted the first. */
-static inline int unregister_ask_again(const unregister_outcome_t *o, int package_left, int asked) {
-    return package_left && o->ours && o->api_called && o->sony_rc == 0 && asked < 2;
+ * installed has two install records, and one uninstall takes one of them (see sony_uninstall).
+ * Only when Sony accepted the first, and only where that was measured to be needed and can do no
+ * harm:
+ *   - `install_all`: registering goes through sceAppInstUtilAppInstallAll on this firmware (the
+ *     per-title call is not exported). The two records were measured there, on 13.60, where Sony's
+ *     uninstall had also removed a title before it returned. On firmware with the per-title call
+ *     nothing of this was measured, and a large game takes minutes to go on 9.60: a second call
+ *     there would land while Sony is still deleting.
+ *   - `appdb_row`: app.db was read at this look and still has a row for the title, so Sony still
+ *     has a record to take. With none left the call could only fail; when app.db could not be read
+ *     nothing is known, and nothing is asked.
+ *   - `watch`: no look has found the package smaller or its folder emptier than the look before.
+ *     A package that is going is not asked about again, ever. */
+typedef enum {
+    UNREGISTER_ASK_YES = 0,     /* ask */
+    UNREGISTER_ASK_GONE,        /* the package is not on a drive: nothing to ask for */
+    UNREGISTER_ASK_NOT_TAKEN,   /* not a title of ours whose uninstall Sony accepted */
+    UNREGISTER_ASK_TWICE,       /* asked twice already */
+    UNREGISTER_ASK_PER_TITLE,   /* not `install_all`: this firmware registers with the per-title call */
+    UNREGISTER_ASK_NO_ROW,      /* not `appdb_row`: no row left in app.db, or app.db not read */
+    UNREGISTER_ASK_NOT_WATCHED, /* the package was not looked at yet */
+    UNREGISTER_ASK_GOING,       /* `watch`: the package was seen going */
+} unregister_ask_t;
+
+/* The rule above with its reason, which the helper's log is told once per uninstall. */
+static inline unregister_ask_t unregister_ask_why(const unregister_outcome_t *o, int package_left, int asked,
+                                                  int install_all, int appdb_row,
+                                                  const unregister_watch_t *watch) {
+    if (!package_left) return UNREGISTER_ASK_GONE;
+    if (!o->ours || !o->api_called || o->sony_rc != 0) return UNREGISTER_ASK_NOT_TAKEN;
+    if (asked >= 2) return UNREGISTER_ASK_TWICE;
+    if (!install_all) return UNREGISTER_ASK_PER_TITLE;
+    if (!appdb_row) return UNREGISTER_ASK_NO_ROW;
+    if (!watch || !watch->seen) return UNREGISTER_ASK_NOT_WATCHED;
+    if (watch->going) return UNREGISTER_ASK_GOING;
+    return UNREGISTER_ASK_YES;
+}
+
+static inline int unregister_ask_again(const unregister_outcome_t *o, int package_left, int asked,
+                                       int install_all, int appdb_row, const unregister_watch_t *watch) {
+    return unregister_ask_why(o, package_left, asked, install_all, appdb_row, watch) == UNREGISTER_ASK_YES;
+}
+
+/* The reason in words, for that line. */
+static inline const char *unregister_ask_text(unregister_ask_t why) {
+    switch (why) {
+    case UNREGISTER_ASK_YES:
+        return "the wait was over before the sixth look";
+    case UNREGISTER_ASK_GONE:
+        return "the package was gone";
+    case UNREGISTER_ASK_NOT_TAKEN:
+        return "not a title of ours whose uninstall Sony accepted";
+    case UNREGISTER_ASK_TWICE:
+        return "asked twice already";
+    case UNREGISTER_ASK_PER_TITLE:
+        return "this firmware registers with the per-title call, where one ask was never measured to leave a package";
+    case UNREGISTER_ASK_NO_ROW:
+        return "no row for the title left in app.db, or app.db not read";
+    case UNREGISTER_ASK_NOT_WATCHED:
+        return "the package was not looked at yet";
+    case UNREGISTER_ASK_GOING:
+        return "the package was getting smaller, Sony is still removing it";
+    }
+    return "unknown";
+}
+
+/* The one line about an uninstall's second ask, into `out` (cut to `cap`, always terminated; the
+ * length it has). `asked`: how often Sony was asked (1 or 2). `why`: the rule's last answer while
+ * it was not asked again. `looks` and `waited_ms`: how often and how long the title was looked for.
+ * Only the title's id is named, never a path. */
+static inline int unregister_ask_line(char *out, size_t cap, const char *title_id, int asked, unregister_ask_t why,
+                                      const unregister_presence_t *seen, int checked_package, int looks,
+                                      long long waited_ms) {
+    int k;
+    if (!out || !cap) return 0;
+    k = snprintf(out, cap, "[register] uninstall %s: second ask %s%s%s; package %s, app.db row %s, after %d look%s in %lld ms",
+                 title_id, asked >= 2 ? "made" : "not made (", asked >= 2 ? "" : unregister_ask_text(why),
+                 asked >= 2 ? "" : ")",
+                 !checked_package ? "not looked for" : seen->package ? "still on a drive" : "gone",
+                 !seen->appdb_known ? "not read" : seen->appdb_row ? "there" : "gone", looks, looks == 1 ? "" : "s",
+                 waited_ms);
+    if (k < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)k >= cap ? (int)cap - 1 : k;
 }
 
 /* How long the title is given to go after Sony accepted: UNREGISTER_SETTLE_POLLS looks half a
@@ -158,7 +272,7 @@ static inline int unregister_ask_again(const unregister_outcome_t *o, int packag
 #define UNREGISTER_SETTLE_STEP_MS 500
 #define UNREGISTER_PACKAGE_WAIT_MS 20000
 /* Looks (half a second each) before that second question: a removal that works is mostly over by
- * then, and one that still runs has nothing left for the second call to take. */
+ * then, and one that still runs has shown itself in the looks (unregister_watch_t). */
 #define UNREGISTER_ASK_AGAIN_LOOKS 6
 
 /* Whether to look again. `looks`: how many looks after the first were made; `waited_ms`: since then. */

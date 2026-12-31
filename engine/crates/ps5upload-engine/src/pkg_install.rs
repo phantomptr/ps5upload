@@ -77,6 +77,27 @@ impl RemotePkg {
         }
     }
 
+    /// [`Self::read_range`] for a caller that reads one range after another (a response body, a
+    /// megabyte at a time): a package that lies in an archive keeps the volume it read last open
+    /// in `open`, as a package on this computer keeps its part file
+    /// ([`read_split_range_keeping`]). Every other source has no file here to keep.
+    pub fn read_range_keeping(
+        &self,
+        start: u64,
+        end: u64,
+        open: &mut Option<(usize, std::fs::File)>,
+    ) -> std::io::Result<Vec<u8>> {
+        match self {
+            RemotePkg::InArchive(s) => s.read_range_keeping(start, end, open),
+            RemotePkg::Renamed { inner, patches } => {
+                let mut bytes = inner.read_range_keeping(start, end, open)?;
+                ps5upload_fpkg::pkg_name::overlay(&mut bytes, start, patches);
+                Ok(bytes)
+            }
+            _ => self.read_range(start, end),
+        }
+    }
+
     /// `inner` (`size` bytes), served with `name` in it. Blocking: it reads the package's
     /// container twice, to plan the change and to check it. With it, its fingerprint: the new name
     /// is in the part of the package that is sampled, so the original's would never match the copy
@@ -4608,7 +4629,7 @@ fn read_split_range(s: &InstallSession, start: u64, end: u64) -> std::io::Result
 /// [`read_split_range`] for a caller that reads one range after another (a response body, a
 /// megabyte at a time): the part file it read last stays open in `open`. Opening the file anew
 /// for every megabyte cost a 100 GB install a hundred thousand opens, each of which a virus
-/// scanner on Windows looks at.
+/// scanner on Windows looks at. The same goes for the volume of an archive a package lies in.
 fn read_split_range_keeping(
     s: &InstallSession,
     start: u64,
@@ -4620,7 +4641,7 @@ fn read_split_range_keeping(
     // cache). Everything downstream — 206/Content-Range, the transfer
     // coverage map, cancel — is identical to a local stream install.
     if let Some(remote) = &s.remote {
-        let bytes = remote.read_range(start, end)?;
+        let bytes = remote.read_range_keeping(start, end, open)?;
         // Overlap the NEXT window's origin fetch with serving this one. Without
         // it the proxy only ever pulls as fast as the console consumes, because
         // every window is faulted in on demand and the console blocks while it

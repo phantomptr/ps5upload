@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::super::RemoteError;
 use super::account::{cloud, query, ranged, Account, Reply, Request, Verdict};
-use super::{rfc3339, Drive, Item, OpenItem, Service};
+use super::{rfc3339, Drive, Item, OpenItem};
 
 pub(crate) struct Google;
 
@@ -80,9 +80,9 @@ impl Drive for Google {
             }
             let url = format!("{}/files?{}", a.ends.api, query(&ask));
             let body = a
-                .api(Request::get(url))
+                .api(Request::get(url).doing("list"))
                 .await?
-                .list(Service::Google, "files")?;
+                .list(a, "files")?;
             for f in body["files"].as_array().into_iter().flatten() {
                 let name = f["name"].as_str().unwrap_or("");
                 if f["mimeType"] == SHORTCUT {
@@ -115,14 +115,7 @@ impl Drive for Google {
             let req = Request::get(String::new()).bytes(offset, len, arrived);
             reply = a.direct(to, req).await?;
         }
-        ranged(
-            Service::Google,
-            &file.item.name,
-            file.item.size,
-            offset,
-            len,
-            reply,
-        )
+        ranged(a, &file.item.name, file.item.size, offset, len, reply)
     }
 
     async fn whose(&self, a: &Account) -> Result<Option<String>, RemoteError> {
@@ -132,7 +125,8 @@ impl Drive for Google {
             a.ends.api,
             query(&[("fields", "user(emailAddress,displayName)")])
         );
-        let user = a.api(Request::get(url)).await?.json()["user"].take();
+        let about = a.api(Request::get(url).doing("account")).await?;
+        let user = about.json()["user"].take();
         Ok(["emailAddress", "displayName"]
             .iter()
             .find_map(|k| user[*k].as_str().map(str::to_string)))
@@ -215,7 +209,7 @@ async fn follow(a: &Account, f: &Value, name: &str) -> Result<Option<Item>, Remo
         a.ends.api,
         query(&[("fields", FILE_FIELDS), ("supportsAllDrives", "true")])
     );
-    match a.api(Request::get(url)).await {
+    match a.api(Request::get(url).doing("find")).await {
         Ok(r) => Ok(item(&r.json(), name)),
         Err(RemoteError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),

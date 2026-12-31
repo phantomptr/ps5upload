@@ -4,6 +4,7 @@
 
 import { consoleAddr } from "../lib/addr";
 import { ENGINE_TIMEOUT_MS, engineFetch } from "../lib/engineFetch";
+import { usePkgStorageStore } from "../lib/pkgStorage";
 import { getEngineUrl } from "../state/engine";
 
 export type ArchiveLinkStatus =
@@ -54,7 +55,8 @@ export interface ArchiveLinkList {
   units: ArchiveUnit[];
 }
 
-/** An engine from before the route. */
+/** An engine from before the routes: it answers 404 for them, as for any route it does not have
+ *  (since 11.1.0 with the code `not_found`). A list that is gone has a code of its own. */
 export class NoArchiveLinks extends Error {}
 
 async function ask(path: string, body?: unknown): Promise<unknown> {
@@ -66,8 +68,9 @@ async function ask(path: string, body?: unknown): Promise<unknown> {
   });
   const answer = (await res.json().catch(() => null)) as { error?: string; code?: string } | null;
   if (res.ok) return answer;
-  if (res.status === 404 && answer?.code !== "not_found") throw new NoArchiveLinks(`HTTP ${res.status}`);
-  throw new Error(answer?.error || `HTTP ${res.status}`);
+  const said = answer?.error || `HTTP ${res.status}`;
+  if (res.status === 404 && answer?.code !== "no_such_list") throw new NoArchiveLinks(said);
+  throw new Error(said);
 }
 
 export const archiveLinksApi = {
@@ -75,11 +78,25 @@ export const archiveLinksApi = {
     const answer = (await ask("")) as { lists?: ArchiveLinkList[] } | null;
     return answer?.lists ?? [];
   },
-  add: (host: string, links: string[], opts: { install: boolean; insecureTls: boolean }) =>
-    ask("", { console: consoleAddr(host), links, install: opts.install, insecure_tls: opts.insecureTls }),
+  /** `drive`: the drive of the PS5 that archives are unpacked to. Left out, it is the one this
+   *  console keeps its package copies on (Volumes, "Store package copies here"), and without one
+   *  internal storage. The engine uses internal storage while that drive is not there. */
+  add: (host: string, links: string[], opts: { install: boolean; insecureTls: boolean; drive?: string | null }) => {
+    const drive = opts.drive === undefined ? usePkgStorageStore.getState().defaultFor(host) : opts.drive;
+    return ask("", {
+      console: consoleAddr(host),
+      links,
+      install: opts.install,
+      insecure_tls: opts.insecureTls,
+      ...(drive ? { drive } : {}),
+    });
+  },
   /** One entry of the list, or all of it. */
   cancel: (list: string, item?: string) => ask(`/${list}/cancel`, { item }),
   retry: (list: string, item?: string) => ask(`/${list}/retry`, { item }),
-  password: (list: string, password: string) => ask(`/${list}/password`, { password }),
+  /** `remember`: the engine also saves the password with the archive passwords (unless the
+   *  archive refuses it), and tries it by itself the next time one is needed. */
+  password: (list: string, password: string, remember = false) =>
+    ask(`/${list}/password`, { password, ...(remember ? { remember: true } : {}) }),
   remove: (list: string) => ask(`/${list}/remove`, {}),
 };

@@ -945,6 +945,620 @@ static int play_time_json(char *buf, size_t cap, size_t *written) {
     return 0;
 }
 
+/* ── play sessions ───────────────────────────────────────────────────── */
+
+/*
+ * The system logger's finished game sessions one by one (#1433): what play_time adds up, with the
+ * day each ended, its seconds in front and who played. Read-only, the same database opened the same
+ * way, no Sony call. What the log says is passed on as text: the row's created_date (when the session
+ * ended) and the document's appSessionId (which looks like its start). Their form was reported from one
+ * console and not measured on ours, so nothing here reads a date out of them; the engine does.
+ *
+ * Asked as a query's name, so the management handler stays as it is:
+ *   play_sessions                    the newest page
+ *   play_sessions:<before>           the rows below row <before> (the last reply's "next")
+ *   play_sessions:<before>:<limit>   the same, looking at <limit> rows at most; <before> 0: the newest
+ * An older helper answers "unknown query" to all of them.
+ *
+ * {"sessions":[{"title_id":"PPSA01234","created_date":"..","app_session_id":"..","fg_seconds":N,
+ *               "users":["..",..]}, ...],
+ *  "next":R,"more":bool,"not_games":N,"unreadable":N,"has_date":bool,"user_columns":N,
+ *  "source":"sl2_log"}
+ *
+ * Newest first, a page at a time: a session is listed whole or waits for the next page ("more", which
+ * starts below row "next"), so a log of thousands of rows is never cut in silence. Rows that are no
+ * game's session are counted and not listed: the system's own apps and dialogs and ids that are no
+ * title id ("not_games", the NPXS rule of the watcher above), and rows whose document is no session's
+ * ("unreadable"). "has_date" and "user_columns" say which of created_date and user_id0 to user_id3 the
+ * table has; without them a session has no day and no users.
+ */
+#define SESSIONS_EVENT "ApplicationSessionEndBi"
+#define SESSIONS_PAGE_ROWS 1000      /* rows looked at for one page, at most */
+#define SESSIONS_DOC_MAX (16 * 1024) /* a longer document is not a session's */
+#define SESSIONS_DEPTH_MAX 16
+#define SESSIONS_DATE_MAX 40         /* a longer created_date is not a date */
+#define SESSIONS_USER_MAX 20
+#define SESSIONS_ROW_MAX 512         /* one session as JSON: 13+9, 18+2*40, 20+20, 15+19, 10+4*23, 2 */
+#define SESSIONS_TAIL_RESERVE 192    /* the reply's end: 143 bytes at most */
+#define SESSIONS_MIN_CAP 1024        /* the start, one session and the end always fit */
+
+typedef struct {
+    char tid[10];              /* appTitleId when it is a title id, else "" */
+    char sid[24];              /* appSessionId when it is a number, else "" */
+    long long fg;              /* totalFgTime in whole seconds; 0 when there is none that can be real */
+    int tid_at, sid_at, fg_at; /* how deep each was found (1: the document's own keys); 0: not there */
+} session_doc_t;
+
+enum { SK_NONE = 0, SK_TITLE, SK_SESSION, SK_FG };
+
+static int session_key(const char *s, size_t n) {
+    if (n == 10 && strncmp(s, "appTitleId", 10) == 0) return SK_TITLE;
+    if (n == 12 && strncmp(s, "appSessionId", 12) == 0) return SK_SESSION;
+    if (n == 11 && strncmp(s, "totalFgTime", 11) == 0) return SK_FG;
+    return SK_NONE;
+}
+
+static int session_digit(char c) { return c >= '0' && c <= '9'; }
+
+/* The quote that closes the text opened at doc[open] (its index), or 0 when it never closes or a raw
+ * control character is in it. *plain: no backslash in it, so the bytes between the quotes are the
+ * text itself. */
+static size_t session_text_end(const char *doc, size_t len, size_t open, int *plain) {
+    *plain = 1;
+    for (size_t i = open + 1; i < len; i++) {
+        unsigned char c = (unsigned char)doc[i];
+        if (c == '"') return i;
+        if (c < 0x20) return 0;
+        if (c == '\\') {
+            *plain = 0;
+            i++; /* whatever is escaped is not a closing quote */
+        }
+    }
+    return 0;
+}
+
+/* 1 when the `n` bytes at `s` are a JSON number, true, false or null. */
+static int session_scalar_ok(const char *s, size_t n) {
+    size_t i = 0, digits;
+    if ((n == 4 && (strncmp(s, "true", 4) == 0 || strncmp(s, "null", 4) == 0)) ||
+        (n == 5 && strncmp(s, "false", 5) == 0))
+        return 1;
+    if (i < n && s[i] == '-') i++;
+    for (digits = 0; i < n && session_digit(s[i]); i++) digits++;
+    if (!digits) return 0;
+    if (i < n && s[i] == '.') {
+        for (i++, digits = 0; i < n && session_digit(s[i]); i++) digits++;
+        if (!digits) return 0;
+    }
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '+' || s[i] == '-')) i++;
+        for (digits = 0; i < n && session_digit(s[i]); i++) digits++;
+        if (!digits) return 0;
+    }
+    return i == n;
+}
+
+/* The whole seconds of a JSON number: 0 for one below zero, with an exponent or longer than any real
+ * count of seconds. */
+static long long session_seconds(const char *s, size_t n) {
+    long long v = 0;
+    size_t i = 0;
+    for (; i < n && session_digit(s[i]); i++) {
+        if (i >= 15) return 0;
+        v = v * 10 + (s[i] - '0');
+    }
+    if (i == 0) return 0;
+    for (size_t j = i; j < n; j++)
+        if (s[j] == 'e' || s[j] == 'E') return 0;
+    return v;
+}
+
+/* `out` gets the `n` bytes at `s` when they are 1 to 20 digits, else "". */
+static void session_digits(char *out, size_t cap, const char *s, size_t n) {
+    out[0] = '\0';
+    if (n == 0 || n > 20 || n >= cap) return;
+    for (size_t i = 0; i < n; i++)
+        if (!session_digit(s[i])) return;
+    memcpy(out, s, n);
+    out[n] = '\0';
+}
+
+/* The value of `key`, found `depth` deep. The same key nearer the document's own level wins, so a
+ * record kept inside it (the session before, say) is never taken for the session. */
+static void session_take(session_doc_t *d, int key, int depth, const char *s, size_t n, int text, int plain) {
+    if (key == SK_TITLE && text && (!d->tid_at || depth < d->tid_at)) {
+        char t[10];
+        d->tid_at = depth;
+        d->tid[0] = '\0';
+        if (plain && n == 9) {
+            memcpy(t, s, 9);
+            t[9] = '\0';
+            if (app_info_title_id_valid(t)) memcpy(d->tid, t, sizeof(t));
+        }
+    } else if (key == SK_SESSION && (!d->sid_at || depth < d->sid_at)) {
+        d->sid_at = depth;
+        session_digits(d->sid, sizeof(d->sid), s, plain ? n : 0);
+    } else if (key == SK_FG && (!d->fg_at || depth < d->fg_at)) {
+        d->fg_at = depth;
+        d->fg = text ? 0 : playtime_sane(session_seconds(s, n)); /* a text is no count of seconds */
+    }
+}
+
+/*
+ * Reads one session's document without trusting it. The whole text is walked as JSON (texts with
+ * their escapes, objects and lists in order, at most SESSIONS_DEPTH_MAX deep), and only a text that
+ * a colon follows is a key: a key's name inside a text's value never matches, which a search for
+ * "appTitleId": in the document could not promise. Returns 0 and what it found, or -1 for a document
+ * that is not one whole JSON object, or is longer than a session's ever is.
+ */
+static int session_doc_read(const char *doc, session_doc_t *d) {
+    /* What may come next: a value; the first of an object or a list, or its end; a key; the colon
+     * after it; a comma or the end of what is open; nothing more. */
+    enum { W_VALUE, W_FIRST, W_KEY, W_COLON, W_AFTER, W_END };
+    char open[SESSIONS_DEPTH_MAX];
+    size_t len = 0, i = 0;
+    int depth = 0, want = W_VALUE, key = SK_NONE;
+
+    memset(d, 0, sizeof(*d));
+    while (len <= SESSIONS_DOC_MAX && doc[len]) len++;
+    if (len > SESSIONS_DOC_MAX) return -1;
+
+    while (i < len) {
+        char c = doc[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            i++;
+            continue;
+        }
+        if (want == W_END) return -1; /* something after the document */
+        if (want == W_COLON) {
+            if (c != ':') return -1;
+            i++;
+            want = W_VALUE;
+            continue;
+        }
+        if (want == W_AFTER || want == W_FIRST) {
+            const int in_object = open[depth - 1] == '{';
+            if (c == (in_object ? '}' : ']')) {
+                i++;
+                depth--;
+                want = depth ? W_AFTER : W_END;
+                continue;
+            }
+            if (want == W_AFTER) {
+                if (c != ',') return -1;
+                i++;
+                want = in_object ? W_KEY : W_VALUE;
+                continue;
+            }
+            want = in_object ? W_KEY : W_VALUE; /* its first one: read below */
+        }
+        if (want == W_KEY) {
+            int plain;
+            size_t end = c == '"' ? session_text_end(doc, len, i, &plain) : 0;
+            if (!end) return -1;
+            key = plain ? session_key(doc + i + 1, end - i - 1) : SK_NONE;
+            i = end + 1;
+            want = W_COLON;
+            continue;
+        }
+        /* A value. */
+        if (c == '{' || c == '[') {
+            if (depth >= SESSIONS_DEPTH_MAX) return -1;
+            open[depth++] = c;
+            key = SK_NONE; /* an object or a list is none of the three */
+            i++;
+            want = W_FIRST;
+            continue;
+        }
+        if (depth == 0) return -1; /* a session's document is an object */
+        if (c == '"') {
+            int plain;
+            size_t end = session_text_end(doc, len, i, &plain);
+            if (!end) return -1;
+            session_take(d, key, depth, doc + i + 1, end - i - 1, 1, plain);
+            i = end + 1;
+        } else {
+            size_t s = i;
+            while (i < len && doc[i] != ',' && doc[i] != '}' && doc[i] != ']' && doc[i] != ' ' &&
+                   doc[i] != '\t' && doc[i] != '\n' && doc[i] != '\r')
+                i++;
+            if (!session_scalar_ok(doc + s, i - s)) return -1;
+            session_take(d, key, depth, doc + s, i - s, 0, 1);
+        }
+        key = SK_NONE;
+        want = W_AFTER;
+    }
+    return want == W_END && open[0] == '{' ? 0 : -1;
+}
+
+/* Which of the columns a session is read from the log's table has. */
+typedef struct {
+    int has_log, has_event, has_date;
+    int users[4];
+    char names[256]; /* every column's name, for the helper's log */
+} sessions_cols_t;
+
+/* `out` gets `in` when it is short and plain enough to be a name, a date or a number (printable
+ * ASCII, at most `cap` - 1 bytes), else "". A quote or a backslash can be in it. */
+static void session_plain(const char *in, char *out, size_t cap) {
+    size_t n = 0;
+    out[0] = '\0';
+    if (!in) return;
+    for (; in[n]; n++) {
+        unsigned char c = (unsigned char)in[n];
+        if (n + 1 >= cap || c < 0x20 || c > 0x7e) return;
+    }
+    memcpy(out, in, n);
+    out[n] = '\0';
+}
+
+/* Adds `word` to the comma separated `list` while whole words fit. */
+static void session_list_add(char *list, size_t cap, const char *word, char sep) {
+    size_t at = strlen(list);
+    int k = snprintf(list + at, cap - at, "%s%s", at ? (sep == '|' ? "|" : ",") : "", word);
+    if (k < 0 || (size_t)k >= cap - at) list[at] = '\0';
+}
+
+static int sessions_col_row(void *ctx_, int ncol, const char *const *vals) {
+    sessions_cols_t *c = (sessions_cols_t *)ctx_;
+    char name[32];
+    if (ncol < 2 || !vals[1]) return 0;
+    if (strcasecmp(vals[1], "log") == 0) c->has_log = 1;
+    else if (strcasecmp(vals[1], "event_id") == 0) c->has_event = 1;
+    else if (strcasecmp(vals[1], "created_date") == 0) c->has_date = 1;
+    else if (strcasecmp(vals[1], "user_id0") == 0) c->users[0] = 1;
+    else if (strcasecmp(vals[1], "user_id1") == 0) c->users[1] = 1;
+    else if (strcasecmp(vals[1], "user_id2") == 0) c->users[2] = 1;
+    else if (strcasecmp(vals[1], "user_id3") == 0) c->users[3] = 1;
+    session_plain(vals[1], name, sizeof(name));
+    if (name[0] && !strchr(name, '"') && !strchr(name, '\\'))
+        session_list_add(c->names, sizeof(c->names), name, ',');
+    return 0;
+}
+
+/* 1 when a user column's value can be passed on: 1 to SESSIONS_USER_MAX letters, digits, '-' or '_'. */
+static int session_user_ok(const char *v) {
+    size_t n = 0;
+    for (; v[n]; n++) {
+        char c = v[n];
+        if (n >= SESSIONS_USER_MAX) return 0;
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_'))
+            return 0;
+    }
+    return n > 0;
+}
+
+/* One session as JSON into `out`, `date` and `users` as the row has them. Returns the bytes written, or
+ * -1 when they do not fit (they always do: every part has its bound). */
+static int session_json(char *out, size_t cap, const session_doc_t *d, const char *date,
+                        const char *const *users, int comma) {
+    char day[SESSIONS_DATE_MAX + 1], esc[2 * SESSIONS_DATE_MAX + 4];
+    session_plain(date, day, sizeof(day));
+    json_escape(day, esc, sizeof(esc));
+    int n = snprintf(out, cap,
+                     "%s{\"title_id\":\"%s\",\"created_date\":\"%s\",\"app_session_id\":\"%s\","
+                     "\"fg_seconds\":%lld,\"users\":[",
+                     comma ? "," : "", d->tid, esc, d->sid, d->fg);
+    if (n < 0 || (size_t)n >= cap) return -1;
+    for (int u = 0, listed = 0; u < 4; u++) {
+        if (!users[u] || !session_user_ok(users[u])) continue;
+        int k = snprintf(out + n, cap - (size_t)n, "%s\"%s\"", listed++ ? "," : "", users[u]);
+        if (k < 0 || (size_t)(n + k) >= cap) return -1;
+        n += k;
+    }
+    int k = snprintf(out + n, cap - (size_t)n, "]}");
+    if (k < 0 || (size_t)(n + k) >= cap) return -1;
+    return n + k;
+}
+
+/* The day a row's created_date names when it begins like one ("2026-09-11", also with slashes): 1 and
+ * the day in `out`, else 0. Reading any other form is the engine's work. */
+static int session_day(const char *date, char out[11]) {
+    static const char form[] = "dddd-dd-dd";
+    out[0] = '\0';
+    for (int i = 0; i < 10; i++) {
+        char c = date[i];
+        if (form[i] == 'd' ? !session_digit(c) : (c != '-' && c != '/')) return 0;
+    }
+    for (int i = 0; i < 10; i++) out[i] = form[i] == 'd' ? date[i] : '-';
+    out[10] = '\0';
+    return 1;
+}
+
+typedef struct {
+    char *buf;
+    size_t cap;
+    size_t n;        /* the reply so far */
+    int limit;       /* rows to look at */
+    int rows, listed, not_games, unreadable;
+    long long next;  /* the last row looked at */
+    int more;        /* rows wait below it */
+    /* For the helper's log, never for the reply: how many of the sessions listed have a day this file
+     * can read, the newest and the oldest of those days, a date as the log writes it (for its form),
+     * and how long a session id is. */
+    int with_day;
+    char newest[11], oldest[11];
+    char date[SESSIONS_DATE_MAX + 1];
+    int sid_digits;
+} sessions_page_t;
+
+/* A row of the page: rowid, log, created_date, user_id0 to user_id3 (NULL for a column the table has
+ * not). */
+static int sessions_row(void *ctx_, int ncol, const char *const *vals) {
+    sessions_page_t *pg = (sessions_page_t *)ctx_;
+    session_doc_t d;
+    if (ncol < 7 || !vals[0]) return 0;
+    if (pg->rows >= pg->limit) {
+        pg->more = 1; /* a full page: this row starts the next one */
+        return 1;
+    }
+    memset(&d, 0, sizeof(d));
+    const int read = vals[1] && session_doc_read(vals[1], &d) == 0 && d.tid_at;
+    if (read && d.tid[0] && strncmp(d.tid, "NPXS", 4) != 0) {
+        char one[SESSIONS_ROW_MAX], date[SESSIONS_DATE_MAX + 1], day[11];
+        int len = session_json(one, sizeof(one), &d, vals[2], vals + 3, pg->listed > 0);
+        if (len < 0) {
+            pg->unreadable++;
+        } else if (pg->n + (size_t)len + SESSIONS_TAIL_RESERVE > pg->cap) {
+            pg->more = 1; /* whole or not at all: it waits for the next page */
+            return 1;
+        } else {
+            memcpy(pg->buf + pg->n, one, (size_t)len);
+            pg->n += (size_t)len;
+            pg->listed++;
+            session_plain(vals[2], date, sizeof(date));
+            if (date[0] && !pg->date[0]) memcpy(pg->date, date, sizeof(date));
+            if (session_day(date, day)) {
+                if (pg->with_day++ == 0) memcpy(pg->newest, day, sizeof(day));
+                memcpy(pg->oldest, day, sizeof(day));
+            }
+            if (!pg->sid_digits) pg->sid_digits = (int)strlen(d.sid);
+        }
+    } else if (read) {
+        pg->not_games++;
+    } else {
+        pg->unreadable++;
+    }
+    pg->rows++;
+    pg->next = strtoll(vals[0], NULL, 10);
+    return 0;
+}
+
+/* The cursor after "play_sessions": nothing, ":<before>" or ":<before>:<limit>". Returns 0, or -1 when
+ * it is none of them. */
+static int sessions_cursor(const char *s, long long *before, int *limit) {
+    long long v = 0;
+    int digits = 0;
+    *before = 0;
+    *limit = SESSIONS_PAGE_ROWS;
+    if (*s == '\0') return 0;
+    if (*s++ != ':') return -1;
+    for (; session_digit(*s); s++) {
+        if (++digits > 18) return -1;
+        v = v * 10 + (*s - '0');
+    }
+    if (!digits) return -1;
+    *before = v;
+    if (*s == '\0') return 0;
+    if (*s++ != ':') return -1;
+    for (v = 0, digits = 0; session_digit(*s); s++) {
+        if (++digits > 4) return -1;
+        v = v * 10 + (*s - '0');
+    }
+    if (!digits || *s != '\0' || v < 1 || v > SESSIONS_PAGE_ROWS) return -1;
+    *limit = (int)v;
+    return 0;
+}
+
+/* ── what a bug report can say of a log we have not seen ──
+ *
+ * How far back a console's log reaches, and in which form it writes a day, is known from one report
+ * and one console of ours (#1433). So every page sent leaves a line in the helper's log (stderr.log,
+ * which a bug report copies): counts, the days it reaches from and to, and the FORM of a date. Never a
+ * game, a user or a time of day. */
+
+/* A date's form and nothing of what it says: every digit as a 9 and every letter as an a (T and Z,
+ * which a date is written with, stay), the signs between them as they are
+ * ("9999-99-99 99:99:99.999"). */
+static void session_form(const char *date, char *out, size_t cap) {
+    size_t n = 0;
+    for (; date[n] && n + 1 < cap; n++) {
+        char c = date[n];
+        if (session_digit(c)) c = '9';
+        else if (c == '"' || c == '\\') c = '?';
+        else if (((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && c != 'T' && c != 'Z') c = 'a';
+        out[n] = c;
+    }
+    out[n] = '\0';
+}
+
+static atomic_int g_sessions_page; /* pages sent since a reading began at the newest row */
+
+static void sessions_page_line(char *out, size_t cap, const sessions_page_t *pg, const sessions_cols_t *cols,
+                               int page, int from_newest) {
+    char form[SESSIONS_DATE_MAX + 1];
+    const char *none = pg->listed ? "?" : "none";
+    session_form(pg->date, form, sizeof(form));
+    snprintf(out, cap,
+             "[activity] play sessions: page %d%s: %d rows read, %d listed (%d with a day), %d no games, "
+             "%d unreadable, %s; days %s to %s; date like \"%s\", session id of %d digits, %d user columns",
+             page, from_newest ? " (from the newest)" : "", pg->rows, pg->listed, pg->with_day,
+             pg->not_games, pg->unreadable, pg->more ? "more below" : "the log ends here",
+             pg->with_day ? pg->oldest : none, pg->with_day ? pg->newest : none,
+             cols->has_date ? form : "(no such column)", pg->sid_digits,
+             cols->users[0] + cols->users[1] + cols->users[2] + cols->users[3]);
+}
+
+typedef struct {
+    char text[256];
+    int found; /* the settings row was read; among the names: there is an event_id column */
+} sessions_words_t;
+
+/* The settings row's values, '|' between them: plain short ones as they are, "-" for none, "?" for
+ * the rest. */
+static int sessions_values_row(void *ctx_, int ncol, const char *const *vals) {
+    sessions_words_t *w = (sessions_words_t *)ctx_;
+    for (int i = 0; i < ncol && i < 12; i++) {
+        char v[32];
+        session_plain(vals[i], v, sizeof(v));
+        if (strchr(v, '"') || strchr(v, '\\') || strchr(v, '|')) v[0] = '\0';
+        session_list_add(w->text, sizeof(w->text), !vals[i] ? "-" : v[0] ? v : "?", '|');
+    }
+    w->found = 1;
+    return 1; /* one row */
+}
+
+/* A column's name, of PRAGMA table_info. */
+static int sessions_names_row(void *ctx_, int ncol, const char *const *vals) {
+    sessions_words_t *w = (sessions_words_t *)ctx_;
+    char v[32];
+    if (ncol < 2 || !vals[1]) return 0;
+    session_plain(vals[1], v, sizeof(v));
+    if (v[0] && !strchr(v, '"') && !strchr(v, '\\')) session_list_add(w->text, sizeof(w->text), v, ',');
+    if (strcasecmp(vals[1], "event_id") == 0) w->found = 1;
+    return 0;
+}
+
+/* COUNT(*), MIN(rowid), MAX(rowid). */
+static int sessions_count_row(void *ctx_, int ncol, const char *const *vals) {
+    long long *v = (long long *)ctx_;
+    for (int i = 0; i < ncol && i < 3; i++) v[i] = vals[i] ? strtoll(vals[i], NULL, 10) : 0;
+    return 1;
+}
+
+/* What the log holds of this kind of row, and what its own table of settings says of it: a log at a
+ * limit named there has dropped older sessions (one console's was reported to keep 3,500 such rows
+ * at most). Counts, column names and the system's own settings only. */
+static void sessions_facts_line(char *out, size_t cap, const sessions_cols_t *cols) {
+    sessions_words_t names = {"", 0}, row = {"", 0};
+    long long count[3] = {-1, 0, 0};
+    char rows[96] = "rows not counted", at_limit[64] = "";
+
+    if (content_db_select_text(ACTIVITY_SL2_DB,
+                               "SELECT COUNT(*), MIN(rowid), MAX(rowid) FROM tbl_log WHERE event_id = '"
+                               SESSIONS_EVENT "'",
+                               1, count, sessions_count_row) > 0)
+        snprintf(rows, sizeof(rows), "%lld rows of this kind, row ids %lld to %lld", count[0], count[1],
+                 count[2]);
+    if (content_db_select_text(ACTIVITY_SL2_DB, "PRAGMA table_info(tbl_config)", 64, &names,
+                               sessions_names_row) > 0 &&
+        names.found)
+        (void)content_db_select_text(ACTIVITY_SL2_DB,
+                                     "SELECT * FROM tbl_config WHERE event_id = '" SESSIONS_EVENT "'", 1, &row,
+                                     sessions_values_row);
+    /* A number in the settings row that the count has reached is the limit, as far as this can tell. */
+    for (const char *p = row.text; count[0] >= 100 && p && *p; p = strchr(p, '|'), p = p ? p + 1 : p) {
+        char *end = NULL;
+        long long v = strtoll(p, &end, 10);
+        if (end != p && (*end == '|' || *end == '\0') && v >= 100 && count[0] >= v)
+            snprintf(at_limit, sizeof(at_limit), "; the rows have reached the %lld there", v);
+    }
+    snprintf(out, cap, "[activity] play sessions log: %s; columns %s; settings (%s): %s%s", rows,
+             cols->names[0] ? cols->names : "?", names.text[0] ? names.text : "not read",
+             row.found ? row.text : "none for this kind", at_limit);
+}
+
+#define SESSIONS_FACTS_EVERY_US (6LL * 3600 * 1000000)
+static _Atomic int64_t g_sessions_facts_us; /* when the line above was last written; 0: not yet */
+
+/* A page's line goes to the log unless it says what the last one said less than an hour ago: the engine
+ * looks at the newest rows with every play-time reading, and the same line each time would be a write
+ * to the console's drive for nothing. */
+#define SESSIONS_SAME_LINE_US (3600LL * 1000000)
+static pthread_mutex_t g_sessions_log_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_sessions_last_line[640]; /* under the lock, as the time below */
+static int64_t g_sessions_last_us;
+
+static void sessions_log(const char *line) {
+    const int64_t now = mono_us();
+    pthread_mutex_lock(&g_sessions_log_lock);
+    const int same = g_sessions_last_us != 0 && now - g_sessions_last_us < SESSIONS_SAME_LINE_US &&
+                     strcmp(line, g_sessions_last_line) == 0;
+    if (!same) {
+        snprintf(g_sessions_last_line, sizeof(g_sessions_last_line), "%s", line);
+        g_sessions_last_us = now ? now : 1;
+    }
+    pthread_mutex_unlock(&g_sessions_log_lock);
+    if (!same) fprintf(stderr, "%s\n", line);
+}
+
+static int play_sessions_json(const char *cursor, char *buf, size_t cap, size_t *written) {
+    static const char *const user_col[4] = {"user_id0", "user_id1", "user_id2", "user_id3"};
+    sessions_cols_t cols;
+    sessions_page_t pg;
+    char sql[320], below[48] = "", line[640];
+    long long before;
+    int limit;
+
+    if (cap < SESSIONS_MIN_CAP) return -1;
+    if (sessions_cursor(cursor, &before, &limit) != 0) return db_query_err(buf, cap, written, "bad cursor");
+
+    memset(&cols, 0, sizeof(cols));
+    if (content_db_select_text(ACTIVITY_SL2_DB, "PRAGMA table_info(tbl_log)", 64, &cols, sessions_col_row) < 0)
+        return db_query_err(buf, cap, written, "cannot read the system logger database");
+    if (!cols.has_log || !cols.has_event)
+        return db_query_err(buf, cap, written, "the system logger database has no session log");
+
+    /* Only this file's own names and a number go into the statement. */
+    if (before > 0) snprintf(below, sizeof(below), " AND rowid < %lld", before);
+    int k = snprintf(sql, sizeof(sql),
+                     "SELECT rowid, log, %s, %s, %s, %s, %s FROM tbl_log WHERE event_id = '" SESSIONS_EVENT
+                     "'%s ORDER BY rowid DESC",
+                     cols.has_date ? "created_date" : "NULL", cols.users[0] ? user_col[0] : "NULL",
+                     cols.users[1] ? user_col[1] : "NULL", cols.users[2] ? user_col[2] : "NULL",
+                     cols.users[3] ? user_col[3] : "NULL", below);
+    if (k < 0 || (size_t)k >= sizeof(sql)) return -1;
+
+    memset(&pg, 0, sizeof(pg));
+    pg.buf = buf;
+    pg.cap = cap;
+    pg.limit = limit;
+    pg.next = before;
+    pg.n = (size_t)snprintf(buf, cap, "{\"sessions\":[");
+    /* One row past the page, so "more" is known and not guessed. */
+    if (content_db_select_text(ACTIVITY_SL2_DB, sql, limit + 1, &pg, sessions_row) < 0)
+        return db_query_err(buf, cap, written, "cannot read the system logger database");
+    if (!pg.more) {
+        /* The walk ended. It ends the same way when a step fails (the logger writing, a damaged
+         * page), and the engine takes a page without "more" for the log's oldest rows: only a count
+         * says that none is left below. */
+        long long left[3] = {-1, 0, 0};
+        below[0] = '\0';
+        if (pg.next > 0) snprintf(below, sizeof(below), " AND rowid < %lld", pg.next);
+        k = snprintf(sql, sizeof(sql), "SELECT COUNT(*) FROM tbl_log WHERE event_id = '" SESSIONS_EVENT "'%s",
+                     below);
+        if (k < 0 || (size_t)k >= sizeof(sql) ||
+            content_db_select_text(ACTIVITY_SL2_DB, sql, 1, left, sessions_count_row) <= 0 || left[0] < 0 ||
+            (left[0] > 0 && pg.rows == 0))
+            return db_query_err(buf, cap, written, "cannot read the system logger database");
+        if (left[0] > 0) pg.more = 1; /* the next page goes on below the last row that was read */
+    }
+
+    int end = snprintf(buf + pg.n, cap - pg.n,
+                       "],\"next\":%lld,\"more\":%s,\"not_games\":%d,\"unreadable\":%d,\"has_date\":%s,"
+                       "\"user_columns\":%d,\"source\":\"sl2_log\"}",
+                       pg.next, pg.more ? "true" : "false", pg.not_games, pg.unreadable,
+                       cols.has_date ? "true" : "false",
+                       cols.users[0] + cols.users[1] + cols.users[2] + cols.users[3]);
+    if (end < 0 || pg.n + (size_t)end >= cap) return -1;
+    if (written) *written = pg.n + (size_t)end;
+
+    if (before == 0) atomic_store(&g_sessions_page, 0);
+    sessions_page_line(line, sizeof(line), &pg, &cols, atomic_fetch_add(&g_sessions_page, 1) + 1, before == 0);
+    sessions_log(line);
+    if (before == 0) {
+        /* The log's own numbers, now and then: three more reads of it, so not with every page. */
+        const int64_t now = mono_us(), last = atomic_load(&g_sessions_facts_us);
+        if (last == 0 || now - last >= SESSIONS_FACTS_EVERY_US) {
+            atomic_store(&g_sessions_facts_us, now ? now : 1);
+            sessions_facts_line(line, sizeof(line), &cols);
+            fprintf(stderr, "%s\n", line);
+        }
+    }
+    return 0;
+}
+
 int activity_db_query_json(const char *query, char *buf, size_t cap,
                            size_t *written) {
     if (!query || !buf || cap == 0) return -1;
@@ -952,5 +1566,7 @@ int activity_db_query_json(const char *query, char *buf, size_t cap,
         return recently_played_json(buf, cap, written);
     if (strcmp(query, "play_time") == 0)
         return play_time_json(buf, cap, written);
+    if (strncmp(query, "play_sessions", 13) == 0 && (query[13] == '\0' || query[13] == ':'))
+        return play_sessions_json(query + 13, buf, cap, written);
     return db_query_err(buf, cap, written, "unknown query");
 }

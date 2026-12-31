@@ -102,7 +102,7 @@ fn read_limits(
 
 /// Whether a read that the server sent on to `ip` may go there. `origin`: the addresses the
 /// connection's own server answered at; `near`: that server is on this computer or a private
-/// network itself.
+/// network itself, in every one of them.
 ///
 /// The server the person named is theirs to name. Where it sends a read on to is the server's
 /// choice: never this computer, the unspecified or a link-local address (where clouds answer with
@@ -111,8 +111,9 @@ fn read_limits(
 fn redirect_allowed(ip: std::net::IpAddr, origin: &[std::net::IpAddr], near: bool) -> bool {
     use std::net::IpAddr;
     let ip = ip.to_canonical();
-    // The same machine under another name.
-    if origin.iter().any(|o| o.to_canonical() == ip) {
+    // The same machine under another name: only of a server that is near. One on the internet
+    // can put this computer's address beside its own in its name's answer.
+    if near && origin.iter().any(|o| o.to_canonical() == ip) {
         return true;
     }
     match ip {
@@ -141,23 +142,68 @@ fn is_near(ip: std::net::IpAddr) -> bool {
     !redirect_allowed(ip, &[], false)
 }
 
-/// Name resolution for the reads, which follow redirects: every hop that leaves the connection's
-/// own server is held to [`redirect_allowed`]. At this level it also covers a name that resolves
-/// differently the second time.
+/// Where the connection's own server was when its name was first looked up.
+#[derive(Debug, Default)]
+struct Origin {
+    first: Vec<std::net::IpAddr>,
+    looked: bool,
+    /// Hosts a refusal was already written to the log for.
+    said: Vec<String>,
+}
+
+impl Origin {
+    /// On this computer or a private network, in every address it has.
+    fn near(&self) -> bool {
+        !self.first.is_empty() && self.first.iter().all(|ip| is_near(*ip))
+    }
+
+    /// Whether a connection may go to `ip`. `own`: it is for the saved server itself (its host and
+    /// its port); anything else is a hop the server chose, also its own name on another port.
+    /// `left_home`: this read already went through a server on the internet, so nothing on this
+    /// computer or the home network may follow, whoever sent it there (net_scope.h, the same rule).
+    fn allows(&self, ip: std::net::IpAddr, own: bool, left_home: bool) -> bool {
+        if left_home && is_near(ip) {
+            return false;
+        }
+        let near = self.near();
+        if !own {
+            return redirect_allowed(ip, &self.first, near);
+        }
+        // Its own name says where the server is, but only once. An address on this computer or
+        // the home network that it did not have at first is its DNS saying so later, which anyone
+        // who runs that name can do.
+        let ip = ip.to_canonical();
+        near || !is_near(ip) || self.first.iter().any(|o| o.to_canonical() == ip)
+    }
+}
+
+thread_local! {
+    /// The read this thread is making was sent through a server on the internet. ureq makes every
+    /// hop of a call on the calling thread and asks the resolver for each, a kept connection too.
+    static LEFT_HOME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+const REFUSED_HOP: &str =
+    "the server sent this read on to an address on this computer or the home \
+                           network, which is not followed";
+
+/// Name resolution for the reads, which follow redirects: every hop is held to [`Origin::allows`].
+/// At this level it also covers a name that resolves differently the second time.
 #[derive(Debug)]
 struct RedirectGuard {
     inner: ureq::unversioned::resolver::DefaultResolver,
-    /// The connection's own host, lower case, without brackets or port.
+    /// The connection's own host, lower case, without brackets, and its port.
     host: String,
-    /// The addresses it answered at so far.
-    origin: std::sync::Mutex<Vec<std::net::IpAddr>>,
+    port: u16,
+    origin: std::sync::Mutex<Origin>,
 }
 
 impl RedirectGuard {
-    fn new(host: &str) -> Self {
+    fn new(host: &str, port: u16) -> Self {
         Self {
             inner: Default::default(),
             host: host.trim_matches(['[', ']']).to_ascii_lowercase(),
+            port,
             origin: Default::default(),
         }
     }
@@ -175,32 +221,40 @@ impl ureq::unversioned::resolver::Resolver for RedirectGuard {
         if config.proxy().is_some() {
             return Ok(found);
         }
-        let host = uri.host().unwrap_or_default();
+        let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
+        let port = uri.port_u16().unwrap_or(match uri.scheme_str() {
+            Some("https") => 443,
+            _ => 80,
+        });
+        let own = host.eq_ignore_ascii_case(&self.host) && port == self.port;
         let mut origin = self.origin.lock().unwrap_or_else(|e| e.into_inner());
-        if host
-            .trim_matches(['[', ']'])
-            .eq_ignore_ascii_case(&self.host)
-        {
-            for addr in found.iter() {
-                if !origin.contains(&addr.ip()) {
-                    origin.push(addr.ip());
-                }
-            }
+        if own && !origin.looked {
+            origin.looked = true;
+            origin.first = found.iter().map(|a| a.ip()).collect();
+            LEFT_HOME.set(LEFT_HOME.get() || found.iter().any(|a| !is_near(a.ip())));
             return Ok(found);
         }
-        let near = origin.iter().any(|ip| is_near(*ip));
         let mut kept = self.empty();
-        for addr in found
-            .iter()
-            .filter(|a| redirect_allowed(a.ip(), &origin, near))
-        {
+        let left = LEFT_HOME.get();
+        for addr in found.iter().filter(|a| origin.allows(a.ip(), own, left)) {
             kept.push(*addr);
         }
+        LEFT_HOME.set(left || kept.iter().any(|a| !is_near(a.ip())));
         if kept.is_empty() {
+            // Once for each host, and the host alone: the rest of the address can hold a sign-in.
+            let to = host.to_ascii_lowercase();
+            if origin.said.len() < 8 && !origin.said.contains(&to) {
+                crate::log_warn!(
+                    "remote webdav: {} sent a read on to {to}, which is on this computer or the \
+                     home network: not followed (the saved server is {} such an address)",
+                    self.host,
+                    if origin.near() { "itself at" } else { "not at" }
+                );
+                origin.said.push(to);
+            }
             return Err(ureq::Error::Io(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
-                "the server sent this read on to an address on this computer or the home \
-                 network, which is not followed",
+                REFUSED_HOP,
             )));
         }
         Ok(kept)
@@ -305,7 +359,7 @@ impl WebdavFs {
             agent: ureq::Agent::with_parts(
                 read_limits(builder(if pinned { 0 } else { 10 })).build(),
                 ureq::unversioned::transport::DefaultConnector::default(),
-                RedirectGuard::new(host),
+                RedirectGuard::new(host, port),
             ),
             dav: timed(0),
             put: ureq::Agent::new_with_config(put_limits(builder(0)).build()),
@@ -669,6 +723,10 @@ fn auth_reason(status: u16) -> String {
 
 fn map_err(host: &str, e: ureq::Error) -> RemoteError {
     let s = e.to_string();
+    // Asking again leads to the same place.
+    if s.contains(REFUSED_HOP) {
+        return RemoteError::Unsupported(format!("{host}: {REFUSED_HOP}"));
+    }
     let l = s.to_ascii_lowercase();
     if l.contains("certificate") || l.contains("tls") || l.contains("handshake") {
         RemoteError::Io(format!("{host}: {s}"))
@@ -1001,6 +1059,7 @@ impl RemoteFile for WebdavFile {
                 if let Some(a) = inner.auth.header("GET", &url) {
                     req = req.header("Authorization", a);
                 }
+                LEFT_HOME.set(false);
                 req.call().map_err(|e| map_err(&inner.host, e))
             };
             let mut resp = send()?;
@@ -1418,10 +1477,84 @@ mod tests {
             assert!(redirect_allowed(ip(outside), &public, false), "{outside}");
             assert!(redirect_allowed(ip(outside), &home, true), "{outside}");
         }
-        // The same machine under another name is the server itself.
+        // The same machine under another name is the server itself, when it is a near one.
         assert!(redirect_allowed(ip("127.0.0.1"), &[ip("127.0.0.1")], true));
-        assert!(redirect_allowed(ip("::ffff:192.168.1.5"), &home, false));
+        assert!(redirect_allowed(ip("::ffff:192.168.1.5"), &home, true));
         assert!(is_near(ip("127.0.0.1")) && is_near(ip("192.168.1.5")) && !is_near(ip("8.8.8.8")));
+    }
+
+    /// A server on the internet runs its own name's DNS: it can put this computer's address
+    /// beside its own, or answer it later. Neither opens the way to this computer or the home.
+    #[test]
+    fn a_servers_own_name_cannot_point_the_read_at_this_computer() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let at = |first: &[&str]| Origin {
+            first: first.iter().map(|s| ip(s)).collect(),
+            looked: true,
+            said: Vec::new(),
+        };
+        // Both addresses in the first answer: not a near server, and no way in through the list.
+        let both = at(&["203.0.113.9", "127.0.0.1"]);
+        assert!(!both.near());
+        for hop in ["127.0.0.1", "192.168.1.9", "10.0.0.1", "169.254.169.254"] {
+            assert!(!both.allows(ip(hop), false, false), "{hop} as another hop");
+        }
+        // Its own name, later: what it had at first and anything out there, nothing near that is new.
+        assert!(
+            both.allows(ip("203.0.113.9"), true, false)
+                && both.allows(ip("203.0.113.77"), true, false)
+        );
+        assert!(
+            both.allows(ip("127.0.0.1"), true, false),
+            "it had that one at first"
+        );
+        let public = at(&["203.0.113.9"]);
+        for later in ["127.0.0.1", "192.168.1.1", "::1", "fd00::1"] {
+            assert!(
+                !public.allows(ip(later), true, false),
+                "{later} for its own name later"
+            );
+            assert!(
+                !public.allows(ip(later), false, false),
+                "{later} as another hop"
+            );
+        }
+        // A server at home stays free to move at home, and to send on to its own machine.
+        let home = at(&["192.168.1.5"]);
+        assert!(home.near());
+        for near in ["192.168.1.6", "10.0.0.2", "192.168.1.5"] {
+            assert!(
+                home.allows(ip(near), true, false) && home.allows(ip(near), false, false),
+                "{near}"
+            );
+        }
+        assert!(
+            !home.allows(ip("127.0.0.1"), false, false),
+            "this computer is not the NAS"
+        );
+        let here = at(&["127.0.0.1", "::1"]);
+        assert!(here.allows(ip("127.0.0.1"), false, false) && here.allows(ip("::1"), false, false));
+        assert!(
+            !here.allows(ip("127.0.0.2"), false, false),
+            "another service on this computer"
+        );
+        // Nothing known yet: nothing near is let through.
+        assert!(!Origin::default().allows(ip("127.0.0.1"), false, false));
+        // At home, out to the internet, and back: the last step is that server's, not the NAS's.
+        for back in [
+            "192.168.1.9",
+            "192.168.1.5",
+            "10.0.0.1",
+            "127.0.0.1",
+            "fd00::1",
+        ] {
+            assert!(
+                !home.allows(ip(back), false, true),
+                "{back} after the internet"
+            );
+            assert!(!home.allows(ip(back), true, true), "{back} by its own name");
+        }
+        assert!(home.allows(ip("203.0.113.9"), false, true));
     }
 
     /// The whole way: a server on this computer sends a read on to another loopback address,

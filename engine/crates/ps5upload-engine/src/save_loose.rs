@@ -7,7 +7,10 @@
 //!
 //! An image does not say outside which game it is of. The title ID is taken from the names of the
 //! folders above it, the nearest one that has it; when none does, the person is asked, and nothing
-//! is guessed.
+//! is guessed. A folder's name and a person can both be wrong, and most games call their main
+//! image the same, so once the files are on the PS5 to be tried the save itself is asked: one that
+//! names another game is refused there, before the save of the game asked for is touched
+//! (`save_copy::restore_files_to_console`).
 
 use std::path::{Path, PathBuf};
 
@@ -180,6 +183,7 @@ pub struct FindBody {
 /// (`sdimg_…`) in `path` or below it: `{found: [{path, images, size, title_id, user}], cut}`.
 /// `title_id` is null when no folder's name says it; `cut`: not every folder was looked at.
 pub async fn post_find(Json(b): Json<FindBody>) -> Response {
+    let on_console = b.on_console;
     let r = tokio::task::spawn_blocking(move || {
         let path = check_path(b.on_console, &b.path)?;
         if b.on_console {
@@ -191,10 +195,31 @@ pub async fn post_find(Json(b): Json<FindBody>) -> Response {
     })
     .await;
     match r {
-        Ok(Ok((found, cut))) => Json(json!({ "found": found, "cut": cut })).into_response(),
+        Ok(Ok((found, cut))) => {
+            crate::log_info!("{}", found_line(&found, cut, on_console));
+            Json(json!({ "found": found, "cut": cut })).into_response()
+        }
         Ok(Err(e)) => json_error(StatusCode::BAD_REQUEST, e),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+/// What a look for save files found, for the engine log: counts, no folder and no name.
+fn found_line(found: &[Loose], cut: bool, on_console: bool) -> String {
+    let images: usize = found.iter().map(|f| f.images.len()).sum();
+    let named = found.iter().filter(|f| f.title_id.is_some()).count();
+    format!(
+        "save loose files: {} folder(s) with {images} save image(s) found {}, {named} with the game in a folder's name{}",
+        found.len(),
+        match on_console {
+            true => "on a drive of the PS5",
+            false => "on this computer",
+        },
+        match cut {
+            true => "; not every folder was looked at",
+            false => "",
+        }
+    )
 }
 
 /// Makes the save files in the folder `from` (its images, brought into a folder here by `bring`)
@@ -241,7 +266,9 @@ pub struct RestoreBody {
 /// `POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save
 /// files in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened
 /// on the PS5 first, away from the saves, the save there now backed up first and put back if a
-/// step fails. The files are never changed. PS5 saves only.
+/// step fails. The files are never changed. PS5 saves only. Files that say they are of another
+/// game than `title_id` are refused with nothing changed; `game: {title_id, name}` in the answer
+/// is the game they name, when they name one.
 pub async fn post_restore(Json(b): Json<RestoreBody>) -> Response {
     save_copy::blocking(move || restore(&b), save_copy::done_json).await
 }
@@ -277,14 +304,30 @@ fn restore(b: &RestoreBody) -> Result<save_copy::Done, Failed> {
                 .map_err(|e| format!("{}: {e}", from.display()))
         }
     };
+    crate::log_info!(
+        "save loose files: {} save image(s) {} to restore as {title_id} for user {:08x}",
+        images.len(),
+        match b.on_console {
+            true => "on a drive of the PS5",
+            false => "on this computer",
+        },
+        b.to_user
+    );
     let r = as_backup(&tmp, &title_id, user, &images, &bring)
-        .map_err(Failed::from)
+        .map_err(|e| {
+            // A restore that starts says itself how it ends (`save_copy`).
+            crate::log_warn!(
+                "save loose files: {title_id}: the files could not be taken to restore them: {}",
+                save_copy::brief(&e)
+            );
+            Failed::from(e)
+        })
         .and_then(|zip| {
             let file = zip
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            save_copy::restore_to_console(
+            save_copy::restore_files_to_console(
                 &save_copy::Live::new(host),
                 &title_id,
                 &file,
@@ -295,8 +338,9 @@ fn restore(b: &RestoreBody) -> Result<save_copy::Done, Failed> {
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
     let d = r?;
     crate::log_info!(
-        "save backup: save files of {title_id} restored into {} on {host}",
-        d.to
+        "save loose files: {title_id}: restored into {} on {host} (the save itself names {})",
+        d.to,
+        d.game.as_ref().map_or("no game", |g| g.title_id.as_str())
     );
     Ok(d)
 }
@@ -306,6 +350,32 @@ mod tests {
     use super::*;
     use crate::save_layout::tests::Tree;
     use crate::save_openable::in_temp;
+
+    /// What a look found goes into the engine log as counts: a folder on someone's computer
+    /// carries their name.
+    #[test]
+    fn what_was_found_is_logged_as_counts() {
+        let loose = |path: &str, images: &[&str], title: Option<&str>| Loose {
+            path: path.into(),
+            images: images.iter().map(|i| i.to_string()).collect(),
+            size: 1,
+            title_id: title.map(String::from),
+            user: None,
+        };
+        let found = [
+            loose("/home/alex/my save", &["sdimg_a", "sdimg_b"], None),
+            loose("/home/alex/PPSA01234", &["sdimg_a"], Some("PPSA01234")),
+        ];
+        let line = found_line(&found, true, false);
+        assert_eq!(
+            line,
+            "save loose files: 2 folder(s) with 3 save image(s) found on this computer, 1 with the game in a folder's name; not every folder was looked at"
+        );
+        assert_eq!(
+            found_line(&[], false, true),
+            "save loose files: 0 folder(s) with 0 save image(s) found on a drive of the PS5, 0 with the game in a folder's name"
+        );
+    }
 
     #[test]
     fn save_files_are_found_wherever_they_lie_and_no_game_is_guessed() {

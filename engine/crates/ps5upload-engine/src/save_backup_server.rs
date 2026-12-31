@@ -120,8 +120,8 @@ pub struct ServerSettings {
     /// By user: a game's new folder is `<TITLE> - <game>` when the console names the game.
     #[serde(default)]
     pub game_names: bool,
-    /// By user: each backup of a PS5 save also leaves a decrypted copy (one that opens on any
-    /// PS5) in the user's Decrypted folder on the server, `keep` of them.
+    /// By user: each backup of a PS5 save also leaves a decrypted copy (the save's own files, not
+    /// sealed) in the user's Decrypted folder on the server, `keep` of them.
     #[serde(default)]
     pub decrypted_copy: bool,
     /// Folders on the PS5 backed up with the saves (#899): a port's or an emulator's saves kept in
@@ -1194,9 +1194,13 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
             );
             persist(&g);
         }
-        // A decrypted copy beside it, when asked for: never a reason the backup failed.
+        // A decrypted copy beside it, when asked for: never a reason the backup failed. None
+        // with a helper that writes a read save back: every backup would rewrite the save.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-            let r = export_decrypted(host, entry, Some((file, s.keep)));
+            let r = crate::save_openable::with_reading_helper(
+                || local::helper_reads_only(host),
+                || export_decrypted(host, entry, Some((file, s.keep))),
+            );
             if let Err(e) = &r {
                 crate::log_warn!(
                     "save backup to server: decrypted copy of {} on {host}: {e}",
@@ -1621,6 +1625,24 @@ pub(crate) fn look<T>(f: impl Fn(&layout::List) -> T) -> Result<T, String> {
     })
 }
 
+/// What the small file at `rel` in the chosen server folder holds (a backup's `.about.json`), as
+/// text: its first 64 KiB.
+pub(crate) fn read_text(rel: &str) -> Result<String, String> {
+    let s = settings();
+    rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        let f = fs
+            .open(&layout::join(&folder, rel))
+            .await
+            .map_err(|e| e.to_string())?;
+        let bytes = f
+            .read_at(0, f.size().min(64 * 1024))
+            .await
+            .map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    })
+}
+
 /// Copies the backup `file` of `title_id` off the server into the local file `dest` (restoring
 /// one to another user, `save_copy`).
 pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), String> {
@@ -1635,8 +1657,13 @@ pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), St
 }
 
 /// Copies the openable copy (`save_openable`) of the backup `file` off the server into the local
-/// file `dest`; None when there is none, or it does not come over whole.
-pub(crate) fn fetch_openable(title_id: &str, file: &str, dest: &Path) -> Option<PathBuf> {
+/// file `dest`; None when there is none, Err when there is one that does not come over whole (or
+/// the server can't be asked).
+pub(crate) fn fetch_openable(
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<Option<PathBuf>, String> {
     let s = settings();
     let got = rt().block_on(async {
         let (fs, folder) = open_target(&s.target).await?;
@@ -1645,7 +1672,7 @@ pub(crate) fn fetch_openable(title_id: &str, file: &str, dest: &Path) -> Option<
     if let Err(e) = &got {
         crate::log_warn!("save backup: the openable copy of {file} could not be fetched: {e}");
     }
-    got.ok()?.then(|| dest.to_path_buf())
+    got.map(|there| there.then(|| dest.to_path_buf()))
 }
 
 /// The openable copy of `file` in `folder` on the server, into `dest`; false when there is none.

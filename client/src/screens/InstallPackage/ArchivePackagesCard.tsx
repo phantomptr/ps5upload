@@ -32,11 +32,13 @@ import {
 } from "../../state/archiveInstall";
 import { archiveLinksApi, NoArchiveLinks } from "../../api/archiveLinks";
 import { changeArchiveLists } from "../../state/archiveLinks";
+import { rememberArchivePassword } from "../../state/archivePasswords";
 import { useTr } from "../../state/lang";
 import { useUploadQueueStore } from "../../state/uploadQueue";
 import type { ArchiveTarget } from "../../state/rarPackages";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
 import { ArchiveLinkLists } from "./ArchiveLinkLists";
+import { SavedArchivePasswords } from "./SavedArchivePasswords";
 
 /** Example addresses, not words: nothing to translate. */
 const LINKS_PLACEHOLDER =
@@ -277,6 +279,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
         </div>
       </details>
       <ArchiveLinkLists host={host} onOpen={(path) => void chooseArchive(host, path)} />
+      {!noRar && <SavedArchivePasswords />}
       {st?.inspecting && (
         <div className="mt-2 flex items-center gap-2 text-xs text-[var(--color-muted)]">
           <Spinner size={14} tone="accent" />
@@ -286,7 +289,11 @@ export function ArchivePackagesCard({ host }: { host: string }) {
       {st?.passwordProblem && (
         <RarPasswordPrompt
           problem={st.passwordProblem}
-          onSubmit={(pw) => void submitArchivePassword(host, pw)}
+          onSubmit={(pw, remember) => {
+            // The engine saves it only if this archive does not refuse it.
+            if (remember) void rememberArchivePassword(pw, st.archive);
+            void submitArchivePassword(host, pw);
+          }}
         />
       )}
       {st?.packages && st.packages.length > 0 && (

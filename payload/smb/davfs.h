@@ -10,7 +10,14 @@
  * 303 is followed only for GET/HEAD, so PROPFIND never becomes GET. HTTPS is never downgraded to
  * HTTP. Credentials are sent only to the original scheme/host/port. That origin keeps the user's
  * pinned certificate; a different HTTPS origin uses the built-in CA trust store, hostname and
- * certificate dates (nio_tls_public). */
+ * certificate dates (nio_tls_public).
+ *
+ * A redirect that leaves the saved server never leads to loopback, a link-local or a multicast
+ * address, and leads to an address at home (this console's own included) only while every server
+ * the request has been to was itself at home (net_scope.h; judged on the address connected to).
+ * A folder's listing and the share's own folder are answered where they were asked: a redirect
+ * that names another folder or server is not followed, and opening the share then says where it
+ * led ("the server redirects to ...; use that address"). */
 #ifndef PS5UPLOAD_DAVFS_H
 #define PS5UPLOAD_DAVFS_H
 

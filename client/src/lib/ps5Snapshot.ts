@@ -268,6 +268,10 @@ async function fetchPayloadLogs(host: string): Promise<{
     // bytes and reconnects (#1001, #1017). It never holds a password.
     ["/data/ps5upload/smbd.log.old", "smbd_old.log"],
     ["/data/ps5upload/smbd.log", "smbd.log"],
+    // The installer daemon's own log (the part that hands packages to the PS5's installer): each
+    // request it took or refused, and Sony's answers. Its lines reached no report before.
+    ["/data/ps5upload/installer.log.old", "installer_old.log"],
+    ["/data/ps5upload/installer.log", "installer.log"],
   ];
 
   // Read only the files that exist. Most are absent on a healthy console, and

@@ -520,7 +520,19 @@ pub fn require_for_job_in(
         Ok(()) => return Ok(()),
         Err(f) => f,
     };
-    let until = std::time::Instant::now() + wait;
+    let began = std::time::Instant::now();
+    let until = began + wait;
+    // One line for a wait, with how it ended: a job that started late, or failed after a wait,
+    // is then explained in a bug report.
+    let waited = |how: &str| {
+        let ms = began.elapsed().as_millis();
+        if ms >= 500 {
+            ps5upload_core::core_log!(
+                "job start: {} was ready a moment ago and stopped answering; waited {ms} ms: {how}",
+                ps5upload_core::events::console_host(console)
+            );
+        }
+    };
     while away_for_a_moment(pool, console, &last) && std::time::Instant::now() < until {
         std::thread::sleep(every);
         // Only the helper's own port is asked, never the loader's: a console that is starting
@@ -529,13 +541,17 @@ pub fn require_for_job_in(
             pool.clear_refusal(console);
             let mut trace = SessionTrace::default();
             match require_with(pool, console, gen::CAP_DATA_PLANE, &mut trace, false) {
-                Ok(()) => return Ok(()),
+                Ok(()) => {
+                    waited("it answers again, the job starts");
+                    return Ok(());
+                }
                 // Its port closed again between the two: still away, with the first answer.
                 Err(f) if f.detail == HELPER_STARTING_MESSAGE => {}
                 Err(f) => last = f,
             }
         }
     }
+    waited(&format!("still not ready ({})", last.reason));
     Err(last)
 }
 

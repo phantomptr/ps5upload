@@ -4,12 +4,14 @@
  * does not outlive a reload (state/tasks), the next look finds the list again.
  *
  * One small question to the engine: every 15 s while the window is shown, every 2 s while a list is
- * being worked on. A hidden window asks only while it has a row to finish.
+ * being worked on. A list that only waits for the PS5 is not being worked on: that can last for days,
+ * and nothing changes until the PS5 is back. A hidden window asks only while it has a row to finish.
  */
 import { create } from "zustand";
 
 import { archiveLinksApi, NoArchiveLinks, type ArchiveLinkList, type ArchiveUnit } from "../api/archiveLinks";
 import { hostOf } from "../lib/addr";
+import { partsErrorText } from "../lib/pkgParts";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { isTerminal, useTaskStore, type Task, type TaskProgress } from "./tasks";
 
@@ -63,6 +65,25 @@ export function archiveListDetail(l: ArchiveLinkList): string {
   return "";
 }
 
+/** What went wrong, for the page: what the helper said of a package in parts (`pkg_part_missing: …`)
+ *  in the app's own words, anything else as the engine put it. */
+export function archiveErrorText(error: string): string {
+  const parts = partsErrorText(error);
+  if (parts) return tx(parts.key, parts.vars, error);
+  if (error.includes("pkg_install_parts_unsupported"))
+    return trStatic("fs_extract_free_old", "The helper on this PS5 is too old for this. Update the helper.");
+  if (error.includes("pkg_install_already_installed"))
+    return trStatic("cw_pkg_err_installed", "This game is installed already.");
+  return error;
+}
+
+/** How long until the next look at the engine: soon only while a list is being worked on and the
+ *  window is shown. One that waits for the PS5 goes on when the PS5 is back, whenever that is. */
+export function nextLookMs(lists: readonly ArchiveLinkList[], hidden: boolean): number {
+  const working = lists.some((l) => l.active && l.state !== "waiting_console");
+  return working && !hidden ? RUN_MS : IDLE_MS;
+}
+
 /** Packages the PS5 accepted without confirming that they are installed. */
 export function unconfirmedPackages(l: Pick<ArchiveLinkList, "units">): ArchiveUnit["packages"] {
   return l.units.flatMap((u) => u.packages.filter((p) => p.status === "unverified"));
@@ -76,7 +97,7 @@ function failureOf(l: ArchiveLinkList): string {
       "arcpkg.noFirstPart",
       "The files were downloaded, but none of them is the first part of an archive (.zip, .7z, .rar or .part1.rar). Check the links.",
     );
-  return [...l.links, ...l.units].find((x) => x.error)?.error ?? "";
+  return archiveErrorText([...l.links, ...l.units].find((x) => x.error)?.error ?? "");
 }
 
 function progressOf(l: ArchiveLinkList): TaskProgress | undefined {
@@ -167,10 +188,9 @@ export function startArchiveLinksWatch(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const hidden = () => document.visibilityState === "hidden";
-  const active = () => useArchiveLinksStore.getState().lists.some((l) => l.active);
   const next = () => {
     clearTimeout(timer);
-    if (!stopped) timer = setTimeout(() => void tick(), active() && !hidden() ? RUN_MS : IDLE_MS);
+    if (!stopped) timer = setTimeout(() => void tick(), nextLookMs(useArchiveLinksStore.getState().lists, hidden()));
   };
   const tick = async () => {
     if (!hidden() || rows().some((t) => !isTerminal(t.status))) await lookAtArchiveLists();

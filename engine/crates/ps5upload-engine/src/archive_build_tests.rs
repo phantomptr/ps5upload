@@ -1287,3 +1287,56 @@ fn a_stored_zip_entry_is_read_in_place_and_a_packed_one_is_not() {
     assert!(crate::archive_slices::find(&path, "in/none.pkg").is_none());
     assert!(crate::archive_slices::find(&dir.join("gone.zip"), "x").is_none());
 }
+
+/// A package served from an archive is read a megabyte at a time: the volume stays open from one
+/// read to the next, also over the seam between two volumes, backwards, and for readers at once.
+#[test]
+fn a_package_read_range_after_range_from_an_archive_keeps_its_volume_open() {
+    let dir = root("slices4");
+    let pkg = bytes(40_000);
+    // Two volumes, cut at 25 000.
+    for (i, part) in [&pkg[..25_000], &pkg[25_000..]].iter().enumerate() {
+        let flags = [0x10, 0x08][i];
+        let mut v = [SIG.to_vec(), rar_main(false, Some(i as u64))].concat();
+        v.extend(rar_file("Set/game.pkg", part, &pkg, flags, false));
+        v.extend(rar_end(i < 1));
+        std::fs::write(dir.join(format!("Two.part{}.rar", i + 1)), v).unwrap();
+    }
+    let found = crate::archive_slices::find(&dir.join("Two.part1.rar"), "Set/game.pkg");
+    let size = found.as_ref().unwrap().size();
+    // As the PS5 is served: a session whose package lies in the archive.
+    let mut session = crate::pkg_install::tests::dummy_session(Vec::new());
+    let in_archive = crate::pkg_install::RemotePkg::InArchive(found.unwrap());
+    session.remote = Some(std::sync::Arc::new(in_archive));
+    session.total_size = size;
+    let opens = || crate::archive_slices::OPENS.with(|n| n.get());
+    let read = |open: &mut Option<(usize, std::fs::File)>, a: u64, b: u64| {
+        crate::pkg_install::read_session_range(&session, a, b, open).unwrap()
+    };
+    let whole = |open: &mut Option<(usize, std::fs::File)>| {
+        let mut got = Vec::new();
+        for start in (0..size).step_by(1000) {
+            got.extend(read(open, start, start + 999));
+        }
+        got
+    };
+    let before = opens();
+    let mut open = None;
+    assert_eq!(whole(&mut open), pkg);
+    assert_eq!(opens() - before, 2, "each volume once for forty reads");
+    // Back into the first volume, then a range over the seam.
+    assert_eq!(read(&mut open, 10, 19), pkg[10..20]);
+    assert_eq!(read(&mut open, 24_990, 25_009), pkg[24_990..25_010]);
+    assert_eq!(opens() - before, 4);
+    // Readers at once, each with its own: the same bytes, and no more opens than alone.
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let before = opens();
+                let mut open = None;
+                assert_eq!(whole(&mut open), pkg);
+                assert_eq!(opens() - before, 2);
+            });
+        }
+    });
+}

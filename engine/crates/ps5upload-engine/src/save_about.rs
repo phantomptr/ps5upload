@@ -8,21 +8,108 @@
 //! have carried since 10.6.0 (`console`, `user`) with more fields: an older app reads those two
 //! and ignores the rest, and lists no file that is not a `.zip`. A backup without any of it is
 //! read as always. The openable copy, which goes to other people, carries none of it.
+//!
+//! From 14.0.21 it also says what the save was when the backup was made ([`Listed`]): its files
+//! as the PS5 listed them a moment before it was read. "Is this save backed up as it is now"
+//! (`save_reset_check`) is then asked of the PS5 alone: the same files, or not. A backup's own
+//! time is this computer's clock, a save's the PS5's, and comparing the two called a save backed
+//! up that had changed since.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ps5upload_core::save_archive::zip_comment;
 use ps5upload_core::saves::SaveEntry;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::save_backup as local;
+use crate::save_layout as layout;
 
 /// Most characters kept of a name that comes from the console.
 const NAME_CHARS: usize = 100;
 
 /// The ending of the small text file beside a backup, in place of `.zip`.
 const FILE_END: &str = ".about.json";
+
+/// What a save is at one moment: the newest time among its files and their sizes together, as
+/// the PS5 lists its folder (an emulator's save: as its saves are listed, which the engine
+/// measures the same way). Two that are equal are the same save. All of it is the PS5's own:
+/// nothing here is compared with a clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// Unix seconds, by the PS5's clock.
+    pub mtime: i64,
+    pub size: i64,
+    /// Every file's name, size and time, as one number. The newest time and the sizes together
+    /// don't tell every change: a game with several save images that writes to an older one
+    /// after the PS5's clock was set back leaves both as they were. 0 where the files are not
+    /// listed one by one (an emulator's save).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fingerprint: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// [`Listed`] of the folder whose entries are `files` (one `list-dir` answer, every page): its
+/// files only, as the saves list counts a save, whatever the helper says the folder's own time
+/// is. A helper from before 13.1.41 gives a save the time of its folder, which stays when a game
+/// rewrites its image in place.
+pub fn listed_of(files: &[Value]) -> Listed {
+    let number = |f: &Value, key: &str| f.get(key).and_then(Value::as_i64).unwrap_or(0);
+    let mut files: Vec<(&str, i64, i64)> = files
+        .iter()
+        .filter(|f| f.get("kind").and_then(Value::as_str) != Some("dir"))
+        .map(|f| {
+            let name = f.get("name").and_then(Value::as_str).unwrap_or_default();
+            (name, number(f, "size"), number(f, "mtime"))
+        })
+        .collect();
+    // The same whatever order the PS5 lists them in.
+    files.sort_unstable();
+    let (mut mtime, mut size) = (0i64, 0i64);
+    let mut all = blake3::Hasher::new();
+    for (name, bytes, time) in files {
+        mtime = mtime.max(time);
+        size = size.saturating_add(bytes);
+        all.update(format!("{name}\0{bytes}\0{time}\n").as_bytes());
+    }
+    // 48 bits: a number every reader of the note's JSON keeps whole.
+    let mut fingerprint = [0u8; 8];
+    fingerprint[..6].copy_from_slice(&all.finalize().as_bytes()[..6]);
+    Listed {
+        mtime,
+        size,
+        fingerprint: u64::from_le_bytes(fingerprint),
+    }
+}
+
+/// What the save `entry` is now, with `list` answering a folder's whole listing: for a PS5 or PS4
+/// game's save one listing of its folder, for an emulator's what the saves list gave (no
+/// listing). None for a save without a time; Err when its folder could not be listed.
+pub fn measure(
+    list: &dyn Fn(&str) -> Result<Vec<Value>, String>,
+    entry: &SaveEntry,
+) -> Result<Option<Listed>, String> {
+    let listed = match layout::platform_of(entry) {
+        Some(_) => listed_of(&list(&entry.path)?),
+        None => Listed {
+            mtime: entry.mtime,
+            size: entry.size,
+            fingerprint: 0,
+        },
+    };
+    Ok((listed.mtime > 0).then_some(listed))
+}
+
+/// [`measure`] on the console at `host`, for a backup's note: what can't be measured is left out.
+pub fn listed_now(host: &str, entry: &SaveEntry) -> Option<Listed> {
+    measure(&|path| local::folder_entries(host, path), entry)
+        .ok()
+        .flatten()
+}
 
 /// What a backup says about itself; None for what nobody knew.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -33,6 +120,8 @@ pub struct About {
     pub game: Option<String>,
     pub firmware: Option<String>,
     pub user_name: Option<String>,
+    /// What the save was a moment before it was read for the backup.
+    pub save: Option<Listed>,
 }
 
 impl About {
@@ -54,7 +143,15 @@ impl About {
                 note[key] = json!(v);
             }
         }
+        if let Some(save) = self.save {
+            note["save"] = json!(save);
+        }
         note.to_string()
+    }
+
+    /// As it is, saying what the save was (`save`, measured before it was read).
+    pub fn with(self, save: Option<Listed>) -> About {
+        About { save, ..self }
     }
 }
 
@@ -69,6 +166,7 @@ pub fn of(host: &str, entry: &SaveEntry) -> About {
         game: local::game_name(host, &entry.title_id),
         firmware: firmware(host),
         user_name: local::user_name(host, user),
+        save: None,
     }
 }
 
@@ -103,8 +201,24 @@ pub fn firmware_of(zip: &Path) -> Option<String> {
 
 /// The note in the comment of the backup `zip`; None for a zip this app did not make as one.
 fn noted(zip: &Path) -> Option<Value> {
-    let note: Value = serde_json::from_str(&zip_comment(zip).ok()?).ok()?;
+    note_in(&zip_comment(zip).ok()?)
+}
+
+/// The note `text` is (a backup's comment, or its small text file); None for anything else.
+pub fn note_in(text: &str) -> Option<Value> {
+    let note: Value = serde_json::from_str(text).ok()?;
     (note.get("ps5upload").and_then(Value::as_str) == Some("save-backup")).then_some(note)
+}
+
+/// What the save was when the backup that says `note` was made; None for one that does not say
+/// (made before 14.0.21, or of a save that could not be measured).
+pub fn listed_in(note: &Value) -> Option<Listed> {
+    serde_json::from_value(note.get("save")?.clone()).ok()
+}
+
+/// [`listed_in`] the comment of the backup `zip` on this computer.
+pub fn listed_at(zip: &Path) -> Option<Listed> {
+    listed_in(&noted(zip)?)
 }
 
 /// The small text file of the backup file or path `backup`.
@@ -163,7 +277,128 @@ mod tests {
             game: Some("Astro Bot".into()),
             firmware: Some("14.42".into()),
             user_name: Some("Alex".into()),
+            save: Some(WAS),
         }
+    }
+
+    const WAS: Listed = Listed {
+        mtime: 1_798_653_571,
+        size: 4096,
+        fingerprint: 0,
+    };
+
+    fn entry(kind: &str, mtime: i64, size: i64) -> SaveEntry {
+        SaveEntry {
+            title_id: T.into(),
+            user_id: 1,
+            path: "/user/home/00000001/savedata_prospero/PPSA01234".into(),
+            size,
+            mtime,
+            kind: kind.into(),
+        }
+    }
+
+    /// A backup notes what its save was, where a check reads it back: in the zip's comment and
+    /// in the small file beside it. A backup from before says nothing of it.
+    #[test]
+    fn a_backup_says_what_its_save_was() {
+        in_temp(|tmp| {
+            let zip = zip_with(tmp, &about().note());
+            assert_eq!(listed_at(&zip), Some(WAS));
+            let text = text_of(&zip).unwrap();
+            assert_eq!(listed_in(&note_in(&text).unwrap()), Some(WAS));
+            // What every version since 10.6.0 reads is still there.
+            assert_eq!(local::backup_user(&zip, T), Some(0x1a2b_3c4d));
+            let before = zip_with(tmp, &about().with(None).note());
+            assert_eq!(listed_at(&before), None);
+            assert_eq!(firmware_of(&before).as_deref(), Some("14.42"));
+        });
+        // A file that is no note of this app's says nothing, whatever it holds.
+        assert_eq!(note_in(r#"{"save":{"mtime":1,"size":1}}"#), None);
+        assert_eq!(note_in("not json"), None);
+        let odd = note_in(r#"{"ps5upload":"save-backup","save":"yesterday"}"#).unwrap();
+        assert_eq!(listed_in(&odd), None);
+    }
+
+    /// What a save is now is its own files, as one listing of its folder gives them: the newest
+    /// time among them and their sizes together. The folder's own time and a folder inside it
+    /// are not asked: the first stays where it was when a game rewrites its image in place.
+    #[test]
+    fn a_save_is_measured_by_its_files() {
+        let files = [
+            json!({ "name": "sdimg_sce_sdmemory", "kind": "file", "size": 70, "mtime": 200 }),
+            json!({ "name": "sdimg_sce_bu_sce_sdmemory", "kind": "file", "size": 30, "mtime": 150 }),
+            json!({ "name": "sce_sys", "kind": "dir", "size": 9, "mtime": 900 }),
+        ];
+        let want = listed_of(&files);
+        assert_eq!((want.mtime, want.size), (200, 100));
+        assert_ne!(want.fingerprint, 0);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let list = |path: &str| {
+            asked.borrow_mut().push(path.to_string());
+            Ok(files.to_vec())
+        };
+        // Whatever the saves list said of it, and one listing, of its own folder.
+        for kind in ["ps5", "ps4", ""] {
+            assert_eq!(
+                measure(&list, &entry(kind, 100, 1)),
+                Ok(Some(want)),
+                "{kind}"
+            );
+        }
+        assert_eq!(asked.borrow().len(), 3);
+        assert!(asked.borrow().iter().all(|p| p == &entry("", 0, 0).path));
+        // An emulator's save is listed by the engine itself: taken as listed, nothing asked.
+        let emulator = entry(crate::emulator_saves::KIND, 5, 9);
+        let never = |_: &str| panic!("listed");
+        assert_eq!(
+            measure(&never, &emulator),
+            Ok(Some(Listed {
+                mtime: 5,
+                size: 9,
+                fingerprint: 0
+            }))
+        );
+        assert_eq!(
+            measure(&never, &entry(crate::emulator_saves::KIND, 0, 9)),
+            Ok(None)
+        );
+        // No file with a time, or a folder that can't be listed.
+        assert_eq!(
+            measure(&|_| Ok(Vec::new()), &entry("ps5", 100, 1)),
+            Ok(None)
+        );
+        assert!(measure(&|_| Err("gone".into()), &entry("ps5", 100, 1)).is_err());
+    }
+
+    /// The newest time and the sizes together don't tell every change. A game with several save
+    /// images writes to an older one after the PS5's clock was set back: the newest time stays,
+    /// and an image keeps its size. Every file's own time is in what a save is, so that is seen.
+    #[test]
+    fn a_file_written_while_the_clock_was_set_back_makes_another_save() {
+        let file = |name: &str, mtime: i64| json!({ "name": name, "kind": "file", "size": 64, "mtime": mtime });
+        let before = listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot2", 1000)]);
+        // Slot 2 saved again, by a clock an hour back: still older than slot 1.
+        let after = listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot2", 1500)]);
+        assert_eq!((before.mtime, before.size), (after.mtime, after.size));
+        assert_ne!(before, after);
+        // The same files are the same save, in whatever order the PS5 lists them and whatever
+        // folders are beside them.
+        let again = listed_of(&[
+            json!({ "name": "sce_sys", "kind": "dir", "size": 1, "mtime": 9000 }),
+            file("sdimg_slot2", 1000),
+            file("sdimg_slot1", 2000),
+        ]);
+        assert_eq!(before, again);
+        // A slot's name counts too: one removed and one added of the same size and time.
+        assert_ne!(
+            before,
+            listed_of(&[file("sdimg_slot1", 2000), file("sdimg_slot3", 1000)])
+        );
+        // It goes through the note as it is, and a note without one reads as before.
+        let note = about().with(Some(before)).note();
+        assert_eq!(listed_in(&note_in(&note).unwrap()), Some(before));
+        assert!(!about().note().contains("fingerprint"));
     }
 
     fn zip_with(dir: &Path, note: &str) -> PathBuf {

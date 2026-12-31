@@ -207,6 +207,29 @@ async fn body(resp: axum::response::Response) -> Value {
     serde_json::from_slice(&b).unwrap()
 }
 
+/// What the log was told about the drive `id`: each line after its level.
+fn logged(r: &Remote, id: &str) -> Vec<String> {
+    r.store.cloud(id).seen.lines()
+}
+
+/// A line about the drive `id` of `service`, as [`logged`] gives it.
+fn line(level: &str, service: &str, id: &str, text: &str) -> String {
+    format!("{level} remote {service} #{}: {text}", &id[id.len() - 4..])
+}
+
+/// [`logged`], once a line with `what` in it is there: what is told the service after the answer
+/// to the app is written when its own answer has come.
+async fn logged_with(r: &Remote, id: &str, what: &str) -> Vec<String> {
+    for _ in 0..400 {
+        let lines = logged(r, id);
+        if lines.iter().any(|l| l.contains(what)) {
+            return lines;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the log never said {what}: {:?}", logged(r, id));
+}
+
 fn sign_in_of(r: &Remote, id: &str) -> &'static str {
     let v = r.store.list().into_iter().find(|v| v.conn.id == id);
     v.unwrap().cloud.unwrap().sign_in
@@ -338,6 +361,19 @@ async fn google_lists_in_pages_and_reads_ranges() {
         .seen()
         .iter()
         .all(|s| s.header("authorization") == Some(&format!("Bearer {ACCESS}"))));
+    // The log has what went wrong (a shortcut to nothing) and what happened for the first time:
+    // no line for a read, and none for the folders listed after the first.
+    let (gone, first) = (
+        "find failed (try 1): not_found, HTTP 404",
+        "a folder listed, 5 entries",
+    );
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line("info", "gdrive", &id, gone),
+            line("info", "gdrive", &id, first)
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -372,6 +408,12 @@ async fn eight_reads_with_an_old_token_renew_it_once() {
     let kept = r.store.get(&id).unwrap().1;
     assert_eq!(kept.tokens().unwrap().refresh, REFRESH);
     assert_eq!(kept.tokens().unwrap().access, "access-two");
+    // Eight refusals of one kind and one renewal: a line each.
+    let log = logged(&r, &id);
+    let said = |what: &str| log.iter().filter(|l| l.ends_with(what)).count();
+    let refused = "read failed (try 1): token_refused, HTTP 401; renewing the sign-in";
+    assert_eq!(said(refused), 1, "{log:?}");
+    assert_eq!(said("the sign-in was renewed"), 1, "{log:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -394,6 +436,14 @@ async fn a_withdrawn_sign_in_says_so_once_and_asks_nothing_more() {
         assert_eq!(sign_in_of(&r, &id), "again");
         // And after a restart.
         assert!(r.store.get(&id).unwrap().1.tokens().is_none());
+        // Why it ended, once, with the service's own word or number for it.
+        let service = p.cloud().unwrap().id();
+        let word = match p {
+            Protocol::Baidu => "HTTP 401, errno 20037",
+            _ => "HTTP 400, invalid_grant",
+        };
+        let ended = format!("renewing the sign-in failed: signed_out, {word}; the sign-in is over");
+        assert_eq!(logged(&r, &id), [line("warn", service, &id, &ended)]);
     }
 }
 
@@ -419,8 +469,19 @@ async fn an_answer_that_is_no_list_is_no_empty_folder() {
             let r = remote();
             let id = add(&r, p.clone(), &fake, Some(tokens(3600)));
             assert!(fs(&r, &id).await.list("/", None).await.is_err(), "{p:?}");
+            // What came instead, for whoever reads the report of it.
+            let service = p.cloud().unwrap().id();
+            let came = format!("list failed: no_list (the answer is not JSON), HTTP {status}");
+            assert_eq!(logged(&r, &id), [line("warn", service, &id, &came)]);
         }
     }
+    // An answer the service means well, with its files under another name.
+    let fake = Fake::new(|_| js(200, json!({ "errno": 0, "entries": [] })));
+    let r = remote();
+    let id = add(&r, Protocol::Baidu, &fake, Some(tokens(3600)));
+    assert!(fs(&r, &id).await.list("/", None).await.is_err());
+    let came = "list failed: no_list (the answer has no list `list`), HTTP 200";
+    assert_eq!(logged(&r, &id), [line("warn", "baidu", &id, came)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -431,6 +492,9 @@ async fn a_renewal_that_is_not_reached_keeps_the_sign_in() {
     let e = fs(&r, &id).await.list("/", None).await.unwrap_err();
     assert_ne!(e.code(), "signed_out");
     assert_eq!(sign_in_of(&r, &id), "ok");
+    // That it was the service's trouble and no end of the sign-in.
+    let busy = "renewing the sign-in failed: service_trouble, HTTP 503; the sign-in is kept";
+    assert_eq!(logged(&r, &id), [line("warn", "gdrive", &id, busy)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -463,6 +527,32 @@ async fn limits_are_waited_out_and_then_said() {
     assert_eq!(e.code(), "rate_limited");
     assert!(!super::super::pool::is_transient(&e));
     assert!(fake.seen().len() - before <= 6);
+    // Each kind of wait once, with how long and why, and the one that ended it.
+    let limit = "rate_limited, HTTP 403, userRateLimitExceeded, Retry-After 3 s";
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line(
+                "info",
+                "gdrive",
+                &id,
+                &format!("list failed (try 1): {limit}; pausing 3 s")
+            ),
+            line(
+                "info",
+                "gdrive",
+                &id,
+                "find failed (try 1): not_found, HTTP 404"
+            ),
+            line("info", "gdrive", &id, "a folder listed, 5 entries"),
+            line(
+                "warn",
+                "gdrive",
+                &id,
+                &format!("list failed (try 6): {limit}; nothing is asked for 3 s")
+            ),
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -480,6 +570,45 @@ async fn a_long_pause_is_said_at_once_and_kept_to() {
         assert_eq!(e.code(), "rate_limited");
     }
     assert_eq!(fake.seen().len(), 1);
+    // The pause, and that what was asked meanwhile was not sent: the second time counted only.
+    let pause = "list failed (try 1): rate_limited, HTTP 429, Retry-After 86400 s; pausing 86400 s";
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line("info", "onedrive", &id, pause),
+            line("warn", "onedrive", &id, "list failed: rate_limited"),
+        ]
+    );
+}
+
+/// A service in trouble is asked again after longer and longer waits. The log says so once, and
+/// what ended it: not every wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn waits_that_only_grow_longer_are_one_line_in_the_log() {
+    let fake = Fake::new(|_| js(500, json!({})));
+    let r = remote();
+    let id = add(&r, Protocol::Onedrive, &fake, Some(tokens(3600)));
+    let e = fs(&r, &id).await.list("/", None).await.unwrap_err();
+    assert_eq!(e.code(), "io");
+    assert_eq!(fake.seen().len(), 4);
+    let trouble = "service_trouble, HTTP 500";
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line(
+                "info",
+                "onedrive",
+                &id,
+                &format!("list failed (try 1): {trouble}; pausing 1 s")
+            ),
+            line(
+                "warn",
+                "onedrive",
+                &id,
+                &format!("list failed (try 4): {trouble}")
+            ),
+        ]
+    );
 }
 
 /// Sends one request to the port of a sign-in, as a browser would.
@@ -555,6 +684,24 @@ async fn google_signs_in_through_the_browser_with_state_and_pkce() {
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     assert_eq!(sign_in_of(&r, &id), "ok");
     fs(&r, &id).await.list("/", None).await.unwrap();
+    // How it began and ended, and what Google says it allows.
+    let log = logged(&r, &id);
+    assert_eq!(
+        log[..2],
+        [
+            line("info", "gdrive", &id, "sign-in started (loopback)"),
+            line(
+                "info",
+                "gdrive",
+                &id,
+                "sign-in done (loopback); allowed: drive.readonly"
+            ),
+        ]
+    );
+    // Nothing of what went back and forth.
+    for theirs in [state.as_str(), "good", &port.to_string(), "me@example.test"] {
+        assert!(log.iter().all(|l| !l.contains(theirs)), "{theirs}: {log:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -579,22 +726,50 @@ async fn google_signs_in_with_a_pasted_address() {
     let v = body(api::finish_sign_in(&r, &id, &good).await).await;
     assert_eq!(v["code"], "expired");
     assert_eq!(fake.count("/token"), 1);
+    // Each thing pasted that was no answer, by why, and how the sign-in ended.
+    let not_taken = |why: &str| {
+        let text = format!("sign-in: what was pasted is not taken: {why}");
+        line("info", "gdrive", &id, &text)
+    };
+    assert_eq!(
+        logged(&r, &id),
+        [
+            not_taken("expired"),
+            line("info", "gdrive", &id, "sign-in started (loopback)"),
+            not_taken("wrong_address"),
+            not_taken("wrong_address"),
+            not_taken("wrong_address"),
+            line(
+                "info",
+                "gdrive",
+                &id,
+                "sign-in done (pasted); allowed: drive.readonly"
+            ),
+            not_taken("expired"),
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn google_says_why_there_is_no_sign_in() {
-    let cases: [(Out, &str); 3] = [
-        (js(401, json!({ "error": "invalid_client" })), "bad_key"),
+    let cases: [(Out, &str, &str); 3] = [
+        (
+            js(401, json!({ "error": "invalid_client" })),
+            "bad_key",
+            "bad_key, HTTP 401, invalid_client",
+        ),
         (
             js(400, json!({ "error": "redirect_uri_mismatch" })),
             "redirect_mismatch",
+            "redirect_mismatch, HTTP 400, redirect_uri_mismatch",
         ),
         (
             js(200, new_tokens("https://www.googleapis.com/auth/other")),
             "permission_missing",
+            "permission_missing; allowed: other",
         ),
     ];
-    for (Out(status, h, b), code) in cases {
+    for (Out(status, h, b), code, in_the_log) in cases {
         let fake = Fake::new(move |_| Out(status, h.clone(), b.clone()));
         let r = remote();
         let id = add(&r, Protocol::Gdrive, &fake, None);
@@ -603,6 +778,9 @@ async fn google_says_why_there_is_no_sign_in() {
         let v = body(api::finish_sign_in(&r, &id, &format!("x?state={state}&code=c")).await).await;
         assert_eq!((&v["status"], &v["code"]), (&json!("failed"), &json!(code)));
         assert_eq!(sign_in_of(&r, &id), "none");
+        // With Google's own word for it, where it has one.
+        let failed = format!("sign-in failed (pasted): {in_the_log}");
+        assert_eq!(logged(&r, &id)[1], line("warn", "gdrive", &id, &failed));
     }
     // Refused by the person.
     let fake = Fake::new(google);
@@ -614,6 +792,8 @@ async fn google_says_why_there_is_no_sign_in() {
     let v = body(api::finish_sign_in(&r, &id, &pasted).await).await;
     assert_eq!(v["status"], "denied");
     assert_eq!(fake.seen().len(), 0);
+    let denied = "sign-in failed (pasted): denied, access_denied";
+    assert_eq!(logged(&r, &id)[1], line("warn", "gdrive", &id, denied));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -632,6 +812,13 @@ async fn a_cancelled_sign_in_closes_its_port_and_takes_nothing() {
     api::cancel_sign_in(&r, &id);
     let v = body(api::sign_in_status(&r, &id)).await;
     assert_eq!(v, json!({ "status": "none" }));
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line("info", "gdrive", &id, "sign-in started (loopback)"),
+            line("info", "gdrive", &id, "sign-in stopped"),
+        ]
+    );
     for _ in 0..200 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
             return;
@@ -639,6 +826,21 @@ async fn a_cancelled_sign_in_closes_its_port_and_takes_nothing() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the port is still open");
+}
+
+/// Nobody comes back to the port and nothing is pasted: the log says how that sign-in ended.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_in_the_browser_that_nobody_comes_back_to_is_said_to_be_over() {
+    let fake = Fake::new(|r| panic!("asked for {}", r.target));
+    let r = remote();
+    let id = add(&r, Protocol::Gdrive, &fake, None);
+    api::start_sign_in(&r, &id, "", "").await;
+    let started = line("info", "gdrive", &id, "sign-in started (loopback)");
+    assert_eq!(logged(&r, &id), std::slice::from_ref(&started));
+    // The clock is the test's own here: a quarter of an hour passes when nothing else is to do.
+    tokio::time::sleep(Duration::from_secs(16 * 60)).await;
+    let over = line("warn", "gdrive", &id, "sign-in failed (loopback): expired");
+    assert_eq!(logged(&r, &id), [started, over]);
 }
 
 /// Google never redirects a download; should it, the token stays behind.
@@ -657,6 +859,9 @@ async fn a_token_never_follows_a_redirect() {
     let seen = other.seen();
     assert_eq!(seen.len(), 1);
     assert!(!seen[0].holds(ACCESS) && seen[0].header("authorization").is_none());
+    // Where the file came from, by its server and nothing more of the address.
+    let from = "files are read from http://localhost, without encryption";
+    assert_eq!(logged(&r, &id)[2..], [line("warn", "gdrive", &id, from)]);
 }
 
 // ── OneDrive ──
@@ -714,6 +919,17 @@ async fn onedrive_lists_reads_and_renews_the_address() {
     // One address for all reads, and no token there.
     assert_eq!(given.load(Ordering::SeqCst), 2);
     assert!(bytes.seen().iter().all(|s| !s.holds(ACCESS)));
+    // The first folder, where the files come from, and the address that was refused.
+    let from = "files are read from http://localhost, without encryption";
+    let refused = "read failed (try 1): not_served, HTTP 403; left to the reader";
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line("info", "onedrive", &id, "a folder listed, 2 entries"),
+            line("warn", "onedrive", &id, from),
+            line("info", "onedrive", &id, refused),
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -723,10 +939,17 @@ async fn a_next_page_on_another_server_gets_no_token() {
         format!("http://localhost:{}/v1.0/me", other.port),
         format!("http://127.0.0.1:{}/v1.0/me", other.port),
     ] {
+        let host = next.split(':').take(2).collect::<Vec<_>>().join(":");
         let fake = Fake::new(move |_| js(200, json!({ "@odata.nextLink": next, "value": [] })));
         let r = remote();
         let id = add(&r, Protocol::Onedrive, &fake, Some(tokens(3600)));
         assert!(fs(&r, &id).await.list("/", None).await.is_err());
+        // Which server it was, for whoever reads the report: not the address.
+        let refused = format!(
+            "list failed: refused (the service pointed to a server that is not its own); the \
+             address leads to {host}"
+        );
+        assert_eq!(logged(&r, &id), [line("warn", "onedrive", &id, &refused)]);
     }
     assert!(other.seen().is_empty());
 }
@@ -780,6 +1003,25 @@ async fn onedrive_waits_for_the_code_to_be_entered() {
     assert_eq!(first.field("scope").unwrap(), "Files.Read offline_access");
     // A public client has no secret, even when one was saved by hand.
     assert_eq!(sign_in_of(&r, &id), "ok");
+    // The times Microsoft gave, and how it ended: neither code.
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line(
+                "info",
+                "onedrive",
+                &id,
+                "sign-in: the code is good for 900 s and asked about every 5 s"
+            ),
+            line("info", "onedrive", &id, "sign-in started (device code)"),
+            line(
+                "info",
+                "onedrive",
+                &id,
+                "sign-in done (device code); allowed: Files.Read"
+            ),
+        ]
+    );
 }
 
 /// The wrong ID pasted first, the sign-in fails, the ID is corrected: OneDrive has no secret to send
@@ -829,12 +1071,41 @@ async fn a_device_sign_in_ends_when_refused_or_too_late() {
     let e = |w: &str| js(400, json!({ "error": w }));
     let off = json!({ "error": "invalid_client",
                       "error_description": "AADSTS7000218: the body must contain client_secret" });
-    for (answer, lasts, status, code, asked) in [
-        (e("authorization_declined"), 900, "denied", "denied", 1),
-        (e("expired_token"), 900, "expired", "expired", 1),
+    let off_said = "public_client_off, HTTP 401, invalid_client AADSTS7000218";
+    for (answer, lasts, status, code, asked, in_the_log) in [
+        (
+            e("authorization_declined"),
+            900,
+            "denied",
+            "denied",
+            1,
+            "denied, HTTP 400, authorization_declined",
+        ),
+        (
+            e("expired_token"),
+            900,
+            "expired",
+            "expired",
+            1,
+            "expired, HTTP 400, expired_token",
+        ),
         // Nobody came: 30 seconds, one question every 5.
-        (e("authorization_pending"), 30, "expired", "expired", 5),
-        (js(401, off), 900, "failed", "public_client_off", 1),
+        (
+            e("authorization_pending"),
+            30,
+            "expired",
+            "expired",
+            5,
+            "expired",
+        ),
+        (
+            js(401, off),
+            900,
+            "failed",
+            "public_client_off",
+            1,
+            off_said,
+        ),
     ] {
         let fake = device(vec![answer], onedrive_code(lasts));
         let r = remote();
@@ -844,7 +1115,59 @@ async fn a_device_sign_in_ends_when_refused_or_too_late() {
         assert_eq!((&v["status"], &v["code"]), (&json!(status), &json!(code)));
         tokio::time::sleep(Duration::from_millis(60)).await;
         assert_eq!(fake.count("/common/oauth2/v2.0/token"), asked, "{code}");
+        // How it ended, in Microsoft's own word and number.
+        let failed = format!("sign-in failed (device code): {in_the_log}");
+        assert_eq!(
+            logged(&r, &id)[2..],
+            [line("warn", "onedrive", &id, &failed)]
+        );
     }
+}
+
+/// A service that answers the first request for a code another way than its pages describe: the
+/// log says what the answer lacks, and what the service said.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_that_cannot_be_asked_for_says_what_the_answer_lacks() {
+    let cases = [
+        (
+            js(
+                200,
+                json!({ "device_code": "device-code-4444", "verification_url": "http://x.test" }),
+            ),
+            "refused, HTTP 200; the answer has no user_code, no https page to enter it on",
+        ),
+        (
+            js(
+                400,
+                json!({ "error": "invalid_client", "error_description": "unknown client id" }),
+            ),
+            "bad_key, HTTP 400, invalid_client; the answer has no device_code, no user_code, no \
+             https page to enter it on",
+        ),
+    ];
+    for (Out(status, h, b), in_the_log) in cases {
+        let fake = Fake::new(move |_| Out(status, h.clone(), b.clone()));
+        let r = remote();
+        let id = add(&r, Protocol::Baidu, &fake, None);
+        let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+        assert!(v["code"].is_string(), "{v}");
+        let failed = format!("sign-in could not start (device code): {in_the_log}");
+        assert_eq!(logged(&r, &id), [line("warn", "baidu", &id, &failed)]);
+    }
+    // Not reached at all: in the words of this program, which name no address.
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let fake = Fake {
+        base: format!("http://127.0.0.1:{}", gone.local_addr().unwrap().port()),
+        port: 0,
+        seen: Arc::default(),
+    };
+    drop(gone);
+    let r = remote();
+    let id = add(&r, Protocol::Baidu, &fake, None);
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+    assert_eq!(v["code"], "not_reachable", "{v}");
+    let failed = "sign-in could not start (device code): not_reachable (Can't reach Baidu Pan)";
+    assert_eq!(logged(&r, &id), [line("warn", "baidu", &id, failed)]);
 }
 
 // ── Baidu Pan ──
@@ -931,6 +1254,20 @@ async fn baidu_reads_a_whole_folder_with_few_requests() {
     assert_eq!(api(&fake), 2);
     api::list_dir(&r, &path, None, true).await;
     assert_eq!(api(&fake), 3);
+    // 120 reads and three listings: the first folder's size, and where the files come from, once.
+    let from = "files are read from http://localhost, without encryption";
+    assert_eq!(
+        logged(&r, &id),
+        [
+            line("info", "baidu", &id, "a folder listed, 130 entries"),
+            line("warn", "baidu", &id, from),
+        ]
+    );
+    // What the bug report shows of it: when it last answered and how much was asked of Baidu.
+    let report = api::diag_of(&r)["connections"][0].take();
+    assert_eq!(report["cloud"]["requests_last_hour"], 3, "{report}");
+    assert_eq!(report["cloud"]["last_error"], Value::Null, "{report}");
+    assert!(report["cloud"]["last_ok_ms"].as_u64().is_some(), "{report}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -957,6 +1294,9 @@ async fn baidu_gets_a_new_address_when_the_old_one_ran_out() {
     dead.store(true, Ordering::SeqCst);
     assert_eq!(read(fs).await.unwrap(), b"0123");
     assert_eq!(fake.count("/rest/2.0/xpan/multimedia"), 2);
+    // It cost a request of the hour's ten: said, with Baidu's number.
+    let over = "read failed: address_over, HTTP 200, errno 31360; asking for a new address";
+    assert_eq!(logged(&r, &id)[2..], [line("info", "baidu", &id, over)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -969,6 +1309,9 @@ async fn baidus_limit_is_said_and_not_tried_again() {
     assert_eq!(v["code"], "rate_limited");
     assert!(v["error"].as_str().unwrap().contains("in an hour"));
     assert_eq!(fake.seen().len(), 1);
+    let limit =
+        "list failed (try 1): rate_limited, HTTP 200, errno 20012; nothing is asked for 60 s";
+    assert_eq!(logged(&r, &id), [line("warn", "baidu", &id, limit)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1112,6 +1455,9 @@ async fn baidu_signs_in_with_a_qr_code() {
     let seen = fake.seen();
     assert_eq!(seen[0].field("scope").unwrap(), "basic,netdisk");
     assert_eq!(seen[1].field("client_secret").unwrap(), CLIENT_SECRET);
+    // What Baidu says the sign-in allows, as it spells it.
+    let done = "sign-in done (device code); allowed: basic netdisk";
+    assert_eq!(logged(&r, &id)[2..], [line("info", "baidu", &id, done)]);
 }
 
 /// Baidu's page lets a person leave the permission for the drive out. Every request then says -6,
@@ -1135,6 +1481,8 @@ async fn baidu_says_when_the_sign_in_lacks_the_permission_for_the_drive() {
     assert_eq!(sign_in_of(&r, &id), "none");
     // Nothing was asked with it.
     assert!(fake.seen().iter().all(|s| !s.path().starts_with("/rest/")));
+    let missing = "sign-in failed (device code): permission_missing; allowed: basic";
+    assert_eq!(logged(&r, &id)[2..], [line("warn", "baidu", &id, missing)]);
 }
 
 // ── Dropbox ──
@@ -1296,6 +1644,31 @@ async fn signing_out_and_removing_forget_the_tokens() {
             assert!(seen[0].path().contains("revoke"));
             assert!(!seen[0].target.contains(REFRESH) && !seen[0].target.contains(ACCESS));
         }
+        // Whether the service was told, and why not.
+        let (service, name) = (p.cloud().unwrap().id(), p.cloud().unwrap().name());
+        let told = match ends {
+            true => format!("signed out; {name} was told to end the sign-in"),
+            false => {
+                format!("signed out; {name} was not told: it has no request that ends a sign-in")
+            }
+        };
+        // And that the session from before was not let through. The service's answer comes when
+        // it comes: in either order.
+        let mut log = logged_with(&r, &id, "signed out").await;
+        log.sort();
+        let mut expected = vec![
+            line("info", service, &id, &told),
+            line("warn", service, &id, "list failed: not_signed_in"),
+        ];
+        assert_eq!(log, expected, "{p:?}");
+        // Once more, with nothing to end.
+        api::sign_out(&r, &id).await;
+        let none = "signed out; there was no sign-in to end";
+        expected.push(line("info", service, &id, none));
+        expected.sort();
+        let mut log = logged(&r, &id);
+        log.sort();
+        assert_eq!(log, expected, "{p:?}");
         api::delete_connection(&r, &id).await;
         let left = std::fs::read_to_string(dir.join("connections-cloud.json")).unwrap();
         assert!(!left.contains(&id));
@@ -1337,12 +1710,34 @@ async fn google_is_told_only_when_no_other_connection_lives_on_the_same_key() {
         .unwrap();
     api::delete_connection(&r, &one).await;
     assert_eq!(revoked(&fake, 0).await, 0);
+    // The log says that Google was not told, and why.
+    let not_told = |done: &str| {
+        let why = "another saved connection is signed in with a key of the same project, and \
+                   would be signed out with it";
+        let text = format!("{done}; Google Drive was not told: {why}");
+        line("info", "gdrive", &one, &text)
+    };
+    // Each is said when its turn comes: in either order.
+    logged_with(&r, &one, "signed out").await;
+    let mut log = logged_with(&r, &one, "removed").await;
+    log.sort();
+    assert_eq!(log, [not_told("removed"), not_told("signed out")]);
     // The last one on that key: now Google is told.
     api::sign_out(&r, &two).await;
     assert_eq!(revoked(&fake, 1).await, 1);
+    let told = "signed out; Google Drive was told to end the sign-in";
+    assert_eq!(
+        logged_with(&r, &two, "signed out").await,
+        [line("info", "gdrive", &two, told)]
+    );
     // A key of another project was alone all along.
     api::delete_connection(&r, &alone).await;
     assert_eq!(revoked(&fake, 2).await, 2);
+    let told = "removed; Google Drive was told to end the sign-in";
+    assert_eq!(
+        logged_with(&r, &alone, "removed").await,
+        [line("info", "gdrive", &alone, told)]
+    );
 }
 
 /// Google's page speaks of the project, not the key: another key of the same project (the number
@@ -1629,6 +2024,54 @@ async fn an_edit_keeps_the_sign_in_and_another_app_does_not_get_it() {
     assert_eq!(r.store.get(&id).unwrap().0.protocol, Protocol::Gdrive);
 }
 
+/// What a newer version saved and this one cannot read is not there for the API: not in the list,
+/// and not to open, try, change, sign in to or remove. It stays in its file for that version.
+#[tokio::test]
+async fn an_entry_of_a_newer_version_is_not_there_for_the_api() {
+    let dir = test_dir();
+    let servers = r#"{ "version": 1, "connections": [
+        { "id": "nas-0001", "name": "NAS", "protocol": "smb", "host": "nas", "port": 445,
+          "share": "games" },
+        { "id": "bucket-0001", "name": "Bucket", "protocol": "s3", "host": "s3.example.test",
+          "port": 443 } ] }"#;
+    let clouds = r#"{ "version": 1, "connections": [
+        { "id": "vault-0001", "name": "Vault", "protocol": "vault", "host": "", "port": 443,
+          "user": "client-id" } ] }"#;
+    std::fs::write(dir.join("connections.json"), servers).unwrap();
+    std::fs::write(dir.join("connections-cloud.json"), clouds).unwrap();
+    let store = Arc::new(Store::open(&dir).unwrap());
+    let r = Remote {
+        pool: Arc::new(Pool::new(Box::new(EngineConnector {
+            store: Arc::clone(&store),
+        }))),
+        store,
+    };
+    let listed = body(api::list_connections(&r).await).await;
+    assert_eq!(listed["connections"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["connections"][0]["id"], "nas-0001");
+    for id in ["bucket-0001", "vault-0001"] {
+        let edit = json!({ "connection": {
+            "name": "Mine", "protocol": "smb", "host": "nas", "share": "games" } });
+        let edit = serde_json::from_value(edit).unwrap();
+        let listing = api::list_dir(&r, &format!("remote://{id}/"), None, false).await;
+        for (what, answer) in [
+            ("list", listing),
+            ("test", api::test_saved(&r, id).await),
+            ("update", api::update_connection(&r, id, edit).await),
+            ("host key", api::accept_host_key(&r, id, "SHA256:abc").await),
+            ("sign in", api::start_sign_in(&r, id, "", "").await),
+            ("sign out", api::sign_out(&r, id).await),
+            ("remove", api::delete_connection(&r, id).await),
+        ] {
+            assert_eq!(answer.status(), 404, "{what} {id}");
+        }
+    }
+    // Asked about, and as it was.
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    assert_eq!(read("connections.json"), servers);
+    assert_eq!(read("connections-cloud.json"), clouds);
+}
+
 /// Every way it can go wrong, with a server that repeats all it was sent: nothing of it comes out.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_token_secret_code_or_address_is_ever_shown() {
@@ -1683,6 +2126,18 @@ async fn no_token_secret_code_or_address_is_ever_shown() {
                     "a printed secret",
                     &format!("{:?}", r.store.get(&id).unwrap().1.tokens()),
                 );
+                // What went wrong is in the log and in the bug report's summary, by its step
+                // and the service's number: with none of it either.
+                let log = logged(&r, &id);
+                assert!(log.iter().any(|l| l.contains("failed")), "{p:?} {status}");
+                clean("the log", &log.join("\n"));
+                let report = api::diag_of(&r);
+                assert!(report["connections"][0]["cloud"]["last_error"].is_object());
+                clean("the bug report", &report.to_string());
+                for names in ["MyApp", "client-id", "sign=", "state=", "code="] {
+                    let all = format!("{log:?} {report}");
+                    assert!(!all.contains(names), "{names} in {all}");
+                }
                 r.store.forget_cloud(&id);
             }
         }
@@ -1710,6 +2165,222 @@ async fn no_token_secret_code_or_address_is_ever_shown() {
     let log = crate::engine_log::tail_since(0);
     let log: Vec<String> = log.iter().map(|l| l.msg.clone()).collect();
     clean("the engine's log", &log.join("\n"));
+}
+
+/// A sign-in the service refuses is in the log with the service's own word for it. Nothing the
+/// sign-in is made of is: not when the service repeats all it was sent around its word, and not
+/// when it repeats one piece of it where its word belongs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_token_request_is_logged_with_the_services_word_and_no_secret() {
+    let (key, secret, code) = (
+        "24680-plainkey.apps.googleusercontent.com",
+        "PlainSecret42",
+        "PlainCode77",
+    );
+    let asked = Arc::new(AtomicUsize::new(0));
+    let n = Arc::clone(&asked);
+    let fake = Fake::new(move |r| {
+        let all = format!("{} {} {}", r.target, r.head, r.body);
+        let sent = |name: &str| r.field(name).unwrap_or_default();
+        let error = match n.fetch_add(1, Ordering::SeqCst) {
+            0 => "invalid_client".to_string(),
+            1 => sent("code"),
+            2 => sent("client_secret"),
+            3 => sent("client_id"),
+            _ => sent("code_verifier"),
+        };
+        let more = json!({ "error": error, "error_description": all, "message": all,
+                           "error_summary": all, "errmsg": all });
+        js(401, more)
+    });
+    let r = remote();
+    let mut c = conn("Drive", Protocol::Gdrive);
+    c.host = fake.base.clone();
+    c.user = key.into();
+    let app = Secret::Cloud {
+        client_secret: secret.into(),
+        tokens: None,
+        ended: false,
+    };
+    let id = r.store.add(c, app).unwrap().conn.id;
+    let mut made_of = vec![key.to_string(), secret.to_string(), code.to_string()];
+    for round in 0..5 {
+        let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+        let url = v["url"].as_str().unwrap();
+        let state = url_field(url, "state");
+        let pasted = format!("http://127.0.0.1:1/?state={state}&code={code}");
+        let v = body(api::finish_sign_in(&r, &id, &pasted).await).await;
+        assert_eq!(v["status"], "failed", "{round}: {v}");
+        let sent = fake.seen().last().unwrap().clone();
+        assert_eq!(sent.field("client_secret").unwrap(), secret);
+        made_of.extend([
+            state,
+            url_field(url, "code_challenge"),
+            url_field(url, "redirect_uri"),
+            sent.field("code_verifier").unwrap(),
+        ]);
+    }
+    let started = line("info", "gdrive", &id, "sign-in started (loopback)");
+    let failed = |why: &str| {
+        let text = format!("sign-in failed (pasted): {why}");
+        line("warn", "gdrive", &id, &text)
+    };
+    // Google's word the first time; after that what stood in its place was the request's own.
+    let (known, unknown) = (
+        failed("bad_key, HTTP 401, invalid_client"),
+        failed("refused, HTTP 401"),
+    );
+    let log = logged(&r, &id);
+    assert_eq!(
+        log,
+        [
+            &started, &known, &started, &unknown, &started, &unknown, &started, &unknown, &started,
+            &unknown
+        ]
+        .map(String::clone)
+    );
+    // The same in the bug report's summary, and in the engine's log itself.
+    let report = api::diag_of(&r);
+    let last = &report["connections"][0]["cloud"]["last_error"];
+    assert_eq!(
+        (
+            &last["doing"],
+            &last["kind"],
+            &last["status"],
+            &last["said"]
+        ),
+        (
+            &json!("sign_in"),
+            &json!("refused"),
+            &json!(401),
+            &Value::Null
+        ),
+        "{report}"
+    );
+    let engine: Vec<String> = crate::engine_log::tail_since(0)
+        .into_iter()
+        .map(|l| l.msg)
+        .collect();
+    let everything = format!("{log:?} {report} {engine:?}");
+    assert!(made_of.iter().all(|theirs| theirs.len() > 8), "{made_of:?}");
+    let shown: Vec<&String> = made_of
+        .iter()
+        .filter(|theirs| everything.contains(theirs.as_str()))
+        .collect();
+    assert!(shown.is_empty(), "{shown:?} in {log:?} {report}");
+}
+
+/// Baidu says a number, also with a 200. It is in the log with the step that failed, and in the
+/// bug report's summary with when, and with how much was asked of Baidu in the hour. The token
+/// (which Baidu takes in the address), the app's name, the folder and whose drive it is are in
+/// neither; and the same failure again is not written again.
+#[tokio::test(flavor = "multi_thread")]
+async fn baidus_number_is_logged_and_shown_in_the_bug_report_without_names_or_tokens() {
+    let well = Arc::new(AtomicBool::new(false));
+    let w = Arc::clone(&well);
+    let fake = Fake::new(move |r| {
+        if w.load(Ordering::SeqCst) {
+            return js(200, json!({ "errno": 0, "list": [] }));
+        }
+        let all = format!("{} {} {}", r.target, r.head, r.body);
+        js(
+            200,
+            json!({ "errno": -7, "errmsg": all, "error": all, "request_id": 1 }),
+        )
+    });
+    let r = remote();
+    let whose = Tokens {
+        account: Some("someone@example.test".into()),
+        ..tokens(30 * 86400)
+    };
+    let id = add(&r, Protocol::Baidu, &fake, Some(whose));
+    let before = crate::now_ms();
+    let path = format!("remote://{id}/Holidays");
+    for _ in 0..3 {
+        let v = body(api::list_dir(&r, &path, None, true).await).await;
+        assert_eq!(v["code"], "outside_app_folder", "{v}");
+    }
+    // Asked three times, refused three times, said once.
+    assert_eq!(fake.seen().len(), 3);
+    let refused = "list failed (try 1): outside_app_folder, HTTP 200, errno -7";
+    assert_eq!(logged(&r, &id), [line("warn", "baidu", &id, refused)]);
+    let report = api::diag_of(&r)["connections"][0].take();
+    assert_eq!(
+        (&report["protocol"], &report["sign_in"], &report["share"]),
+        (&json!("baidu"), &json!("ok"), &json!(""))
+    );
+    let state = &report["cloud"];
+    assert_eq!(state["mark"], id[id.len() - 4..], "{report}");
+    assert_eq!(state["requests_last_hour"], 3, "{report}");
+    assert_eq!(state["last_ok_ms"], Value::Null, "{report}");
+    let last = &state["last_error"];
+    assert_eq!(
+        (
+            &last["doing"],
+            &last["kind"],
+            &last["status"],
+            &last["said"]
+        ),
+        (
+            &json!("list"),
+            &json!("outside_app_folder"),
+            &json!(200),
+            &json!("errno -7")
+        ),
+        "{report}"
+    );
+    assert!(last["at_ms"].as_u64().unwrap() >= before, "{report}");
+    // Then it works: the error stays the last one there was, beside when it last went well.
+    well.store(true, Ordering::SeqCst);
+    let v = body(api::list_dir(&r, &path, None, true).await).await;
+    assert_eq!(v["entries"], json!([]), "{v}");
+    let now = api::diag_of(&r)["connections"][0].take();
+    assert_eq!(now["cloud"]["requests_last_hour"], 4, "{now}");
+    assert!(
+        now["cloud"]["last_ok_ms"].as_u64().unwrap() >= before,
+        "{now}"
+    );
+    assert_eq!(now["cloud"]["last_error"]["said"], "errno -7", "{now}");
+    let log = logged(&r, &id);
+    assert_eq!(
+        log[1..],
+        [line("info", "baidu", &id, "a folder listed, 0 entries")]
+    );
+    // Nobody's name, and nothing to sign in with.
+    let everything = format!("{log:?} {report} {now}");
+    let theirs = [
+        ACCESS,
+        REFRESH,
+        CLIENT_SECRET,
+        "MyApp",
+        "Holidays",
+        "someone",
+        "example.test",
+        "client-id",
+        id.as_str(),
+    ];
+    let shown: Vec<&str> = theirs
+        .into_iter()
+        .filter(|theirs| everything.contains(theirs))
+        .collect();
+    assert!(shown.is_empty(), "{shown:?} in {everything}");
+    // No field of a name the feature summary may not have (`diag_api`), and nothing the engine's
+    // own check of what it keeps would take out of the summary or of a line.
+    for field in ["key", "token", "invite", "code", "password", "url"] {
+        assert!(!everything.contains(&format!("\"{field}\"")), "{field}");
+    }
+    let mut checked = now.clone();
+    assert!(!ps5upload_core::secret_text::value_without_secrets(
+        &mut checked
+    ));
+    for l in &log {
+        assert_eq!(ps5upload_core::secret_text::without_secrets(l), l.as_str());
+    }
+    // A server that is no cloud drive has no such state.
+    r.store
+        .add(conn("NAS", Protocol::Smb), Secret::None)
+        .unwrap();
+    assert_eq!(api::diag_of(&r)["connections"][0]["cloud"], Value::Null);
 }
 
 /// A connection that breaks before any answer: the error names the service, not the address.
@@ -1817,12 +2488,28 @@ async fn a_file_comes_unencrypted_from_baidus_own_file_servers_only() {
         let e = baidu.direct(stranger.into(), Request::get(String::new()));
         assert_eq!(e.await.err().unwrap().to_string(), nowhere(&baidu));
     }
+    // Where Baidu sent the reader is what a report of it has to say: the server, not the address.
+    let refused = |a: &Account, host: &str| {
+        let text = format!("ask failed: not_encrypted; the address leads to {host}");
+        line("warn", a.service.id(), &a.id, &text)
+    };
+    assert_eq!(
+        baidu.shared.seen.lines(),
+        [
+            refused(&baidu, "http://evil.example"),
+            refused(&baidu, "http://evilbaidupcs.com")
+        ]
+    );
     // And for no other service: refused before anything is sent.
     for p in [Protocol::Gdrive, Protocol::Onedrive, Protocol::Dropbox] {
         let a = account(p.clone());
         assert!(!a.unencrypted(node), "{p:?}");
         let e = a.direct(node.into(), Request::get(String::new()));
         assert_eq!(e.await.err().unwrap().to_string(), nowhere(&a));
+        assert_eq!(
+            a.shared.seen.lines(),
+            [refused(&a, "http://*.baidupcs.com")]
+        );
     }
     assert!(fake.seen().is_empty());
 }

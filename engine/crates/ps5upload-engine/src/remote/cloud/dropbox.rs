@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::super::RemoteError;
 use super::account::{cloud, ranged, Account, Reply, Request, Verdict};
-use super::{rfc3339, Drive, Item, OpenItem, Service};
+use super::{rfc3339, Drive, Item, OpenItem};
 
 pub(crate) struct Dropbox;
 
@@ -61,6 +61,7 @@ impl Drive for Dropbox {
                 "application/json",
                 body.to_string().into_bytes(),
             )
+            .doing("list")
         };
         // The root is spelt as nothing.
         let dir = if path == "/" { "" } else { path };
@@ -70,7 +71,7 @@ impl Drive for Dropbox {
         );
         let mut out = Vec::new();
         loop {
-            let body = a.api(req).await?.list(Service::Dropbox, "entries")?;
+            let body = a.api(req).await?.list(a, "entries")?;
             out.extend(
                 body["entries"]
                     .as_array()
@@ -103,14 +104,7 @@ impl Drive for Dropbox {
         .header("Dropbox-API-Arg", arg)
         .bytes(offset, len, arrived);
         let reply = a.api(req).await?;
-        ranged(
-            Service::Dropbox,
-            &file.item.name,
-            file.item.size,
-            offset,
-            len,
-            reply,
-        )
+        ranged(a, &file.item.name, file.item.size, offset, len, reply)
     }
 
     async fn whose(&self, a: &Account) -> Result<Option<String>, RemoteError> {
@@ -118,7 +112,8 @@ impl Drive for Dropbox {
         let req = Request {
             method: "POST",
             ..Request::get(format!("{}/users/get_current_account", a.ends.api))
-        };
+        }
+        .doing("account");
         let body = a.api(req).await?.json();
         Ok(body["email"].as_str().map(str::to_string))
     }

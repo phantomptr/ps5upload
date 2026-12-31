@@ -35,7 +35,10 @@ import { redactHost } from "./diagnosticBundle";
  *                 destination), saved remote connections (protocol, server,
  *                 share), the mesh, and whether Detailed logs are on. The
  *                 engine builds it without keys, codes, tokens, names,
- *                 passwords or stream URLs.
+ *                 passwords or stream URLs. `play_sessions`: per PS5, how many
+ *                 finished game sessions are kept for the play time card, with
+ *                 the first and last day and counts of games and users (never
+ *                 which game, who, or a session).
  *  - `link_history` — per console, how its connection has been holding up
  *                 (`/api/ps5/link-history`, engine link_drops.rs): drops
  *                 (timeout / refused), recoveries, helper restarts, USB drives

@@ -5,10 +5,12 @@
 //! listing, its error words) is a [`Drive`], one file each. [`account`] sends the requests: it adds
 //! the access token, and only to the service's own hosts, renews a sign-in once for everyone
 //! that waits for it, and keeps to the waits the service asks for. [`sign_in`] is how a person signs
-//! in. Nothing here logs: addresses and answers hold tokens.
+//! in. Addresses and answers hold tokens and names: what the log and the bug report are told
+//! instead is in [`diag`].
 
 pub(crate) mod account;
 mod baidu;
+mod diag;
 mod dropbox;
 mod gdrive;
 mod onedrive;
@@ -237,6 +239,8 @@ pub struct Shared {
     /// Bumped by [`Shared::clear`]: a listing asked for before belongs to the old sign-in.
     epoch: AtomicU64,
     pub(crate) attempt: Mutex<Option<Arc<sign_in::Attempt>>>,
+    /// The last of what happened, for the bug report.
+    pub(crate) seen: diag::Seen,
 }
 
 type Listed = (Instant, Arc<Vec<Item>>);
@@ -251,13 +255,27 @@ impl Shared {
         lock(&self.lists).clear();
         lock(&self.links).clear();
         *lock(&self.hold) = None;
+        self.seen.again();
     }
 
     pub(crate) fn stop_sign_in(&self) {
         if let Some(a) = lock(&self.attempt).take() {
+            // One that is over has said how it ended.
+            if a.waiting() {
+                self.seen.say(false, format!("{}: sign-in stopped", a.tag));
+            }
             a.stop();
         }
     }
+}
+
+/// The last of what happened with the saved cloud drive `id`, for a bug report: the last error
+/// and when a request last went well, with the mark its lines in the log carry. In memory only,
+/// and with no name, no address and nothing of the sign-in ([`diag`]).
+pub(crate) fn last_state(store: &Store, id: &str, service: Service) -> serde_json::Value {
+    let mut state = store.cloud(id).seen.view(service == Service::Baidu);
+    state["mark"] = serde_json::json!(diag::mark(id));
+    state
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -300,13 +318,19 @@ impl CloudFs {
             return Ok(l);
         }
         let epoch = shared.epoch.load(Ordering::SeqCst);
-        let mut items = self
-            .a
-            .service
-            .drive()
-            .children(&self.a, path, folder)
-            .await?;
+        let told = shared.seen.failures();
+        let listed = self.a.service.drive().children(&self.a, path, folder);
+        let mut items = listed
+            .await
+            .inspect_err(|e| self.a.untold(told, "list", e))?;
         tidy_names(&mut items);
+        // How many, never which: once in the log for a sign-in, after that when debug is on.
+        let listed = format!("a folder listed, {} entries", items.len());
+        if shared.seen.first("a listing") {
+            self.a.say(false, &listed);
+        } else {
+            crate::log_debug!("{}: {listed}", self.a.tag());
+        }
         let items = Arc::new(items);
         let mut lists = lock(&shared.lists);
         if shared.epoch.load(Ordering::SeqCst) == epoch {
@@ -583,11 +607,12 @@ impl RemoteFile for CloudFile {
             .drive()
             .read(&self.a, &self.open, offset, len, &here);
         tokio::pin!(read);
+        let told = self.a.shared.seen.failures();
         loop {
             tokio::select! {
                 r = &mut read => {
                     tell();
-                    return r;
+                    return r.inspect_err(|e| self.a.untold(told, "read", e));
                 }
                 () = tokio::time::sleep(Duration::from_millis(250)) => tell(),
             }

@@ -7,7 +7,7 @@ vi.mock("../lib/safeStorage", () => ({
 }));
 
 import type { ArchiveLinkList } from "../api/archiveLinks";
-import { applyArchiveLists, archiveListFolders } from "./archiveLinks";
+import { applyArchiveLists, archiveErrorText, archiveListFolders, IDLE_MS, nextLookMs, RUN_MS } from "./archiveLinks";
 import { leftoverInUse } from "./archiveInstall";
 import { useTaskStore } from "./tasks";
 
@@ -83,6 +83,34 @@ describe("the engine's lists of links, in Activity", () => {
     applyArchiveLists([list()]);
     applyArchiveLists([list({ active: false, state: "done", units: [unit("done", null)] })]);
     expect(tasks()[0]).toMatchObject({ status: "done", detail: "" });
+  });
+
+  it("looks often only while a list is being worked on, not while it waits for the PS5", () => {
+    expect(nextLookMs([list()], false)).toBe(RUN_MS);
+    // A PS5 that is off can stay off for days: nothing changes until it is back.
+    expect(nextLookMs([list({ state: "waiting_console" })], false)).toBe(IDLE_MS);
+    expect(nextLookMs([list({ state: "waiting_console" }), list({ id: "l2" })], false)).toBe(RUN_MS);
+    expect(nextLookMs([list()], true)).toBe(IDLE_MS);
+    expect(nextLookMs([list({ active: false, state: "done" })], false)).toBe(IDLE_MS);
+    expect(nextLookMs([], false)).toBe(IDLE_MS);
+  });
+
+  it("words what the helper said of a package in parts, and leaves the rest as the engine put it", () => {
+    const missing = archiveErrorText("pkg_part_missing: Game_2.pkg");
+    expect(missing).toContain("Game_2.pkg");
+    expect(missing).not.toContain("pkg_part_missing");
+    expect(archiveErrorText("pkg_install_parts_unsupported")).toMatch(/too old/);
+    expect(archiveErrorText("pkg_install_already_installed")).toMatch(/installed already/);
+    expect(archiveErrorText("files.example: refused")).toBe("files.example: refused");
+    // In the row that ended, too.
+    const unit = {
+      id: "u", name: "G.part1.rar", status: "failed" as const, stage: "install" as const, dest: DEST,
+      done_bytes: 0, total_bytes: 0, packages: [], error: "pkg_part_missing: Game_2.pkg", code: "not_installed",
+    };
+    const done = list().links.map((l) => ({ ...l, status: "done" as const }));
+    applyArchiveLists([list({ links: done, units: [{ ...unit, status: "running", error: null }] })]);
+    applyArchiveLists([list({ links: done, active: false, state: "failed", units: [unit] })]);
+    expect(tasks()[0]).toMatchObject({ status: "failed", detail: missing });
   });
 
   it("does not take a row of its own over a reload as interrupted", async () => {

@@ -7,12 +7,14 @@ import { ProgressBar } from "../../components/ProgressBar";
 import { formatBytes } from "../../lib/format";
 import { rarPasswordProblem } from "../../lib/rarPassword";
 import {
+  archiveErrorText,
   archiveListDetail,
   archiveListsOf,
   changeArchiveLists,
   unconfirmedPackages,
   useArchiveLinksStore,
 } from "../../state/archiveLinks";
+import { loadArchivePasswords } from "../../state/archivePasswords";
 import { useTr } from "../../state/lang";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
 
@@ -43,6 +45,9 @@ export function ArchiveLinkLists({ host, onOpen }: { host: string; onOpen: (path
 
 const RETRYABLE: readonly ArchiveLinkStatus[] = ["failed", "cancelled"];
 const OPEN: readonly ArchiveLinkStatus[] = ["waiting", "running"];
+/** What can be taken out of a list nothing works on: a file that failed, and an archive that asks
+ *  for a password. Another archive's update may wait for that one, which could have its game. */
+const STUCK: readonly ArchiveLinkStatus[] = ["failed", "needs_password"];
 
 export function ArchiveLinkListView({
   list,
@@ -68,6 +73,8 @@ export function ArchiveLinkListView({
   const open = unconfirmedPackages(list);
   const ended: ArchiveLinkStatus = list.state === "done" && open.length > 0 ? "unverified" : (list.state as ArchiveLinkStatus);
   const kept = list.links.filter((l) => l.status === "done" && l.path);
+  /** What a download had fetched when it stopped stays on this computer until the list is cleared. */
+  const partKept = list.links.some((l) => (l.status === "cancelled" || l.status === "failed") && l.written > 0);
   const row = (
     r: { id: string; status: ArchiveLinkStatus; error: string | null },
     name: string,
@@ -82,7 +89,7 @@ export function ArchiveLinkListView({
         <span className="shrink-0 tabular-nums text-[var(--color-muted)]">
           {r.status === "running" && total > 0 ? `${formatBytes(done)} / ${formatBytes(total)}` : words[r.status]}
         </span>
-        {(OPEN.includes(r.status) || (r.status === "failed" && !list.active)) && (
+        {(OPEN.includes(r.status) || (STUCK.includes(r.status) && !list.active)) && (
           <Button
             variant="ghost"
             size="sm"
@@ -104,7 +111,7 @@ export function ArchiveLinkListView({
         )}
       </div>
       {r.status === "running" && <ProgressBar value={total > 0 ? done / total : null} size="sm" />}
-      {r.error && <p className="text-[var(--color-bad)]">{r.error}</p>}
+      {r.error && <p className="text-[var(--color-bad)]">{archiveErrorText(r.error)}</p>}
     </li>
   );
   return (
@@ -161,7 +168,13 @@ export function ArchiveLinkListView({
       {asks && !list.active && (
         <RarPasswordPrompt
           problem={rarPasswordProblem(asks.code) ?? "required"}
-          onSubmit={(pw) => run(() => archiveLinksApi.password(list.id, pw))}
+          onSubmit={(pw, remember) =>
+            run(async () => {
+              await archiveLinksApi.password(list.id, pw, remember);
+              // The engine saved it, or did not: the count is its to say.
+              if (remember) void loadArchivePasswords();
+            })
+          }
         />
       )}
       {list.code === "no_first_part" && (
@@ -179,6 +192,15 @@ export function ArchiveLinkListView({
             "arcpkg.links.kept",
             { count: kept.length, dir: (kept[0].path as string).replace(/[\\/][^\\/]*$/, "") },
             "{count} downloaded file(s) are in {dir}. They are kept so the install can be retried; delete them when you are done.",
+          )}
+        </p>
+      )}
+      {!list.active && partKept && (
+        <p className="mt-2 text-[var(--color-muted)]" data-testid="archive-partial-kept">
+          {tr(
+            "arcpkg.links.partKept",
+            undefined,
+            "What was downloaded of an unfinished file is kept, so Retry goes on from there. Clear removes it.",
           )}
         </p>
       )}

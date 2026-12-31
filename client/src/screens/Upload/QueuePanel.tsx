@@ -2029,8 +2029,8 @@ export function QueueRow({
         rarPasswordProblem(item.errorReason, item.error) && (
           <RarPasswordPrompt
             problem={rarPasswordProblem(item.errorReason, item.error)!}
-            onSubmit={(pw) =>
-              useUploadQueueStore.getState().retryWithPassword(item.id, pw)
+            onSubmit={(pw, remember) =>
+              useUploadQueueStore.getState().retryWithPassword(item.id, pw, remember)
             }
           />
         )}

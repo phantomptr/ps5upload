@@ -17,6 +17,55 @@ typedef struct nio nio_t;
  * at most that long too. 0 with *out set, or XE_UNREACHABLE / XE_TIMEOUT / XE_CANCELLED / XE_NOMEM. */
 int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel);
 
+/* Which addresses a connection may be made to (the rule and its reasons: net_scope.h). */
+typedef enum {
+    NIO_TO_ANY = 0,    /* wherever the name leads: the server the person saved */
+    NIO_TO_PUBLIC = 1, /* a redirect from a server on the internet: never an address at home, this
+                        * console's own included, nor loopback, link-local or multicast */
+    NIO_TO_HOME = 2,   /* a redirect from a server at home: never loopback, link-local or multicast */
+} nio_reach_t;
+
+/* What the rule turned away of the addresses a name led to, for the log. */
+typedef struct {
+    int n;        /* how many addresses */
+    unsigned why; /* NIO_NOT_*: the kinds they were */
+} nio_turned_t;
+enum {
+    NIO_NOT_LOOPBACK = 1,  /* this machine's loopback */
+    NIO_NOT_LINKLOCAL = 2, /* a link-local address */
+    NIO_NOT_UNSPEC = 4,    /* the unspecified address */
+    NIO_NOT_MULTICAST = 8, /* a multicast or the broadcast address */
+    NIO_NOT_PRIVATE = 16,  /* a private address (NIO_TO_PUBLIC) */
+    NIO_NOT_OWN = 32,      /* this console's own public address (NIO_TO_PUBLIC): seen once the
+                            * connection was made, which was dropped before anything was sent */
+    NIO_NOT_UNREAD = 64,   /* an address that could not be read */
+};
+
+/* nio_connect, to an address `reach` allows. The address judged is each one the name leads to, as
+ * it is about to be connected to (never the name), so a name with a public and a loopback address
+ * reaches the public one only. *turned (may be NULL): the addresses the rule turned away; with
+ * none left to try the answer is XE_UNREACHABLE. */
+int nio_connect_to(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel,
+                   nio_reach_t reach, nio_turned_t *turned);
+/* The same for a resolver's answer the caller holds (nio_connect_to's second half; the self-test
+ * hands it a name with several addresses). */
+struct addrinfo;
+int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, const volatile int *cancel,
+                      nio_reach_t reach, nio_turned_t *turned);
+/* 1 when the connection was made to an address at home: not a public one, or this console's own. */
+int nio_home(const nio_t *c);
+/* 1 when the connection is to this machine itself: both of its ends have the same address. */
+int nio_self(const nio_t *c);
+
+#ifdef NIO_SELFTEST
+#include "net_scope.h"
+/* Host self-tests only; never built into the console's daemon. A test's servers all listen on
+ * 127.0.0.1: this says which address the one on `port` stands for (a server on the internet, a NAS
+ * at home) and whether that is "this console's own" (which is used as on the console: once the
+ * connection is made). 1 with *as and *own set, 0 for no stand-in. */
+extern int (*nio_selftest_stand_in)(uint16_t port, net_addr_t *as, int *own);
+#endif
+
 /* TLS 1.2 on the connection. `sni`: the server name to send (NULL or an address literal: none).
  * `pin`: the accepted fingerprint ("" or NULL: none, so the handshake fails XE_HOST_KEY_UNKNOWN).
  * `resume` (may be NULL): a TLS connection whose session this one offers to resume (an FTPS data

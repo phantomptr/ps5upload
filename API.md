@@ -238,9 +238,12 @@ curl -s 'http://127.0.0.1:19113/api/queue?console=192.168.1.100'
 - **`kind`** picks the route, and `request` is that route's body without the console:
   `upload_file`, `upload_dir`, `upload_zip`, `upload_7z`, `upload_rar`, `upload_tar` (a tar,
   plain or compressed, or a lone `.zst`), `upload_file_list`,
-  `link_download`, `download`, `install`. Also `label`, `position` and `stop_on_failure` (if this
-  item fails, the ones after it are paused). An item's request can be at most 1 MiB; send a list of
-  100,000 files to `/api/transfer/file-list` directly.
+  `link_download`, `download`, `install`, and `install_parts` (`{path}`: a package in parts on the
+  console, by its first part; its route answers only when the PS5 is done, and `verdict` is then
+  `installed` or `delivered`). Also `label`, `position`, `stop_on_failure` (if this
+  item fails, the ones after it are paused) and `tag`, a name of your own (100 characters at most)
+  that comes back with the item, to find it again if you could not keep its id. An item's request
+  can be at most 1 MiB; send a list of 100,000 files to `/api/transfer/file-list` directly.
 - **Order.** One at a time per console, in order; different consoles run side by side. The console is
   required here, and `addr` and `host` work too.
 - **It waits.** While anything else uses the console (a job, an install, a hold, a task running on the
@@ -283,8 +286,59 @@ curl -s 'http://127.0.0.1:19113/api/archive-links?console=192.168.1.100'
   waits (`state` `waiting_console`) until its helper answers.
 - `POST /api/archive-links/{id}/cancel` and `/retry` take `{"item": "<id of a link or unit>"}`, or nothing
   for the whole list. `/password` answers `needs_password`, `/remove` forgets a list that has ended.
+  A list or entry that is not there is `404 no_such_list`; an engine from before these routes answers
+  `404 not_found`, as for any route it does not have.
 - An install that ran when the engine stopped is reported as failed, not started again: `retry` does that.
-- Links and passwords are never in an answer. Downloaded files are never deleted.
+  An archive that was cancelled while one of its packages installed stays cancelled over a restart.
+- A game is installed before its updates and add-ons, also when they come from another archive or as
+  links of their own: an archive with an update waits for the one that has, or may have, its game.
+- A package in parts is installed as the one package it is, whichever way its files are named:
+  `Game_0.pkg`, `Game_1.pkg`, …; `Game.pkg`, `Game.pkg.0`, …; `Game.pkg.001`, `Game.pkg.002`, ….
+  An unpack keeps the later files with `!*.pkg.#` (a name that ends in `.pkg.` and digits) beside
+  `!*.pkg`, and `/api/rar/packages` lists them with the packages.
+- `drive` (when adding a list) is the mount point of the console's drive that archives are unpacked
+  to, such as `/mnt/ext1`: its package library, `<drive>/ps5upload/pkg_library`. Without it, or while
+  that drive is not there or can't be written, it is internal storage. The free space is checked on
+  the drive that is used.
+- Links and passwords are never in an answer. Downloaded files are never deleted. What a cancelled or
+  failed download had fetched stays as `<file>.partial` for a retry, and goes when its list is removed.
+- A RAR that needs a password is first tried with the saved archive passwords (below), then with the
+  list's own. `/password` takes `{"password": "...", "remember": true}` to save the typed one as well.
+- Every step of a list is one line of the engine's log, in the `install` category, as
+  `links[<the list's id, shortened>]: …`: each download's start and end with its host, what an archive
+  holds, why it is or is not installed from where it lies, the unpack, each package's end, a wait for
+  the console, a cancel, a retry, what a restart found. `GET /api/diag/features` has each list's
+  state, counts and last 40 steps under `archive_links` (a bug report carries it). Neither has a
+  link, a password, or a file's name other than a package's: an archive is its place and kind.
+
+### Saved archive passwords
+
+`/api/archive-passwords` keeps passwords you give it and tries them, by itself, for a RAR that needs
+one when none was given: in the lists of links, and in `/api/rar/inspect`, `/api/rar/packages`,
+`/api/archive/entries` and `/api/transfer/rar`. When one opens the archive it is used as if you had
+passed it; when none does, the route answers `rar_password_required` as before.
+
+```sh
+curl -s -X POST http://127.0.0.1:19113/api/archive-passwords -H 'content-type: application/json' -d '{"password":"example"}'
+curl -s http://127.0.0.1:19113/api/archive-passwords
+curl -s -X DELETE http://127.0.0.1:19113/api/archive-passwords/<id>
+curl -s -X DELETE http://127.0.0.1:19113/api/archive-passwords
+```
+
+- They stay on the engine's computer, in `archive-passwords.json` in its data folder, sealed with
+  the key of the saved servers. Nothing goes to a console. `kept: false` in the answer means they
+  could not be written down and end with the engine.
+- No answer has a password. `GET` gives `{count, max, kept, passwords: [{id, length, ends_with?,
+  added_at_ms}]}`: the length in characters and, from six characters on, the last one. Every change
+  answers with the same list.
+- At most 50 are kept (`409 archive_passwords_full`), each at most 256 bytes.
+- `POST` with `"archive_path"` (the RAR the password was typed for) saves it only if that archive does
+  not refuse it (`422 rar_password_wrong`).
+- A wrong password is told from the right one without unpacking: RAR 5 checks the password itself, and
+  an archive whose names are encrypted does not list with a wrong one. RAR 4 with only its data
+  encrypted has nothing to check with, so a small file of it is decoded; when it has none, the saved
+  passwords are not tried and the archive asks as before. The engine opens no password-protected ZIP
+  or 7z, so there is nothing to try for those.
 
 Known gaps:
 

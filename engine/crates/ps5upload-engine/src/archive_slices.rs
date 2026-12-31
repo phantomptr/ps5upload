@@ -46,6 +46,20 @@ impl Slices {
 
     /// The bytes `start..=end`, as [`crate::pkg_install::RemotePkg::read_range`] asks for them.
     pub fn read_range(&self, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+        self.read_range_keeping(start, end, &mut None)
+    }
+
+    /// [`Self::read_range`] for a caller that reads one range after another (a response body, a
+    /// megabyte at a time): the volume it read last stays open in `open`, with its place among
+    /// the pieces. Opened anew for every megabyte, a 100 GB package cost a hundred thousand
+    /// opens, each of which a virus scanner on Windows looks at. Every reader has its own
+    /// `open`, so two that read at once never share a file's position.
+    pub fn read_range_keeping(
+        &self,
+        start: u64,
+        end: u64,
+        open: &mut Option<(usize, File)>,
+    ) -> std::io::Result<Vec<u8>> {
         let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, m.to_string());
         if start > end || end >= self.size {
             return Err(bad("outside the file in the archive"));
@@ -54,15 +68,20 @@ impl Slices {
         let mut out =
             Vec::with_capacity(usize::try_from(want).map_err(|_| bad("too much at once"))?);
         let mut before = 0u64;
-        for p in &self.pieces {
+        for (i, p) in self.pieces.iter().enumerate() {
             let (from, to) = (start.max(before), (end + 1).min(before + p.len));
             if from < to {
-                let mut f = File::open(&p.file)?;
+                // Taken out while it is read: a read that fails leaves none behind.
+                let mut f = match open.take() {
+                    Some((piece, f)) if piece == i => f,
+                    _ => open_volume(&p.file)?,
+                };
                 f.seek(SeekFrom::Start(p.at + (from - before)))?;
-                let got = f.take(to - from).read_to_end(&mut out)?;
+                let got = Read::by_ref(&mut f).take(to - from).read_to_end(&mut out)?;
                 if got as u64 != to - from {
                     return Err(std::io::ErrorKind::UnexpectedEof.into());
                 }
+                *open = Some((i, f));
             }
             before += p.len;
             if before > end {
@@ -114,54 +133,94 @@ impl Slices {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread opened a volume to read a range from it.
+    pub(crate) static OPENS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn open_volume(path: &Path) -> std::io::Result<File> {
+    #[cfg(test)]
+    OPENS.with(|n| n.set(n.get() + 1));
+    File::open(path)
+}
+
 /// Where `entry` (its path as the archive's listing spells it) lies in `archive` (its first volume).
 /// Blocking.
 pub fn find(archive: &Path, entry: &str) -> Option<Slices> {
+    locate(archive, entry).ok()
+}
+
+/// Why a file can't be read where it lies in its archive: a word or two for the log, never a name.
+pub type Why = &'static str;
+
+/// [`find`], or why the file has to be unpacked.
+pub fn locate(archive: &Path, entry: &str) -> Result<Slices, Why> {
     let mut magic = [0u8; 8];
-    File::open(archive).ok()?.read_exact(&mut magic).ok()?;
+    let read = File::open(archive).and_then(|mut f| f.read_exact(&mut magic));
+    if read.is_err() {
+        return Err("the archive cannot be read");
+    }
     if magic == *RAR5 {
         return in_rar5(archive, entry);
     }
     if magic.starts_with(b"PK\x03\x04") {
         return in_zip(archive, entry);
     }
-    None
+    Err(if magic.starts_with(b"Rar!\x1a\x07\x00") {
+        "RAR4"
+    } else if magic.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        "7z"
+    } else {
+        "no ZIP and no RAR5"
+    })
 }
+
+const NO_PLACE: Why = "its place in the archive does not add up";
+const BAD_HEADER: Why = "a damaged header";
 
 /// `a\b` and `a/b` are one path; nothing else is made equal.
 fn same_path(a: &str, b: &str) -> bool {
     a.replace('\\', "/") == b.replace('\\', "/")
 }
 
-fn in_zip(archive: &Path, entry: &str) -> Option<Slices> {
-    let mut zip = zip::ZipArchive::new(File::open(archive).ok()?).ok()?;
+fn in_zip(archive: &Path, entry: &str) -> Result<Slices, Why> {
+    const UNREAD: Why = "the ZIP cannot be read";
+    let opened = File::open(archive).ok();
+    let mut zip = opened
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .ok_or(UNREAD)?;
     // Two entries of one name: which one the unpacker takes is its business.
     let hits: Vec<usize> = (0..zip.len())
         .filter(|&i| matches!(zip.name_for_index(i), Some(Ok(n)) if same_path(&n, entry)))
         .take(2)
         .collect();
     let &[index] = hits.as_slice() else {
-        return None;
+        return Err(if hits.is_empty() {
+            "not in the archive"
+        } else {
+            "in the archive twice"
+        });
     };
-    let f = zip.by_index_raw(index).ok()?;
-    if f.compression() != zip::CompressionMethod::Stored || f.encrypted() || !f.is_file() {
-        return None;
+    let f = zip.by_index_raw(index).map_err(|_| UNREAD)?;
+    if f.encrypted() {
+        return Err("encrypted");
+    }
+    if f.compression() != zip::CompressionMethod::Stored || !f.is_file() {
+        return Err("compressed");
     }
     if f.compressed_size() != f.size() {
-        return None;
+        return Err(NO_PLACE);
     }
-    let (at, size, crc) = (f.data_start()?, f.size(), f.crc32());
+    let (at, size, crc) = (f.data_start().ok_or(UNREAD)?, f.size(), f.crc32());
     drop(f);
     let file = archive.to_path_buf();
-    Slices::checked(
-        vec![Piece {
-            file,
-            at,
-            len: size,
-        }],
-        size,
-        crc,
-    )
+    let piece = Piece {
+        file,
+        at,
+        len: size,
+    };
+    Slices::checked(vec![piece], size, crc).ok_or(NO_PLACE)
 }
 
 const RAR5: &[u8; 8] = b"Rar!\x1a\x07\x01\x00";
@@ -238,8 +297,12 @@ fn block(f: &mut File, at: u64) -> Option<Block> {
     })
 }
 
-/// A file header: its name, its size, its CRC32 when it has one, and whether it is only stored.
-fn file_header(b: &Block) -> Option<(String, u64, Option<u32>, bool)> {
+/// A file header: its name, its size, its CRC32 when it has one, and whether it is only stored
+/// (or why it is not).
+type FileHeader = (String, u64, Option<u32>, Result<(), Why>);
+
+/// The file header in `b`; `None` when it does not read as one.
+fn file_header(b: &Block) -> Option<FileHeader> {
     let mut p = b.body.as_slice();
     let flags = vint(&mut p)?;
     let size = vint(&mut p)?;
@@ -268,8 +331,21 @@ fn file_header(b: &Block) -> Option<(String, u64, Option<u32>, bool)> {
             break;
         }
     }
-    // 0x08: the size is not known; 0x01: a folder.
-    let stored = plain && flags & 0x09 == 0 && (packing >> 7) & 7 == 0;
+    // 0x08: the size is not known; 0x01: a folder. Of `packing`, bits 7 to 9 are the method (0:
+    // stored) and bit 6 says the archive is solid.
+    let stored = if !plain {
+        Err("encrypted")
+    } else if flags & 0x09 != 0 {
+        Err("no file of a known size")
+    } else if (packing >> 7) & 7 != 0 {
+        Err(if packing & 0x40 != 0 {
+            "compressed, solid"
+        } else {
+            "compressed"
+        })
+    } else {
+        Ok(())
+    };
     Some((name, size, crc, stored))
 }
 
@@ -293,17 +369,17 @@ fn next_volume(v: &Path) -> Option<PathBuf> {
     Some(v.with_file_name(next))
 }
 
-fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
+fn in_rar5(first: &Path, entry: &str) -> Result<Slices, Why> {
+    const MISSING: Why = "a missing volume";
     let mut pieces = Vec::new();
     let mut size = None;
     let mut volume = first.to_path_buf();
     for _ in 0..VOLUMES_MAX {
-        let mut f = File::open(&volume).ok()?;
-        let end = f.metadata().ok()?.len();
+        let mut f = File::open(&volume).map_err(|_| MISSING)?;
+        let end = f.metadata().map_err(|_| MISSING)?.len();
         let mut magic = [0u8; 8];
-        f.read_exact(&mut magic).ok()?;
-        if magic != *RAR5 {
-            return None;
+        if f.read_exact(&mut magic).is_err() || magic != *RAR5 {
+            return Err("a volume that is no RAR5");
         }
         let mut at = 8u64;
         let mut more = false;
@@ -311,27 +387,28 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
             if at >= end {
                 break;
             }
-            let b = block(&mut f, at)?;
-            at = b.data_at.checked_add(b.data_len)?;
+            let b = block(&mut f, at).ok_or(BAD_HEADER)?;
+            at = b.data_at.checked_add(b.data_len).ok_or(BAD_HEADER)?;
             match b.kind {
                 // The archive's end; bit 0 of its own flags: another volume follows.
                 5 => {
-                    more = vint(&mut b.body.as_slice())? & 1 != 0;
+                    more = vint(&mut b.body.as_slice()).ok_or(BAD_HEADER)? & 1 != 0;
                     break;
                 }
                 // Encrypted headers: nothing after this can be read.
-                4 => return None,
+                4 => return Err("encrypted names"),
                 2 => {
-                    let (name, whole, crc, stored) = file_header(&b)?;
+                    let (name, whole, crc, stored) = file_header(&b).ok_or(BAD_HEADER)?;
                     if !same_path(&name, entry) {
                         continue;
                     }
+                    stored?;
                     let goes_on_from_before = b.flags & 0x08 != 0;
-                    if !stored || goes_on_from_before == pieces.is_empty() {
-                        return None;
+                    if goes_on_from_before == pieces.is_empty() {
+                        return Err("its pieces do not follow each other");
                     }
                     if *size.get_or_insert(whole) != whole {
-                        return None;
+                        return Err("its pieces disagree on its size");
                     }
                     pieces.push(Piece {
                         file: volume.clone(),
@@ -340,7 +417,8 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
                     });
                     if b.flags & 0x10 == 0 {
                         // The last volume has the whole file's checksum, the ones before their part's.
-                        return Slices::checked(pieces, whole, crc?);
+                        let crc = crc.ok_or("no checksum")?;
+                        return Slices::checked(pieces, whole, crc).ok_or(NO_PLACE);
                     }
                     more = true;
                     break;
@@ -349,11 +427,15 @@ fn in_rar5(first: &Path, entry: &str) -> Option<Slices> {
             }
         }
         if !more {
-            return None;
+            return Err(if pieces.is_empty() {
+                "not in the archive"
+            } else {
+                MISSING
+            });
         }
-        volume = next_volume(&volume)?;
+        volume = next_volume(&volume).ok_or("volumes that are not named .partN.rar")?;
     }
-    None
+    Err("too many volumes")
 }
 
 /// The connection an archive on this computer goes by where a saved server's file is meant: no saved

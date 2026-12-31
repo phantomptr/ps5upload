@@ -41,6 +41,7 @@
 #include "webui_installer.h"
 #include "webui_smb.h"
 #include "console_events.h"
+#include "install_wait.h"
 #include "lease_runtime.h"
 #include "leases.h"
 
@@ -441,6 +442,12 @@ int webui_pkg_icon(const char *path, uint8_t **png, size_t *len, const char **ca
 #define INSTALL_LOCK "install"
 #define INSTALL_LOCK_TTL_S 120
 #define INSTALL_LOCK_RENEW_MS 30000
+/* The lock lives as long as it is renewed: every wait an install makes renews it (lock_renew),
+ * also the wait for the daemon's answer, which can be longer than the lock's own time
+ * (install_wait.h), and the copy to internal storage. Each of them comes back to renew well
+ * inside the lock's time. */
+_Static_assert(INSTALL_WAIT_SLICE_MS < INSTALL_LOCK_RENEW_MS && 2 * INSTALL_LOCK_RENEW_MS <= INSTALL_LOCK_TTL_S * 1000,
+               "the install lock must be renewed at least twice within its own time");
 
 /* Another device holds the install lock: 409 with *cause pkg_install_busy_by (its name in `who`), or
  * title_busy when it installs this very title. 200 when nobody else does. */
@@ -663,6 +670,21 @@ static int daemon_talk(const char *req, char *reply, size_t cap, int timeout_s) 
     return got ? 0 : -1;
 }
 
+/* daemon_talk for the install request, whose answer can be minutes away (Sony's call): the wait is
+ * made a second at a time, and `tick` runs between (install_wait.h). One of INSTALL_WAIT_*. */
+static int daemon_talk_wait(const char *req, char *reply, size_t cap, int wait_s, int (*tick)(void *), void *arg) {
+    int rc, s = connect_local(WEBUI_INSTALLER_PORT, 5);
+    if (cap) reply[0] = '\0';
+    if (s < 0) return INSTALL_WAIT_NONE;
+    if (send_all(s, req, strlen(req)) != 0 || send_all(s, "\n", 1) != 0) {
+        close(s);
+        return INSTALL_WAIT_NONE;
+    }
+    rc = install_wait_reply(s, reply, cap, (long long)wait_s * 1000, INSTALL_WAIT_SLICE_MS, tick, arg);
+    close(s);
+    return rc;
+}
+
 static int reply_ok(const char *r) {
     int ok = 0;
     return webui_json_bool(r, strlen(r), "ok", &ok) == 1 && ok;
@@ -809,7 +831,12 @@ typedef struct {
 } stage_ctx_t;
 
 static int stage_cancelled(void *arg) { return ava1_op_cancelled(((stage_ctx_t *)arg)->c); }
-static void stage_file(void *arg, uint64_t bytes) { ava1_op_add(((stage_ctx_t *)arg)->c, 0, bytes); }
+/* Called for every piece copied: a copy of a large package takes longer than the install lock
+ * lasts, so it is renewed here as in the other waits. */
+static void stage_file(void *arg, uint64_t bytes) {
+    ava1_op_add(((stage_ctx_t *)arg)->c, 0, bytes);
+    lock_renew();
+}
 
 /* Copies the package to WEBUI_PKG_STAGE_DIR/<name>. 0, -1 with a message set, -2 cancelled. */
 static int stage_copy(ava1_op_ctx_t *c, const char *src, uint64_t size, const pkg_info_t *info, char *dst, size_t cap) {
@@ -858,6 +885,18 @@ static void say(ava1_op_ctx_t *c, const char *fmt, ...) {
     ava1_op_message(c, "%s", g_why);
 }
 
+/* Between the slices of the wait for the daemon's answer: the install lock is renewed, and a Stop
+ * ends the wait. */
+static int install_wait_tick(void *arg) {
+    lock_renew();
+    return ava1_op_cancelled((ava1_op_ctx_t *)arg);
+}
+
+/* Whether start_install ended because the job was stopped while the daemon was still asking Sony.
+ * That call cannot be taken back: Sony may accept it yet, and read the package. So nothing it may
+ * read is taken away then (the callers keep the copy and the stream as they are). */
+static int start_was_stopped(void) { return strcmp(g_why, "pkg_install_cancelled") == 0; }
+
 /* The daemon's answer to install: the job id (1), or a failure message set (0, also in g_why). */
 static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, const char *hint, char *job, size_t cap) {
     char *req = malloc(4096), *reply = malloc(REPLY_MAX), err[48];
@@ -873,9 +912,18 @@ static int start_install(ava1_op_ctx_t *c, const char *key, const char *path, co
     at = (size_t)snprintf(req, 4096, "{\"op\":\"install\",\"%s\":\"", key);
     at += webui_json_escape(req + at, 4096 - at, path, strlen(path));
     if (at + 128 < 4096) {
+        int talked, wait_s = webui_api_install_wait_s();
+        long long asked_at = now_ms();
+        char line[200];
         snprintf(req + at, 4096 - at, "\",\"name_hint\":\"%s\"}", hint);
         /* Only the install answer uses the configurable long wait; hello/stop and job polls stay short. */
-        if (daemon_talk(req, reply, REPLY_MAX, webui_api_install_wait_s()) != 0) {
+        talked = daemon_talk_wait(req, reply, REPLY_MAX, wait_s, install_wait_tick, c);
+        /* for a bug report: how this wait ended and how long it was (one line per install) */
+        install_wait_line(line, sizeof line, talked, now_ms() - asked_at, wait_s);
+        fprintf(stderr, "%s\n", line);
+        if (talked == INSTALL_WAIT_STOPPED) {
+            say(c, "pkg_install_cancelled");
+        } else if (talked != INSTALL_WAIT_ANSWER) {
             say(c, "pkg_install_daemon_lost");
         } else if (reply_ok(reply) && webui_json_str(reply, strlen(reply), "job", job, cap) == 1 && job[0]) {
             ok = 1;
@@ -1208,6 +1256,13 @@ static int stream_install(ava1_op_ctx_t *c, const char *src, const pkg_parts_t *
         goto stop;
     }
     if (!start_install(c, "url", url, valid_title_id(info->title_id) ? info->title_id : "", job, sizeof job)) {
+        if (start_was_stopped()) {
+            /* Sony may still take the install and read it: the stream is left to end by itself
+             * (smbd_serve.h: done, or nobody asking for it), never cut under a read. */
+            if (announced) announce_ended(info, 0);
+            free(info);
+            return AVA1_ERR_CANCELLED;
+        }
         /* the daemon busy with an app's install waits (the queue tries again); else copy it in */
         if (strcmp(g_why, "pkg_install_daemon_busy") == 0) status = AVA1_ERR_BUSY;
         else ava1_op_message(c, "%s: %s", unavailable, g_why);
@@ -1392,6 +1447,12 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
             keep_copy = 1;
             goto out;
         }
+        if (start_was_stopped()) {
+            /* Sony may still take the install and read the package: a copy of ours stays. */
+            status = AVA1_ERR_CANCELLED;
+            keep_copy = 1;
+            goto out;
+        }
         if (!pkg_needs_staging(norm)) goto out;
         fprintf(stderr, "[pkg] %s cannot be installed from its drive (%s); copying it to internal storage first\n",
                 norm, g_why);
@@ -1410,8 +1471,13 @@ static int op_pkg_install(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size
         }
         install_path = staged;
         ava1_op_message(c, "pkg_install_starting");
-        if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64))
+        if (!start_install(c, "path", install_path, valid_title_id(info.title_id) ? info.title_id : "", job, 64)) {
+            if (start_was_stopped()) {
+                status = AVA1_ERR_CANCELLED;
+                keep_copy = 1; /* as above: the staging copy is what Sony would read */
+            }
             goto out;
+        }
     }
     taken_set(&info);
     ava1_op_message(c, "pkg_install_installing");

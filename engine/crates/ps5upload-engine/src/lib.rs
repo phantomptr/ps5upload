@@ -34,6 +34,7 @@ mod archive_free;
 mod archive_links;
 #[cfg(test)]
 mod archive_links_tests;
+mod archive_passwords;
 mod archive_slices;
 mod archive_tree;
 mod ava1_api;
@@ -150,6 +151,7 @@ mod play_app;
 mod play_app_install;
 mod play_discovery;
 mod play_history;
+mod play_sessions;
 mod play_totals;
 mod pldmgr_api;
 mod profile_image;
@@ -845,8 +847,11 @@ fn failure_key(method: &str, path: &str, console: Option<&str>) -> String {
 }
 
 /// A route polled about once a second whatever the app is doing, not worth a debug line each.
-fn is_constant_poll(path: &str) -> bool {
+/// The lists of links are looked at every two seconds while one is worked on; what changes a
+/// list (a POST) is still written down.
+fn is_constant_poll(method: &axum::http::Method, path: &str) -> bool {
     matches!(path, "/api/engine-logs" | "/api/activity")
+        || (method == axum::http::Method::GET && path == "/api/archive-links")
 }
 
 /// Log every (allowed) request: method, path, status, duration. Recorded at
@@ -883,7 +888,7 @@ async fn log_requests(req: Request, next: Next) -> axum::response::Response {
     // a failure from that morning was gone from a report filed that evening. A
     // failure still gets through: only this debug line is skipped, and the 5xx
     // path below is untouched.
-    if !is_constant_poll(&path) {
+    if !is_constant_poll(&method, &path) {
         // The access log: always kept (engine.log is the crash trace), whatever the level says,
         // in a ring of its own so requests never push other debug lines out of the tail.
         engine_log::record_access(format!("{method} {path} -> {status} ({ms}ms)"));
@@ -1117,6 +1122,21 @@ async fn loopback_guard(
 /// the console through the engine. Native/Tauri proxies and CLI clients do not
 /// send browser fetch metadata and remain supported.
 fn browser_origin_allows(origin: &str, host: &str) -> bool {
+    browser_origin_allows_with(origin, host, loopback_cross_origin_trusted())
+}
+
+/// Whether a browser request from one loopback origin to a *different* loopback
+/// port is trusted. Only the Vite dev server needs this (it serves the renderer
+/// on another localhost port), so it is on in debug builds only. In a release
+/// build it is off, so a page the engine relays from the PS5 — its Minion UI,
+/// served at another loopback port (`ps5_page_relay`) — cannot use its loopback
+/// origin to reach the unauthenticated engine API. An operator who genuinely
+/// needs cross-port loopback access can opt back in.
+fn loopback_cross_origin_trusted() -> bool {
+    cfg!(debug_assertions) || std::env::var("PS5UPLOAD_TRUST_LOOPBACK_ORIGIN").as_deref() == Ok("1")
+}
+
+fn browser_origin_allows_with(origin: &str, host: &str, trust_loopback_cross: bool) -> bool {
     let Some((origin_scheme, origin_rest)) = origin.split_once("://") else {
         return false;
     };
@@ -1147,9 +1167,11 @@ fn browser_origin_allows(origin: &str, host: &str) -> bool {
     // Tauri's renderer is intentionally cross-origin from its localhost
     // sidecar (`http://tauri.localhost` / `tauri://localhost`). Browsers do
     // not let arbitrary pages forge Origin, so this preserves the native app
-    // while foreign web origins remain denied. Vite uses loopback cross-port
-    // fetches during development and receives the same narrow exception.
-    tauri_renderer || (loopback_name(origin_authority) && loopback_name(host))
+    // while foreign web origins remain denied. The loopback cross-port branch
+    // (Vite dev) is gated by `trust_loopback_cross`: off in release, so a
+    // relayed PS5 page cannot turn its loopback origin into engine-API access.
+    tauri_renderer
+        || (trust_loopback_cross && loopback_name(origin_authority) && loopback_name(host))
 }
 
 /// `/api/collection/games/<id>/cover`, one id segment: the Collection's read-only cover image.
@@ -12171,12 +12193,17 @@ async fn transfer_tar_handler(
 }
 
 /// POST /api/rar/inspect — desktop only. Counts + uncompressed size of a
-/// `.rar` (multi-volume opens from the first part; `password` for encrypted).
+/// `.rar` (multi-volume opens from the first part; `password` for encrypted). Without a
+/// `password`, a saved one that opens the archive is used (`/api/archive-passwords`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-async fn rar_inspect_handler(Json(req): Json<RarInspectReq>) -> impl IntoResponse {
+async fn rar_inspect_handler(
+    saved: SavedPasswords,
+    Json(req): Json<RarInspectReq>,
+) -> impl IntoResponse {
     let p = req.archive_path.clone();
     let pw = req.password.clone();
     let r = tokio::task::spawn_blocking(move || {
+        let pw = saved_rar_password(&saved, &p, pw);
         ps5upload_core::transfer::inspect_rar(std::path::Path::new(&p), pw.as_deref())
     })
     .await;
@@ -12202,11 +12229,13 @@ async fn rar_inspect_handler() -> impl IntoResponse {
 
 /// POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume
 /// set, optional password) to a temp dir, then stream the tree to the PS5 via
-/// the directory transfer. Mirrors `transfer_7z_handler`'s job model.
+/// the directory transfer. Mirrors `transfer_7z_handler`'s job model. Without a `password`, a
+/// saved one that opens the archive is used (`/api/archive-passwords`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn transfer_rar_handler(
     State(state): State<AppState>,
-    Json(req): Json<TransferRarReq>,
+    saved: SavedPasswords,
+    Json(mut req): Json<TransferRarReq>,
 ) -> impl IntoResponse {
     let Some(addr) = required_console_addr(req.addr) else {
         return missing_console_addr();
@@ -12239,15 +12268,22 @@ async fn transfer_rar_handler(
     let (total_bytes, preview) = {
         let archive_path = req.archive_path.clone();
         let excludes = req.excludes.clone();
-        let pw = req.password.clone();
+        let pw = req.password.take();
         let planned = tokio::task::spawn_blocking(move || {
-            ps5upload_core::transfer::rar_plan_preview(
+            // The password the upload goes on with as well: the one given, or a saved one.
+            let pw = saved_rar_password(&saved, &archive_path, pw);
+            let plan = ps5upload_core::transfer::rar_plan_preview(
                 std::path::Path::new(&archive_path),
                 pw.as_deref(),
                 &excludes,
-            )
+            );
+            (plan, pw)
         })
         .await;
+        let planned = planned.map(|(plan, pw)| {
+            req.password = pw;
+            plan
+        });
         match planned {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => {
@@ -12408,12 +12444,18 @@ async fn transfer_rar_handler() -> impl IntoResponse {
 /// POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from
 /// the headers alone, so several packages in one archive can be found before anything is
 /// unpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so
-/// what is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is
-/// refused: ZIP and 7z are pure Rust and their unpack routes exist there.
-async fn rar_packages_handler(Json(req): Json<RarPackagesReq>) -> impl IntoResponse {
+/// what is listed here is exactly what `/api/transfer/rar` will send (with `!*.fpkg` and
+/// `!*.pkg.#`, the later files of a package in parts, beside it). On a phone only RAR is
+/// refused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a
+/// `password` is opened with a saved one that fits (`/api/archive-passwords`).
+async fn rar_packages_handler(
+    saved: SavedPasswords,
+    Json(req): Json<RarPackagesReq>,
+) -> impl IntoResponse {
     let p = req.archive_path.clone();
     let pw = req.password.clone();
     let r = tokio::task::spawn_blocking(move || {
+        let pw = saved_rar_password(&saved, &p, pw);
         let files = archive_package_entries(&p, pw.as_deref())?;
         // A ZIP's packages also say what they are (#969): cheap to read there, not in a 7z or RAR.
         let briefs = if archive_kind_of(&p) == Some(ArchiveKind::Zip) {
@@ -12462,12 +12504,19 @@ struct ArchiveEntriesReq {
 /// POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows "Choose files"
 /// ticks (#969): each package, each folder that holds no package, each loose file beside a
 /// package. Read from the listing alone; a ZIP's packages also have their headers read. The
-/// ticked rows go back as `=path` entries in the transfer's `excludes`.
-async fn archive_entries_handler(Json(req): Json<ArchiveEntriesReq>) -> impl IntoResponse {
+/// ticked rows go back as `=path` entries in the transfer's `excludes`. A RAR without a
+/// `password` is opened with a saved one that fits (`/api/archive-passwords`).
+async fn archive_entries_handler(
+    saved: SavedPasswords,
+    Json(req): Json<ArchiveEntriesReq>,
+) -> impl IntoResponse {
     let p = req.archive_path.clone();
     let pw = req.password.clone();
-    let r = tokio::task::spawn_blocking(move || archive_choose::archive_entries(&p, pw.as_deref()))
-        .await;
+    let r = tokio::task::spawn_blocking(move || {
+        let pw = saved_rar_password(&saved, &p, pw);
+        archive_choose::archive_entries(&p, pw.as_deref())
+    })
+    .await;
     match r {
         Ok(Ok(entries)) => (StatusCode::OK, Json(entries)).into_response(),
         Ok(Err(e)) => json_err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
@@ -12479,10 +12528,23 @@ async fn archive_entries_handler(Json(req): Json<ArchiveEntriesReq>) -> impl Int
     }
 }
 
+/// The saved archive passwords, where the app's routes are given them (the engine's own router;
+/// a router put together without them works as before).
+type SavedPasswords = Option<axum::Extension<archive_passwords::Saved>>;
+
+/// The password a route opens the RAR at `path` with: the one it was given, else a saved one
+/// that opens it (#1436). Reads the archive when something is saved: off the reactor.
+fn saved_rar_password(saved: &SavedPasswords, path: &str, given: Option<String>) -> Option<String> {
+    archive_passwords::for_route(saved.as_ref().map(|s| &s.0), path, given)
+}
+
 /// The exclude entry that keeps only packages (see `ps5upload_core::excludes`).
 const RAR_PKG_ALLOW: &str = "!*.pkg";
 /// The same for a package named `.fpkg` (the name a converted package can carry).
 const RAR_FPKG_ALLOW: &str = "!*.fpkg";
+/// The later files of a package in parts that are named after it: `Game.pkg.0`, `Game.pkg.1`…
+/// and `Game.pkg.002`… They are unpacked beside their first file, and go in with it.
+const RAR_PART_ALLOW: &str = ps5upload_core::excludes::PKG_PARTS_ALLOW;
 
 /// Which archive reader a path's name asks for. A split RAR is recognised by any of its
 /// parts' names; a `.7z.001` style split 7z is not supported and is not claimed here.
@@ -12507,13 +12569,15 @@ fn archive_kind_of(path: &str) -> Option<ArchiveKind> {
 }
 
 /// The `.pkg` files inside a ZIP, 7z or RAR (path inside the archive, unpacked size), read
-/// from the archive's listing without unpacking anything. `password` only applies to RAR:
-/// the ZIP and 7z readers here do not decrypt.
+/// from the archive's listing without unpacking anything, with the later files of a package in
+/// parts (`Game.pkg.0`, `Game.pkg.002`…): they are no packages, and whoever installs puts them
+/// with their first file, as with `Game_1.pkg`. `password` only applies to RAR: the ZIP and 7z
+/// readers here do not decrypt.
 fn archive_package_entries(
     path: &str,
     password: Option<&str>,
 ) -> anyhow::Result<Vec<(String, u64)>> {
-    let allow = [RAR_PKG_ALLOW.to_string(), RAR_FPKG_ALLOW.to_string()];
+    let allow = [RAR_PKG_ALLOW, RAR_FPKG_ALLOW, RAR_PART_ALLOW].map(str::to_string);
     let p = std::path::Path::new(path);
     match archive_kind_of(path) {
         Some(ArchiveKind::Zip) => Ok(ps5upload_core::transfer::zip_plan_preview(p, &allow)?.1),
@@ -16234,18 +16298,27 @@ fn build_app_and_mcp(
         .route("/api/openapi.json", get(openapi::serve))
         .with_state(state);
 
+    // The archive passwords a person saved: the routes that open a RAR try them, and so do the
+    // lists of links.
+    let passwords = archive_passwords::Saved::from_env();
+    passwords.report_in_diagnostics();
+    let app = app.layer(axum::Extension(passwords.clone()));
+
     let links = archive_links::ArchiveLinks::from_env(queue.clone());
     queue.set_links(links.clone());
+    links.set_passwords(passwords.clone());
+    links.report_in_diagnostics();
+    let downloads = std::sync::Arc::new(remote_download::DownloadRegistry::default());
+    links.set_downloads(downloads.clone());
 
     // All browser APIs must be merged before nesting under the URL prefix.
     // Package-host URLs stay at the root because the console fetches them directly.
     let app = app
         .merge(pkg_install::api_router(pkg_state.clone()))
-        .merge(remote_download::router(std::sync::Arc::new(
-            remote_download::DownloadRegistry::default(),
-        )))
+        .merge(remote_download::router(downloads))
         .merge(queue_api::router(queue.clone()))
         .merge(archive_links::router(links.clone()))
+        .merge(archive_passwords::router(passwords))
         .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
         .merge(ops_router);
 
@@ -16625,10 +16698,21 @@ mod request_log_tests {
 
     #[test]
     fn only_the_constant_polls_stay_out_of_the_debug_log() {
-        assert!(is_constant_poll("/api/engine-logs"));
-        assert!(is_constant_poll("/api/activity"));
-        assert!(!is_constant_poll("/api/ps5/status"));
-        assert!(!is_constant_poll("/api/activity/other"));
+        use axum::http::Method;
+        let get = |path: &str| is_constant_poll(&Method::GET, path);
+        assert!(get("/api/engine-logs"));
+        assert!(get("/api/activity"));
+        assert!(!get("/api/ps5/status"));
+        assert!(!get("/api/activity/other"));
+        // The page's look at the lists of links, every two seconds while one is worked on: it
+        // left ten minutes of everything else in the ring of 300 requests. What changes a list
+        // is still written down.
+        assert!(get("/api/archive-links"));
+        assert!(!is_constant_poll(&Method::POST, "/api/archive-links"));
+        assert!(!is_constant_poll(
+            &Method::POST,
+            "/api/archive-links/l1/cancel"
+        ));
     }
 }
 
@@ -17161,6 +17245,33 @@ mod loopback_guard_tests {
         headers.insert("origin", "http://localhost:1420".parse().unwrap());
         headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
         assert!(browser_request_allows(&headers, "/api/jobs"));
+    }
+
+    #[test]
+    fn loopback_cross_origin_denied_in_release() {
+        // A page the engine relays from the PS5 (its Minion UI on another loopback
+        // port, e.g. :9180) must not reach the engine API with its loopback origin.
+        let relayed = ("http://127.0.0.1:9180", "127.0.0.1:19113");
+        // Dev (Vite) keeps the exception; release does not.
+        assert!(browser_origin_allows_with(relayed.0, relayed.1, true));
+        assert!(!browser_origin_allows_with(relayed.0, relayed.1, false));
+        // Same-origin and the Tauri renderer are allowed regardless.
+        assert!(browser_origin_allows_with(
+            "http://127.0.0.1:19113",
+            "127.0.0.1:19113",
+            false
+        ));
+        assert!(browser_origin_allows_with(
+            "http://tauri.localhost",
+            "127.0.0.1:19113",
+            false
+        ));
+        // A foreign web origin is still denied either way.
+        assert!(!browser_origin_allows_with(
+            "https://evil.example",
+            "127.0.0.1:19113",
+            true
+        ));
     }
 
     #[test]
@@ -19086,10 +19197,134 @@ mod archive_packages_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A package in parts named after its first file: the later files are listed with it, so
+    /// they are unpacked beside it.
+    #[test]
+    fn the_later_files_of_a_package_in_parts_are_listed_with_it() {
+        let id = uuid::Uuid::new_v4().simple();
+        let dir = crate::test_tmp::temp_path(format!("ps5upload-arcparts-{id}"));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("bundle.zip");
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&path).expect("create"));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for name in [
+            "g/Big.pkg",
+            "g/Big.pkg.0",
+            "g/Big.pkg.1",
+            "h/Old.pkg.001",
+            "h/Old.pkg.002",
+            "g/Big.pkg.txt",
+            "g/notes.1",
+        ] {
+            zw.start_file(name, opts).expect("start");
+            zw.write_all(b"12345").expect("write");
+        }
+        zw.finish().expect("finish");
+        let got = archive_package_entries(path.to_str().expect("utf8"), None).expect("list");
+        let mut names: Vec<&str> = got.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            [
+                "g/Big.pkg",
+                "g/Big.pkg.0",
+                "g/Big.pkg.1",
+                "h/Old.pkg.001",
+                "h/Old.pkg.002"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_file_that_is_no_archive_is_refused_by_name() {
         let err = archive_package_entries("/x/game.pkg", None).expect_err("refused");
         assert!(format!("{err:#}").contains("not a .zip, .7z or .rar"));
+    }
+}
+
+/// The routes that open a RAR, with a person's saved archive passwords behind them (#1436).
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod saved_password_route_tests {
+    use super::*;
+    use axum::body::{to_bytes, Body};
+    use tower::ServiceExt;
+
+    fn app(saved: &archive_passwords::Saved) -> Router {
+        Router::new()
+            .route("/api/rar/inspect", post(rar_inspect_handler))
+            .route("/api/rar/packages", post(rar_packages_handler))
+            .route("/api/archive/entries", post(archive_entries_handler))
+            .layer(axum::Extension(saved.clone()))
+    }
+
+    async fn ask(app: &Router, path: &str, body: serde_json::Value) -> (StatusCode, String) {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let answer = app.clone().oneshot(request).await.unwrap();
+        let status = answer.status();
+        let bytes = to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Its names are encrypted; the password is "password".
+    fn locked() -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ps5upload-core/testdata/rar/comment-hpw-password.rar");
+        path.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn a_locked_rar_is_opened_with_a_saved_password_and_asks_when_none_fits() {
+        if !ps5upload_core::rar_helper::helper_path().is_file() {
+            eprintln!("skipped: the ps5upload-unrar helper is not built");
+            return;
+        }
+        let saved = archive_passwords::Saved::new(None);
+        let app = app(&saved);
+        let routes = [
+            "/api/rar/inspect",
+            "/api/rar/packages",
+            "/api/archive/entries",
+        ];
+        let body = serde_json::json!({ "archive_path": locked() });
+        for path in routes {
+            let (status, said) = ask(&app, path, body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {said}");
+            assert!(said.contains("rar_password_required"), "{path}: {said}");
+        }
+        // Wrong ones only: the archive asks as it did, and does not call any of them wrong.
+        saved.add("not this one").unwrap();
+        saved.add("nor this").unwrap();
+        for path in routes {
+            let (status, said) = ask(&app, path, body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {said}");
+            assert!(said.contains("rar_password_required"), "{path}: {said}");
+            assert!(!said.contains("not this one"), "{path}: {said}");
+        }
+        saved.add("password").unwrap();
+        for path in routes {
+            let (status, said) = ask(&app, path, body.clone()).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {said}");
+            assert!(!said.contains("\"password\""), "{path}: {said}");
+        }
+        // A password that was given is the one that is used: a wrong one stays wrong.
+        let typed = serde_json::json!({ "archive_path": locked(), "password": "typed wrong" });
+        for path in routes {
+            let (status, said) = ask(&app, path, typed.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {said}");
+            assert!(said.contains("rar_password_wrong"), "{path}: {said}");
+        }
+        // A router without the saved passwords works as before.
+        let bare = Router::new().route("/api/rar/packages", post(rar_packages_handler));
+        let (status, said) = ask(&bare, "/api/rar/packages", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{said}");
+        assert!(said.contains("rar_password_required"), "{said}");
     }
 }
 

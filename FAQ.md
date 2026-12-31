@@ -889,7 +889,10 @@ straight to the console is a Public network.
 To see every port in use on your PS5, and which payload usually sits on it, open **Payloads →
 Running**.
 
-Every connection is encrypted, and the console remembers each device the first time it connects.
+The AVA1 connection on 9120 is encrypted, and the console remembers each device the first time it
+connects. The installer the helper starts (9115) is not encrypted; it refuses devices you blocked, and
+with **Ask before a new device can connect** on, devices you haven't allowed. The ELF loader (9021)
+isn't part of PS5Upload: it is not encrypted and checks nobody.
 With **Ask before a new device can connect** on (on the PS5's card, or **Connection → Devices**),
 a new device waits for an Allow, or types the 6-digit code the TV shows. If a different PS5
 answers at an address you reuse, forget the old one and connect again.
@@ -1098,6 +1101,9 @@ same PS5 instead (that account must have a save of the game; its current save is
 first).
 
 **Q: Restoring saves after a factory reset**
+When you first connect after a reset, the app says **A different PS5 answered at this address**: the
+PS5 has a new key. Press **Forget the old one and pair this one**.
+
 After a reset you sign in as a new user with a new account, so your old backups belong to a user
 the PS5 no longer has. Before restoring, sign in on the PS5, start any PS5 game once and save, then
 close it. Plug in the USB drive with your backups, open **Save Data** and press **Restore from a
@@ -3139,6 +3145,15 @@ list before you start.
   others in the same folder.
 - A **password** is asked for when a RAR needs one. Password-protected ZIP and 7z files are not
   supported.
+  - To not type it every time, open **Saved archive passwords** in the same card and add the
+    passwords you use, or tick **Remember this password** when you are asked for one. PS5Upload
+    then tries them by itself, for archives from links, archives you choose and RAR uploads, and
+    asks only when none fits. Up to 50 are kept, sealed, on the computer PS5Upload runs on; they
+    never go to the PS5, and the list shows only how long each one is and its last character.
+    **Remove** takes one out.
+  - An old RAR (RAR 4) whose file names can be read without the password can only tell a wrong
+    password by unpacking a file. PS5Upload checks with a small file of the archive; when it has
+    only large ones, it asks you instead of trying the saved passwords.
 - If the archive is **behind download links**, open "The archive is behind download links" in
   the same card and paste the links, one per line: to an archive, to every part of a split one, or
   to packages. The files are downloaded to the computer PS5Upload runs on (`Downloads/ps5upload`),
@@ -3146,6 +3161,15 @@ list before you start.
   and the PS5 can be off: PS5Upload waits for it. To pick the packages yourself, untick **Then
   unpack and install everything**, and press **Choose packages…** when the files are there. The
   downloaded files stay on the computer; delete them when you are done.
+  - The game is installed before its updates and DLC, whatever the order of the links, and a game
+    that comes in several files (`Game_0.pkg`, `Game_1.pkg`, …, or `Game.pkg`, `Game.pkg.0`, …,
+    or `Game.pkg.001`, `Game.pkg.002`, …) is installed as one package. The same holds for an
+    archive you choose yourself.
+  - **Cancel** keeps what has arrived of an unfinished file, so **Retry** goes on from there;
+    **Clear** removes it.
+  - Archives are unpacked to the drive you chose in **Volumes** (**Store package copies here**)
+    while it is connected, otherwise to the PS5's internal storage. Packages that are only stored
+    in a ZIP or RAR (not compressed) are installed from the archive and need neither.
 
 Every install runs through ps5upload's own on-console installer (port `:9115`). The app sends it
 when it is not already running, alongside the helper, so the connection does not drop. An install
@@ -3610,9 +3634,10 @@ they have saved any PS5 game on that PS5 before.
 
 Good to know:
 
-- **Different firmware:** we don't know if it works. A backup may not open on a PS5 with another
-  firmware; then only its copy for other PS5s helps. Or it opens and the game still doesn't accept
-  the save. If the game says the save is
+- **Different firmware:** we don't know if it works. What we measured is a save made on one PS5
+  opening on another when both ran firmware 13.60. A backup may not open on a PS5 with another
+  firmware; then only its copy for other PS5s is left to try, and that hasn't been tried on a real
+  PS5 either. Or it opens and the game still doesn't accept the save. If the game says the save is
   corrupted, close it and restore the backup made just before (**Restore…**, "Before a shared save"
   or "Before a copy").
 - **The game** must have the same title ID (PPSA number) on both PS5s.
@@ -3625,36 +3650,57 @@ Good to know:
 
 **Q: Will my save backup still help when the PS5 it is from is reset or gone?**
 
-A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. Whether one
-with other firmware can is not known. So backups you start yourself (**Back up now**, **Save to
-USB**, and **Backup & Restore**) also keep a copy that other PS5s can open: the save's own files, in
-a second `.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be
-added after that PS5 is reset. This is new and not tried on a real PS5 yet.
+It may. A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. What
+we measured: a sealed save made on one PS5 opened on another when both ran firmware 13.60. Between
+two different firmwares nobody has tried. So backups you start yourself (**Back up now**, **Save to
+USB**, and **Backup & Restore**) also keep a copy for other PS5s: the save's own files, in a second
+`.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be added after
+that PS5 is reset. The copy is new, and putting one into a save has not been tried on a real PS5
+yet.
 
 - **Restoring** uses the sealed backup first. If the PS5 can't open it, the copy is used by itself.
-  It can only go into a save the user already has: start the game once as that user, save, close it,
-  then restore. The save there is backed up first and put back if anything fails.
+  It can only go into a save of the same game that the user already has: start the game once as
+  that user, save, close it, then restore. The save there is backed up first and put back if
+  anything fails.
+- **Games that give every save a name of its own** can't take the copy: the user on the other PS5
+  never has a save of the same name for the files to go into. For such a game only the sealed
+  backup is left, on a PS5 that can open it.
 - **No copy is made** of PS4 saves, while the game runs, or if the PS5 can't open the save. The
   backup is made all the same, and the app says that the copy is missing.
 - **Automatic backups** make one only if you turned on **Also save a decrypted copy of each backup**
   (with the folder layout **By user**).
-- **Anyone with the copy can load the save**, so don't share it. To make none, switch off **Backups
-  you start yourself also keep a copy that other PS5s can open** in **Save Data › Backup settings**.
+- **With an older helper on the PS5** no copy is made, by a backup you start or an automatic one:
+  that helper writes a save back when it reads one. The app says so. Send the helper again, then
+  back up again.
+- **The copy is not locked to your PS5 or account**, so don't share it. To make none, switch off
+  **Backups you start yourself also keep a copy for other PS5s** in **Save Data › Backup
+  settings**.
 
 **Before you reset the PS5**, open **Backup & Restore › Back up** and press **Check the saves**. It
-lists saves with no backup away from the PS5's internal drive, saves that changed after their last
-backup, and saves with no copy for other PS5s. It looks in your backup folders, on the network share,
-on the USB or M.2 drives you save to, and in the folder you last chose there. Backups anywhere else
-are not counted, such as one made with **Back up to a .zip on this computer** into another folder.
+lists saves with no backup found outside the PS5, saves whose last backup may be older than the
+save, and saves with no copy for other PS5s. It looks in your backup folders, on the network share,
+on the USB drives you save to, and in the folder you last chose there.
+
+- **The M.2 drive is not counted.** A reset can erase it too, and Sony's advice is to take it out
+  first. Keep a backup on a USB drive or on this computer as well.
+- **A USB drive that isn't plugged in** is named as a place that couldn't be looked at.
+- **Backups anywhere else are not counted**, such as one made with **Back up to a .zip on this
+  computer** into another folder.
+- **Older backups are compared by their time.** A backup made with this version notes what the save
+  was, so the check knows whether the save changed since. For an older backup it compares times
+  and lists the save again when it can't be sure: back it up once more.
 
 **Save files that are in no backup** (names starting with `sdimg_`, copied by hand for example): in
 **Save Data**, press **Restore from a USB backup…**, then **Look on the drive** or **Look on this
 computer…**. The game is shown if a folder is named after its ID (such as `PPSA01234`); otherwise
 you say which game it is. The PS5 opens them first, away from your saves. If it can't, nothing
-changes. Such files have no copy for other PS5s. PS4 saves can't be restored this way.
+changes. If the files say they are from another game than the one you picked, the app names that
+game and changes nothing. Such files have no copy for other PS5s. PS4 saves can't be restored this
+way.
 
-Each backup also notes the game, the firmware of the PS5, the user and the app version, in a small
-text file beside it that ends in `.about.json`. An older backup has neither, and works as before.
+Each backup also notes the game, the firmware of the PS5, the user, the app version, and the save's
+time and size when it was made, in a small text file beside it that ends in `.about.json`. An older
+backup has neither, and works as before.
 
 **Q: Where does an Android save backup go?**
 
@@ -3852,6 +3898,40 @@ user on the console. For a game the PS5 keeps no total for,
 it adds up every session the PS5's log still has. Before 13.1.0 only the newest session was
 read, so a game played for days could show a few hours (#1072); send the helper again after
 updating.
+
+**Q: How does the play time card count "my year"?**
+**Activity & Logs › Stats** shows your play time as a card you can save as a picture: all time, or
+one year. All time is the total the PS5 keeps for each game. That total does not say when you
+played, so a year is counted from one of two other things, whichever knows more of that year. The
+two are never added.
+
+* **The PS5's own log of game sessions.** The PS5 notes every finished session: the game, when it
+  ended, how long it was on screen, and which of its users were in it. From 14.0.21 PS5Upload reads
+  that log each time it reads the play time, and keeps the sessions on your computer, so they stay
+  when the PS5 drops them later. How far back the log reaches differs from PS5 to PS5. Send the
+  helper to the PS5 again after updating: an older helper cannot read the log.
+* **The totals, noted from day to day.** Each time PS5Upload reads the play time it notes every
+  game's total for that day. This begins on the day PS5Upload first read your PS5's play time.
+
+If what is known does not reach back to 1 January, the card says since when it counts, for example
+"since Sep 11, 2026". "With gaps" means the PS5 had already dropped some sessions before PS5Upload
+could read them (the app was not opened for a long time, for example), so some play after that day
+may be missing. Nothing is estimated. A session counts for the year in which it ended.
+
+When the sessions name more than one user of the PS5, a list above the card lets you pick **All
+users** or one of them. A session that two users played together counts for both. The saved
+picture never names a user.
+
+The sessions stay in PS5Upload's own data folder on your computer, for three years. Nothing is sent
+anywhere. A bug report only carries numbers about them (how many sessions, games and users, and the
+first and the last day): no game, no user and no list.
+
+A PS5 tells its ID only while **Remote Play** is turned on in its settings. Without the ID
+PS5Upload cannot tell two PS5s apart, so it keeps nothing of that PS5: the card then counts a year
+from what the PS5's log holds at that moment.
+
+Reading the PS5's session log has not been tried on a real PS5 yet. If your year stays empty with
+the current helper, a bug report shows us what your PS5's log looks like.
 
 **Q: What is the Cheats screen?**
 It applies memory patches to a **running** game. A watcher polls every few seconds for a game
@@ -5418,6 +5498,11 @@ Yes, to read from: add the drive under **Shared Folders** and pick files from it
 PS5Upload never writes, renames or deletes anything there. It uses each service's official interface
 and a key that belongs to you, so you make a small "app" of your own at the service once. It has only
 been tested with stand-ins, not with real accounts yet: tell us if a step looks different.
+
+If a cloud drive doesn't work, make a bug report right after it (**Bug Report › Create report**): it
+says which step failed and what the service answered. What it holds about the drive has no password,
+nothing of your sign-in, and no names of your files, folders or account. Like every report, it can
+name the files you copied.
 
 *Google Drive*
 1. Open <https://console.cloud.google.com/auth/overview/personal> (Personal mode: only for your own

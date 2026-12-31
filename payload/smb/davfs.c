@@ -16,8 +16,14 @@
  * connection the handle keeps until close. Under Digest the PUT asks for 100-continue first, so a
  * nonce that went stale is renewed before any of the file is sent.
  *
- * Locking: d->mu guards the pool, the parked state, the window queue and the auth state; it is never
- * held across network I/O. */
+ * Redirects (request): a read may be sent on to another server (a NAS hands the reader on to the
+ * cloud storage it shows). Which addresses that may lead to is net_scope.h's rule, applied by nio.c
+ * to the address a connection is made to; a folder's listing and the share's own folder must be
+ * answered where they were asked (dav_moved_t). Nothing of a URL's size (8 KiB) is kept on a
+ * stack: a stream install's reader thread runs all of this (hop_t).
+ *
+ * Locking: d->mu guards the pool, the parked state, the window queue, the auth state and the
+ * redirect counts; it is never held across network I/O. */
 #include "davfs.h"
 
 #include <pthread.h>
@@ -47,12 +53,14 @@
 #define DAV_DRAIN_MAX (256u * 1024u) /* an error body read off to keep the connection */
 #define DAV_REQ_MAX (DAV_URL_MAX * 3u + 4096u)
 #define WORKER_STACK (256u * 1024u)
+#define DAV_REDIR_PAIRS 16 /* pairs of servers whose first redirect is logged, per connection */
 
 typedef struct {
     nio_t *io;
     http1_rd *rd;
     dav_origin_t origin; /* the origin this socket is connected to */
     int has_origin;
+    int home;   /* reached at an address at home, not a public one (nio_home) */
     int busy;
     int dead;   /* drop when released (a reconnect happened, or it broke) */
     int reused; /* carried a request before */
@@ -92,6 +100,10 @@ typedef struct {
     unsigned nworkers;
     int stop;
     int no_expect; /* the server did not answer Expect: 100-continue: PUTs no longer ask */
+    /* redirects on this connection (redir_note): the pairs of servers seen, and the counts */
+    uint64_t redir_seen[DAV_REDIR_PAIRS];
+    unsigned redir_pairs;
+    uint64_t redir_followed, redir_refused, redir_said;
 } dav_t;
 
 typedef struct {
@@ -152,13 +164,22 @@ static void conn_drop_locked(dconn_t *k) {
     k->reused = 0;
     k->dead = 0;
     k->has_origin = 0;
+    k->home = 0;
     memset(&k->origin, 0, sizeof k->origin);
 }
 
-/* A connection of the pool, busy and connected. `fresh` asks for a new one (the old one closed). */
-static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, rfs_cert_t *cert) {
+/* Whether a kept connection may carry a request that `reach` governs: one made to an address at
+ * home is not for a request that has been to a server on the internet. */
+static int conn_reach_ok(const dconn_t *k, nio_reach_t reach) { return reach != NIO_TO_PUBLIC || !k->home; }
+
+/* A connection of the pool, busy and connected. `fresh` asks for a new one (the old one closed).
+ * `reach`: which addresses it may be made to (NIO_TO_ANY for the saved server, else the rule for a
+ * redirect: net_scope.h); *turned (may be NULL): the addresses the rule turned away. */
+static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, rfs_cert_t *cert, nio_reach_t reach,
+                nio_turned_t *turned) {
     dconn_t *k = NULL;
     int i, rc;
+    if (turned) memset(turned, 0, sizeof *turned);
     pthread_mutex_lock(&d->mu);
     for (;;) {
         if (cancelled(d)) {
@@ -169,7 +190,7 @@ static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, 
         if (!fresh)
             for (i = 0; i < d->max_conns && !k; i++)
                 if (!d->conns[i].busy && d->conns[i].io && !d->conns[i].parked && d->conns[i].has_origin &&
-                    dav_origin_same(&d->conns[i].origin, origin))
+                    dav_origin_same(&d->conns[i].origin, origin) && conn_reach_ok(&d->conns[i], reach))
                     k = &d->conns[i];
         /* an empty slot */
         for (i = 0; i < d->max_conns && !k; i++)
@@ -186,7 +207,9 @@ static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, 
         }
     }
     k->busy = 1;
-    if (fresh || k->parked || k->dead || !k->has_origin || !dav_origin_same(&k->origin, origin)) conn_drop_locked(k);
+    if (fresh || k->parked || k->dead || !k->has_origin || !dav_origin_same(&k->origin, origin) ||
+        !conn_reach_ok(k, reach))
+        conn_drop_locked(k);
     k->origin = *origin;
     k->has_origin = 1;
     pthread_mutex_unlock(&d->mu);
@@ -201,7 +224,8 @@ static int take(dav_t *d, dconn_t **out, int fresh, const dav_origin_t *origin, 
         }
     }
     if (!k->io) {
-        rc = nio_connect(&k->io, origin->host, origin->port, d->step_ms, d->c.cancel);
+        rc = nio_connect_to(&k->io, origin->host, origin->port, d->step_ms, d->c.cancel, reach, turned);
+        if (rc == 0) k->home = nio_home(k->io);
         if (rc == 0 && origin->https) {
             /* The user's accepted key belongs to the configured origin only. A redirect
              * to another HTTPS origin gets normal CA, hostname and date verification,
@@ -252,24 +276,32 @@ typedef struct {
     int has_cr;
     uint64_t cr_start;
     int cr_bad;
-    char location[DAV_URL_MAX];
-    int has_loc;
+    int has_loc; /* one Location came, and its value is where rh_arg_t said to put it */
     int loc_long;
     int loc_multi;
     int close;
 } rh_t;
 
+/* What the header callback is handed: the answer's fields, and where a Location's value goes
+ * (DAV_URL_MAX bytes, on the heap: hop_t), NULL for a caller that follows no redirect. */
+typedef struct {
+    rh_t *rh;
+    char *loc;
+} rh_arg_t;
+
 static int on_header(void *arg, const char *name, char *value, size_t vlen) {
-    rh_t *r = arg;
+    rh_arg_t *a = arg;
+    rh_t *r = a->rh;
     if (!name) {
         memset(r, 0, sizeof *r);
+        if (a->loc) a->loc[0] = '\0';
         return 0;
     }
     if (!strcasecmp(name, "WWW-Authenticate")) {
         http_digest_offer(&r->ch, value);
     } else if (!strcasecmp(name, "Content-Range")) {
         /* "bytes a-b/total" */
-        uint64_t a = 0;
+        uint64_t a0 = 0;
         size_t i = 0, k;
         r->has_cr = 1;
         if (strncasecmp(value, "bytes ", 6) != 0) {
@@ -280,14 +312,16 @@ static int on_header(void *arg, const char *name, char *value, size_t vlen) {
         while (value[i] == ' ') i++;
         k = i;
         while (value[i] >= '0' && value[i] <= '9') i++;
-        if (i == k || value[i] != '-' || !http1_number(value + k, i - k, 10, &a)) r->cr_bad = 1;
-        else r->cr_start = a;
+        if (i == k || value[i] != '-' || !http1_number(value + k, i - k, 10, &a0)) r->cr_bad = 1;
+        else r->cr_start = a0;
     } else if (!strcasecmp(name, "Location")) {
-        if (r->has_loc || r->loc_long || r->loc_multi) {
+        if (!a->loc) {
+            /* nobody follows it */
+        } else if (r->has_loc || r->loc_long || r->loc_multi) {
             r->loc_multi = 1;
-        } else if (vlen < sizeof r->location) {
-            memcpy(r->location, value, vlen);
-            r->location[vlen] = '\0';
+        } else if (vlen < DAV_URL_MAX) {
+            memcpy(a->loc, value, vlen);
+            a->loc[vlen] = '\0';
             r->has_loc = 1;
         } else r->loc_long = 1;
     } else if (!strcasecmp(name, "Connection")) {
@@ -296,49 +330,61 @@ static int on_header(void *arg, const char *name, char *value, size_t vlen) {
     return 0;
 }
 
+/* An answer's head from k into *h and *rh; a Location's value into `loc` (DAV_URL_MAX bytes) when
+ * one is given. 0 or HTTP1_E_*. */
+static int read_head(dconn_t *k, http1_head *h, rh_t *rh, char *loc) {
+    rh_arg_t a;
+    a.rh = rh;
+    a.loc = loc;
+    return http1_read_head(k->rd, h, on_header, &a);
+}
+
 static int rd_err(const dconn_t *k, int rc) {
     if (rc == HTTP1_E_NET) return k->rd->net == 0 ? XE_DISCONNECTED : (int)k->rd->net;
     if (rc == HTTP1_E_CANCELLED) return XE_CANCELLED;
     return XE_IO;
 }
 
-static void wipe_mem(void *p, size_t n) {
-    volatile unsigned char *q = p;
-    while (n--) *q++ = 0;
-}
-
-/* The request head into buf. -1 when it does not fit. */
+/* The request head into buf. -1 when it does not fit. The sign-in is written straight into buf,
+ * which the caller wipes (req_free): nothing the size of a URL is built on the stack here. */
 static int head_text(dav_t *d, const dav_origin_t *origin, int auth_allowed, char *buf, size_t cap,
                      const char *method, const char *target, const char *extra, int has_body, size_t blen, int chunked) {
-    char auth[DAV_URL_MAX + 1024];
+    static const char auth_name[] = "Authorization: ";
     char host[DAV_URL_HOST_MAX + 16];
-    int k, al;
-    memset(auth, 0, sizeof auth);
+    const char *ua;
+    int k, n;
     if (dav_origin_host_header(origin, host, sizeof host) != 0) return -1;
-    al = 0;
+    ua = smbd_user_agent_for_host(d->c.user_agent, origin->host);
+    k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept-Encoding: identity\r\n", method,
+                 target, host, ua);
+    if (k < 0 || (size_t)k >= cap) return -1;
     if (auth_allowed) {
+        size_t at = (size_t)k + sizeof auth_name - 1;
+        int al;
+        if (at + 3 > cap) return -1;
         pthread_mutex_lock(&d->mu);
-        al = http_auth_header(&d->auth, method, target, auth, sizeof auth);
+        al = http_auth_header(&d->auth, method, target, buf + at, cap - at);
         pthread_mutex_unlock(&d->mu);
-        if (al < 0) {
-            wipe_mem(auth, sizeof auth);
-            return -1;
+        if (al < 0 || at + (size_t)al + 3 > cap) return -1;
+        if (al > 0) {
+            memcpy(buf + k, auth_name, sizeof auth_name - 1);
+            memcpy(buf + at + (size_t)al, "\r\n", 3);
+            k = (int)(at + (size_t)al) + 2;
+        } else {
+            buf[k] = '\0'; /* no sign-in: nothing was written */
         }
     }
-    {
-        const char *ua = smbd_user_agent_for_host(d->c.user_agent, origin->host);
-        k = snprintf(buf, cap, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept-Encoding: identity\r\n%s%s%s%s",
-                     method, target, host, ua, al ? "Authorization: " : "", al ? auth : "", al ? "\r\n" : "",
-                     extra ? extra : "");
+    if (extra) {
+        n = snprintf(buf + k, cap - (size_t)k, "%s", extra);
+        if (n < 0 || (size_t)n >= cap - (size_t)k) return -1;
+        k += n;
     }
-    wipe_mem(auth, sizeof auth);
-    if (k < 0 || (size_t)k >= cap) return -1;
     if (chunked) {
-        int n = snprintf(buf + k, cap - (size_t)k, "Transfer-Encoding: chunked\r\n");
+        n = snprintf(buf + k, cap - (size_t)k, "Transfer-Encoding: chunked\r\n");
         if (n < 0 || (size_t)n >= cap - (size_t)k) return -1;
         k += n;
     } else if (has_body) {
-        int n = snprintf(buf + k, cap - (size_t)k, "Content-Length: %zu\r\n", blen);
+        n = snprintf(buf + k, cap - (size_t)k, "Content-Length: %zu\r\n", blen);
         if (n < 0 || (size_t)n >= cap - (size_t)k) return -1;
         k += n;
     }
@@ -372,9 +418,12 @@ static void finish(dav_t *d, dconn_t *k, const http1_head *h, const rh_t *rh, in
 
 /* One request to the exact chosen URL. 0 returns a busy connection whose body is unread (finish()
  * it). A reused connection that the server had closed is tried once more on a fresh one, and a
- * same-origin 401 gets one renewed sign-in. Credentials never cross an origin boundary. */
-static int request_once(dav_t *d, const dav_url_t *url, const char *method, const char *extra, const void *body,
-                        size_t blen, dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
+ * same-origin 401 gets one renewed sign-in. Credentials never cross an origin boundary. `reach`:
+ * take(); turned->n is not 0 only when no connection was made and the address rule turned some
+ * away. `loc` (DAV_URL_MAX bytes, or NULL): where a Location's value goes. */
+static int request_once(dav_t *d, const dav_url_t *url, nio_reach_t reach, nio_turned_t *turned, const char *method,
+                        const char *extra, const void *body, size_t blen, dconn_t **out, http1_head *h, rh_t *rh,
+                        char *loc, int timeout_ms, rfs_cert_t *cert) {
     char *req = malloc(DAV_REQ_MAX);
     int attempt, fresh = 0, renewed = 0, rc = XE_IO;
     int auth_allowed = dav_origin_same(&url->origin, &d->origin);
@@ -382,8 +431,9 @@ static int request_once(dav_t *d, const dav_url_t *url, const char *method, cons
     for (attempt = 0; attempt < 4; attempt++) {
         dconn_t *k;
         int n, was_reused;
-        rc = take(d, &k, fresh, &url->origin, cert);
+        rc = take(d, &k, fresh, &url->origin, cert, reach, turned);
         if (rc != 0) break;
+        if (turned) memset(turned, 0, sizeof *turned); /* connected: what fails from here on is not the rule's doing */
         was_reused = k->reused;
         n = head_text(d, &url->origin, auth_allowed, req, DAV_REQ_MAX, method, url->target, extra, body != NULL, blen, 0);
         if (n < 0) {
@@ -396,7 +446,7 @@ static int request_once(dav_t *d, const dav_url_t *url, const char *method, cons
         if (rc == 0) rc = nio_flush(k->io);
         if (rc == 0) {
             nio_set_timeout(k->io, timeout_ms);
-            rc = http1_read_head(k->rd, h, on_header, rh);
+            rc = read_head(k, h, rh, loc);
             if (rc != 0) rc = rd_err(k, rc);
             else nio_set_timeout(k->io, d->step_ms);
         }
@@ -422,69 +472,339 @@ static int request_once(dav_t *d, const dav_url_t *url, const char *method, cons
     return rc;
 }
 
-static void redirect_log(const dav_url_t *from, int code, int rc) {
-    const char *why;
-    if (rc == DAV_URL_REDIRECT_DOWNGRADE) why = "HTTPS downgrade refused";
-    else if (rc == DAV_URL_REDIRECT_TOO_LONG) why = "Location is too long";
-    else if (rc == DAV_URL_REDIRECT_BAD) why = "Location is not a safe http/https URL";
-    else why = "too many redirects";
-    smbd_log("webdav redirect: %s:%u answered HTTP %d: %s; not following",
-             from->origin.host, (unsigned)from->origin.port, code, why);
+/* ---- redirects ---- */
+
+/* What following one request's redirects needs, on the heap for the length of the request: a URL
+ * is 8 KiB and so is a Location. A stream install's reader thread runs this, and a thread's stack
+ * on the PS5 is small; nothing of that size goes on one. */
+typedef struct {
+    dav_url_t cur;              /* the URL being asked */
+    char location[DAV_URL_MAX]; /* where its answer sends the request */
+    char asked[DAV_PATH_MAX];   /* the path being asked, read as an href's is (dav_href_path) */
+    char named[DAV_PATH_MAX];   /* and the path of the place the answer names */
+} hop_t;
+
+/* A request that must be answered where it was asked: a folder's listing (its entries are matched
+ * against the folder's own path, and uploads, renames and deletes go to the path the share has)
+ * and the share's own folder. A redirect that names that same folder on the saved server is
+ * followed (its slash added or left out). One that names another folder or another server is not,
+ * and this says where it led, so the person can save that address: following it listed the folder
+ * as empty, and uploads to it failed. */
+typedef struct {
+    int moved;                          /* the request was refused for that */
+    char server[DAV_URL_HOST_MAX + 24]; /* "https://nas.example:5006"; "" when it cannot be shown */
+    char path[200];                     /* the folder named there ("/dav/files"); "" when too long to
+                                         * show whole, or not text */
+} dav_moved_t;
+
+/* The requests that name a folder, which a server may want asked for with a slash at its end. */
+static int names_folder(const char *method) {
+    return !strcmp(method, "PROPFIND") || !strcmp(method, "MKCOL") || !strcmp(method, "DELETE") ||
+           !strcmp(method, "MOVE");
 }
 
-/* GET is allowed to follow a redirect to another origin (without its credentials). Unsafe
+/* The path `u` names into `out` (DAV_PATH_MAX), read as an href's is: decoded, without the slash
+ * at its end ("" when it cannot be read). 1 when it was read and `u` has no query. *slash: the
+ * last byte of the path is a slash. */
+static int bare_path(const dav_url_t *u, char *out, int *slash) {
+    size_t n = strcspn(u->target, "?");
+    int dir = 0;
+    *slash = n > 0 && u->target[n - 1] == '/';
+    if (dav_href_path(u->target, n, out, DAV_PATH_MAX, &dir) != 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return u->target[n] == '\0';
+}
+
+static void moved_fill(dav_moved_t *mv, const dav_url_t *to, const char *named) {
+    char host[DAV_URL_HOST_MAX + 16];
+    size_t i, n = strlen(named);
+    int k;
+    mv->moved = 1;
+    mv->server[0] = '\0';
+    mv->path[0] = '\0';
+    if (dav_origin_host_header(&to->origin, host, sizeof host) != 0) return;
+    k = snprintf(mv->server, sizeof mv->server, "%s://%s", to->origin.https ? "https" : "http", host);
+    if (k < 0 || (size_t)k >= sizeof mv->server) {
+        mv->server[0] = '\0';
+        return;
+    }
+    /* the folder too, when all of it fits and it is text (a cut one would name another folder) */
+    if (n >= sizeof mv->path) return;
+    for (i = 0; i < n; i++)
+        if ((unsigned char)named[i] < 0x20 || named[i] == 0x7f) return;
+    memcpy(mv->path, named, n + 1);
+}
+
+/* The message for the person: the address to save instead. */
+static void moved_detail(const dav_moved_t *mv, char *detail, size_t cap) {
+    int k = -1;
+    if (!detail || !cap) return;
+    if (mv->server[0]) {
+        k = snprintf(detail, cap, "the server redirects to %s%s; use that address", mv->server, mv->path);
+        if (k < 0 || (size_t)k >= cap)
+            k = snprintf(detail, cap, "the server redirects to %s; use that address", mv->server);
+    }
+    if (k < 0 || (size_t)k >= cap)
+        k = snprintf(detail, cap, "the server redirects elsewhere; use the address it names");
+    if (k < 0 || (size_t)k >= cap) detail[0] = '\0';
+}
+
+static uint64_t key_add(uint64_t k, const void *p, size_t n) {
+    const unsigned char *b = p;
+    while (n--) k = (k ^ *b++) * 0x100000001b3ull;
+    return k;
+}
+
+/* What became of a redirect, for the log: each kind is said once for a pair of servers. */
+enum {
+    RN_FOLLOWED = 0,
+    RN_ADDRESS,   /* the address rule (net_scope.h) */
+    RN_DOWNGRADE, /* https to http */
+    RN_HOPS,      /* more than DAV_URL_MAX_REDIRECTS in a row */
+    RN_LOCATION,  /* no Location that can be used */
+    RN_METHOD,    /* this request is not sent to another server */
+    RN_STAY,      /* a listing, or the share's own folder, at another place */
+    RN_303,       /* a 303 for a request that is not a read */
+};
+
+/* A redirect from one server to another was followed (RN_FOLLOWED) or not (any other kind):
+ * counted, and 1 the first time this pair of servers is seen with this kind on the connection,
+ * for the one line the log gets about it. A copy sent on to cloud storage is redirected for every
+ * block; a line for each pushed what a failure had logged out of the log within a few GiB. */
+static int redir_note(dav_t *d, const dav_origin_t *from, const dav_origin_t *to, int kind) {
+    uint64_t key = 0xcbf29ce484222325ull;
+    unsigned i;
+    int first = 0;
+    unsigned char bits[5];
+    bits[0] = (unsigned char)kind;
+    bits[1] = (unsigned char)(from->https ? 1 : 0);
+    bits[2] = (unsigned char)(to->https ? 1 : 0);
+    bits[3] = 0;
+    bits[4] = 0;
+    key = key_add(key, bits, sizeof bits);
+    key = key_add(key, &from->port, sizeof from->port);
+    key = key_add(key, from->host, strlen(from->host) + 1);
+    key = key_add(key, &to->port, sizeof to->port);
+    key = key_add(key, to->host, strlen(to->host) + 1);
+    pthread_mutex_lock(&d->mu);
+    if (kind != RN_FOLLOWED) d->redir_refused++;
+    else d->redir_followed++;
+    for (i = 0; i < d->redir_pairs && d->redir_seen[i] != key; i++) {
+    }
+    if (i == d->redir_pairs && d->redir_pairs < DAV_REDIR_PAIRS) {
+        d->redir_seen[d->redir_pairs++] = key;
+        d->redir_said++;
+        first = 1;
+    }
+    pthread_mutex_unlock(&d->mu);
+    return first;
+}
+
+/* The log's one line for a redirect that is not followed: who answered, the server the answer
+ * names (`to`; NULL when it names none that can be read) and why. Servers and ports only, never a
+ * path or a query: those of a redirect carry sign-in tokens, and the log goes into bug reports.
+ * Said the first time for these two servers and this reason on the connection; the rest are
+ * counted (dav_free). */
+static void refused_log(dav_t *d, int kind, const char *method, const dav_origin_t *from, int code,
+                        const dav_origin_t *to, const char *why) {
+    if (!redir_note(d, from, to ? to : from, kind)) return;
+    if (to)
+        smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u refused: %s; more like it between these two are "
+                 "counted, not logged",
+                 method, from->host, (unsigned)from->port, code, to->host, (unsigned)to->port, why);
+    else
+        smbd_log("webdav redirect: %s %s:%u HTTP %d refused: %s; more like it are counted, not logged", method,
+                 from->host, (unsigned)from->port, code, why);
+}
+
+/* Why the address rule turned a redirect away, in words for that line: the kinds of address it led
+ * to (nio_turned_t). `back`: the redirect named the saved server again. `from_outside`: the
+ * request was not at home any more. */
+static void turned_text(const nio_turned_t *t, int back, int from_outside, int xerr, char *out, size_t cap) {
+    static const struct {
+        unsigned bit;
+        const char *what;
+    } kinds[] = {
+        {NIO_NOT_LOOPBACK, "loopback"},
+        {NIO_NOT_PRIVATE, "a private address"},
+        {NIO_NOT_OWN, "the PS5's own address"},
+        {NIO_NOT_LINKLOCAL, "a link-local address"},
+        {NIO_NOT_MULTICAST, "a multicast or broadcast address"},
+        {NIO_NOT_UNSPEC, "the unspecified address"},
+        {NIO_NOT_UNREAD, "an address that cannot be read"},
+    };
+    size_t at = 0, i;
+    int k, some = 0;
+    if (!cap) return;
+    k = snprintf(out, cap, "%s", back ? "the saved server's name now leads to " : "it leads to ");
+    if (k > 0 && (size_t)k < cap) at = (size_t)k;
+    for (i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {
+        if (!(t->why & kinds[i].bit)) continue;
+        k = snprintf(out + at, cap - at, "%s%s", some ? " and " : "", kinds[i].what);
+        if (k < 0 || (size_t)k >= cap - at) break; /* what fits is said; the line stays whole */
+        at += (size_t)k;
+        some = 1;
+    }
+    k = snprintf(out + at, cap - at, "%s%s (%d address%s, xerr %d)", some ? "" : "an address the rule does not allow",
+                 back ? ", after a public one" : from_outside ? ", from a server on the internet" : "", t->n,
+                 t->n == 1 ? "" : "es", xerr);
+    if (k < 0 || (size_t)k >= cap - at) out[at] = '\0';
+}
+
+enum {
+    REDIR_NO = 0,     /* not followed */
+    REDIR_FOLLOW = 1, /* hp->cur is asked next */
+    REDIR_SLASH = 2,  /* hp->cur's path is asked next, on the saved server */
+};
+
+/* What the redirect in hp->location leads to: the answer (status `code`) of the server `from` to
+ * the request for hp->cur. REDIR_FOLLOW and REDIR_SLASH: hp->cur is now the URL the answer names.
+ * REDIR_NO: not followed (logged; `mv`, when given, says where it led). Or XE_NOMEM.
+ *
+ * GET is allowed to follow a redirect to another origin (without its credentials). Unsafe
  * methods stay on the configured origin so an MKCOL/DELETE/MOVE can never be replayed on a
  * different host and a MOVE's request-local Destination header cannot become stale across
  * origins. All methods preserve their method and fixed body on 301/302/307/308. A 303 is only
- * followed for GET/HEAD; in particular PROPFIND never turns into GET. */
+ * followed for GET/HEAD; in particular PROPFIND never turns into GET. HTTPS never becomes HTTP.
+ *
+ * One answer is taken before any of that (REDIR_SLASH): the slash a server adds to a folder that
+ * was asked for without it. The request is asked again with the slash on the server it was sent
+ * to, whatever server the answer names: a server behind a proxy writes its own name, its own port
+ * or "http" there. That is how it was before redirects were followed (the Location's path was
+ * all that was read), and a share on such a server must go on opening. Only the saved server's
+ * own answer to a request that names a folder is read this way, and nothing is sent anywhere
+ * else for it.
+ *
+ * `stay` (a decoded path, or NULL) and `mv`: dav_moved_t. */
+static int redirect_next(dav_t *d, hop_t *hp, const dav_origin_t *from, int code, const char *method,
+                         const char *stay, dav_moved_t *mv) {
+    int a_slash = 0, n_slash = 0, a_bare, n_bare, r;
+    a_bare = names_folder(method) && dav_origin_same(from, &d->origin) && bare_path(&hp->cur, hp->asked, &a_slash);
+    r = dav_url_redirect(&hp->cur, code, hp->location, &hp->cur);
+    if (r == DAV_URL_REDIRECT_NOMEM) return XE_NOMEM;
+    if (r == DAV_URL_REDIRECT_DOWNGRADE) {
+        /* where it leads all the same: that may be no more than the folder's slash, and a
+         * listing that is not followed names the place */
+        int r2 = dav_url_resolve(&hp->cur, hp->location, &hp->cur);
+        if (r2 == DAV_URL_ENOMEM) return XE_NOMEM;
+        if (r2 != 0) {
+            refused_log(d, RN_DOWNGRADE, method, from, code, NULL, "https to http");
+            return REDIR_NO;
+        }
+    } else if (r != DAV_URL_FOLLOW) {
+        refused_log(d, RN_LOCATION, method, from, code, NULL,
+                    r == DAV_URL_REDIRECT_TOO_LONG ? "its Location is too long"
+                                                   : "its Location is not an http or https address that can be used");
+        return REDIR_NO;
+    }
+    n_bare = bare_path(&hp->cur, hp->named, &n_slash);
+    if (a_bare && n_bare && !a_slash && n_slash && !strcmp(hp->asked, hp->named)) return REDIR_SLASH;
+    if (r == DAV_URL_REDIRECT_DOWNGRADE) {
+        refused_log(d, RN_DOWNGRADE, method, from, code, &hp->cur.origin, "https to http");
+        if (stay && mv) moved_fill(mv, &hp->cur, hp->named);
+        return REDIR_NO;
+    }
+    if (!dav_origin_same(from, &hp->cur.origin) && !dav_url_method_may_cross_origin(method)) {
+        refused_log(d, RN_METHOD, method, from, code, &hp->cur.origin, "this request is not sent to another server");
+        return REDIR_NO;
+    }
+    if (stay && !(n_bare && dav_origin_same(&hp->cur.origin, &d->origin) && !strcmp(hp->named, stay))) {
+        if (mv) moved_fill(mv, &hp->cur, hp->named);
+        refused_log(d, RN_STAY, method, from, code, &hp->cur.origin,
+                    "a listing and the share's own folder are not followed to another folder or server");
+        return REDIR_NO;
+    }
+    if (code == 303 && !dav_url_method_may_303(method)) {
+        refused_log(d, RN_303, method, from, code, &hp->cur.origin, "a 303 would turn this request into a GET");
+        return REDIR_NO;
+    }
+    return REDIR_FOLLOW;
+}
+
+/* One request, with the redirects its answers name (redirect_next). 0 returns a busy connection
+ * whose body is unread (finish() it).
+ *
+ * Where a redirect may lead is net_scope.h's rule, applied to the address the next connection is
+ * made to: a request that has left the saved server never goes to loopback, a link-local or a
+ * multicast address, and goes to an address at home (the console's own too) only while every
+ * server it has been to, the saved one first, was itself at home. A redirect back to the saved
+ * server is held to the second half of that too.
+ *
+ * `stay` (a decoded path, or NULL) and `mv`: dav_moved_t. */
 static int request(dav_t *d, const char *method, const char *target, const char *extra, const void *body, size_t blen,
-                   dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert) {
-    dav_url_t cur, next;
+                   dconn_t **out, http1_head *h, rh_t *rh, int timeout_ms, rfs_cert_t *cert, const char *stay,
+                   dav_moved_t *mv) {
+    hop_t *hp;
+    dav_origin_t from = d->origin;
     unsigned hops = 0;
-    int rc = dav_url_init(&cur, &d->origin, target);
-    if (rc) return rc == DAV_URL_ETOOLONG ? XE_BAD_NAME : XE_BAD_NAME;
+    int home = 1, code = 0, rc;
+    if (mv) memset(mv, 0, sizeof *mv);
+    hp = malloc(sizeof *hp);
+    if (!hp) return XE_NOMEM;
+    if (dav_url_init(&hp->cur, &d->origin, target) != 0) {
+        free(hp);
+        return XE_BAD_NAME;
+    }
     for (;;) {
         dconn_t *k;
-        rc = request_once(d, &cur, method, extra, body, blen, &k, h, rh, timeout_ms, cert);
-        if (rc != 0) return rc;
+        int saved = dav_origin_same(&hp->cur.origin, &d->origin);
+        nio_turned_t turned = {0, 0};
+        /* The saved server, as the request was made, is not judged: it is the address the person
+         * typed. Named again by a redirect it is the same server by its name only, and a name can
+         * lead to another address at the next connection (whoever answers for the name decides):
+         * a request that is not at home then reaches a public address there, or nothing. */
+        nio_reach_t reach = saved && (!hops || home) ? NIO_TO_ANY : home ? NIO_TO_HOME : NIO_TO_PUBLIC;
+        rc = request_once(d, &hp->cur, reach, &turned, method, extra, body, blen, &k, h, rh, hp->location, timeout_ms,
+                          cert);
+        if (rc != 0) {
+            if (hops && turned.n) {
+                char why[200];
+                turned_text(&turned, saved, reach == NIO_TO_PUBLIC, rc, why, sizeof why);
+                refused_log(d, RN_ADDRESS, method, &from, code, &hp->cur.origin, why);
+                rc = XE_IO;
+            } else if (hops && rc != XE_CANCELLED) {
+                smbd_log("webdav redirect: %s %s:%u not reached after %u redirect%s (xerr %d)", method,
+                         hp->cur.origin.host, (unsigned)hp->cur.origin.port, hops, hops == 1 ? "" : "s", rc);
+            }
+            break;
+        }
         if (h->code != 301 && h->code != 302 && h->code != 303 && h->code != 307 && h->code != 308) {
             *out = k;
-            return 0;
+            break;
         }
+        code = h->code;
+        home = home && k->home;
+        from = hp->cur.origin;
         finish(d, k, h, rh, !strcmp(method, "HEAD"));
+        rc = XE_IO; /* a redirect that is not followed */
         if (hops >= DAV_URL_MAX_REDIRECTS) {
-            redirect_log(&cur, h->code, 0);
-            return XE_IO;
-        }
-        if (!rh->has_loc || rh->loc_long || rh->loc_multi) {
-            smbd_log("webdav redirect: %s:%u answered HTTP %d without one unambiguous Location; not following",
-                     cur.origin.host, (unsigned)cur.origin.port, h->code);
-            return XE_IO;
-        }
-        {
-            int r = dav_url_redirect(&cur, h->code, rh->location, &next);
-            if (r != DAV_URL_FOLLOW) {
-                redirect_log(&cur, h->code, r);
-                return XE_IO;
+            refused_log(d, RN_HOPS, method, &from, code, NULL, "too many redirects in a row");
+        } else if (!rh->has_loc || rh->loc_long || rh->loc_multi) {
+            refused_log(d, RN_LOCATION, method, &from, code, NULL,
+                        rh->loc_long ? "its Location is too long" : "no single Location in the answer");
+        } else {
+            int next = redirect_next(d, hp, &from, code, method, stay, mv);
+            if (next == REDIR_FOLLOW || next == REDIR_SLASH) {
+                hops++;
+                if (redir_note(d, &from, &hp->cur.origin, RN_FOLLOWED))
+                    smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u)%s; more between these two are "
+                             "counted, not logged",
+                             method, from.host, (unsigned)from.port, code, hp->cur.origin.host,
+                             (unsigned)hp->cur.origin.port, hops, DAV_URL_MAX_REDIRECTS,
+                             next == REDIR_SLASH ? ": the folder's slash, asked again on the saved server" : "");
+                if (next == REDIR_SLASH) hp->cur.origin = d->origin;
+                continue;
             }
+            if (next < 0) rc = next;
         }
-        if (!dav_origin_same(&cur.origin, &next.origin) && !dav_url_method_may_cross_origin(method)) {
-            smbd_log("webdav redirect: %s %s:%u answered HTTP %d for %s:%u; cross-origin refused for this method",
-                     method, cur.origin.host, (unsigned)cur.origin.port, h->code, next.origin.host,
-                     (unsigned)next.origin.port);
-            return XE_IO;
-        }
-        if (h->code == 303 && !dav_url_method_may_303(method)) {
-            smbd_log("webdav redirect: %s %s:%u answered HTTP 303; refusing to change the method to GET",
-                     method, cur.origin.host, (unsigned)cur.origin.port);
-            return XE_IO;
-        }
-        hops++;
-        smbd_log("webdav redirect: %s %s:%u HTTP %d -> %s:%u (hop %u/%u)", method,
-                 cur.origin.host, (unsigned)cur.origin.port, h->code, next.origin.host,
-                 (unsigned)next.origin.port, hops, DAV_URL_MAX_REDIRECTS);
-        cur = next;
+        /* a redirect a listing or the share's own folder could not follow: the person is told */
+        if (mv && rc == XE_IO) mv->moved = 1;
+        break;
     }
+    free(hp);
+    return rc;
 }
 
 /* An HTTP status as an xerr_t (0 for 2xx). */
@@ -599,8 +919,13 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
                     rfs_cert_t *cert) {
     const char *body = depth == PF_QUOTA ? DAV_PROPFIND_QUOTA_BODY : DAV_PROPFIND_BODY;
     char *target;
-    int rc;
+    int rc, stay;
     if (depth == PF_QUOTA) depth = 0;
+    /* A listing, and the share's own folder, are answered where they were asked (dav_moved_t): the
+     * entries below are matched against `full`, which is then the path that answered (its slash
+     * apart). Any other item may be answered from where the server keeps it (the one item it names
+     * is taken). */
+    stay = depth == 1 || !strcmp(full, d->root);
     target = target_of(full, depth == 1);
     if (!target) return XE_BAD_NAME;
     do {
@@ -610,11 +935,15 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
         http1_body b;
         dav_xml_t *x;
         pf_t pf;
+        dav_moved_t mv;
         uint64_t seen = 0;
         rc = request(d, "PROPFIND", target, depth ? "Depth: 1\r\nContent-Type: application/xml; charset=utf-8\r\n"
                                                   : "Depth: 0\r\nContent-Type: application/xml; charset=utf-8\r\n",
-                     body, strlen(body), &k, &h, &rh, d->step_ms, cert);
-        if (rc != 0) break;
+                     body, strlen(body), &k, &h, &rh, d->step_ms, cert, stay ? full : NULL, stay ? &mv : NULL);
+        if (rc != 0) {
+            if (stay && mv.moved) moved_detail(&mv, detail, dcap);
+            break;
+        }
         if (h.code == 405 || h.code == 501) {
             finish(d, k, &h, &rh, 0);
             if (detail && dcap)
@@ -624,8 +953,8 @@ static int propfind(dav_t *d, const char *full, int depth, ddir_t *dir, dav_item
             break;
         }
         if (h.code != 207 && h.code != 200) {
-            smbd_log("webdav PROPFIND %s:%u: HTTP %d; not a usable WebDAV answer", d->origin.host,
-                     (unsigned)d->origin.port, h.code);
+            smbd_log("webdav PROPFIND %s:%u: HTTP %d; not a usable WebDAV answer", k->origin.host,
+                     (unsigned)k->origin.port, h.code);
             finish(d, k, &h, &rh, 0);
             rc = status_err(h.code);
             if (rc == XE_AUTH && detail && dcap) snprintf(detail, dcap, "the server refused the sign-in (HTTP %d)", h.code);
@@ -748,20 +1077,21 @@ static void d_closedir(xfs_t *fs, void *dir) {
     if (dir) free_dir(dir);
 }
 
-/* A request whose status is all that matters. A same-origin redirect (including a collection's
- * trailing-slash redirect) is followed with the same method. Cross-origin redirects are refused
- * here; only the read-only operations in request() may leave the configured origin. */
+/* A request whose status is all that matters. A same-origin redirect is followed with the same
+ * method, and a collection's trailing-slash redirect is asked again here whatever server it names
+ * (redirect_next). Other cross-origin redirects are refused; only the read-only operations in
+ * request() may leave the configured origin. */
 static int simple(dav_t *d, const char *method, const char *target, const char *extra, int *code) {
     dconn_t *k;
     http1_head h;
     rh_t rh;
-    int rc = request(d, method, target, extra, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
+    int rc = request(d, method, target, extra, NULL, 0, &k, &h, &rh, d->step_ms, NULL, NULL, NULL);
     if (rc != 0) return rc;
     *code = h.code;
-    finish(d, k, &h, &rh, 0);
     if (h.code < 200 || h.code >= 300)
-        smbd_log("webdav %s %s:%u: HTTP %d (xerr %d)", method, d->origin.host,
-                 (unsigned)d->origin.port, h.code, status_err(h.code));
+        smbd_log("webdav %s %s:%u: HTTP %d (xerr %d)", method, k->origin.host,
+                 (unsigned)k->origin.port, h.code, status_err(h.code));
+    finish(d, k, &h, &rh, 0);
     return rc;
 }
 
@@ -925,7 +1255,7 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     if (f->size && off >= f->size) return 0;
     snprintf(range, sizeof range, "Range: bytes=%llu-%llu\r\n", (unsigned long long)off,
              (unsigned long long)(off + n - 1));
-    rc = request(d, "GET", f->target, range, NULL, 0, &k, &h, &rh, d->step_ms, NULL);
+    rc = request(d, "GET", f->target, range, NULL, 0, &k, &h, &rh, d->step_ms, NULL, NULL, NULL);
     if (rc != 0) return rc;
     if (h.code == 416) {
         finish(d, k, &h, &rh, 0);
@@ -936,13 +1266,13 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         size_t want = n;
         if (rh.has_cr && (rh.cr_bad || rh.cr_start != off)) {
             smbd_log("webdav GET %s:%u: HTTP 206 with a mismatched Content-Range for offset %llu",
-                     d->origin.host, (unsigned)d->origin.port, (unsigned long long)off);
+                     k->origin.host, (unsigned)k->origin.port, (unsigned long long)off);
             give(d, k, 0); /* bytes from elsewhere must not be copied as if they were these */
             return XE_IO;
         }
         if (http1_body_init(&b, &h, 0, !h.has_length && !h.chunked) != 0) {
-            smbd_log("webdav GET %s:%u: HTTP 206 has invalid body framing", d->origin.host,
-                     (unsigned)d->origin.port);
+            smbd_log("webdav GET %s:%u: HTTP 206 has invalid body framing", k->origin.host,
+                     (unsigned)k->origin.port);
             give(d, k, 0);
             return XE_IO;
         }
@@ -959,14 +1289,14 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
     }
     if (h.code == 200) {
         if (off != 0) {
-            smbd_log("webdav GET %s:%u: HTTP 200 ignored Range at offset %llu", d->origin.host,
-                     (unsigned)d->origin.port, (unsigned long long)off);
+            smbd_log("webdav GET %s:%u: HTTP 200 ignored Range at offset %llu", k->origin.host,
+                     (unsigned)k->origin.port, (unsigned long long)off);
             give(d, k, 0);
             return XE_NOT_SUPPORTED; /* the server does not support partial reads */
         }
         if (http1_body_init(&k->body, &h, 0, !h.has_length && !h.chunked) != 0) {
-            smbd_log("webdav GET %s:%u: HTTP 200 has invalid body framing", d->origin.host,
-                     (unsigned)d->origin.port);
+            smbd_log("webdav GET %s:%u: HTTP 200 has invalid body framing", k->origin.host,
+                     (unsigned)k->origin.port);
             give(d, k, 0);
             return XE_IO;
         }
@@ -989,8 +1319,8 @@ static long long d_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off)
         return got;
     }
     rc = status_err(h.code);
-    smbd_log("webdav GET %s:%u: HTTP %d at offset %llu (xerr %d)", d->origin.host,
-             (unsigned)d->origin.port, h.code, (unsigned long long)off, rc ? rc : XE_IO);
+    smbd_log("webdav GET %s:%u: HTTP %d at offset %llu (xerr %d)", k->origin.host,
+             (unsigned)k->origin.port, h.code, (unsigned long long)off, rc ? rc : XE_IO);
     finish(d, k, &h, &rh, 0);
     return rc ? rc : XE_IO;
 }
@@ -1116,7 +1446,7 @@ static int put_start(dav_t *d, dfile_t *f) {
         int n, digest, was_reused;
         http1_head h;
         rh_t rh;
-        rc = take(d, &k, attempt > 0, &d->origin, NULL);
+        rc = take(d, &k, attempt > 0, &d->origin, NULL, NIO_TO_ANY, NULL);
         if (rc != 0) break;
         was_reused = k->reused;
         pthread_mutex_lock(&d->mu);
@@ -1142,7 +1472,7 @@ static int put_start(dav_t *d, dfile_t *f) {
             int r;
             nio_set_timeout(k->io, DAV_EXPECT_MS);
             k->rd->stop_at_100 = 1;
-            r = http1_read_head(k->rd, &h, on_header, &rh);
+            r = read_head(k, &h, &rh, NULL);
             k->rd->stop_at_100 = 0;
             nio_set_timeout(k->io, d->step_ms);
             if (r == 0 && h.code == 100) {
@@ -1219,7 +1549,7 @@ static int put_finish(dav_t *d, dfile_t *f) {
     if (rc == 0) rc = nio_flush(k->io);
     if (rc == 0) {
         nio_set_timeout(k->io, DAV_PUT_COMMIT_MS);
-        rc = http1_read_head(k->rd, &h, on_header, &rh);
+        rc = read_head(k, &h, &rh, NULL);
         rc = rc ? rd_err(k, rc) : 0;
         nio_set_timeout(k->io, d->step_ms);
     }
@@ -1296,6 +1626,12 @@ static void dav_free(dav_t *d) {
         if (d->conns[i].io) nio_close(d->conns[i].io);
         free(d->conns[i].rd);
     }
+    /* the count of what was not logged one by one (redir_note) */
+    if (d->redir_followed + d->redir_refused > d->redir_said)
+        smbd_log("webdav redirect: %s:%u: %llu followed and %llu refused on this connection; the first of each kind "
+                 "between two servers is logged above",
+                 d->origin.host, (unsigned)d->origin.port, (unsigned long long)d->redir_followed,
+                 (unsigned long long)d->redir_refused);
     http_auth_wipe(&d->auth);
     rconn_clear(&d->c);
     pthread_mutex_destroy(&d->mu);
@@ -1362,6 +1698,7 @@ int davfs_open(xfs_t *fs, const rconn_t *c, char *detail, size_t detail_cap, rfs
         dconn_t *k;
         http1_head h;
         rh_t rh;
+        dav_moved_t mv;
         char *t = target_of(d->root, 0);
         http_auth_t keep = d->auth;
         if (!t) {
@@ -1370,11 +1707,14 @@ int davfs_open(xfs_t *fs, const rconn_t *c, char *detail, size_t detail_cap, rfs
         }
         memset(&d->auth, 0, sizeof d->auth); /* unsigned */
         rc = request(d, "PROPFIND", t, "Depth: 0\r\nContent-Type: application/xml; charset=utf-8\r\n", DAV_PROPFIND_BODY,
-                     strlen(DAV_PROPFIND_BODY), &k, &h, &rh, d->step_ms, cert);
+                     strlen(DAV_PROPFIND_BODY), &k, &h, &rh, d->step_ms, cert, d->root, &mv);
         d->auth = keep;
         memset(&keep, 0, sizeof keep);
         free(t);
-        if (rc != 0) goto out;
+        if (rc != 0) {
+            if (mv.moved) moved_detail(&mv, detail, detail_cap);
+            goto out;
+        }
         if (h.code == 401 && rh.ch.ok) http_auth_use_digest(&d->auth, &rh.ch);
         finish(d, k, &h, &rh, 0);
     }

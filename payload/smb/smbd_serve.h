@@ -139,4 +139,8 @@ int serve_list(sj_buf_t *b);
 /* End any session (the daemon quits). */
 void serve_stop_all(void);
 
+/* One line for the log, at the daemon's start: the stack a session's threads are made with, and
+ * whether the system takes that size. */
+void serve_log_stack(void);
+
 #endif

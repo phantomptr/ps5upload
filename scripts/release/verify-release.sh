@@ -11,8 +11,7 @@
 # phone builds it copies, the manifests it writes with --out, and the LICENSE it copies in), so
 # this cannot drift from the workflow, and the two counts on the last line agree on a complete
 # release. The Android APKs and the iPhone IPA are optional there (their jobs are
-# continue-on-error) and only warn here, and so is latest.json.sig: without the signing key a release
-# comes out unsigned, and only a mirror needs it.
+# continue-on-error) and only warn here. latest.json.sig is not: the app takes no update without it.
 #
 # Also checks that each asset is the file publish.yml built: GitHub's SHA-256 of it must be the one
 # in the release's build attestation. One attestation names every asset, so only latest.json (a
@@ -102,9 +101,9 @@ if ! grep -qxF LICENSE <<<"$fixed"; then
   exit 2
 fi
 
-# Written by publish.yml when it has the signing key.
+# The app takes no update without it (#1442).
 if grep -qF 'release/latest.json.sig' "$workflow"; then
-  optional="$(printf '%s\n%s' "$optional" latest.json.sig)"
+  required="$(printf '%s\n%s' "$required" latest.json.sig)"
 fi
 
 n_required="$(printf '%s\n' "$required" | grep -c .)"

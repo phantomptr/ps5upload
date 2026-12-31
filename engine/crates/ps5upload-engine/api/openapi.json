@@ -32,14 +32,69 @@
               "null"
             ]
           },
+          "has_date": {
+            "description": "`play_sessions`: the log has a day for each session.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "more": {
+            "description": "`play_sessions`: older rows wait below `next`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "next": {
+            "description": "`play_sessions`: the last row this page looked at. The next page is `play_sessions:<next>`.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "not_games": {
+            "description": "`play_sessions`: rows of this page left out as the system's own apps and dialogs.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ActivityDbRow"
             },
             "type": "array"
           },
+          "sessions": {
+            "description": "`play_sessions` only: one page of the PS5's finished game sessions, newest first. None from\na helper that does not know the query (it answers the error `unknown query`).",
+            "items": {
+              "$ref": "#/components/schemas/PlaySession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "source": {
             "type": "string"
+          },
+          "unreadable": {
+            "description": "`play_sessions`: rows of this page left out because they are no session's.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user_columns": {
+            "description": "`play_sessions`: how many of the log's four user columns there are.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -400,6 +455,44 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "Answer": {
+        "description": "What the check found.",
+        "properties": {
+          "clock_unread": {
+            "description": "Why the PS5's clock could not be read; null when it was. A backup that does not note what\nthe save was is then compared by this computer's clock alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_counted": {
+            "description": "The PS5's drives whose backups are not counted because a reset can take them too: its\nM.2 drive, when backups go there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "saves": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array"
+          },
+          "unread": {
+            "items": {
+              "$ref": "#/components/schemas/Unread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "saves",
+          "unread",
+          "not_counted",
+          "clock_unread"
         ],
         "type": "object"
       },
@@ -1530,6 +1623,13 @@
           "folder": {
             "description": "The PS5 save folder that was backed up.",
             "type": "string"
+          },
+          "note": {
+            "description": "The comment the app wrote into the backup (`GET /api/save-backup/note`), which the small\nfile beside it then repeats: it was asked for before the save was read, so it says what\nthe save was then. Left out, the file says what can be told now.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4335,6 +4435,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "keep_partial": {
+            "description": "Leave what arrived (`<name>.partial` and its note) where it is: the next download of the\nsame link goes on from it. Without it the unfinished file is removed.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -10190,14 +10294,14 @@
         "type": "object"
       },
       "Lately": {
-        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`].",
+        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`], when that stretch was\nan even flow: the PS5 asked for data all through it and never paused. Only then is where the\ntime went where the speed came from.",
         "properties": {
           "bytes_per_sec": {
             "minimum": 0,
             "type": "integer"
           },
           "reading": {
-            "description": "Reading the package on this computer took most of the time. When it did not, the PS5 was\nwaited for, which the network and its drive can both be the reason of.",
+            "description": "Reading the package on this computer took the time. When false, waiting for the PS5 to\ntake the data did, which the network and its drive can both be the reason of.",
             "type": "boolean"
           }
         },
@@ -11425,7 +11529,7 @@
                 "type": "null"
               }
             ],
-            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`])."
+            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`]). Only of a stretch in which the\nPS5 took data evenly; absent while no cause can be named, and once the stream is over."
           },
           "phase_ms": {
             "additionalProperties": {
@@ -12863,6 +12967,10 @@
         "properties": {
           "password": {
             "type": "string"
+          },
+          "remember": {
+            "description": "Save it with the archive passwords as well (`/api/archive-passwords`).",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13590,6 +13698,41 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PlaySession": {
+        "description": "One finished game session as the PS5's system log has it (`play_sessions`). Its day and its ids\nare the log's own text: the helper reads no date out of them.",
+        "properties": {
+          "app_session_id": {
+            "description": "The document's `appSessionId` (digits), which looks like the session's start. Empty when it\nhas none.",
+            "type": "string"
+          },
+          "created_date": {
+            "description": "The row's `created_date`: when the session ended. Empty when the log has no such column.",
+            "type": "string"
+          },
+          "fg_seconds": {
+            "description": "Seconds in the foreground.",
+            "type": "integer"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "users": {
+            "description": "`user_id0` to `user_id3` as the log has them: the PS5's users in the session.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title_id",
+          "created_date",
+          "app_session_id",
+          "fg_seconds",
+          "users"
+        ],
         "type": "object"
       },
       "PlayTotalReq": {
@@ -16413,6 +16556,39 @@
         ],
         "type": "string"
       },
+      "Row": {
+        "properties": {
+          "backup_at": {
+            "description": "Unix seconds, by the clock of the computer that made the backup. None with no backup, and\nfor one whose name is a time still to come.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "changed_at": {
+            "description": "Unix seconds, by the PS5's clock.",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title_id",
+          "user_id",
+          "state",
+          "changed_at",
+          "backup_at"
+        ],
+        "type": "object"
+      },
       "Run": {
         "description": "What a running Workshop job is making, for a client that did not start it.",
         "properties": {
@@ -18751,6 +18927,16 @@
         ],
         "type": "object"
       },
+      "State": {
+        "description": "What a reset would do to one save.",
+        "enum": [
+          "ok",
+          "none",
+          "old",
+          "sealed"
+        ],
+        "type": "string"
+      },
       "Step": {
         "description": "One thing it does, in the order given.",
         "oneOf": [
@@ -20587,6 +20773,22 @@
         ],
         "type": "object"
       },
+      "Unread": {
+        "description": "A place that could not be looked at.",
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "why"
+        ],
+        "type": "object"
+      },
       "UsbEjectReq": {
         "properties": {
           "addr": {
@@ -21447,6 +21649,13 @@
               "host"
             ]
           },
+          "drive": {
+            "description": "The drive of the console that archives are unpacked to, by its mount point (`/mnt/ext1`):\nthe one a person uses for packages. Left out: internal storage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "insecure_tls": {
             "type": "boolean"
           },
@@ -21470,6 +21679,24 @@
         },
         "required": [
           "links"
+        ],
+        "type": "object"
+      },
+      "engine.archive_passwords.AddBody": {
+        "properties": {
+          "archive_path": {
+            "description": "The archive the password was typed for (its first part, on the engine's computer).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -22560,6 +22787,13 @@
           "stop_on_failure": {
             "description": "If this item fails, the ones after it are paused for someone to look at.",
             "type": "boolean"
+          },
+          "tag": {
+            "description": "A name of the adder's own, kept with the item and given back with it: at most 100\ncharacters. For an adder that has to find its item again when it could not write the\nitem's id down (it was stopped in between).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -24337,7 +24571,7 @@
         }
       },
       "post": {
-        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?} — a new list. 201\nwith it. The engine downloads the links one after another and, with `install`, unpacks and\ninstalls what they hold, waiting for the console when it is off.",
+        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new\nlist. 201 with it. The engine downloads the links one after another and, with `install`,\nunpacks and installs what they hold, waiting for the console when it is off. Archives are\nunpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is\nthere and can be written, else to internal storage; packages that are only stored in a ZIP or\nRAR are installed from the archive and need neither.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24398,7 +24632,7 @@
     },
     "/api/archive-links/{id}/cancel": {
       "post": {
-        "description": "POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. A\ndownload's unfinished file goes; finished files stay. An archive whose missing part is cancelled\ngoes on without it. An install the PS5 is busy with is not stopped, only what comes after it.",
+        "description": "POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. What\na download had fetched stays for a retry, as `<file>.partial`, until the list is removed;\nfinished files stay. An archive whose missing part is cancelled goes on without it. An install\nthe PS5 is busy with is not stopped, only what comes after it, also over a restart.",
         "parameters": [
           {
             "in": "path",
@@ -24458,7 +24692,7 @@
     },
     "/api/archive-links/{id}/password": {
       "post": {
-        "description": "POST /api/archive-links/{id}/password {password} — for the RARs of the list that ask for one.",
+        "description": "POST /api/archive-links/{id}/password {password, remember?} — for the RARs of the list that ask\nfor one. With `remember` the password is also saved with the archive passwords, for the next\narchive that needs it: unless every archive that asked says for certain that it is not its own\n(the list then asks again, as for any wrong password). The answer does not say whether it was.",
         "parameters": [
           {
             "in": "path",
@@ -24513,7 +24747,7 @@
     },
     "/api/archive-links/{id}/remove": {
       "post": {
-        "description": "POST /api/archive-links/{id}/remove — forgets a list nothing works on. The files stay.",
+        "description": "POST /api/archive-links/{id}/remove — forgets a list nothing works on. The downloaded files\nstay; what an unfinished download of it left (`<file>.partial`) goes.",
         "parameters": [
           {
             "in": "path",
@@ -24628,9 +24862,181 @@
         }
       }
     },
+    "/api/archive-passwords": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords — takes all of them out. Answers the (empty) list, with\n`removed`: how many there were.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes all of them out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "description": "GET /api/archive-passwords — the saved archive passwords, never one of them itself:\n`{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`. `length` is in\ncharacters; `ends_with` is the last one, from six characters on. `kept`: false when they are\nnot written down and end with the engine (it has no key to seal them with).",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The saved archive passwords, never one of them itself: `{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "description": "POST /api/archive-passwords {password, archive_path?} — saves a password (at most 256 bytes;\n50 are kept). Answers the list as `GET` does, with `id` and `added` (false: it was saved\nalready). With `archive_path`, the RAR it was typed for: a password that archive says for\ncertain is not its own is refused (422 `rar_password_wrong`) and not saved; an archive that\ncannot check a password leaves it as typed. 409 `archive_passwords_full` at the limit.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.archive_passwords.AddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {},
+                    "id": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Saves a password (at most 256 bytes; 50 are kept)",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/archive-passwords/{id}": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords/{id} — takes one out. Answers the list, with `removed: true`;\n404 `no_such_password` when there is none of that id.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes one out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/archive/entries": {
       "post": {
-        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`.",
+        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -40781,7 +41187,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
         "parameters": [
           {
             "in": "query",
@@ -40814,6 +41220,30 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "The same start as a moment where the asker is (unix seconds): the year's first second in\ntheir time zone. `from` names a day (its UTC start), which is all the daily totals know; the\nPS5's sessions know the moment each ended and are counted from this one. Left out: `from`.",
+            "in": "query",
+            "name": "from_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The same for the end. Left out: `to`.",
+            "in": "query",
+            "name": "to_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -40822,9 +41252,17 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "by": {},
+                    "gaps": {},
                     "kept": {},
                     "since": {},
                     "titles": {
+                      "items": {
+                        "x-rust-type": "_"
+                      },
+                      "type": "array"
+                    },
+                    "users": {
                       "items": {
                         "x-rust-type": "_"
                       },
@@ -61731,7 +62169,7 @@
     },
     "/api/queue": {
       "get": {
-        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
+        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, tag?, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
         "parameters": [
           {
             "in": "query",
@@ -62239,7 +62677,7 @@
     },
     "/api/queue/{id}/remove": {
       "post": {
-        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says. An install from a package on this computer that has\nended without its session (one the PS5 may resume) gives that session up as it goes: the\npackage is free to rename, and the PS5, should it come back for it, is told it is over.",
+        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says (one of a package in parts until the PS5 is done). An\ninstall from a package on this computer that has ended without its session (one the PS5 may\nresume) gives that session up as it goes: the package is free to rename, and the PS5, should\nit come back for it, is told it is over.",
         "parameters": [
           {
             "in": "path",
@@ -62376,7 +62814,7 @@
     },
     "/api/rar/inspect": {
       "post": {
-        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted).",
+        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted). Without a\n`password`, a saved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -62427,7 +62865,7 @@
     },
     "/api/rar/packages": {
       "post": {
-        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there.",
+        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send (with `!*.fpkg` and\n`!*.pkg.#`, the later files of a package in parts, beside it). On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64229,7 +64667,7 @@
     },
     "/api/save-backup/export": {
       "post": {
-        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends, and opens on any PS5.",
+        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends: the save's own files, not sealed.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64714,7 +65152,7 @@
     },
     "/api/save-backup/loose/restore": {
       "post": {
-        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only.",
+        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only. Files that say they are of another\ngame than `title_id` are refused with nothing changed; `game: {title_id, name}` in the answer\nis the game they name, when they name one.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -64789,7 +65227,7 @@
     },
     "/api/save-backup/note": {
       "get": {
-        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
+        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=&folder=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
         "parameters": [
           {
             "in": "query",
@@ -64816,6 +65254,18 @@
             "description": "The game, for its name and ID in the comment. An older app leaves it out.",
             "in": "query",
             "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The save's folder on the PS5, asked for before the app reads the save: the comment then\nsays what the save is now (`save_about::Listed`). Left out, it says nothing of that.",
+            "in": "query",
+            "name": "folder",
             "required": false,
             "schema": {
               "type": [
@@ -64986,7 +65436,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Put a copy that another PS5 can open beside a backup on a PS5 drive",
+        "summary": "Put a copy for other PS5s beside a backup on a PS5 drive",
         "tags": [
           "saves"
         ],
@@ -65128,7 +65578,7 @@
     },
     "/api/save-backup/reset-check": {
       "post": {
-        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}]}`, `state` one of `none` (no backup away from the internal drive), `old`\n(changed after it), `sealed` (no copy another PS5 can open) and `ok`. It changes nothing.",
+        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}], not_counted: [drive], clock_unread}`, `state` one of `none` (no backup\naway from the PS5), `old` (changed after it), `sealed` (no copy for other PS5s) and `ok`.\n`not_counted`: drives of the PS5 whose backups are left out because a reset can take them too\n(the M.2). `clock_unread`: why the PS5's clock could not be read, else null. It changes\nnothing.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -65144,14 +65594,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "properties": {
-                    "saves": {
-                      "minimum": 0,
-                      "type": "integer"
-                    },
-                    "unread": {}
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/Answer"
                 }
               }
             },
@@ -65174,7 +65617,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Which saves a reset of the PS5 would lose, and which have no copy another PS5 can open",
+        "summary": "Which saves a reset of the PS5 would lose, and which have no copy for other PS5s",
         "tags": [
           "saves"
         ],
@@ -65189,7 +65632,7 @@
             "name": "addr",
             "required": true
           },
-          "response_schema": "literal"
+          "response_schema": "struct"
         }
       }
     },
@@ -70305,7 +70748,7 @@
     },
     "/api/transfer/rar": {
       "post": {
-        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model.",
+        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model. Without a `password`, a\nsaved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -71607,6 +72050,9 @@
     },
     {
       "name": "archive-links"
+    },
+    {
+      "name": "archive-passwords"
     },
     {
       "name": "at-work"

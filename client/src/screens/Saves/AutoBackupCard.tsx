@@ -69,21 +69,31 @@ export function IntervalChoice({
 /** The internal storage, as the engine names it for the copy. */
 export const INTERNAL_DRIVE = "/data";
 
-/** "Internal storage (/data)", "M.2 drive (/mnt/ext0)", "USB drive (/mnt/usb0)". */
+/** USB extended storage: a USB drive the PS5 formatted for games. The M.2 drive is `/mnt/ext1`
+ *  (measured on FW 13.60), and only that one can go with a reset of the console. */
+const USB_EXTENDED_DRIVE = "/mnt/ext0";
+
+/** "Internal storage (/data)", "M.2 drive (/mnt/ext1)", "USB extended storage (/mnt/ext0)",
+ *  "USB drive (/mnt/usb0)". */
 export function consoleDriveLabel(path: string, tr: Tr): string {
   if (path === INTERNAL_DRIVE)
     return tr("saves_auto_console_drive_internal", { path }, "Internal storage ({path})");
+  if (path === USB_EXTENDED_DRIVE)
+    return tr("saves_auto_console_drive_extusb", { path }, "USB extended storage ({path})");
   return path.startsWith("/mnt/usb")
     ? tr("saves_auto_console_drive_usb", { path }, "USB drive ({path})")
     : tr("saves_auto_console_drive_ext", { path }, "M.2 drive ({path})");
 }
 
-/** The drive to start with when the copy is switched on: the first M.2, else the first USB, else
- *  the internal storage (the one a reset of the console wipes). */
+/** The drive to start with when the copy is switched on: the first USB drive, else USB extended
+ *  storage, else the M.2, else the internal storage. In the order of what a reset of the console
+ *  leaves alone: a reset wipes the internal storage and can erase an M.2 that is left in, which is
+ *  why **Before you reset** counts neither (save_reset_check.rs). A drive already chosen stays. */
 export function firstConsoleDrive(drives: readonly ConsoleDrive[]): string | null {
   return (
-    drives.find((d) => d.kind === "ext") ??
     drives.find((d) => d.kind === "usb") ??
+    drives.find((d) => d.path === USB_EXTENDED_DRIVE) ??
+    drives.find((d) => d.kind === "ext") ??
     drives[0]
   )?.path ?? null;
 }
@@ -132,7 +142,7 @@ export function ConsoleCopyChoice({
         {tr(
           "saves_auto_console_note_v2",
           undefined,
-          "Each backup is also copied to ps5upload/save-backups on the PS5 drive you choose: its internal storage, an M.2 or a USB drive. A console reset wipes the internal storage, and formatting a drive wipes that drive, so the copy on a computer or network share is the safer one.",
+          "Each backup is also copied to ps5upload/save-backups on the PS5 drive you choose: its internal storage, an M.2 or a USB drive. A console reset wipes the internal storage and can wipe the M.2 drive too, and formatting a drive wipes that drive, so the copy on a computer or network share is the safer one.",
         )}
       </p>
       {!connected ? (
@@ -455,12 +465,15 @@ export default function AutoBackupCard({
               onChange={(e) => void set({ asked_openable: e.target.checked })}
               data-testid="save-backup-openable"
             />
-            {tr(
-              "saves_openable_setting",
-              undefined,
-              "Backups you start yourself also keep a copy that other PS5s can open",
-            )}
+            {tr("saves_openable_setting", undefined, "Backups you start yourself also keep a copy for other PS5s")}
           </label>
+          <p className="mt-1 text-xs text-[var(--color-muted)]" data-testid="save-backup-openable-note">
+            {tr(
+              "saves_openable_note",
+              undefined,
+              "The copy for other PS5s holds the save's own files. On another PS5 it can only go into a save of the same game that the user there already has. Games that give every save a name of its own can't take it. Not tried on a real PS5 yet.",
+            )}
+          </p>
           <p className="mt-1 text-xs text-[var(--color-muted)]">
             {tr(
               "saves_layout_decrypted_warning",

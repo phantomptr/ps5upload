@@ -16,7 +16,13 @@
  * package is read from the share exactly once and comes out right, also with short answers, a
  * server that caps the reads out at once, and reads that fail mid-window (all out fail together,
  * as a dropped connection does); a refusal mid-window still fails at once; and a session stopped
- * with reads out waits for them before its memory goes (ASan). */
+ * with reads out waits for them before its memory goes (ASan).
+ *
+ * The thread that reads the share has the stack the daemon names for it, not the system's default:
+ * on the PS5 that default is 64 KiB, and a share's client (WebDAV with redirects, TLS) needs more. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <pthread.h>
 #include <arpa/inet.h>
 #include <errno.h>
@@ -36,8 +42,18 @@
 #include "smbd_log.h"
 #include "smbd_serve.h"
 
+/* The line the daemon's log gets at its start about the session threads' stack (serve_log_stack). */
+static char g_stack_line[240];
+static int g_stack_lines;
+
 void smbd_log(const char *fmt, ...) {
     va_list ap;
+    if (strstr(fmt, "session threads")) {
+        va_start(ap, fmt);
+        vsnprintf(g_stack_line, sizeof g_stack_line, fmt, ap);
+        va_end(ap);
+        g_stack_lines++;
+    }
     if (!getenv("SERVE_TEST_LOG")) return;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
@@ -69,9 +85,30 @@ static volatile unsigned g_delay_us; /* every read of the share takes this long 
 static uint8_t *g_hits;              /* when set: how many times each byte was read from the share */
 static uint64_t g_hits_len;
 
+/* The stack of the thread that reads the share (the session's own, never the test's): its size in
+ * bytes once a read ran on it, 0 before that or where this system cannot say. */
+static pthread_t g_test_thread;
+static volatile size_t g_reader_stack;
+
+static size_t this_thread_stack(void) {
+#if defined(__APPLE__)
+    return pthread_get_stacksize_np(pthread_self());
+#elif defined(__linux__)
+    pthread_attr_t at;
+    size_t sz = 0;
+    if (pthread_getattr_np(pthread_self(), &at) != 0) return 0;
+    if (pthread_attr_getstacksize(&at, &sz) != 0) sz = 0;
+    pthread_attr_destroy(&at);
+    return sz;
+#else
+    return 0;
+#endif
+}
+
 static long long raw_pread(xfs_t *fs, void *fh, void *buf, size_t n, uint64_t off) {
     long long k;
     __sync_add_and_fetch(&g_reads, 1);
+    if (!g_reader_stack && !pthread_equal(pthread_self(), g_test_thread)) g_reader_stack = this_thread_stack();
     if (g_no_seek && off > 0) return XE_NOT_SUPPORTED;
     if (g_fail_forever) return XE_DISCONNECTED;
     if (g_fail_reads > 0) {
@@ -439,6 +476,7 @@ int main(void) {
     char target[128], state[16];
     uint64_t covered;
     int i;
+    g_test_thread = pthread_self();
     make_file();
     memset(&o, 0, sizeof o);
     o.block = BLOCK;
@@ -478,6 +516,20 @@ int main(void) {
     http(si.port, "GET", target, "bytes=1000000-3999999", &r); /* across several blocks and evictions */
     CHECK(r.status == 206 && same(&r, 1000000, 3000000));
     resp_free(&r);
+    /* those blocks were read on the session's reader thread: with the stack the daemon gives it
+     * (256 KiB, a page or a guard more where the system rounds), not this system's default */
+    if (g_reader_stack) {
+        if (g_reader_stack < 256u * 1024u || g_reader_stack > 320u * 1024u)
+            fprintf(stderr, "  the reader thread's stack is %zu bytes\n", (size_t)g_reader_stack);
+        CHECK(g_reader_stack >= 256u * 1024u && g_reader_stack <= 320u * 1024u);
+    } else {
+        CHECK(this_thread_stack() == 0); /* only where the size cannot be read */
+    }
+    /* ... and the daemon's log is told that size once, at its start: here it is taken */
+    serve_log_stack();
+    if (g_stack_lines != 1 || !strstr(g_stack_line, "ask for a 256 KiB stack: taken"))
+        fprintf(stderr, "  the stack line (%d): %s\n", g_stack_lines, g_stack_line);
+    CHECK(g_stack_lines == 1 && strstr(g_stack_line, "ask for a 256 KiB stack: taken") != NULL);
     http(si.port, "HEAD", target, NULL, &r);
     CHECK(r.status == 200 && strstr(r.head, "Content-Length: 5255225") && strstr(r.head, "Accept-Ranges: bytes"));
     resp_free(&r);

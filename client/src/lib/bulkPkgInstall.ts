@@ -32,8 +32,8 @@ export interface BulkPlan {
 }
 
 /** A later part of a split package whose first part is in the same folder: it installs with
- *  that one, never on its own. */
-function isLaterPart(name: string, names: Set<string>): boolean {
+ *  that one, never on its own. `names`: the folder's files, in lower case. */
+export function isLaterPart(name: string, names: ReadonlySet<string>): boolean {
   const suffix = SUFFIX_PART.exec(name);
   if (suffix) return names.has(suffix[1].toLowerCase());
   const counted = countedPart(name);

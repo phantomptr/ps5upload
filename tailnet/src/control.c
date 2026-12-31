@@ -70,7 +70,11 @@ int tn_fetch_control_key(tn_ctx *c)
 			if (e == body + in || strncmp(e, "\r\n", 2))
 				break;
 			in = (size_t)(e - body) + 2;
-			if (cl == 0 || cl > blen - in)
+			/* cl bytes of data plus the trailing CRLF must all lie within what we
+			 * read: `cl > blen - in` bounds the data, and `blen - in - cl < 2`
+			 * bounds the CRLF, so `in += cl + 2` can never step past `blen` (and
+			 * the next strtoul stays inside the buffer). */
+			if (cl == 0 || cl > blen - in || blen - in - cl < 2)
 				break;
 			memmove(body + o, body + in, cl);
 			o += cl;

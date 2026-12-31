@@ -22,10 +22,21 @@ static GLOBAL: OnceLock<Arc<Remote>> = OnceLock::new();
 /// The engine's store and pool. A failure is not kept: a key that could not be read for a moment,
 /// or one the user has since restored, works on the next call without a restart.
 pub fn global() -> Result<Arc<Remote>, RemoteError> {
-    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     if let Some(r) = GLOBAL.get() {
         return Ok(Arc::clone(r));
     }
+    // A test never opens the saved connections of whoever runs it: it gets the stand-in all tests
+    // of the binary share, whichever of them asks first.
+    #[cfg(test)]
+    return Ok(testing::install_global(&[]));
+    #[cfg(not(test))]
+    open()
+}
+
+/// Opens the store in the data folder, for [`global`].
+#[cfg(not(test))]
+fn open() -> Result<Arc<Remote>, RemoteError> {
+    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // One at a time: two first calls must not both make a key.
     let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = GLOBAL.get() {
@@ -682,6 +693,19 @@ mod tests {
     use super::*;
     use crate::remote::store::conn;
     use crate::remote::MemFs;
+
+    /// A test that asks for the engine's own store before another has set up the stand-in must
+    /// not get the saved connections of whoever runs the tests. It did: it read them, and every
+    /// test after it that saved a server wrote it into that person's own file, and then failed
+    /// to reach it.
+    #[test]
+    fn a_test_never_gets_the_saved_connections_of_the_data_folder() {
+        let r = global().unwrap();
+        let own = ps5upload_core::state_dir::state_dir();
+        assert_ne!(Some(r.store.dir()), own.as_deref());
+        // It is the stand-in all tests of the binary share, whichever of them asked first.
+        assert!(Arc::ptr_eq(&r, &testing::install_global(&[])));
+    }
 
     #[test]
     fn short_secrets_are_redacted_as_whole_tokens_only() {

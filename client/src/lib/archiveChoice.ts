@@ -3,7 +3,7 @@
 // out of the archive and sent, a ticked folder with everything in it. Everything ticked sends no
 // such entry at all, so the whole archive goes exactly as it did before.
 
-import { containerPartOf, NAMED_PART } from "./pkgParts";
+import { containerPartOf, countedPart, isCountedFirst, NAMED_PART, SUFFIX_PART } from "./pkgParts";
 import { isRemotePath } from "./remotePath";
 import { tarSuffix } from "./tarNames";
 
@@ -91,7 +91,8 @@ function dirOf(path: string): string {
 /**
  * The packages an install unpacks for the ticked ones: each ticked package, and the other parts
  * of a set named by part (`Game_0.pkg` brings `Game_1.pkg`, `Game_2.pkg`… and
- * `Game_sc.pkg` from its folder).
+ * `Game_sc.pkg` from its folder; `Game.pkg` brings `Game.pkg.0`…, a counted `Game.pkg.001`
+ * brings `Game.pkg.002`…).
  * Null when every package is ticked (the whole allow-list, as before).
  */
 export function packagesToUnpack(
@@ -104,6 +105,18 @@ export function packagesToUnpack(
     if (!ticked.has(p.path)) continue;
     out.add(p.path);
     const base = p.path.slice(dirOf(p.path).length);
+    // The files named after it: `Game.pkg.0`, `Game.pkg.1`… and, for a counted `Game.pkg.001`,
+    // the ones counted after it.
+    const counted = isCountedFirst(base) ? countedPart(base) : null;
+    for (const q of all) {
+      if (dirOf(q.path) !== dirOf(p.path)) continue;
+      const name = q.path.slice(dirOf(q.path).length);
+      const other = countedPart(name);
+      const after = counted
+        ? !!other && other.lead === counted.lead && other.width === counted.width && other.n > counted.n
+        : SUFFIX_PART.exec(name)?.[1].toLowerCase() === base.toLowerCase();
+      if (after) out.add(q.path);
+    }
     const m = NAMED_PART.exec(base);
     if (!m || Number(m[2]) !== 0) continue;
     const stem = m[1].toLowerCase();

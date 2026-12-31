@@ -64,7 +64,7 @@ function groupWhy(tr: Tr, id: BackupGroupId): string {
       return tr(
         "cb_why_saves",
         undefined,
-        "Every game's saves, for every user. A copy that other PS5s can open goes with each one, unless that is switched off in Save Data.",
+        "Every game's saves, for every user. PS5 saves also get a copy for other PS5s, unless the game is running or that is switched off in Save Data.",
       );
     case "trophies":
       return tr(
@@ -213,7 +213,7 @@ function Results({ status }: { status: BackupStatus }) {
       )}
       {sealedOnly.length > 0 && (
         <WarningCard
-          title={tr("saves_openable_missing", undefined, "Backed up, but without a copy that other PS5s can open")}
+          title={tr("saves_openable_missing", undefined, "Backed up, but without a copy for other PS5s")}
           detail={
             <ul className="space-y-1" data-testid="cb-no-openable">
               {sealedOnly.map((o, i) => (

@@ -48,7 +48,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           upload_zip {zip_path, dest_root}, upload_7z, upload_rar and upload_tar \
                           {archive_path, dest_root}, upload_file_list {files, dest_root}, \
                           link_download {url, dest_dir}, download {src_path, dest_dir, kind}, \
-                          install {source: {console_path | host_file | url | remote}}. An upload \
+                          install {source: {console_path | host_file | url | remote}}, \
+                          install_parts {path} for a package in parts on the console (its first \
+                          part). An upload \
                           replaces files at its destination, so confirm first if some may be \
                           there. A failed item is not retried by itself.",
             kind: Kind::Destructive { idempotent: false },
@@ -60,7 +62,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
                         "enum": [
                             "upload_file", "upload_dir", "upload_zip", "upload_7z", "upload_rar",
                             "upload_tar", "upload_file_list", "link_download", "download", "install",
-                            "image_build", "package_build", "folder_build",
+                            "install_parts", "image_build", "package_build", "folder_build",
                         ],
                         "description": "What to run.",
                     },

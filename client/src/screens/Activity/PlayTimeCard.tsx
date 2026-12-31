@@ -1,15 +1,28 @@
 // Activity & Logs › Stats: the play time of the connected PS5 as a card to keep or share. The
-// picture holds what is on the card and nothing about the PS5 or its users.
+// picture holds what is on the card and nothing about the PS5 or its users: a card made for one
+// user does not name that user.
 import { useEffect, useRef, useState } from "react";
 import { Image as ImageIcon, RefreshCw } from "lucide-react";
 
 import { playHistory, type PlayHistory } from "../../api/playHistory";
-import { Button, GameIcon, SegmentedControl, Spinner } from "../../components";
+import { profileInfo, type ProfileUser } from "../../api/ps5";
+import { Button, GameIcon, SegmentedControl, Select, Spinner } from "../../components";
+import { consoleAddr } from "../../lib/addr";
 import { formatDate, formatNumber } from "../../lib/formatDate";
 import { humanizeCaught } from "../../lib/humanizeError";
-import { cardHours, playCard, playPeriods, yearRange, type PlayCard, type PlayPeriod } from "../../lib/playCard";
+import {
+  cardHours,
+  cardUsers,
+  playCard,
+  playPeriods,
+  yearHere,
+  yearRange,
+  type PlayCard,
+  type PlayPeriod,
+} from "../../lib/playCard";
 import { useLangStore, useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
+import { userHex, userName } from "../Saves/saveUsers";
 
 type Loaded = { key: string; history: PlayHistory };
 
@@ -22,13 +35,17 @@ export function PlayTimeCard({ host }: { host: string }) {
   const [error, setError] = useState<{ key: string; text: string } | null>(null);
   const [again, setAgain] = useState(0);
   const [saving, setSaving] = useState(false);
+  /** Whose play time the card shows: one of the PS5's users, or everyone's (null). */
+  const [user, setUser] = useState<number | null>(null);
+  /** The PS5's users by name; null until the PS5 has said. */
+  const [named, setNamed] = useState<ProfileUser[] | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const key = `${host}|${period}`;
 
   useEffect(() => {
     let live = true;
     const range = period === "all" ? undefined : yearRange(period);
-    playHistory(host, range?.from, range?.to)
+    playHistory(host, range?.from, range?.to, period === "all" ? undefined : yearHere(period))
       .then((history) => live && (setLoaded({ key, history }), setError(null)))
       .catch((e: unknown) => live && setError({ key, text: humanizeCaught(e) }));
     return () => {
@@ -38,7 +55,24 @@ export function PlayTimeCard({ host }: { host: string }) {
 
   const history = loaded?.key === key ? loaded.history : null;
   const failed = error?.key === key ? error.text : null;
-  const card = history ? playCard(history, period) : null;
+  // Only the PS5's own sessions say who played, so only a year counted from them can be one user's.
+  const users = history ? cardUsers(history, period) : [];
+  const picked = user !== null && users.includes(user) ? user : null;
+  const card = history ? playCard(history, period, 5, picked) : null;
+  const several = users.length > 0;
+
+  // The users' names as the PS5 has them, asked once there is somebody to pick. Until it answers a
+  // user shows by ID, and one who is gone from the PS5 stays that way.
+  useEffect(() => {
+    if (!several || named !== null) return;
+    let live = true;
+    profileInfo(consoleAddr(host))
+      .then((p) => live && setNamed(p.users ?? []))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [host, several, named]);
 
   async function save() {
     if (!cardRef.current) return;
@@ -77,6 +111,26 @@ export function PlayTimeCard({ host }: { host: string }) {
             label: p === "all" ? tr("play_card_all", undefined, "All time") : String(p),
           }))}
         />
+        {several && (
+          <div className="w-[11rem] max-w-full">
+            <Select
+              aria-label={tr("play_card_user", undefined, "Whose play time")}
+              value={picked === null ? "" : String(picked)}
+              onChange={(e) => setUser(e.target.value ? Number(e.target.value) : null)}
+              options={[
+                { value: "", label: tr("saves_user_all", undefined, "All users") },
+                ...users.map((id) => ({
+                  value: String(id),
+                  label:
+                    named === null
+                      ? userHex(id)
+                      : (userName(id, named) ?? tr("saves_user_other", { id: userHex(id) }, "Other user ({id})")),
+                })),
+              ]}
+              data-testid="play-time-user"
+            />
+          </div>
+        )}
         <Button
           size="sm"
           variant="secondary"
@@ -107,7 +161,7 @@ export function PlayTimeCard({ host }: { host: string }) {
             : tr(
                 "play_card_none_year",
                 { year: period },
-                "Nothing recorded for {year} yet. A PS5 only keeps one total per game, so PS5Upload notes it from day to day, starting today.",
+                "Nothing recorded for {year} yet. The PS5's own log has no finished game sessions of that year that PS5Upload could read, so it counts from today on.",
               )}
         </p>
       ) : (
@@ -134,6 +188,7 @@ function Card({
   const tr = useTr();
   const hours = (secs: number) =>
     tr("play_card_hours", { n: formatNumber(cardHours(secs), lang) }, "{n} h");
+  const since = card.from === null ? null : { date: formatDate(card.from, "date", lang) };
   return (
     <div
       ref={ref}
@@ -149,8 +204,13 @@ function Card({
       <p className="mt-1 text-5xl font-bold tabular-nums">{hours(card.totalSecs)}</p>
       <p className="text-sm text-white/80">
         {tr("play_card_games", { n: card.games }, "Games played: {n}")}
-        {card.from !== null && (
-          <> · {tr("play_card_since", { date: formatDate(card.from, "date", lang) }, "since {date}")}</>
+        {since && (
+          <>
+            {" · "}
+            {card.gaps
+              ? tr("play_card_since_gaps", since, "since {date}, with gaps")
+              : tr("play_card_since", since, "since {date}")}
+          </>
         )}
       </p>
       <ol className="mt-5 space-y-3">

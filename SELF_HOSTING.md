@@ -3,8 +3,11 @@
 An internet invite is a link to a small **guest page** (`/join/`, `/pad/` for a phone controller,
 `/share/` for Share links). The page and the host's engine are introduced by a **hub**, a
 signalling server, and then talk to each other directly (peer to peer). The hub never sees the
-picture, the sound or the controls, and the link pins the engine's certificate, so a hub cannot
-listen in. There is no relay server.
+picture, the sound or the controls, and there is no relay server. A guest who joins from an
+**invite link** also pins the engine's certificate fingerprint carried in that link, so even a
+dishonest hub cannot impersonate the engine to them. A guest who joins by **room code or from the
+public rooms list** takes the fingerprint from the hub instead, so for those two routes the
+confidentiality of the stream rests on the hub being honest: run a hub you trust.
 
 By default the pages are `https://ps5upload.phantomptr.com/` and the hub is
 `wss://hub.phantomptr.com/ws`. The same official hub also answers at

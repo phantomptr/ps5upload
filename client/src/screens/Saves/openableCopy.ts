@@ -6,11 +6,11 @@ import type { Translator } from "../../state/lang";
 /** "Backed up, but …" with the reason, or null: it was made, or none was wanted. */
 export function openableMissing(copy: OpenableCopy | null | undefined, tr: Translator): string | null {
   if (!copy || copy.made) return null;
-  const said = tr("saves_openable_missing", undefined, "Backed up, but without a copy that other PS5s can open");
+  const said = tr("saves_openable_missing", undefined, "Backed up, but without a copy for other PS5s");
   return copy.why ? `${said}: ${copy.why}` : said;
 }
 
-/** Where the copy of the USB backup `zip` that other PS5s can open is, when it has one. */
+/** Where the copy for other PS5s of the USB backup `zip` is, when it has one. */
 export function openableCopyOf(zip: string): string {
   return zip.replace(/\.zip$/, "_decrypted.zip");
 }

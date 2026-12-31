@@ -54,7 +54,20 @@ pub(crate) trait Drive {
     fn delete(&self, path: &str) -> Result<(), String>;
     /// Copies the console file `src` into the local folder `dest_dir` (same name).
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String>;
+    /// What the small console file `path` holds (its first [`SMALL_FILE`] bytes).
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let dir = make_temp_dir("read")?;
+        let got = self.download(path, &dir).and_then(|()| {
+            std::fs::read(dir.join(name)).map_err(|e| format!("{}: {e}", dir.display()))
+        });
+        let _ = cleanup_temp_dir(&dir.to_string_lossy());
+        got
+    }
 }
+
+/// Most bytes read of a small file on the console (a backup's `.about.json` is a few hundred).
+pub const SMALL_FILE: u64 = 64 * 1024;
 
 /// The console at `host`, through the engine's own routes.
 pub(crate) struct Live<'a>(pub &'a str);
@@ -116,6 +129,11 @@ impl Drive for Live<'_> {
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String> {
         local::download(self.0, src, dest_dir, "file")
     }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        // One read through the helper, no transfer to set up for a few hundred bytes.
+        ps5upload_core::fs_ops::fs_read(self.0, path, 0, SMALL_FILE).map_err(|e| format!("{e:#}"))
+    }
 }
 
 /// Where a copy to the PS5 drive is, for a Back up now that waits on it (#1039).
@@ -166,10 +184,35 @@ impl Drive for Noting<'_> {
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String> {
         self.inner.download(src, dest_dir)
     }
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.inner.read(path)
+    }
 }
 
 /// The internal storage, as a drive the copies may go to.
 pub const INTERNAL: &str = "/data";
+
+/// The PS5's M.2 drive (measured on a real PS5, firmware 13.60: `/mnt/ext1` is the M.2 slot,
+/// `/mnt/ext0` USB extended storage, `/mnt/usb<N>` plain USB drives).
+pub const M2: &str = "/mnt/ext1";
+
+/// Whether `path` is the M.2 drive or on it. A reset of the PS5 can take what is on it with the
+/// internal storage (Sony's own advice is to take an M.2 out first to keep it), so a backup that
+/// is only there is not one that outlives a reset.
+pub fn on_m2(path: &str) -> bool {
+    path == M2
+        || path
+            .strip_prefix(M2)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The drive the console path `path` is on (`/mnt/usb0/savedata` → `/mnt/usb0`); None for a path
+/// that is on no drive under `/mnt`.
+pub fn drive_of(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/mnt/")?;
+    let name = rest.split('/').next().filter(|n| !n.is_empty())?;
+    Some(&path[.."/mnt/".len() + name.len()])
+}
 
 /// A drive path the copies may go to: the internal storage (`/data`), or a top-level M.2
 /// (`/mnt/ext<N>`) or USB (`/mnt/usb<N>`) mount. Never a disk image or anything under another
@@ -680,22 +723,25 @@ pub(crate) fn fetch_to(host: &str, title_id: &str, file: &str, dest: &Path) -> R
 }
 
 /// Copies the openable copy (`save_openable`) of the backup `file` off the chosen drive on `host`
-/// into the local file `dest`; None when there is none, or it does not come over whole.
+/// into the local file `dest`; None when there is none, Err when there is one that does not come
+/// over whole (or the drive the backup itself just came from can't be looked at any more).
 pub(crate) fn fetch_openable(
     host: &str,
     title_id: &str,
     file: &str,
     dest: &Path,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, String> {
     let c = Live(host);
-    let drive = drive_holding(&c, &chosen_drives(), title_id, file).ok()?;
-    let root = root_of(&drive).ok()?;
-    let found = layout::openable_of(&drive_list(&c, &root), title_id, file)?;
+    let drive = drive_holding(&c, &chosen_drives(), title_id, file)?;
+    let root = root_of(&drive)?;
+    let Some(found) = layout::openable_of(&drive_list(&c, &root), title_id, file) else {
+        return Ok(None);
+    };
     bring(&c, &layout::join(&root, &found.rel()), dest)
-        .map_err(|e| {
+        .map(Some)
+        .inspect_err(|e| {
             crate::log_warn!("save backup: the openable copy of {file} was not fetched: {e}")
         })
-        .ok()
 }
 
 /// Copies the console file `from` into the local file `dest`, and checks it reads back whole.
@@ -859,6 +905,9 @@ pub(crate) mod tests {
         pub(crate) no_hash: bool,
     }
 
+    /// What listing a folder that is not there answers.
+    pub(crate) const NO_SUCH_FOLDER: &str = "fs_list_dir_opendir_errno_2";
+
     pub(crate) fn vol(path: &str, from: &str) -> Volume {
         serde_json::from_value(json!({
             "path": path, "mount_from": from, "fs_type": "ufs",
@@ -900,7 +949,8 @@ pub(crate) mod tests {
                 }
             }
             if out.is_empty() {
-                return Err("no such folder".into());
+                // As the helper says it of a folder that is not there.
+                return Err(NO_SUCH_FOLDER.into());
             }
             Ok(out.into_iter().map(|(n, (d, s))| (n, d, s)).collect())
         }

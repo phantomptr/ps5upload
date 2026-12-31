@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::super::webdav_fs::encode_path;
 use super::super::RemoteError;
 use super::account::{cloud, ranged, Account, Reply, Request, Verdict};
-use super::{lock, rfc3339, Drive, Item, OpenItem, Service};
+use super::{lock, rfc3339, Drive, Item, OpenItem};
 
 pub(crate) struct OneDrive;
 
@@ -56,9 +56,9 @@ impl Drive for OneDrive {
         let mut out = Vec::new();
         loop {
             let body = a
-                .api(Request::get(url.clone()))
+                .api(Request::get(url.clone()).doing("list"))
                 .await?
-                .list(Service::OneDrive, "value")?;
+                .list(a, "value")?;
             out.extend(
                 body["value"]
                     .as_array()
@@ -108,21 +108,14 @@ impl Drive for OneDrive {
                     continue;
                 }
             }
-            return ranged(
-                Service::OneDrive,
-                &file.item.name,
-                file.item.size,
-                offset,
-                len,
-                reply?,
-            );
+            return ranged(a, &file.item.name, file.item.size, offset, len, reply?);
         }
     }
 
     async fn whose(&self, a: &Account) -> Result<Option<String>, RemoteError> {
         // https://learn.microsoft.com/en-us/graph/api/drive-get: also with Files.Read alone.
         let body = a
-            .api(Request::get(format!("{}/me/drive", a.ends.api)))
+            .api(Request::get(format!("{}/me/drive", a.ends.api)).doing("account"))
             .await?
             .json();
         let owner = &body["owner"]["user"];
@@ -160,7 +153,7 @@ async fn address(a: &Account, file: &OpenItem) -> Result<String, RemoteError> {
         a.ends.api,
         encode_path(&file.item.id).trim_start_matches('/')
     );
-    let body = a.api(Request::get(url)).await?.json();
+    let body = a.api(Request::get(url).doing("address")).await?.json();
     let name = &file.item.name;
     if let Some(now) = body["size"].as_u64().filter(|n| *n != file.item.size) {
         return Err(super::super::not_as_listed(name, now, file.item.size));

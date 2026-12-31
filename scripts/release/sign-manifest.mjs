@@ -53,10 +53,10 @@ if (mode === "sign" && a && b) {
   if (!key) {
     console.log(
       pem
-        ? "::warning::UPDATE_SIGNING_KEY is not an Ed25519 private key (PEM): latest.json is not signed, mirrors can't use this release"
-        : "::warning::no UPDATE_SIGNING_KEY: latest.json is not signed, mirrors can't use this release",
+        ? "::error::UPDATE_SIGNING_KEY is not an Ed25519 private key (PEM): latest.json is not signed, and the app takes no unsigned update"
+        : "::error::no UPDATE_SIGNING_KEY: latest.json is not signed, and the app takes no unsigned update",
     );
-    process.exit(0);
+    process.exit(1);
   }
   const data = fs.readFileSync(a);
   fs.writeFileSync(b, `${sign(null, data, key).toString("base64")}\n`);

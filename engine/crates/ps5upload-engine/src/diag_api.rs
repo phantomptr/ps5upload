@@ -8,7 +8,12 @@
 //! * `GET  /api/diag/features` -> what each feature is doing now, as counts and states: Play
 //!   Together, phone controllers and the watch party, Go live, Remote Play (the running session
 //!   and the last one's start and end), saved remote connections, the mesh, the game frame rate
-//!   reader (what the console's frame count answered, #865). Built to be posted in
+//!   reader (what the console's frame count answered, #865), saves (the last restore of a backup:
+//!   which way it went, the two firmwares, how it ended; the last check before a reset, in
+//!   numbers), the lists of download links (each list's state, counts and last steps: never a
+//!   link, and no file's name but a package's), how many archive passwords are saved, and per PS5
+//!   how many of its finished game sessions are kept (#1433: counts and the first and last day,
+//!   never a game or a user). Built to be posted in
 //!   public: never a stream, pairing, invite or resume key, a passcode, a password, a user name,
 //!   or the full address of a stream destination.
 
@@ -225,6 +230,13 @@ pub(crate) fn features_json() -> Value {
         "mesh": crate::mesh_api::diag_summary(),
         "game_fps": crate::game_fps_api::diag_summary(),
         "helper_send_silence": crate::helper_silence::diag_summary(),
+        "saves": json!({
+            "last_restore": crate::save_copy::diag_summary(),
+            "last_reset_check": crate::save_reset_check::diag_summary(),
+        }),
+        "archive_links": crate::archive_links::diag_summary(),
+        "archive_passwords": crate::archive_passwords::diag_summary(),
+        "play_sessions": crate::play_sessions::diag_summary(),
     })
 }
 
@@ -319,6 +331,10 @@ mod tests {
             "mesh",
             "game_fps",
             "helper_send_silence",
+            "saves",
+            "archive_links",
+            "archive_passwords",
+            "play_sessions",
             "log_levels",
             "host",
         ] {
