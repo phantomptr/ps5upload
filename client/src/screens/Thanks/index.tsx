@@ -1,7 +1,7 @@
 // Thanks & Support (/thanks, in the sidebar under Bug Report): a thank-you to everyone who
 // supported PS5Upload, and the ways to support it (Ko-fi, or crypto straight to the owner's
 // wallet). The supporters list comes from scripts/supporters.mjs, run on the owner's computer
-// over a Ko-fi export: only the names are kept, most first (no amounts, emails or messages).
+// over a Ko-fi export: only the names are kept, A to Z (no amounts, emails or messages).
 
 import { writeClipboard } from "../../lib/clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -17,7 +17,7 @@ import { useTr } from "../../state/lang";
 import { drawStarHeart, type StarHeart } from "../../thanks/starHeart";
 
 export interface SupporterList {
-  /** Most first (scripts/supporters.mjs keeps only the order). */
+  /** A to Z (scripts/supporters.mjs). */
   names: string[];
   anonymous: number;
 }

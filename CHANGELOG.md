@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 
 - **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
 - **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+- **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
 - **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
 ### Saves
@@ -22,6 +23,8 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
+- **The names on the Thanks page are in alphabetical order.**
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
 - **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
 - **The web page starts even when your network changes while it loads,** for example from Wi-Fi to mobile data. It stayed on "cannot start in this web view". If the connection is really gone, the page says that now.

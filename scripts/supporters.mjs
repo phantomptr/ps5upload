@@ -5,7 +5,7 @@
 //   node scripts/supporters.mjs ~/Downloads/Transaction_All.csv
 //
 // The export never goes into the repository (.gitignore keeps Ko-fi exports out). What is
-// written holds only the supporters' display names, most first: no amount, email, message,
+// written holds only the supporters' display names, A to Z: no amount, no ranking, email, message,
 // date, country or transaction id. Tips under Ko-fi's anonymous names ("Ko-fi Supporter", "Supporter", none) are only
 // counted. Your own test shop orders (from PhantomPtr) are left out.
 
@@ -57,6 +57,7 @@ if (!path) {
   console.error("usage: node scripts/supporters.mjs <Ko-fi Transaction_All.csv>");
   process.exit(2);
 }
+const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base" }) || (a < b ? -1 : 1);
 const [header, ...data] = parseCsv(readFileSync(path, "utf8").replace(/^﻿/, ""));
 const col = (name) => {
   const i = header.indexOf(name);
@@ -67,7 +68,7 @@ const FROM = col("From");
 const RECEIVED = col("Received");
 const TYPE = col("TransactionType");
 
-const totals = new Map();
+const people = new Set();
 let anonymous = 0;
 for (const r of data) {
   const from = (r[FROM] ?? "").trim();
@@ -79,13 +80,11 @@ for (const r of data) {
     anonymous++;
     continue;
   }
-  totals.set(from, (totals.get(from) ?? 0) + amount);
+  people.add(from);
 }
 
-// Most first (ties by name); only the order is kept, never a total.
-const names = [...totals]
-  .sort(([an, at], [bn, bt]) => bt - at || an.localeCompare(bn, "en", { sensitivity: "base" }))
-  .map(([name]) => name);
+// By name: the order says nothing about who gave how much.
+const names = [...people].sort(byName);
 
 const json = `${JSON.stringify({ names, anonymous }, null, 2)}\n`;
 writeFileSync(OUT, json);
