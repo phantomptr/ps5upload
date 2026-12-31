@@ -99,7 +99,8 @@ the source's hash). `files_download` brings a file back.
 
 ## Saves
 
-`saves_list`, `saves_backups_list` and `saves_sync_state` read. `saves_backup_now` makes a backup.
+`saves_list`, `saves_backups_list` and `saves_sync_state` read. `saves_backup_now` makes a backup;
+while the game runs it waits until that is closed, unless `while_running` is `now`.
 `saves_restore` writes a save back over the console's: destructive, so only with the owner's yes.
 `saves_restore_to_console` does the same with a backup made on another PS5.
 

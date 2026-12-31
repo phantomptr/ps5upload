@@ -48,6 +48,7 @@ import ConvertDialog from "./ConvertDialog";
 import { convertTargets } from "./convertTargets";
 import { partMissingText } from "./partMissing";
 import { useBackupFolder } from "./useBackupFolder";
+import { useBackUpAsking, waitsText } from "./whileRunning";
 import { canCopyToOtherUser, copyTargets, localUserCount } from "./copyTargets";
 import { saveImagesOf } from "./saveImages";
 import type { LooseFound, LoosePick, LooseWhere } from "./LooseSaveFiles";
@@ -242,10 +243,13 @@ export default function SavesScreen() {
   }, []);
   // What each Back up now still open on the engine is doing, by game and user (#1039).
   const [nowSteps, setNowSteps] = useState<Map<string, NowStep>>(() => new Map());
+  // The saves backed up once their game is closed, by console, game and user.
+  const [waiting, setWaiting] = useState<Set<string>>(() => new Set());
   const loadLatest = useCallback(async () => {
     try {
-      const { latest: list, busy } = await saveBackupApi.latest();
+      const { latest: list, busy, waiting: waits } = await saveBackupApi.latest();
       setLatestList(list);
+      setWaiting(new Set(waits.map((w) => `${w.addr} ${backupKey(w.title_id, w.user_id)}`)));
       setNowSteps(new Map(busy.map((s) => [backupKey(s.title_id, s.user_id), s])));
       setLatestAt(Date.now());
     } catch {
@@ -263,6 +267,12 @@ export default function SavesScreen() {
     const t = window.setInterval(() => void loadLatest(), 2000);
     return () => window.clearInterval(t);
   }, [backingUpAny, loadLatest]);
+  const waitingAny = waiting.size > 0;
+  useEffect(() => {
+    if (!waitingAny) return;
+    const t = window.setInterval(() => void loadLatest(), 30_000);
+    return () => window.clearInterval(t);
+  }, [waitingAny, loadLatest]);
   const [howHidden, setHowHidden] = useState(() => {
     try {
       return window.localStorage.getItem(HOW_KEY) === "1";
@@ -380,16 +390,24 @@ export default function SavesScreen() {
   // Back up now: this user's save of the game, every part of it, into the backup folder (asked for
   // first when there is no place for backups yet).
   const { ensureFolder, folderDialog } = useBackupFolder();
+  const { backUp: backUpAsking, dialog: runningDialog } = useBackUpAsking();
   const handleBackUpNow = async (entry: SaveEntry) => {
     if (!host?.trim() || !(await ensureFolder())) return;
     setBackingUp((p) => new Set(p).add(entry.path));
     try {
-      const { openable } = await saveBackupApi.now({
-        addr: consoleAddr(host.trim()),
-        title_id: entry.title_id,
-        user_id: entry.user_id >>> 0,
-      });
+      const addr = consoleAddr(host.trim());
+      const done = await backUpAsking(
+        () => gameNameOf(entry.title_id),
+        (while_running) =>
+          saveBackupApi.now({ addr, title_id: entry.title_id, user_id: entry.user_id >>> 0, while_running }),
+      );
+      if (!done) return;
       const game = await gameNameOf(entry.title_id);
+      if (done.queued) {
+        pushNotification("info", game, { body: waitsText(tr) });
+        void loadLatest();
+        return;
+      }
       pushNotification("success", tr("saves_backed_up", { game }, "{game} is backed up"), {
         body: [
           tr(
@@ -397,7 +415,7 @@ export default function SavesScreen() {
             undefined,
             "To put it back later, press Restore… on the save and pick this backup.",
           ),
-          openableMissing(openable, tr),
+          openableMissing(done.openable, tr),
         ]
           .filter(Boolean)
           .join(" "),
@@ -1435,6 +1453,7 @@ export default function SavesScreen() {
     <div className="app-page">
       {confirmDialogNode}
       {folderDialog}
+      {runningDialog}
       {progressOf && (
         <BackupProgressModal which={progressOf} open onClose={() => setProgressOf(null)} owners={owners} />
       )}
@@ -2014,6 +2033,11 @@ export default function SavesScreen() {
                       </>
                     )}
                   </div>
+                  {!backingUp.has(e.path) && waiting.has(`${consoleAddr(host ?? "")} ${backupKey(e.title_id, e.user_id)}`) && (
+                    <div className="mt-0.5 text-xs text-[var(--color-muted)]" data-testid="save-waits-for-close">
+                      {waitsText(tr)}
+                    </div>
+                  )}
                   {backingUp.has(e.path) && (
                     <BackupWaiting step={nowSteps.get(backupKey(e.title_id, e.user_id))} />
                   )}

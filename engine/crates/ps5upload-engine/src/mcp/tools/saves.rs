@@ -70,8 +70,13 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ToolDef {
             name: "saves_backup_now",
             title: "Back up a save",
-            description: "Backs up one user's save of a game now, to the engine's computer. It \
-                          can take a while: past `wait_s` this answers with an op_id for \
+            description: "Backs up one user's save of a game now, to the engine's computer. When \
+                          that game is running it may be saving, so by default nothing is copied \
+                          yet: `backed_up` is false, `running` names the game and `queued` is \
+                          true. There is then NO backup until the user closes the game and the \
+                          engine has made it: tell them so, never that the save is backed up. \
+                          `while_running` \"now\" copies it at once, only if they ask. It can \
+                          take a while: past `wait_s` this answers with an op_id for \
                           files_op_status.",
             kind: Kind::Write { idempotent: false },
             schema: object(
@@ -79,6 +84,13 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "console": console_required(),
                     "title_id": text("The title's id, like PPSA01234."),
                     "user_id": whole(USER_ID),
+                    "while_running": {
+                        "type": "string",
+                        "enum": ["later", "now", "ask"],
+                        "description": "When the game is running: `later` (the default) backs the \
+                                        save up once it is closed, `now` copies it at once, `ask` \
+                                        only says that it runs.",
+                    },
                     "op_id": op_id_argument(OWN_OP_ID),
                     "wait_s": wait_argument(),
                 }),
@@ -88,7 +100,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 method: "POST",
                 path: "/api/save-backup/now",
                 long: true,
-                done: "Backed up the save.",
+                defaults: &[("while_running", "later")],
+                done: "Backed up only if `backed_up` is true. If it is false there is no backup \
+                       yet; with `queued` it is made after the game in `running` is closed.",
             ),
         },
         ToolDef {

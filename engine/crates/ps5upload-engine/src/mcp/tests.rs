@@ -3099,12 +3099,22 @@ async fn each_post_tool_sends_what_its_route_reads() {
     let asked = route_of(
         &server,
         "saves_backup_now",
-        json!({"console": c, "title_id": "PPSA00001", "user_id": 1, "wait_s": 5}),
+        json!({"console": c, "title_id": "PPSA00001", "user_id": 1, "while_running": "now", "wait_s": 5}),
     )
     .await;
     assert_eq!(asked["path"], "/api/save-backup/now");
+    assert_eq!(asked["body"]["while_running"], "now");
     reads_as::<crate::save_backup::BackUpNowBody>(&asked["body"]);
     assert!(asked["body"].get("wait_s").is_none());
+
+    // Left out, the tool says it itself: the route alone would copy a running game's save.
+    let asked = route_of(
+        &server,
+        "saves_backup_now",
+        json!({"console": c, "title_id": "PPSA00001", "user_id": 1}),
+    )
+    .await;
+    assert_eq!(asked["body"]["while_running"], "later");
 
     let asked = route_of(
         &server,

@@ -99,7 +99,7 @@ test("Saves lists the Switch emulator's saves with their backups", async ({ page
   // Back up now takes a snapshot of the game.
   await rows.nth(0).getByTestId("switch-save-backup").click();
   await expect.poll(() => calls.snapshot.length).toBe(1);
-  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: GAME });
+  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: GAME, while_running: "ask" });
 
   // Restore goes to that profile's save folder, and the engine's refusal shows as it is.
   await rows.nth(0).getByRole("button", { name: "Restore" }).click();

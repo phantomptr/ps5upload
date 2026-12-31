@@ -14,7 +14,9 @@ What's new in ps5upload, written for humans.
 
 ### Saves
 
+- **"Back up now" asks first when that game is running (For #1448).** The game may be saving at that moment. Let PS5Upload back up the save when the game is closed, or copy it right away. When you back up every save, the other games go now, the running game's save follows after it is closed, and the result says so. In Minion you can close the game first or back up anyway. Automatic backups already left a running game alone. Not tried on a real PS5.
 - **A backup to a WebDAV server goes on when the server drops the connection.** It ended as "the backup stopped on an internal error". No save was lost, but you had to press Continue yourself.
+- **"Back up now" of one save to a network share tries again when the connection drops,** as backups of every save already did: up to three times, on every kind of server. A refused password or a full disk is said at once instead of being tried again.
 - **Restore from a USB backup says when a backup was cut short.** Pick one with no save in it and it is marked, instead of failing halfway through the restore.
 - **Minion shows each game's title ID in Saves,** under its name, also for games that have backups.
 
@@ -30,6 +32,7 @@ What's new in ps5upload, written for humans.
 
 ### For scripts and AI agents
 
+- **Backing up a save says when its game is running (For #1448).** `POST /api/save-backup/now` still copies at once, and its answer now names the game in `running`. Send `"while_running": "later"` to have the backup made after the game is closed (`queued`, with `backed_up` false until then), or `"ask"` to only be told. The MCP tool `saves_backup_now` sends `later` unless told otherwise.
 - **Changing one collection setting through the API no longer empties the list of folders.** What you leave out stays as it is. The same for the payloads that Payload Manager keeps and those it loads at boot.
 
 ## 14.0.21

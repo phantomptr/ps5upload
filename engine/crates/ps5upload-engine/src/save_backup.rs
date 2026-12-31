@@ -324,6 +324,22 @@ pub fn needing_backup<'a>(
         .collect()
 }
 
+/// The titles of `running` whose changed saves [`needing_backup`] leaves until they are closed,
+/// whenever those were last written.
+fn waiting_titles(
+    host: &str,
+    saves: &[SaveEntry],
+    done: &Done,
+    now_secs: i64,
+    running: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    needing_backup(host, saves, done, now_secs + SETTLE_SECS, &BTreeSet::new())
+        .into_iter()
+        .filter_map(|e| crate::save_backup_pass::writer_running(e, running))
+        .map(str::to_ascii_uppercase)
+        .collect()
+}
+
 /// `YYYY-MM-DD_HHMMSS` in UTC: sorts in time order, and only plain characters.
 pub fn stamp(ms: u64) -> String {
     let (y, m, d) = crate::event_journal::ymd_from_ms(ms);
@@ -1961,6 +1977,14 @@ fn local_run(
                 };
                 looked.push((host.clone(), "on the list".into()));
                 let now = (now_ms() / 1000) as i64;
+                // Said in the run: a later round takes them, once their game is closed. One an
+                // automation asked for may have no such round.
+                if only.is_none() {
+                    let waits = waiting_titles(host, &list, &done, now, &running);
+                    if !waits.is_empty() {
+                        run.waiting(host, &waits);
+                    }
+                }
                 let drive = crate::save_backup_pass::Console::drive(&console, host);
                 let mut items = Vec::new();
                 for entry in needing_backup(host, &list, &done, now, &running) {
@@ -2249,7 +2273,8 @@ pub const SNAP_TAG: &str = "snap";
 /// Back up the saves of `title_id` on `host` now, while its game may run: each copy is taken
 /// only while the save sat still, and kept only if it still had not changed once copied (a game
 /// saving mid-copy would leave a torn backup). Tagged `snap`, kept apart from the automatic ones.
-pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
+/// `while_running`: whether that is what the person wants when it does run.
+pub fn snapshot(host: &str, title_id: &str, while_running: WhileRunning) -> Result<Now, String> {
     let s = settings();
     place_asked(&s.dir, crate::save_backup_server::configured())?;
     let saves: Vec<SaveEntry> = list_saves(host)?
@@ -2258,6 +2283,25 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
         .collect();
     if saves.is_empty() {
         return Err(format!("{title_id} has no save on this PS5 yet."));
+    }
+    let apps: Vec<&str> = saves
+        .iter()
+        .flat_map(|e| crate::emulator_saves::titles_of(crate::emulator_saves::app_of(e)))
+        .collect();
+    // A snapshot asks nothing of a PS5 that can't say what runs: it is safe either way.
+    let writer = match running_of(host, &apps) {
+        Err(e) if while_running != WhileRunning::Now => return Err(e),
+        r => r.ok().flatten(),
+    };
+    let running = writer.map(str::to_string);
+    if while_running != WhileRunning::Now {
+        if let Some(app) = writer {
+            let entries: Vec<&SaveEntry> = saves.iter().collect();
+            let queue = &crate::save_backup_later::add;
+            if let Some(left) = left_for_later(host, &entries, app, while_running, queue)? {
+                return Ok(left);
+            }
+        }
     }
     let mut made = Vec::new();
     for entry in &saves {
@@ -2277,7 +2321,11 @@ pub fn snapshot(host: &str, title_id: &str) -> Result<Vec<PathBuf>, String> {
         "save backup: snapshot of {title_id} on {host} ({} file(s))",
         made.len()
     );
-    Ok(made)
+    Ok(Now::Made {
+        files: made,
+        openable: None,
+        running,
+    })
 }
 
 /// Where a backup the person asks for goes.
@@ -2409,15 +2457,113 @@ fn now_busy() -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// What a backup asked for does when the save's game (or emulator) is running (#1448).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhileRunning {
+    /// Nothing: the answer names the running title.
+    Ask,
+    /// The save is backed up once the game is closed (`save_backup_later`).
+    Later,
+    /// It is copied at once, while the save sits still (a snapshot).
+    Now,
+}
+
+/// How a backup asked for went.
+pub enum Now {
+    /// `running`: the title that ran while it was copied.
+    Made {
+        files: Vec<PathBuf>,
+        openable: Option<Openable>,
+        running: Option<String>,
+    },
+    /// Not made: `app` is running. `queued`: it is made once that is closed.
+    Running { app: String, queued: bool },
+}
+
+/// [`Now`] as the routes answer it.
+struct Told {
+    /// The backups' file names; none when no backup was made.
+    files: Vec<String>,
+    openable: Option<Openable>,
+    /// The title that runs and may be writing the save.
+    running: Option<String>,
+    /// No backup yet: it is made once `running` is closed.
+    queued: bool,
+}
+
+impl Now {
+    fn told(self) -> Told {
+        match self {
+            Now::Made {
+                files,
+                openable,
+                running,
+            } => {
+                let name = |p: &PathBuf| Some(p.file_name()?.to_str()?.to_string());
+                Told {
+                    files: files.iter().filter_map(name).collect(),
+                    openable,
+                    running,
+                    queued: false,
+                }
+            }
+            Now::Running { app, queued } => Told {
+                files: Vec::new(),
+                openable: None,
+                running: Some(app),
+                queued,
+            },
+        }
+    }
+}
+
+/// What a caller that does not say `while_running` gets: a copy at once, as before it could be
+/// said. An older app takes any success for a backup that is there.
+fn asked_choice(said: Option<WhileRunning>) -> WhileRunning {
+    said.unwrap_or(WhileRunning::Now)
+}
+
+/// `app` runs and may be writing `entries`: what the person chose. `None`: copy them now.
+fn left_for_later(
+    host: &str,
+    entries: &[&SaveEntry],
+    app: &str,
+    choice: WhileRunning,
+    queue: &dyn Fn(crate::save_backup_later::Waiting) -> Result<(), String>,
+) -> Result<Option<Now>, String> {
+    if choice == WhileRunning::Now {
+        return Ok(None);
+    }
+    let queued = choice == WhileRunning::Later;
+    for e in entries.iter().filter(|_| queued) {
+        queue(crate::save_backup_later::Waiting {
+            host: host.to_string(),
+            title_id: e.title_id.to_ascii_uppercase(),
+            user_id: e.user_id as u32,
+            apps: crate::emulator_saves::titles_of(crate::emulator_saves::app_of(e))
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            ..Default::default()
+        })?;
+    }
+    Ok(Some(Now::Running {
+        app: app.to_string(),
+        queued,
+    }))
+}
+
 /// Back up one user's save of `title_id` now (Save Data › Back up now): the whole save folder,
-/// every part of it, as one backup. While the game runs it is a snapshot (taken while the save
-/// sits still); otherwise an ordinary backup, counted with the automatic ones, and with it an
+/// every part of it, as one backup. While the game runs `while_running` says what happens: `Now`
+/// is a snapshot (taken while the save sits still); otherwise an ordinary backup, counted with the automatic ones, and with it an
 /// openable copy (`save_openable`), whose failure is only said.
 pub fn back_up_now(
     host: &str,
     title_id: &str,
     user_id: u32,
-) -> Result<(PathBuf, Option<Openable>), String> {
+    while_running: WhileRunning,
+) -> Result<Now, String> {
     let s = settings();
     let place = place_asked(&s.dir, crate::save_backup_server::configured())?;
     let run = NowRun::begin(title_id, user_id);
@@ -2427,7 +2573,14 @@ pub fn back_up_now(
         .ok_or_else(|| format!("{title_id} has no save of this user on the PS5."))?;
     // A Switch game's save is written by the emulator, whichever of its titles runs.
     let app = crate::emulator_saves::app_of(&entry);
-    let snap = running_of(host, &crate::emulator_saves::titles_of(app))?.is_some();
+    let writer = running_of(host, &crate::emulator_saves::titles_of(app))?;
+    if let Some(app) = writer {
+        let queue = &crate::save_backup_later::add;
+        if let Some(left) = left_for_later(host, &[&entry], app, while_running, queue)? {
+            return Ok(left);
+        }
+    }
+    let snap = writer.is_some();
     let made = back_up_asked(host, &entry, &s, snap)?;
     let file = made
         .file_name()
@@ -2462,7 +2615,14 @@ pub fn back_up_now(
         "save backup: {title_id} of user {user_id:08x} backed up now on {host} ({})",
         made.display()
     );
-    Ok((made, openable))
+    if !snap {
+        crate::save_backup_later::done(host, title_id, user_id);
+    }
+    Ok(Now::Made {
+        files: vec![made],
+        openable,
+        running: writer.map(str::to_string),
+    })
 }
 
 #[derive(Deserialize)]
@@ -2471,24 +2631,36 @@ pub struct BackUpNowBody {
     pub addr: String,
     pub title_id: String,
     pub user_id: u32,
+    /// When the save's game is running: `now` (left out: this) copies it at once, `later` backs it
+    /// up once the game is closed, `ask` does nothing and says so.
+    pub while_running: Option<WhileRunning>,
 }
 
-/// `POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.
-/// `{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or
-/// the save needs none.
+/// `POST /api/save-backup/now` `{addr, title_id, user_id, while_running?}`: one user's save of a
+/// game, now. `{ok, file, openable: {made, why?}, backed_up, running, queued}`; `openable` is null
+/// when those copies are switched off, or the save needs none. `running` is the save's game when it
+/// was running. Only with `while_running` `later` or `ask` is no backup made then: `backed_up` is
+/// false, `file` is empty, and `queued` says whether it is made once the game is closed.
 pub async fn post_back_up_now(Json(b): Json<BackUpNowBody>) -> Response {
     let title = b.title_id.trim().to_ascii_uppercase();
     if !plain(&title) {
         return json_error(StatusCode::BAD_REQUEST, "unexpected title id");
     }
     let host = b.addr.trim().to_string();
-    match tokio::task::spawn_blocking(move || back_up_now(&host, &title, b.user_id)).await {
-        Ok(Ok((file, openable))) => Json(json!({
-            "ok": true,
-            "file": file.file_name().and_then(|f| f.to_str()).unwrap_or_default(),
-            "openable": openable,
-        }))
-        .into_response(),
+    let choice = asked_choice(b.while_running);
+    match tokio::task::spawn_blocking(move || back_up_now(&host, &title, b.user_id, choice)).await {
+        Ok(Ok(now)) => {
+            let t = now.told();
+            Json(json!({
+                "ok": true,
+                "file": t.files.first().map(String::as_str).unwrap_or_default(),
+                "openable": t.openable,
+                "backed_up": !t.files.is_empty(),
+                "running": t.running,
+                "queued": t.queued,
+            }))
+            .into_response()
+        }
         Ok(Err(e)) => json_error(StatusCode::BAD_GATEWAY, e),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -2593,8 +2765,9 @@ pub fn merge_latest(
 }
 
 /// `GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,
-/// user_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save
-/// Data's "Backed up …" line), and what each open Back up now still does (`now_busy`).
+/// user_id, step, drive}], waiting: [{addr, title_id, user_id}]}`: the newest backup of each game
+/// and user in the backup folder (Save Data's "Backed up …" line), what each open Back up now still
+/// does (`now_busy`), and the saves that are backed up once their game is closed.
 pub async fn get_latest() -> Response {
     let dirs = settings().read_dirs();
     // The backup folder's and the server's, the newer of the two for a save on both (the server's
@@ -2625,6 +2798,7 @@ pub async fn get_latest() -> Response {
         Ok(list) => Json(json!({
             "latest": list,
             "busy": now_busy(),
+            "waiting": crate::save_backup_later::view(),
         }))
         .into_response(),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -2636,21 +2810,32 @@ pub struct SnapshotBody {
     #[serde(alias = "console", alias = "host")]
     pub addr: String,
     pub title_id: String,
+    /// When the game is running: `now` (left out: this) copies its saves at once, `later` backs
+    /// them up once it is closed, `ask` does nothing and says so.
+    pub while_running: Option<WhileRunning>,
 }
 
 /// `POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.
+/// `backed_up`, `running` and `queued` as `POST /api/save-backup/now` answers them.
 pub async fn post_snapshot(Json(b): Json<SnapshotBody>) -> Response {
     let title = b.title_id.trim().to_ascii_uppercase();
     if !plain(&title) {
         return json_error(StatusCode::BAD_REQUEST, "unexpected title id");
     }
     let host = b.addr.trim().to_string();
-    match tokio::task::spawn_blocking(move || snapshot(&host, &title)).await {
-        Ok(Ok(files)) => Json(json!({
-            "ok": true,
-            "files": files.iter().filter_map(|p| p.file_name()?.to_str().map(String::from)).collect::<Vec<_>>(),
-        }))
-        .into_response(),
+    let choice = asked_choice(b.while_running);
+    match tokio::task::spawn_blocking(move || snapshot(&host, &title, choice)).await {
+        Ok(Ok(now)) => {
+            let t = now.told();
+            Json(json!({
+                "ok": true,
+                "files": t.files,
+                "backed_up": !t.files.is_empty(),
+                "running": t.running,
+                "queued": t.queued,
+            }))
+            .into_response()
+        }
         Ok(Err(e)) => json_error(StatusCode::BAD_GATEWAY, e),
         Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -3858,6 +4043,7 @@ pub async fn put_settings(Json(patch): Json<SettingsPatch>) -> Response {
         }
     }
     let asked = patch.include_hosts.clone();
+    crate::save_backup_later::forget(&patch.remove_hosts);
     apply_hosts(
         &mut next,
         patch.hosts,
@@ -4632,6 +4818,80 @@ mod tests {
         assert_eq!(place_asked("/backups", false), Ok(Asked::Folder));
         assert_eq!(place_asked(" ", true), Ok(Asked::Share));
         assert!(place_asked("", false).unwrap_err().contains("folder"));
+    }
+
+    fn save_of(title: &str, user: i32, mtime: i64) -> SaveEntry {
+        SaveEntry {
+            title_id: title.into(),
+            user_id: user,
+            path: format!("/user/home/{user:08x}/savedata_prospero/{title}"),
+            size: 10,
+            mtime,
+            kind: "ps5".into(),
+        }
+    }
+
+    /// #1448: a save whose game runs is asked about, or waits; copied at once only when told to.
+    #[test]
+    fn a_running_games_save_is_copied_now_only_when_asked_to() {
+        let e = save_of("PPSA00001", 7, 1);
+        let queued = std::cell::RefCell::new(Vec::new());
+        let queue = |w: crate::save_backup_later::Waiting| {
+            queued.borrow_mut().push(w);
+            Ok(())
+        };
+        let go = |c| {
+            let left = left_for_later("10.0.0.5", &[&e], "PPSA00001", c, &queue).unwrap();
+            left.map(|n| n.told())
+                .map(|t| (t.files.len(), t.running, t.queued))
+        };
+        // No backup in either answer: `backed_up` is false.
+        let running = |queued| Some((0, Some("PPSA00001".to_string()), queued));
+        assert!(go(WhileRunning::Now).is_none());
+        assert_eq!(go(WhileRunning::Ask), running(false));
+        assert!(queued.borrow().is_empty());
+        assert_eq!(go(WhileRunning::Later), running(true));
+        let w = queued.borrow()[0].clone();
+        assert_eq!((w.user_id, w.apps), (7, vec!["PPSA00001".to_string()]));
+        // A list that can't be kept is an error, never "it is backed up later".
+        let full = |_| Err("the disk is full".to_string());
+        assert!(left_for_later("a", &[&e], "PPSA00001", WhileRunning::Later, &full).is_err());
+        // An older app or script says nothing: copied at once, and the answer names the game.
+        let body = |v| serde_json::from_value::<BackUpNowBody>(v).unwrap();
+        let old = json!({ "addr": "10.0.0.5", "title_id": "PPSA00001", "user_id": 7 });
+        assert_eq!(
+            asked_choice(body(old.clone()).while_running),
+            WhileRunning::Now
+        );
+        let snap: SnapshotBody = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(asked_choice(snap.while_running), WhileRunning::Now);
+        let t = Now::Made {
+            files: vec!["/b/a.zip".into()],
+            openable: None,
+            running: Some("PPSA00001".into()),
+        }
+        .told();
+        assert_eq!(t.files, ["a.zip"]);
+        assert_eq!((t.running.as_deref(), t.queued), (Some("PPSA00001"), false));
+        let mut later = old;
+        later["while_running"] = json!("later");
+        assert_eq!(asked_choice(body(later).while_running), WhileRunning::Later);
+    }
+
+    #[test]
+    fn a_round_names_the_running_games_whose_changed_saves_wait() {
+        let saves = [
+            save_of("PPSA00001", 1, 9_990), // written ten seconds ago
+            save_of("PPSA00002", 1, 5_000),
+            save_of("PPSA00003", 1, 5_000),
+        ];
+        let done = Done::from([(done_key("a", &saves[1].path), Seen::of(&saves[1]))]);
+        let running = BTreeSet::from(["PPSA00001".to_string(), "PPSA00002".into()]);
+        assert_eq!(
+            waiting_titles("a", &saves, &done, 10_000, &running),
+            BTreeSet::from(["PPSA00001".to_string()]),
+            "2 has not changed, 3 does not run"
+        );
     }
 
     #[test]

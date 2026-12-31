@@ -14,7 +14,7 @@ const two = (n: number) => String(n).padStart(2, "0");
 const MANY = Array.from({ length: 154 }, (_, i) => dir(`2026-12-${two(27 - Math.floor(i / 8))}_${two(20 - (i % 8))}-40-28Z${i === 2 ? "_auto" : ""}`));
 const NAMES: Record<string, string> = { CUSA01760: "DARK SOULS II: Scholar of the First Sin", CUSA08495: "Astro", CUSA16163: "Moss" };
 
-async function openSaves(page: Page) {
+async function openSaves(page: Page, running: string | null = null) {
   await page.addInitScript(() => localStorage.setItem("ps5upload.console.tourSeen", "1"));
   const html = readFileSync(resolve(process.cwd(), "dist-console/index.html"), "utf8");
   await page.route(`${ORIGIN}/**`, async (route) => {
@@ -30,7 +30,7 @@ async function openSaves(page: Page) {
       case "/api/token":
         return json({ token: "test" });
       case "/api/status":
-        return json({ version: "14.0.15", firmware: "12.40", model: "CFI-1215A", running: null, tz_min: 0 });
+        return json({ version: "14.0.15", firmware: "12.40", model: "CFI-1215A", running: running && { title_id: running, app_id: 1 }, tz_min: 0 });
       case "/api/volumes":
         return json({ volumes: [vol("/data", "/dev/ssd0.user"), vol("/mnt/usb0", "/dev/da0s1")] });
       case "/api/users":
@@ -98,6 +98,18 @@ test.describe("on a phone", () => {
 
 test.describe("on the TV", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
+
+  test("Back up now asks first while the game runs (#1448)", async ({ page }) => {
+    await openSaves(page, "CUSA08495");
+    const copies: string[] = [];
+    page.on("request", (r) => void (r.url().includes("/api/fs/copy") && copies.push(r.url())));
+    await page.locator('[data-save-key$="CUSA08495"]').click();
+    await page.locator('[data-action="save-backup"]').click();
+    await expect(page.getByText("Astro is running and may be saving right now.")).toBeVisible();
+    expect(copies).toEqual([]);
+    await page.getByRole("button", { name: "Back up now anyway" }).click();
+    await expect.poll(() => copies.length).toBeGreaterThan(0);
+  });
 
   test("the controller starts on Back up now, reaches Close above it, and never lands on Delete from there", async ({ page }) => {
     await openSaves(page);
