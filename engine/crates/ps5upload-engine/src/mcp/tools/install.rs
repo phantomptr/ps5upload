@@ -35,7 +35,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "install_pkg",
             title: "Install a package",
             description: "Installs a .pkg on a console, from the console's own storage, from the \
-                          computer the engine runs on, from a link, or from a saved server. Call \
+                          computer the engine runs on, from a link, from a saved server, or from \
+                          another PS5 (nothing is copied first). Call \
                           consoles_readiness first. It answers at once with a `job`: install_wait \
                           follows it. One install per console at a time; a second is refused and \
                           names the one running.",
@@ -45,15 +46,20 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "console": console_required(),
                     "source_type": {
                         "type": "string",
-                        "enum": ["console_path", "host_file", "url", "remote"],
+                        "enum": ["console_path", "host_file", "url", "remote", "other_console"],
                         "description": "Where the package is: on the console, on the engine's \
-                                        computer, at a link, or on a saved server \
-                                        (sources_list).",
+                                        computer, at a link, on a saved server \
+                                        (sources_list), or on another PS5.",
                     },
                     "source": text(
-                        "The package's path, or its link. For `remote`, its path on that server.",
+                        "The package's path, or its link. For `remote`, its path on that server; \
+                         for `other_console`, its path on that PS5.",
                     ),
                     "connection": text("For `remote`: the saved server's id, from sources_list."),
+                    "from_console": text(
+                        "For `other_console`: the address of the PS5 the package is on. It and \
+                         the computer the engine runs on have to stay on until the end.",
+                    ),
                     "title_id": text("The title's id, when known, like PPSA01234."),
                     "content_id": text("The package's content id, when known."),
                     "category": text("The package's category, when known (`gd` for a game, `gp` \
@@ -95,7 +101,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           done, failed), `verdict`, and `hint` when it failed. Before the console \
                           has moved a byte, `waiting` says what it waits for (previous_install, \
                           reach_check, console_fetch, or header_only when \
-                          it read the header and went quiet). `reason` says why it failed: \
+                          it read the header and went quiet; source_console, at any time, while \
+                          the other PS5 the package is on doesn't answer). `reason` says why it \
+                          failed: \
                           stream_unreachable means the console could not fetch the package from \
                           this computer (most often its firewall), with `reach` saying where it \
                           was sent and how the connect ended; cancelled means it was stopped.",
@@ -287,8 +295,17 @@ pub(super) fn tools() -> Vec<ToolDef> {
 }
 
 /// The route's `source` field.
-fn source_field(kind: &str, source: &str, connection: Option<&str>) -> Result<Value, String> {
+fn source_field(
+    kind: &str,
+    source: &str,
+    connection: Option<&str>,
+    from_console: Option<&str>,
+) -> Result<Value, String> {
     match kind {
+        "other_console" => match from_console {
+            Some(console) => Ok(json!({ "other_console": { "console": console, "path": source } })),
+            None => Err("`other_console` needs `from_console`: the PS5 the package is on.".into()),
+        },
         "console_path" | "host_file" | "url" => Ok(json!({ kind: source })),
         "remote" => match connection {
             Some(connection) => {
@@ -308,6 +325,7 @@ async fn install(ctx: ToolCtx, args: Args) -> ToolResult {
         args.required("source_type")?,
         args.required("source")?,
         args.text("connection"),
+        args.text("from_console"),
     )
     .map_err(ToolOutput::error)?;
     let mut options = serde_json::Map::new();
@@ -580,28 +598,38 @@ mod tests {
         use crate::install::deliver::Source;
         let parse = |value: Value| serde_json::from_value::<Source>(value).unwrap();
         assert_eq!(
-            parse(source_field("console_path", "/data/a.pkg", None).unwrap()),
+            parse(source_field("console_path", "/data/a.pkg", None, None).unwrap()),
             Source::ConsolePath("/data/a.pkg".into())
         );
         assert_eq!(
-            parse(source_field("host_file", "/tmp/a.pkg", None).unwrap()),
+            parse(source_field("host_file", "/tmp/a.pkg", None, None).unwrap()),
             Source::HostFile("/tmp/a.pkg".into())
         );
         assert_eq!(
-            parse(source_field("url", "http://x/a.pkg", None).unwrap()),
+            parse(source_field("url", "http://x/a.pkg", None, None).unwrap()),
             Source::Url("http://x/a.pkg".into())
         );
         assert_eq!(
-            parse(source_field("remote", "/a.pkg", Some("nas")).unwrap()),
+            parse(source_field("remote", "/a.pkg", Some("nas"), None).unwrap()),
             Source::Remote {
                 connection: "nas".into(),
                 path: "/a.pkg".into()
             }
         );
-        assert!(source_field("remote", "/a.pkg", None)
+        assert!(source_field("remote", "/a.pkg", None, None)
             .unwrap_err()
             .contains("sources_list"));
-        assert!(source_field("carrier_pigeon", "/a.pkg", None).is_err());
+        assert_eq!(
+            parse(source_field("other_console", "/data/a.pkg", None, Some("10.0.0.2")).unwrap()),
+            Source::OtherConsole {
+                console: "10.0.0.2".into(),
+                path: "/data/a.pkg".into()
+            }
+        );
+        assert!(source_field("other_console", "/data/a.pkg", None, None)
+            .unwrap_err()
+            .contains("from_console"));
+        assert!(source_field("carrier_pigeon", "/a.pkg", None, None).is_err());
     }
 
     #[test]

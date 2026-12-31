@@ -54,6 +54,8 @@ pub enum RemotePkg {
     Console(ConsoleFile),
     /// A package stored in an archive on this computer, read where it lies there.
     InArchive(crate::archive_slices::Slices),
+    /// A package on another PS5 than the one that installs it (#1439).
+    OtherConsole(Arc<crate::install::other_console::ConsolePkg>),
     /// Another source read with a new name over it (Name on the PS5 for a package on a saved
     /// server, #1170): the file there is not changed.
     Renamed {
@@ -69,6 +71,7 @@ impl RemotePkg {
             RemotePkg::Remote(r) => r.read_range(start, end),
             RemotePkg::Console(c) => c.read_range(start, end),
             RemotePkg::InArchive(s) => s.read_range(start, end),
+            RemotePkg::OtherConsole(c) => c.read_range(start, end),
             RemotePkg::Renamed { inner, patches } => {
                 let mut bytes = inner.read_range(start, end)?;
                 ps5upload_fpkg::pkg_name::overlay(&mut bytes, start, patches);
@@ -148,12 +151,15 @@ impl RemotePkg {
         }
     }
 
-    /// The install was stopped: give up what is being fetched from a link. Without this the
-    /// body in flight and the windows read ahead went on fetching after the stop, for as long
-    /// as the host kept answering 429/503 (each has its own clone of the source).
+    /// The install was stopped: give up what is being fetched from a link, or waited for on
+    /// another PS5. Without this the body in flight and the windows read ahead went on fetching
+    /// after the stop, for as long as the host kept answering 429/503 (each has its own clone of
+    /// the source).
     pub fn stop(&self) {
-        if let RemotePkg::Http(r) = self {
-            r.stop();
+        match self {
+            RemotePkg::Http(r) => r.stop(),
+            RemotePkg::OtherConsole(c) => c.stop(),
+            _ => {}
         }
     }
 
@@ -171,12 +177,17 @@ impl RemotePkg {
         }
     }
 
-    /// Fetch ahead of the console. Only the HTTP source needs it: its window
-    /// cache is what lets the origin run ahead of the console. An SMB read on
-    /// a LAN share answers well inside the console's own pacing.
+    /// Fetch ahead of the console. Only the sources with windows need it (a
+    /// link, another PS5): their cache is what lets them run ahead of the
+    /// console. An SMB read on a LAN share answers well inside the console's
+    /// own pacing.
     pub fn prefetch_after(this: &Arc<Self>, offset: u64) {
-        if let RemotePkg::Http(r) = &**this {
-            crate::remote_pkg::RemoteSource::prefetch_after(r, offset);
+        match &**this {
+            RemotePkg::Http(r) => crate::remote_pkg::RemoteSource::prefetch_after(r, offset),
+            RemotePkg::OtherConsole(c) => {
+                crate::install::other_console::ConsolePkg::prefetch_after(c, offset)
+            }
+            _ => {}
         }
     }
 }
@@ -2241,8 +2252,9 @@ pub struct InstallStartRequest {
     /// Set by `link_create_handler`, never by a request body.
     #[serde(skip)]
     pub link_only: bool,
-    /// A package on a saved server the install job has opened already, with the `remote://`
-    /// path it was opened from: served from as it is. Never from a request body.
+    /// A package on a saved server or another PS5 the install job has opened already, with the
+    /// `remote://` or `ps5://` path it was opened from: served from as it is. Never from a
+    /// request body.
     #[serde(skip)]
     pub opened_remote: Option<(String, OpenedRemote)>,
 }
@@ -4208,6 +4220,12 @@ pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemot
     Ok((remote, total_size, head, fingerprint, name))
 }
 
+/// The package at `path`, when the install job has opened it already.
+fn opened_at(req: &InstallStartRequest, path: &str) -> Option<OpenedRemote> {
+    let (at, opened) = req.opened_remote.as_ref()?;
+    (at == path).then(|| opened.clone())
+}
+
 /// Resolve an install that streams from a package on a saved server.
 async fn resolve_remote_fs_source(
     remote_path: &str,
@@ -4218,12 +4236,8 @@ async fn resolve_remote_fs_source(
     }
     // The install job opened it already, to read its header: the same open handle and
     // fingerprint serve the console, rather than a second sign-in, open and sampled read.
-    let opened = match req
-        .opened_remote
-        .as_ref()
-        .filter(|(path, _)| path == remote_path)
-    {
-        Some((_, o)) => o.clone(),
+    let opened = match opened_at(req, remote_path) {
+        Some(o) => o,
         None => open_remote_package(remote_path).await?,
     };
     let (remote, total_size, head, fingerprint, name) = opened;
@@ -4231,11 +4245,16 @@ async fn resolve_remote_fs_source(
     Ok((vec![], vec![], total_size, metadata, Some(remote)))
 }
 
-/// A package already on the console, to be served back to it from here.
+/// A package already on the console, to be served back to it from here; or one on another PS5,
+/// which the install job has opened.
 async fn resolve_console_source(
     url: &str,
     req: &InstallStartRequest,
 ) -> Result<ResolvedSource, String> {
+    if let Some((remote, size, head, fingerprint, name)) = opened_at(req, url) {
+        let metadata = streamed_metadata(req, head, fingerprint, size, &name);
+        return Ok((vec![], vec![], size, metadata, Some(remote)));
+    }
     let (host, path) = console_path_url(url)
         .ok_or_else(|| format!("{url} is not a ps5://<console>/<path> location"))?;
     let mgmt = crate::console_addr(&host);
@@ -4376,6 +4395,10 @@ pub struct ConsoleProbeRequest {
     pub host: String,
     /// Absolute path of a package already on the console.
     pub path: String,
+    /// Read the first part of a package in parts with all its parts, as an install on another
+    /// PS5 does (`source.other_console` of `/api/pkg/install`): `total_size` is then all of them.
+    #[serde(default)]
+    pub parts: bool,
 }
 
 /// Identify a package that is already on the console (R6, #370): after a RAR's packages are
@@ -4391,6 +4414,17 @@ async fn console_probe_handler(Json(req): Json<ConsoleProbeRequest>) -> Response
         );
     }
     let url = format!("ps5://{host}{path}");
+    let opened_remote = if req.parts {
+        let (h, p) = (host.clone(), path.clone());
+        match tokio::task::spawn_blocking(move || crate::install::other_console::open(&h, &p)).await
+        {
+            Ok(Ok((_, opened))) => Some((url.clone(), opened)),
+            Ok(Err((_, why))) => return json_err(StatusCode::BAD_GATEWAY, &why),
+            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "the package was not read"),
+        }
+    } else {
+        None
+    };
     let probe_req = InstallStartRequest {
         ps5_addr: String::new(),
         insecure_tls: false,
@@ -4402,7 +4436,7 @@ async fn console_probe_handler(Json(req): Json<ConsoleProbeRequest>) -> Response
         package_fingerprint: None,
         serve_only: true,
         link_only: false,
-        opened_remote: None,
+        opened_remote,
     };
     match resolve_console_source(&url, &probe_req).await {
         Ok((_, _, total_size, meta, _)) => {
@@ -5291,7 +5325,10 @@ pub(crate) fn serving_any(state: &PkgInstallState, files: &[String]) -> bool {
         match r {
             RemotePkg::Remote(r) => Some(r.path()),
             RemotePkg::Renamed { inner, .. } => server_path(inner),
-            RemotePkg::Http(_) | RemotePkg::Console(_) | RemotePkg::InArchive(_) => None,
+            RemotePkg::Http(_)
+            | RemotePkg::Console(_)
+            | RemotePkg::OtherConsole(_)
+            | RemotePkg::InArchive(_) => None,
         }
     }
     fn in_archive(r: &RemotePkg) -> Vec<String> {

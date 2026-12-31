@@ -120,6 +120,12 @@ pub enum FailReason {
     NotAPackage,
     /// The PS5's installer turned this device away: the owner blocked it, or has not allowed it yet.
     DeviceNotAllowed,
+    /// The package is on another PS5, and that one doesn't answer (off, in rest mode, its helper
+    /// not running): at the start, or for minutes during the install.
+    SourceConsoleAway,
+    /// The package on the other PS5 changed during the install: what the console holds so far
+    /// cannot be finished with it.
+    SourceConsoleChanged,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.

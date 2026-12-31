@@ -60,6 +60,9 @@ pub enum Waiting {
     /// `install::space::header_only_quiet`): it may be refusing the install, or waiting for
     /// another one to finish. Shown while it lasts; the install goes on (#1050).
     HeaderOnly,
+    /// The package is on another PS5 and that one doesn't answer right now (#1439). At any point
+    /// of the install; it goes on when that PS5 is back.
+    SourceConsole,
 }
 
 /// Where a stream that never started was found out.

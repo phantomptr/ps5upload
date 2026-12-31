@@ -3654,6 +3654,10 @@
               "addr"
             ]
           },
+          "parts": {
+            "description": "Read the first part of a package in parts with all its parts, as an install on another\nPS5 does (`source.other_console` of `/api/pkg/install`): `total_size` is then all of them.",
+            "type": "boolean"
+          },
           "path": {
             "description": "Absolute path of a package already on the console.",
             "type": "string"
@@ -5430,7 +5434,10 @@
           "part_missing",
           "parts_on_console",
           "no_package",
-          "not_a_package"
+          "not_a_package",
+          "device_not_allowed",
+          "source_console_away",
+          "source_console_changed"
         ],
         "type": "string"
       },
@@ -18574,6 +18581,34 @@
               "url"
             ],
             "type": "object"
+          },
+          {
+            "description": "A package on another PS5 (#1439): `console` is that PS5, `path` the package there (its\nfirst part, when it is in parts). This engine reads it and serves it to the console.",
+            "properties": {
+              "other_console": {
+                "properties": {
+                  "console": {
+                    "type": "string",
+                    "x-aliases": [
+                      "addr",
+                      "host"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "console",
+                  "path"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "other_console"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -21135,7 +21170,8 @@
           "previous_install",
           "reach_check",
           "console_fetch",
-          "header_only"
+          "header_only",
+          "source_console"
         ],
         "type": "string"
       },
@@ -39756,6 +39792,15 @@
                         }
                       },
                       "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
                     }
                   ]
                 }
@@ -39806,6 +39851,15 @@
                         "job": {},
                         "ok": {
                           "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
