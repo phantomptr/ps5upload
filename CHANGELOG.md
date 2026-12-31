@@ -52,7 +52,7 @@ Most of what happens on the PS5 itself was tested with stand-ins, not on a real 
 
 ### Security
 
-- **Block and Ask first now hold for installs too (#1440).** The PS5's installer let every device on your network in. Now it refuses a device you blocked, and with **Ask before a new device can connect** on it lets in only devices you allowed. With the usual settings nothing changes. It also acts only on a complete, correct request.
+- **Block and Ask first now hold for installs too (#1440).** The PS5's installer let every device on your network in. Now it refuses a device you blocked, and with **Ask before a new device can connect** on it lets in only devices you allowed. With the usual settings nothing changes. It also acts only on a complete, correct request. The new installer comes with your next install.
 - **The app installs an update only with our own signature (#1442),** from GitHub as well as from SourceForge.
 - **Android: the PS5's own page can't reach the rest of the app (#1441).** If you use a local web tool on another port, start the engine with `PS5UPLOAD_TRUST_LOOPBACK_ORIGIN=1`.
 - **A link or a WebDAV server can't send PS5Upload or the PS5 into your home network,** also with a proxy set. A NAS at home that passes a download on to another device at home works as before. A WebDAV folder that moved now says where, instead of looking empty.

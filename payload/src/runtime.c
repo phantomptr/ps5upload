@@ -10107,10 +10107,9 @@ static int sync_library(const char *hex, const char *body, size_t n, char *out, 
 }
 
 static int sync_installer(const char *hex, const char *body, size_t n, char *out, size_t cap) {
-    (void)hex;
     (void)body;
     (void)n;
-    return webui_pkg_installer_ensure_json(out, cap);
+    return webui_pkg_installer_ensure_json(hex, out, cap);
 }
 
 /* install.cancel (#1017, install_cancel.h). {"op":"probe"}: {"ok":true,"available":bool,"why"}, a

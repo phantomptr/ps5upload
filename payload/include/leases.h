@@ -330,6 +330,11 @@ int lease_guard_check(lease_op_t op, const char *const *paths, int n, const char
                       const char *caller_hex, const char *client, lease_hit_t *hit, char *cause,
                       size_t cap, char *warn_cause, size_t warn_cap);
 
+/* Whether someone other than the device asker_hex ("" or NULL: anyone) holds the install slot. An
+ * engine takes the slot and then asks for the installer: its own lease must not keep an older
+ * daemon in place. One that serves an install says "busy" itself when it is told to stop. */
+int lease_install_by_other(const char *asker_hex);
+
 /* The RPC gate (ava1_glue.c rpc(), before any dispatch): decodes the body of a guarded method
  * (fs.rename, job.run delete, job.copy with move or overwrite, app.unregister, app.register,
  * fs.unmount) and checks it for `caller`. -1: not guarded, or allowed; else an AVA1 status

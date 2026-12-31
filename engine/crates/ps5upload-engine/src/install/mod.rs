@@ -2516,6 +2516,32 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     if ended_by_stop(&state, &job, &req, started, None).await {
         return;
     }
+    // A device the PS5 turns away gets no answer to "is it installed" either: asking it about
+    // replacing a game would be the wrong question.
+    if may_erase {
+        let (m, i) = (mgmt.clone(), console_id(&req.ps5_addr));
+        let refused = tokio::task::spawn_blocking(move || {
+            let asked = ps5upload_core::fs_ops::fs_stat_with_timeout(
+                &m,
+                "/data",
+                std::time::Duration::from_secs(5),
+            );
+            asked.is_err_and(|e| turns_device_away(&format!("{e:#}")))
+                || ic::hello(&i).is_err_and(|e| e == ic::NOT_ALLOWED_TEXT)
+        })
+        .await
+        .unwrap_or(false);
+        if refused {
+            state.jobs.update(&job, |s| {
+                s.phase = Phase::Failed;
+                s.verdict = Some(Verdict::Failed);
+                s.reason = Some(FailReason::DeviceNotAllowed);
+                s.hint = Some(ic::NOT_ALLOWED_TEXT.into());
+            });
+            finalize(&state, &job, &req, started).await;
+            return;
+        }
+    }
     if erases_game || may_erase || (reapplied_update && !req.options.allow_destructive_reinstall) {
         state.jobs.update(&job, |s| {
             s.phase = Phase::Failed;
@@ -4211,6 +4237,14 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// Whether a failed call to the helper says that it doesn't let this device in (blocked, waiting to
+/// be allowed, or not paired).
+fn turns_device_away(error: &str) -> bool {
+    ["not_paired", "pairing_closed"]
+        .iter()
+        .any(|cause| error.contains(cause))
 }
 
 const LATER_PART_HINT: &str = "This file is a later part of a package. Install the first part instead, with all the parts in one folder.";
@@ -6448,6 +6482,22 @@ mod tests {
             store.begin("192.168.1.5:9114").is_ok(),
             "after finish, admitted again"
         );
+    }
+
+    #[test]
+    fn a_device_the_ps5_turns_away_is_told_from_one_it_cannot_answer() {
+        let refused = ps5upload_core::mgmt::MgmtError {
+            label: "FS_STAT(/data)".into(),
+            status: 1,
+            cause: "not_paired".into(),
+        };
+        assert!(turns_device_away(&refused.to_string()));
+        for other in [
+            "management call FS_STAT(/data) failed: network: timed out",
+            "payload rejected FS_STAT(/data): busy",
+        ] {
+            assert!(!turns_device_away(other), "{other}");
+        }
     }
 
     #[test]

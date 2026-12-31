@@ -77,8 +77,9 @@ int webui_pkg_name_call(const char *body, size_t n, char *out, size_t cap);
 void webui_pkg_register_ops(void);
 
 /* installer.ensure (leases.h): brings the bundled installer daemon up, or keeps the one that serves.
- * {"ok":true,"listening","sent","version","state","reason","error","bundled"} into out. */
-int webui_pkg_installer_ensure_json(char *out, size_t cap);
+ * asker_hex: the device that asks. {"ok":true,"listening","sent","version","state","reason","error",
+ * "bundled"} into out. */
+int webui_pkg_installer_ensure_json(const char *asker_hex, char *out, size_t cap);
 
 /* 1 while a package install runs. */
 int webui_pkg_installing(void);

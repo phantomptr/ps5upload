@@ -764,13 +764,12 @@ static int ensure_daemon(const char **cause) {
     return rc;
 }
 
-/* Someone installs now (the page, or a surface holding the install slot): an older daemon, which
- * cannot say it is busy, must not be stopped under them. */
-static int install_running(void) {
-    lease_hit_t hit;
-    if (webui_pkg_installing()) return 1;
-    return lease_guard_check(LEASE_OP_INSTALL, NULL, 0, "", LEASE_DEVICE_CONSOLE, "installer.ensure", &hit, NULL, 0, NULL,
-                             0);
+/* Someone else installs now (the page, or a surface of another device holding the install slot): an
+ * older daemon, which cannot say it is busy, must not be stopped under them. The asking device's own
+ * install, the one the daemon is wanted for, doesn't count: it kept 1.6.5 running until the PS5
+ * restarted. */
+static int install_running(const char *asker_hex) {
+    return webui_pkg_installing() || lease_install_by_other(asker_hex);
 }
 
 /* A daemon's version or state word, for the JSON reply: plain characters only. */
@@ -781,7 +780,7 @@ static void plain_word(char *s) {
             *s = '_';
 }
 
-int webui_pkg_installer_ensure_json(char *out, size_t cap) {
+int webui_pkg_installer_ensure_json(const char *asker_hex, char *out, size_t cap) {
     char *reply = malloc(REPLY_MAX), ver[32] = "", state[32] = "";
     const char *cause = NULL;
     int h, sent = 0, listening = 0, k;
@@ -789,7 +788,7 @@ int webui_pkg_installer_ensure_json(char *out, size_t cap) {
     if (!reply) return snprintf(out, cap, "{\"ok\":false,\"err\":\"out_of_memory\"}");
     pthread_mutex_lock(&g_ensure_mu);
     h = daemon_hello(reply, REPLY_MAX);
-    if (h == 2 && install_running()) {
+    if (h == 2 && install_running(asker_hex)) {
         listening = 1;
         reason = "upgrade_skipped_serving";
         h = 1;
