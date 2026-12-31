@@ -6,6 +6,7 @@
 
 import type { LeaseHit } from "../lib/consoleLeases";
 import { trStatic } from "../lib/trStatic";
+import { BLOCKED_HERE, blockedHereText, connectionBlockedText } from "../lib/connectionBlocked";
 import type { InstallWaiting, ReachFail } from "../lib/streamReach";
 import { discardBody } from "../lib/discardBody";
 import { notifyPathsGone } from "../lib/fsPathsGone";
@@ -5445,6 +5446,8 @@ export function humanizeJobErrorReason(
         "joberr.ava1_cannot_watch",
         "This send goes through the other device, so it can be taken over but not watched.",
       );
+    case BLOCKED_HERE:
+      return blockedHereText();
     case "ava1_unreachable":
       return trStatic(
         "joberr.ava1_unreachable",
@@ -5685,6 +5688,9 @@ export async function jobStatus(
       const text = describeSpaceRefusal(space);
       return { ...raw, error: text, error_detail: text } as unknown as JobSnapshot;
     }
+    // The connection never left this computer: not "the PS5 could not be reached" (#1450).
+    const why = connectionBlockedText(typeof raw.error === "string" ? raw.error : null);
+    if (why) return { ...raw, error: why, error_reason: BLOCKED_HERE, error_detail: raw.error } as unknown as JobSnapshot;
   }
   return raw as unknown as JobSnapshot;
 }

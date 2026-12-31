@@ -24,6 +24,7 @@
  * is cheap and safe.
  */
 
+import { BLOCKED_HERE } from "./connectionBlocked";
 import { isRestModeReason } from "./consolePower";
 
 /** One initial attempt + this many automatic recovery attempts before the job
@@ -244,6 +245,7 @@ export function recoveryResendsHelper(reason: string | null | undefined): boolea
   const r = (reason ?? "").toLowerCase();
   return !(
     r === "source_read_failed" ||
+    r === BLOCKED_HERE ||
     r === "ava1_stalled" ||
     r === "ava1_verify_failed" ||
     r === "ava1_damaged" ||

@@ -2826,6 +2826,7 @@ err_network_drop:
   "A PS5-öd leállt válaszolni. Lehet, hogy összeomlott, vagy pihenő módba lépett. Töltsd be újra a payloadot (Connection → Send payload), és próbáld újra.",
 err_connect_mgmt:
   "Nem érhető el a PS5-öd mgmt szolgáltatása. Győződj meg róla, hogy a payload be van töltve (Connection → Send payload).",
+err_connection_blocked_here: "Ez a számítógép letiltotta a kapcsolatot a PS5-tel. Többnyire VPN vagy tűzfal az oka: kapcsold ki a VPN-t, vagy engedélyezd benne a helyi hálózati forgalmat, majd próbáld újra.",
 err_connect_transfer:
   "Nem érhető el a PS5-öd fájlátvitelhez. Győződj meg róla, hogy a payload be van töltve (Connection → Send payload).",
 err_manifest_invalid:

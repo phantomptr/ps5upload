@@ -2539,6 +2539,7 @@ err_network_drop:
   "Twoje PS5 przestało odpowiadać. Mogło ulec awarii lub przejść w tryb spoczynku. Załaduj ponownie payload (Połączenie → Wyślij payload) i spróbuj ponownie.",
 err_connect_mgmt:
   "Nie można połączyć się z usługą zarządzania PS5. Upewnij się, że payload jest załadowany (Połączenie → Wyślij payload).",
+err_connection_blocked_here: "Ten komputer zablokował połączenie z PS5. Najczęściej robi to VPN lub zapora: wyłącz VPN albo zezwól w nim na ruch w sieci lokalnej i spróbuj ponownie.",
 err_connect_transfer:
   "Nie można połączyć się z PS5 w celu transferu plików. Upewnij się, że payload jest załadowany (Połączenie → Wyślij payload).",
 err_manifest_invalid:

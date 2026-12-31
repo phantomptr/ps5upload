@@ -5,6 +5,7 @@
 import { ddpStatus, payloadCheck, portProbe } from "../api/ps5";
 import { localNetworkBlocked } from "./androidLocalNetwork";
 import { PAYLOAD_MANAGER_PORT, PS5_LOADER_PORT } from "./addr";
+import { connectionBlockedHere, connectionBlockedText } from "./connectionBlocked";
 import { powerLossText } from "./consoleNext";
 import { checkSaysRest, powerFromCheck } from "./consolePower";
 import { localNetworkHintFor } from "./localNetworkHint";
@@ -71,12 +72,12 @@ export async function checkConsole(
 }
 
 /** Whether the system keeps this app off the local network, as far as a failed probe shows it
- *  (Android says so; on a Mac or an iPhone it is what "no route to host" at once means). */
+ *  (Android says so; a VPN or firewall refuses the connection; on a Mac or an iPhone it is what "no route to host" at once means). */
 export function systemBlocks(
   error: string | null,
   userAgent: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): boolean {
-  return localNetworkBlocked() || !!localNetworkHintFor(error, userAgent, isIOS(), isTauriEnv());
+  return localNetworkBlocked() || connectionBlockedHere(error) || !!localNetworkHintFor(error, userAgent, isIOS(), isTauriEnv());
 }
 
 /** What a failed check says: where to look when nothing answered, what to load when only the
@@ -88,6 +89,8 @@ export function closedPortText(
   userAgent: string = typeof navigator !== "undefined" ? navigator.userAgent : "",
 ): string {
   if (check.kind === "power-loss") return powerLossText(tr);
+  const blocked = connectionBlockedText(check.error);
+  if (blocked) return blocked;
   // Append the probe's own reason. Without it a name that simply didn't
   // resolve reads identically to a console that isn't jailbroken yet,
   // and the user has no way to tell the two apart (#272).

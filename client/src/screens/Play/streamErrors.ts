@@ -1,6 +1,7 @@
 // A stream's errors in the user's language. Apart from the Play screen, so the app shell can say a
 // stream stopped while another screen shows.
 
+import { connectionBlockedText } from "../../lib/connectionBlocked";
 import type { StreamError } from "../../lib/remotePlayStream";
 import type { useTr } from "../../state/lang";
 
@@ -40,6 +41,8 @@ export function sameUserEndMessage(tr: Tr, e: StreamError, userName?: string | n
 /** The plain-English line for an error from the engine or the decoder. `userName`: the name of the
  *  PS5 user the stream played as, when known (the takeover message names it). */
 export function streamErrorMessage(tr: Tr, e: StreamError, userName?: string | null): string {
+  const blocked = connectionBlockedText(e.detail);
+  if (blocked) return blocked;
   switch (e.code) {
     case "busy":
       return tr(

@@ -383,7 +383,7 @@ pub fn prepare(
                 "rp guard: {host}: no discovery answer in {} ms: {e:#}",
                 t0.elapsed().as_millis()
             );
-            return Err(NotReady::Unreachable.into());
+            return Err(no_answer(host, &e));
         }
     };
     crate::core_debug!(
@@ -426,9 +426,37 @@ pub fn prepare(
     }
 }
 
+/// Why discovery got nothing: the PS5's silence, or this computer that refused to send (a VPN, a
+/// firewall; #1450), whose words go on to the app.
+fn no_answer(host: &str, e: &anyhow::Error) -> anyhow::Error {
+    let denied = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<std::io::Error>())
+        .filter(|io| io.kind() == std::io::ErrorKind::PermissionDenied);
+    match denied {
+        Some(io) => anyhow::anyhow!("connecting to {host}: {io}"),
+        None => NotReady::Unreachable.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_send_this_computer_refused_is_not_a_silent_console() {
+        let failed = |code: i32| {
+            anyhow::Error::new(std::io::Error::from_raw_os_error(code)).context("could not send")
+        };
+        for code in [1, 13] {
+            let said = no_answer("192.0.2.5", &failed(code)).to_string();
+            assert!(said.starts_with("connecting to 192.0.2.5: "), "{said}");
+            assert!(said.ends_with(&format!("(os error {code})")), "{said}");
+        }
+        assert!(no_answer("192.0.2.5", &failed(5)).is::<NotReady>());
+        assert!(no_answer("192.0.2.5", &anyhow::anyhow!("no reply")).is::<NotReady>());
+    }
 
     #[test]
     fn a_stop_ends_the_wait_for_a_console_waking() {

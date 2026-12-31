@@ -2001,6 +2001,7 @@ err_network_drop:
   "Votre PS5 a cessé de répondre. Elle a peut-être planté ou est passée en mode repos. Rechargez le payload (Connection → Send payload) et réessayez.",
 err_connect_mgmt:
   "Impossible de joindre le service de gestion de votre PS5. Vérifiez que le payload est chargé (Connection → Send payload).",
+err_connection_blocked_here: "Cet ordinateur a bloqué la connexion à la PS5. C'est le plus souvent un VPN ou un pare-feu : désactivez le VPN ou autorisez-y le trafic du réseau local, puis réessayez.",
 err_connect_transfer:
   "Impossible de joindre votre PS5 pour le transfert de fichiers. Vérifiez que le payload est chargé (Connection → Send payload).",
 err_manifest_invalid:

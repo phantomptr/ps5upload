@@ -38,7 +38,7 @@ export default function BrowserSendPanel() {
       if (!response.ok) throw new Error(body.error || `engine HTTP ${response.status}`);
       if (typeof body.bytes_sent !== "number") throw new Error("Invalid send response");
       setSent(body.bytes_sent);
-    } catch (e) { setError(e instanceof PayloadSendRefused ? payloadSendRefusalText(e) : e instanceof Error ? e.message : String(e)); }
+    } catch (e) { setError(payloadSendRefusalText(e)); }
     finally { setBusy(false); }
   }
   return <div className="space-y-4">

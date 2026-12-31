@@ -2001,6 +2001,7 @@ err_network_drop:
   "PS5'iniz yanıt vermeyi durdurdu. Çökmüş veya dinlenme moduna girmiş olabilir. Payload'ı yeniden yükleyin (Bağlantı → Payload gönder) ve tekrar deneyin.",
 err_connect_mgmt:
   "PS5'inizin yönetim servisine erişilemiyor. Payload'ın yüklü olduğundan emin olun (Bağlantı → Payload gönder).",
+err_connection_blocked_here: "Bu bilgisayar PS5 bağlantısını engelledi. Çoğu zaman nedeni bir VPN veya güvenlik duvarıdır: VPN'i kapatın ya da içinde yerel ağ trafiğine izin verin, sonra yeniden deneyin.",
 err_connect_transfer:
   "Dosya aktarımı için PS5'inize erişilemiyor. Payload'ın yüklü olduğundan emin olun (Bağlantı → Payload gönder).",
 err_manifest_invalid:

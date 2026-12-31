@@ -1994,6 +1994,7 @@ err_network_drop:
   "আপনার PS5 সাড়া দেওয়া বন্ধ করেছে। এটি ক্র্যাশ করতে পারে বা রেস্ট মোডে যেতে পারে। payload আবার লোড করুন (Connection → Send payload) এবং আবার চেষ্টা করুন।",
 err_connect_mgmt:
   "আপনার PS5-এর management সেবায় পৌঁছানো যায়নি। নিশ্চিত করুন payload লোড করা আছে (Connection → Send payload)।",
+err_connection_blocked_here: "এই কম্পিউটার PS5-এর সাথে সংযোগ আটকে দিয়েছে। বেশিরভাগ ক্ষেত্রে VPN বা ফায়ারওয়াল এর কারণ: VPN বন্ধ করুন, বা তাতে লোকাল নেটওয়ার্ক ট্রাফিকের অনুমতি দিন, তারপর আবার চেষ্টা করুন।",
 err_connect_transfer:
   "ফাইল স্থানান্তরের জন্য আপনার PS5-এ পৌঁছানো যায়নি। নিশ্চিত করুন payload লোড করা আছে (Connection → Send payload)।",
 err_manifest_invalid:

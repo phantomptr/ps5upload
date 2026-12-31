@@ -1993,6 +1993,7 @@ err_extract_path: "主機不允許解壓縮到此位置或從此位置解壓縮�
 err_npxs_mgmt_disconnect: "PS5 管理服務在安裝途中停止回應。這是已知的 NPXS 系統 pkg 失敗模式:Sony 接受了註冊,但 `sceAppInstUtilInstallByPackage` 並非為系統修補(商店更新、Settings 等)而設計。PS5 通常會在一兩分鐘內或重新開機後自行恢復 — 但 ps5upload 無法安裝此 pkg。系統 pkg 請在 PS5 本機上使用 Settings → Debug Settings → Game → Package Installer。",
 err_network_drop: "您的 PS5 停止回應。它可能已當機或進入休眠模式。請重新載入 payload(連線 → 傳送 payload)後再試一次。",
 err_connect_mgmt: "無法連接到您 PS5 的管理服務。請確認 payload 已載入(連線 → 傳送 payload)。",
+err_connection_blocked_here: "這台電腦封鎖了與 PS5 的連線。多半是 VPN 或防火牆造成的：請關閉 VPN，或在其中允許區域網路流量，然後重試。",
 err_connect_transfer: "無法連接到您的 PS5 進行檔案傳輸。請確認 payload 已載入(連線 → 傳送 payload)。",
 err_manifest_invalid: "您的 PS5 拒絕了要上傳的檔案清單。這通常表示某個檔案或資料夾名稱含有不尋常的字元(最常見的是 } ),或路徑過長。請重新載入最新的 payload(連線 → 傳送 payload)— 它能修正字元的處理 — 或重新命名/縮短有問題的檔案或資料夾,然後再試一次。",
 err_dest_write_refused: "PS5 拒絕寫入此目標位置。請嘗試其他儲存磁碟區或目標資料夾。",

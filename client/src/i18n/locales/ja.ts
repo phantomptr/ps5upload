@@ -2002,6 +2002,7 @@ err_network_drop:
   "PS5 が応答しなくなりました。クラッシュしたか、レストモードに入った可能性があります。ペイロードを再読み込みし（Connection → Send payload）、もう一度お試しください。",
 err_connect_mgmt:
   "PS5 の管理サービスに接続できません。ペイロードが読み込まれていることを確認してください（Connection → Send payload）。",
+err_connection_blocked_here: "このコンピューターが PS5 への接続をブロックしました。多くの場合、原因は VPN かファイアウォールです。VPN をオフにするか、VPN でローカルネットワークの通信を許可してから、もう一度お試しください。",
 err_connect_transfer:
   "ファイル転送のため PS5 に接続できません。ペイロードが読み込まれていることを確認してください（Connection → Send payload）。",
 err_manifest_invalid:

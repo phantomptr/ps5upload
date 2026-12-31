@@ -1994,6 +1994,7 @@ err_network_drop:
   "توقف PS5 عن الاستجابة. ربما تعطّل أو دخل وضع الراحة. أعد تحميل الـ payload (Connection → Send payload) ثم حاول مرة أخرى.",
 err_connect_mgmt:
   "تعذّر الوصول إلى خدمة الإدارة في PS5. تأكد من تحميل الـ payload (Connection → Send payload).",
+err_connection_blocked_here: "منع هذا الكمبيوتر الاتصال بجهاز PS5. السبب غالبًا شبكة VPN أو جدار حماية: أوقف VPN أو اسمح فيه بحركة الشبكة المحلية، ثم حاول مرة أخرى.",
 err_connect_transfer:
   "تعذّر الوصول إلى PS5 لنقل الملفات. تأكد من تحميل الـ payload (Connection → Send payload).",
 err_manifest_invalid:

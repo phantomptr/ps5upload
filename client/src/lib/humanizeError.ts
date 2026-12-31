@@ -20,6 +20,7 @@ import { useLangStore } from "../state/lang";
 import { isNpxsContentId } from "./npxs";
 import { partlyFreed } from "./archiveName";
 import { trStatic } from "./trStatic";
+import { connectionBlockedText } from "./connectionBlocked";
 import { leaseRefusalText } from "./consoleLeases";
 import { installRefusal, registerRefusedText, unregisterRefusedText } from "./consoleInstall";
 import { apiCodeOf, knownApiCode, type ApiErrorCode, type ApiErrorLike } from "./apiError";
@@ -93,6 +94,8 @@ function refusedFor(error: string, code: ApiErrorCode): string {
 export function humanizeApiError(body: ApiErrorLike): string {
   const code = knownApiCode(body.code);
   const words = code ? WORDS_BY_CODE[code] : null;
+  const blocked = connectionBlockedText(body.error);
+  if (blocked) return blocked;
   return code && words ? words(body.error, code) : humanizePs5Error(body.error);
 }
 
@@ -165,6 +168,9 @@ export function humanizePs5Error(
 ): string {
   if (!raw && !errCode) return "";
   if (raw && alreadyExplained(raw)) return raw;
+  // Before anything about the PS5: the connection never left this computer (#1450).
+  const blocked = connectionBlockedText(raw);
+  if (blocked) return blocked;
   // Build a lookup string that includes both sources so existing
   // hex-pattern regexes match either way. Lowercase the hex digits
   // so case-insensitive regexes don't have to backtrack on every

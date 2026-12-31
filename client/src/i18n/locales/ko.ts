@@ -2002,6 +2002,7 @@ err_network_drop:
   "PS5가 응답을 멈췄습니다. 충돌했거나 휴식 모드에 들어갔을 수 있습니다. 페이로드를 다시 로드한 뒤(Connection → 페이로드 전송) 다시 시도하세요.",
 err_connect_mgmt:
   "PS5의 관리 서비스에 연결할 수 없습니다. 페이로드가 로드되어 있는지 확인하세요(Connection → 페이로드 전송).",
+err_connection_blocked_here: "이 컴퓨터가 PS5 연결을 차단했습니다. 대부분 VPN이나 방화벽 때문입니다. VPN을 끄거나 VPN에서 로컬 네트워크 트래픽을 허용한 뒤 다시 시도하세요.",
 err_connect_transfer:
   "파일 전송을 위해 PS5에 연결할 수 없습니다. 페이로드가 로드되어 있는지 확인하세요(Connection → 페이로드 전송).",
 err_manifest_invalid:

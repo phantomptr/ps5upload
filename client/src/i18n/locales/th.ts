@@ -1994,6 +1994,7 @@ err_network_drop:
   "PS5 ของคุณหยุดตอบสนอง อาจแครชหรือเข้าสู่โหมดพัก โหลด payload ใหม่ (Connection → Send payload) แล้วลองใหม่",
 err_connect_mgmt:
   "เข้าถึงบริการ management ของ PS5 ไม่ได้ ตรวจสอบว่าโหลด payload แล้ว (Connection → Send payload)",
+err_connection_blocked_here: "คอมพิวเตอร์เครื่องนี้บล็อกการเชื่อมต่อไปยัง PS5 ส่วนใหญ่เกิดจาก VPN หรือไฟร์วอลล์ ให้ปิด VPN หรืออนุญาตการรับส่งข้อมูลในเครือข่ายภายในใน VPN แล้วลองอีกครั้ง",
 err_connect_transfer:
   "เข้าถึง PS5 เพื่อถ่ายโอนไฟล์ไม่ได้ ตรวจสอบว่าโหลด payload แล้ว (Connection → Send payload)",
 err_manifest_invalid:
