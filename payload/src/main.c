@@ -47,6 +47,7 @@
 #include "ava1_data.h"
 #include "ava1_app_gen.h"
 #include "sony_api_lock.h"
+#include "rest_log.h"
 #include "start_trace.h"
 
 #include "proc_identity.h"
@@ -248,6 +249,7 @@ static void handle_fatal_info(int sig, siginfo_t *si, void *ucv) {
     /* A faulting Sony getter inside the hw guard is recovered (siglongjmp, no return). */
     if (hw_guard_try_recover(sig)) return;
     if (fw_spoof_try_recover(sig)) return;
+    rest_log_crash();
     (void)write(STDERR_FILENO, buf, pos);
     handle_fatal(sig);
 }
@@ -268,6 +270,7 @@ static void handle_fatal(int sig) {
      * loses the one line that matters. stderr is the persisted
      * /data/ps5upload/stderr.log (redirect_stdio_to_file), unbuffered, so
      * this survives the process and lands in the next bug report. */
+    rest_log_crash(); /* a log held in memory (rest_log.h) would die with us */
     write_fatal_breadcrumb(sig, g_inflight_frame_type);
     hw_guard_write_last_call(STDERR_FILENO);
 
@@ -502,6 +505,8 @@ static int redirect_stdio_to_file(void) {
     if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
         ts.tv_sec = time(NULL);
     }
+    if (rest_log_init() != 0) /* power_phase.h: the log is kept in memory around a rest (#1454) */
+        fprintf(stderr, "[power] no pipe for the log (errno %d): it is written to the drive around a rest too\n", errno);
     fprintf(stderr, "=== ps5upload payload v%s stdio — session start %lld ===\n",
             PS5UPLOAD2_VERSION, (long long)ts.tv_sec);
     return 0;
@@ -928,8 +933,10 @@ int main(void) {
      *
      * The thread is detached and self-contained — runs for the payload
      * lifetime with negligible overhead (one sleep(5) per cycle). */
-    if (start_wake_watchdog() != 0 && state.prior_deaf)
-        power_phase_assume_wake(0); /* nothing would end the settle time */
+    if (start_wake_watchdog() != 0) {
+        if (state.prior_deaf) power_phase_assume_wake(0); /* nothing would end the settle time */
+        power_phase_exiting(); /* nor give back a log held in memory: so none is held */
+    }
     startup_trace("WAKE_WATCHDOG_STARTED");
     /* Icons hidden through ps5upload stay hidden when the system shows them on launch (#450). */
     icon_keeper_start();
@@ -975,6 +982,7 @@ int main(void) {
          * Our ownership record goes last, so until then the next instance finds this process; the start
          * lock is still held here, so the record is this helper's own, never a newer starter's. */
         runtime_arm_shutdown_watchdog(&state, 1);
+        power_phase_exiting(); /* a log still held in memory is written */
         fakelib_overlay_stop();
         runtime_exit_barrier();
         (void)runtime_clear_ownership(&state);
@@ -1080,6 +1088,7 @@ int main(void) {
      * Healthy shutdown exits via the return below long before this fires. Armed FIRST: everything
      * after it (a file write, a thread join) can hang too. */
     runtime_arm_shutdown_watchdog(&state, rc == 0 ? 0 : 1);
+    power_phase_exiting(); /* a log still held in memory is written */
     /* Say who is leaving before the rest of the stop: the record of this instance goes away at the end
      * of it, and a helper started meanwhile (the app stops this one first, then sends the new one) must
      * still find this process and wait for it to be gone (runtime_reap_prior_instance). A file write

@@ -517,6 +517,39 @@ static void test_persist_and_prune(void) {
     CHECK(has(call(MESH_STATE, 1, "{}"), "\"prune_days\":0"));
 }
 
+/* The console goes to rest or wakes (#1454): who connects is not written; what a person changes is. */
+static void test_hold_saves(void) {
+    char path[300];
+    struct stat was, st;
+    start();
+    online(5, 5);
+    call(MESH_HELLO, 5, "{\"name\":\"Laptop\"}");
+    snprintf(path, sizeof path, "%s/v1/devices", g_dir);
+    CHECK(stat(path, &was) == 0);
+    mesh_hold_saves(1);
+    mesh_hold_saves(0);
+    CHECK(stat(path, &st) == 0 && st.st_ino == was.st_ino); /* nothing came: nothing written */
+    mesh_hold_saves(1);
+    {
+        uint8_t k[32];
+        key_of(6, k);
+        CHECK(mesh_admit(k, "Phone", 6) == 1);
+    }
+    online(6, 6);
+    call(MESH_HELLO, 6, "{\"name\":\"Phone\"}");
+    CHECK(has(call(MESH_STATE, 5, "{}"), "Phone")); /* listed at once */
+    CHECK(stat(path, &st) == 0 && st.st_ino == was.st_ino && st.st_size == was.st_size);
+    mesh_hold_saves(0);
+    CHECK(stat(path, &st) == 0 && st.st_size > was.st_size);
+    was = st;
+    mesh_hold_saves(1);
+    call(MESH_DEVICE, 5, "{\"op\":\"block\",\"id\":\"06000000000000000000000000000000000000000000000000000000000000ab\"}");
+    CHECK(stat(path, &st) == 0 && st.st_ino != was.st_ino); /* a block does not wait */
+    mesh_hold_saves(0);
+    reload();
+    CHECK(has(call(MESH_STATE, 5, "{}"), "\"blocked\":true"));
+}
+
 static void test_events(void) {
     const char *r;
     start();
@@ -703,6 +736,7 @@ int main(void) {
     test_doc_unreadable();
     test_doc_json();
     test_persist_and_prune();
+    test_hold_saves();
     test_events();
     test_play_engines();
     test_engine_info();

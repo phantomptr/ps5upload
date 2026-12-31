@@ -20,6 +20,9 @@ void ava1_ends_open(const char *path);
 /* Adds "<UTC time> <line>" (a line is cut to fit, and anything after a newline dropped), then
  * writes the file whole. */
 void ava1_ends_add(const char *line);
+/* on = 1: lines are only kept in memory. 0: writes them if any came. Every connection ends as the
+ * console goes to rest, which is when nothing may be written (power_phase.c, #1454). */
+void ava1_ends_hold(int on);
 /* The kept lines, oldest first, each ending in '\n'; returns the length (cut to cap - 1, always
  * terminated). */
 size_t ava1_ends_text(char *out, size_t cap);

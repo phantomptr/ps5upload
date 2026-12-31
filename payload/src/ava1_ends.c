@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -11,6 +12,8 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static char g_lines[AVA1_ENDS_KEEP][AVA1_ENDS_LINE];
 static unsigned g_head, g_n; /* g_head: the oldest kept line */
 static char g_path[256];
+static atomic_int g_hold;
+static int g_unwritten; /* under g_mu */
 
 /* Caller holds g_mu. Keeps `line` (cut at a newline or to fit) as the newest. */
 static void keep_locked(const char *line, size_t len) {
@@ -54,6 +57,8 @@ static void write_locked(void) {
     size_t n;
     int fd;
     if (!g_path[0]) return;
+    g_unwritten = atomic_load(&g_hold);
+    if (g_unwritten) return;
     n = text_locked(buf, sizeof buf);
     snprintf(tmp, sizeof tmp, "%s.tmp", g_path);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -116,6 +121,14 @@ void ava1_ends_add(const char *line) {
     pthread_mutex_lock(&g_mu);
     keep_locked(stamped, strlen(stamped));
     write_locked();
+    pthread_mutex_unlock(&g_mu);
+}
+
+void ava1_ends_hold(int on) {
+    atomic_store(&g_hold, on);
+    if (on) return; /* never waits for a write that is under way */
+    pthread_mutex_lock(&g_mu);
+    if (g_unwritten) write_locked();
     pthread_mutex_unlock(&g_mu);
 }
 

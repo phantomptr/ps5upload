@@ -1,19 +1,36 @@
 /* power_phase.c itself on the host: the loopback probe is healthy on a working machine, our standby
  * request pauses the tailnet node at once, a clock gap is a wake, the node comes back once the
  * network is, and the fan/kernel hold lasts the settle minute. The node and the fan are stubs that
- * record what they were asked. Every [power] line goes to stderr; /data does not exist here, so
- * power.log and the stderr.log rotation are skipped. */
+ * record what they were asked. Every [power] line goes to stderr; the last part (#1454) gives the helper
+ * a real stderr.log, power.log (POWER_LOG_PATH, set by the Makefile) and list of ended connections, and
+ * looks at the files themselves while the phase moves. */
 #include "power_phase.h"
 #include "sys_time.h"
+#include "ava1_ends.h"
+#include "rest_log.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
 pthread_mutex_t sony_api_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t kernel_rw_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* The probe's socket: fails the way every socket call does while the PS5 goes to rest, when asked to. */
+static int g_socket_err;
+int socket(int domain, int type, int proto) {
+    if (g_socket_err) {
+        errno = g_socket_err;
+        return -1;
+    }
+    return (int)syscall(SYS_socket, domain, type, proto);
+}
 
 static int g_paused, g_pause_calls;
 int tailnet_node_set_paused(int paused) {
@@ -58,10 +75,193 @@ void cev_emit(const char *kind, const char *data) {
     g_ev_count++;
 }
 
+/* The device list's saves (mesh.h): told to wait and to go on with the log. */
+static int g_mesh_held;
+void mesh_hold_saves(int on) { g_mesh_held = on; }
+
 static int failures;
 static void check(int ok, const char *label) {
     printf("  %s %s\n", ok ? "PASS" : "FAIL", label);
     if (!ok) failures++;
+}
+
+#define LOG_PATH POWER_LOG_PATH ".stderr"
+#define ENDS_PATH POWER_LOG_PATH ".ends"
+static char g_text[256 * 1024];
+static const char *slurp(const char *path) {
+    int fd = open(path, O_RDONLY);
+    ssize_t n = fd < 0 ? 0 : read(fd, g_text, sizeof g_text - 1);
+    if (fd >= 0) close(fd);
+    g_text[n > 0 ? n : 0] = '\0';
+    return g_text;
+}
+
+/* What the helper's files on the drive look like: any write, append or replace changes it. */
+typedef struct { long long v[9]; } disk_t;
+static disk_t disk(void) {
+    static const char *const p[3] = {LOG_PATH, POWER_LOG_PATH, ENDS_PATH};
+    disk_t d;
+    struct stat st;
+    memset(&d, 0, sizeof d);
+    for (int i = 0; i < 3; i++) {
+        if (stat(p[i], &st) != 0) continue;
+        d.v[3 * i] = (long long)st.st_ino;
+        d.v[3 * i + 1] = (long long)st.st_size;
+#ifdef __APPLE__
+        d.v[3 * i + 2] = (long long)st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
+#else
+        d.v[3 * i + 2] = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+#endif
+    }
+    return d;
+}
+static int untouched(const disk_t *was) {
+    disk_t now = disk();
+    return memcmp(was, &now, sizeof now) == 0;
+}
+static int before(const char *a, const char *b) {
+    const char *x = strstr(g_text, a), *y = strstr(g_text, b);
+    return x && y && x < y;
+}
+/* What any thread of the helper may do at any time. */
+static void busy(const char *what) {
+    fprintf(stderr, "%s\n", what);
+    printf("%s, stdout\n", what);
+    ava1_ends_add(what);
+}
+
+static void drive_check(void) {
+    int out = dup(STDOUT_FILENO), err = dup(STDERR_FILENO), fd;
+    int r[32], k = 0;
+    disk_t was;
+    fflush(stdout);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    unlink(LOG_PATH), unlink(POWER_LOG_PATH), unlink(ENDS_PATH);
+    power_phase_assume_wake(0);
+    fd = open(LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    dup2(fd, STDOUT_FILENO), dup2(fd, STDERR_FILENO), close(fd);
+    r[k++] = rest_log_init() == 0;
+    ava1_ends_open(ENDS_PATH);
+
+    was = disk();
+    busy("in use");
+    r[k++] = !untouched(&was) && strstr(slurp(LOG_PATH), "in use, stdout\n") && strstr(slurp(ENDS_PATH), "in use");
+
+    /* A rest from the console's own menu: the poll notices, and through the freeze, the wake and the
+     * settle time nothing is written. */
+    was = disk();
+    g_down_pending = 1;
+    r[k++] = power_phase_poll(5, 5) == PP_GOING_DOWN && untouched(&was);
+    busy("going down");
+    power_phase_poll(5, 5);
+    r[k++] = untouched(&was) && g_mesh_held;
+    busy("just awake, no poll yet");
+    r[k++] = untouched(&was);
+    power_phase_poll(1800, 5);
+    busy("settling");
+    power_phase_poll(5, 5);
+    r[k++] = untouched(&was) && power_phase_current() == PP_WAKING;
+    power_phase_assume_wake(0); /* settled, without the minute */
+    slurp(LOG_PATH);
+    r[k++] = before("in use", "tailnet closed its sockets by itself") && before("sockets by itself", "going down\n") &&
+             before("going down\n", "just awake") && before("just awake", "woke from rest after 1800s") &&
+             before("woke from rest", "settling\n") && before("settling, stdout", "kept in memory for") &&
+             strstr(g_text, "; 0 lines did not fit\n") != NULL;
+    slurp(POWER_LOG_PATH);
+    r[k++] = before("tailnet closed its sockets by itself", "woke from rest after 1800s") && !strstr(g_text, "going down\n");
+    r[k++] = strstr(slurp(ENDS_PATH), "settling") != NULL && !g_mesh_held;
+    was = disk();
+    busy("in use again");
+    r[k++] = !untouched(&was) && strstr(slurp(LOG_PATH), "in use again\n") != NULL;
+
+    /* A connection ends, and the next poll is seconds away. The network is there: an ordinary end. */
+    was = disk();
+    power_phase_connection_lost();
+    busy("somebody left");
+    r[k++] = !untouched(&was);
+    /* Out of descriptors is not a rest either. */
+    was = disk();
+    g_socket_err = EMFILE;
+    power_phase_connection_lost();
+    busy("somebody left again");
+    r[k++] = !untouched(&was);
+    /* A rest from the PS5's own menu: this is the first thing the helper sees of it. */
+    was = disk();
+    g_socket_err = PP_ERRNO_SONY_REST;
+    power_phase_connection_lost();
+    busy("the rest cut it");
+    r[k++] = untouched(&was) && power_phase_current() == PP_NORMAL;
+    r[k++] = power_phase_poll(5, 5) == PP_GOING_DOWN && untouched(&was);
+    g_socket_err = 0;
+    power_phase_assume_wake(0);
+    slurp(LOG_PATH);
+    r[k++] = before("somebody left again", "the rest cut it");
+
+    /* A rest nothing announced: the phase says NORMAL and the poll is seconds away. */
+    power_phase_note_clocks(g_real, g_mono);
+    g_real += 1, g_mono += 1;
+    was = disk();
+    power_phase_look();
+    busy("an ordinary second");
+    r[k++] = !untouched(&was);
+    g_real += 3600;
+    was = disk();
+    power_phase_look();
+    busy("awake, nobody noticed");
+    r[k++] = untouched(&was) && power_phase_current() == PP_NORMAL;
+    power_phase_poll(3600, 5);
+    r[k++] = untouched(&was) && power_phase_current() == PP_WAKING;
+    power_phase_note_clocks(g_real, g_mono);
+    power_phase_assume_wake(0);
+    r[k++] = strstr(slurp(LOG_PATH), "awake, nobody noticed\n") != NULL;
+    /* ... and when the poll finds that it was no rest, the log goes on by itself. */
+    g_real += 3600;
+    power_phase_look();
+    power_phase_poll(5, 5);
+    power_phase_note_clocks(g_real, g_mono);
+    was = disk();
+    busy("no rest after all");
+    r[k++] = !untouched(&was);
+
+    /* Our own requests: the line is on the drive before the system is asked, then quiet. */
+    power_phase_note_standby();
+    r[k++] = strstr(slurp(POWER_LOG_PATH), "standby requested by this helper") != NULL;
+    was = disk();
+    busy("after the standby request");
+    power_phase_poll(5, 5);
+    r[k++] = untouched(&was);
+    power_phase_note_off();
+    r[k++] = strstr(slurp(LOG_PATH), "after the standby request\n") && strstr(slurp(POWER_LOG_PATH), "power-off requested by");
+    was = disk();
+    busy("after the power-off request");
+    r[k++] = untouched(&was);
+
+    /* A newer helper takes over: everything is written, and nothing is held any more. */
+    power_phase_exiting();
+    r[k++] = strstr(slurp(LOG_PATH), "after the power-off request\n") != NULL;
+    power_phase_poll(5, 5);
+    was = disk();
+    busy("leaving");
+    r[k++] = !untouched(&was) && power_phase_current() == PP_GOING_DOWN;
+
+    dup2(out, STDOUT_FILENO), dup2(err, STDERR_FILENO), close(out), close(err);
+    unlink(LOG_PATH), unlink(POWER_LOG_PATH), unlink(ENDS_PATH);
+    static const char *const what[] = {
+        "a real log file, with a pipe beside it", "in use: every line goes straight to the drive",
+        "a sign of rest: not even the line that says so is written", "going down: nothing is written, whoever prints",
+        "awake before any poll: nothing", "through the settle time: nothing",
+        "settled: every line is there, in order, with none lost", "power.log has its lines too, and only those",
+        "so has the list of ended connections; the device list may be saved", "and lines go straight to the drive again",
+        "a connection that ends with the network there: written", "or with no descriptor free",
+        "one cut by a rest: held before any poll", "and the poll that says so writes nothing",
+        "its line comes out once settled",
+        "an ordinary second between two polls: not a wake", "a rest nobody announced: a look at the clocks holds the writes",
+        "the poll that says so writes nothing either", "its lines come out once settled",
+        "no rest after all: nothing stays held", "our standby request is on the drive before the console is asked",
+        "and nothing after it", "a power-off request writes what was held, and itself", "and nothing after it",
+        "leaving: what was held is written", "and nothing is held again"};
+    for (int i = 0; i < k; i++) check(r[i], what[i]);
+    check(k == (int)(sizeof what / sizeof what[0]), "every check has its name");
 }
 
 int main(void) {
@@ -180,6 +380,8 @@ int main(void) {
     power_phase_poll(5, 167);
     power_phase_poll(900, 5);
     check(power_phase_wakes() == wakes + 4, "a rest of another length right after is counted");
+
+    drive_check();
 
     printf("power_phase_live_selftest: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
