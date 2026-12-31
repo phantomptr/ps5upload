@@ -9963,6 +9963,7 @@ helper_copies_failed_body: "अब भी पुराना हेल्पर:
   "thanks_count_named": "{n} समर्थक",
   "thanks_count_anonymous": "+{n} गुमनाम",
   "thanks_support_title": "PS5Upload का साथ दें",
+  "thanks_family": "हर सहयोग सिर्फ़ एक ऐप को नहीं, PhantomPtr के सभी प्रोजेक्ट को सहारा देता है। इसीलिए हर प्रोजेक्ट इन्हीं लोगों को धन्यवाद देता है।",
   "thanks_wall_title": "धन्यवाद की दीवार",
   "thanks_listing_note": "नाम वैसे ही दिखते हैं जैसे आपने Ko-fi पर दिए थे, और हर रिलीज़ के साथ सूची बढ़ती है। अपना नाम बदलवाना या हटवाना चाहते हैं? Discord पर बताइए।",
   "thanks_kofi_sub": "कार्ड या PayPal, एक बार या हर महीने",

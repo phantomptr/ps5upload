@@ -9950,6 +9950,7 @@ helper_copies_failed_body: "لا يزال المساعد القديم: {list}. �
   "thanks_count_named": "{n} داعمًا",
   "thanks_count_anonymous": "+{n} مجهولون",
   "thanks_support_title": "ادعم PS5Upload",
+  "thanks_family": "كل تبرّع يدعم جميع مشاريع PhantomPtr، لا تطبيقًا واحدًا فقط. لهذا يشكر كل مشروع منها الأشخاص أنفسهم.",
   "thanks_wall_title": "جدار الشكر",
   "thanks_listing_note": "تظهر الأسماء كما كتبتموها على Ko-fi، وتكبر القائمة مع كل إصدار. تريد تغيير اسمك أو حذفه؟ أخبرني على Discord.",
   "thanks_kofi_sub": "بطاقة أو PayPal، مرة واحدة أو شهريًا",

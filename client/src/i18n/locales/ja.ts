@@ -9968,6 +9968,7 @@ helper_copies_failed_body: "古いヘルパーのままです: {list}。PS5 は�
   "thanks_count_named": "サポーター {n} 人",
   "thanks_count_anonymous": "+匿名 {n} 人",
   "thanks_support_title": "PS5Upload を応援する",
+  "thanks_family": "ご支援は1つのアプリだけでなく、PhantomPtr のすべてのプロジェクトを支えています。だから、どのプロジェクトも同じみなさんに感謝を伝えています。",
   "thanks_wall_title": "感謝の壁",
   "thanks_listing_note": "お名前は Ko-fi で入力されたとおりに表示し、リリースごとに追加します。変更や削除をご希望の方は Discord でお知らせください。",
   "thanks_kofi_sub": "カードまたは PayPal、1 回でも毎月でも",

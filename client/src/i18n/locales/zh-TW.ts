@@ -9904,6 +9904,7 @@ helper_copies_failed_body: "仍是舊助手：{list}。PS5 每次重新啟動後
   "thanks_count_named": "{n} 位支持者",
   "thanks_count_anonymous": "+{n} 位匿名",
   "thanks_support_title": "支持 PS5Upload",
+  "thanks_family": "每一份支持都會幫助 PhantomPtr 的所有專案，而不只是某一個應用程式。因此，每個專案都感謝同樣的這些人。",
   "thanks_wall_title": "感謝牆",
   "thanks_listing_note": "名字依你在 Ko-fi 上填寫的顯示，名單隨每個版本增加。想改名或移除？在 Discord 上說一聲就好。",
   "thanks_kofi_sub": "信用卡或 PayPal，一次或每月",
