@@ -60,12 +60,14 @@ in the handshake, in approval and blocking, or in AVA1's message parsers are in
 scope. The helper also serves PS5Upload Minion on port 9180: to the PS5's own
 browser, and to other devices once **Allow other devices on the network** is on.
 
-The helper starts an **installer daemon on port 9115** so the engine can reach
-it across the LAN during an install. Unlike AVA1, that port is a **plaintext
-JSON line protocol with no code, token or per-device check**, and its approval
-and blocking are AVA1's, not its own. So on a network where the helper is
-reachable, any device can drive an install through it. A way to make it require
-a per-launch secret, or to carry installs over AVA1 instead, is in scope.
+The helper starts an **installer daemon on port 9115**, which the
+engine reaches across the LAN during an install. It is a plaintext JSON line
+protocol with no keys of its own. It follows the same choices as port 9120: the
+address of a blocked device is refused, and with **Ask before a new device can
+connect** on, only addresses of allowed devices get in. By default any device on
+the network can start an install through it, as through the helper. An address is
+not proof of identity, so someone who can take over an allowed device's address
+on your network gets past this check.
 
 **The engine.** The engine listens on every interface (`0.0.0.0:19113`), in the
 desktop app, in Docker and in the Android and iPhone apps, so the PS5 can fetch

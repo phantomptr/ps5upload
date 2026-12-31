@@ -547,9 +547,9 @@ pub fn reason_from_reply(reply: &Result<ic::InstallReply, String>) -> Option<Fai
     match reply {
         Ok(ic::InstallReply::Busy { .. }) => Some(FailReason::Busy),
         Ok(ic::InstallReply::SourceUnreadable) => Some(FailReason::SourceGone),
-        Ok(ic::InstallReply::BadPath) | Ok(ic::InstallReply::BadRequest) => {
-            Some(FailReason::BadRequest)
-        }
+        Ok(ic::InstallReply::BadPath)
+        | Ok(ic::InstallReply::BadRequest)
+        | Ok(ic::InstallReply::NotAllowed) => Some(FailReason::BadRequest),
         Ok(ic::InstallReply::LoopbackFailed) | Ok(ic::InstallReply::NotReady { .. }) => {
             Some(FailReason::NoBringup)
         }
@@ -3036,6 +3036,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             0,
             Some("the installer could not serve the package on the PS5".into()),
         ),
+        Ok(ic::InstallReply::NotAllowed) => (false, 0, Some(ic::NOT_ALLOWED_TEXT.into())),
         Ok(ic::InstallReply::Sony { code, hint }) => (false, *code, hint.clone()),
         Ok(ic::InstallReply::Unknown(s)) => (
             false,

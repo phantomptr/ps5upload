@@ -750,13 +750,11 @@ pub fn sevenz_plan_preview_with_progress(
     excludes: &[String],
     mut on_progress: impl FnMut(u64),
 ) -> Result<(u64, Vec<(String, u64)>)> {
-    let len = std::fs::metadata(archive_path)
-        .with_context(|| format!("stat 7z {}", archive_path.display()))?
-        .len();
     let mut src = std::io::BufReader::new(
         std::fs::File::open(archive_path)
             .with_context(|| format!("open 7z {}", archive_path.display()))?,
     );
+    let len = src.get_ref().metadata()?.len();
     ps5upload_archive::stream::guard_7z_header(&mut src, len)
         .with_context(|| format!("read 7z header {}", archive_path.display()))?;
     let pw = sevenz_rust2::Password::from("");

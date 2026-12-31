@@ -307,6 +307,9 @@ jobs:
   # fails that step, so nothing is compiled for it; create-release still needs every job.
   build-client:
     name: build-client-${{ matrix.platform }}-${{ matrix.arch }}
+    # The signing secrets' environment (RELEASING.md, "The release environment"): its rules hold for
+    # this job. A trial build has its own, which holds no secrets.
+    environment: ${{ inputs.trial && 'release-trial' || 'release' }}
     runs-on: ${{ matrix.os }}
     # The Intel macOS runner took ~33 min for v5.35/5.36 and ran past 45 on
     # v5.37.0, cancelling the whole release (create-release needs every build).
@@ -896,6 +899,9 @@ jobs:
     outputs:
       built: ${{ steps.built.outputs.built }}
     # Starts with build-payload and waits for its ELFs (see build-client).
+    # The signing secrets' environment (RELEASING.md, "The release environment"): its rules hold for
+    # this job. A trial build has its own, which holds no secrets.
+    environment: ${{ inputs.trial && 'release-trial' || 'release' }}
     runs-on: ubuntu-24.04
     # Above the payload wait (45, wait-for-artifact.mjs) plus the timed steps below (5 + 25)
     # and ~10 of setup, so neither a long runner queue nor a hang cancels the job.
@@ -1388,6 +1394,9 @@ jobs:
       - build-android
       - build-ios
       - virus-scan
+    # The signing secrets' environment (RELEASING.md, "The release environment"): its rules hold for
+    # this job. A trial build has its own, which holds no secrets.
+    environment: ${{ inputs.trial && 'release-trial' || 'release' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -1714,16 +1723,17 @@ jobs:
           echo "---latest.json---"
           cat release/latest.json
 
-      # latest.json.sig: only with it does the app believe a latest.json that comes from a mirror
-      # (scripts/release/mirror-sourceforge.sh). GitHub's own needs no signature, so a release
-      # without the key, or one that could not be signed, still comes out, with a warning.
+      # latest.json.sig: only with it does the app believe a latest.json, GitHub's as well as a
+      # mirror's (update_sources.rs). An unsigned release could never be installed by the app's own
+      # update, so without the key, or with one the app doesn't know, there is no release (#1442).
       # Nothing may change latest.json after this step.
-      - name: Sign latest.json for the mirrors
+      - name: Sign latest.json
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          node scripts/release/sign-manifest.mjs sign release/latest.json release/latest.json.sig \
-            || { rm -f release/latest.json.sig; echo "::warning::latest.json could not be signed: mirrors can't use this release"; }
+          set -euo pipefail
+          node scripts/release/sign-manifest.mjs sign release/latest.json release/latest.json.sig
+          REQUIRE_KEY=1 node scripts/release/sign-manifest.mjs verify release/latest.json release/latest.json.sig
 
       # The iOS source for AltStore / SideStore / Feather (#512): read from the .ipa, so it can
       # only describe what it links. `releases/latest/download/altstore.json` then always names

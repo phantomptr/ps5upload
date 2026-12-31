@@ -1109,6 +1109,21 @@ async fn loopback_guard(
 /// the console through the engine. Native/Tauri proxies and CLI clients do not
 /// send browser fetch metadata and remain supported.
 fn browser_origin_allows(origin: &str, host: &str) -> bool {
+    browser_origin_allows_with(origin, host, loopback_cross_origin_trusted())
+}
+
+/// Whether a browser request from one loopback origin to a *different* loopback
+/// port is trusted. Only the Vite dev server needs this (it serves the renderer
+/// on another localhost port), so it is on in debug builds only. In a release
+/// build it is off, so a page the engine relays from the PS5 — its Minion UI,
+/// served at another loopback port (`ps5_page_relay`) — cannot use its loopback
+/// origin to reach the unauthenticated engine API. An operator who genuinely
+/// needs cross-port loopback access can opt back in.
+fn loopback_cross_origin_trusted() -> bool {
+    cfg!(debug_assertions) || std::env::var("PS5UPLOAD_TRUST_LOOPBACK_ORIGIN").as_deref() == Ok("1")
+}
+
+fn browser_origin_allows_with(origin: &str, host: &str, trust_loopback_cross: bool) -> bool {
     let Some((origin_scheme, origin_rest)) = origin.split_once("://") else {
         return false;
     };
@@ -1139,9 +1154,11 @@ fn browser_origin_allows(origin: &str, host: &str) -> bool {
     // Tauri's renderer is intentionally cross-origin from its localhost
     // sidecar (`http://tauri.localhost` / `tauri://localhost`). Browsers do
     // not let arbitrary pages forge Origin, so this preserves the native app
-    // while foreign web origins remain denied. Vite uses loopback cross-port
-    // fetches during development and receives the same narrow exception.
-    tauri_renderer || (loopback_name(origin_authority) && loopback_name(host))
+    // while foreign web origins remain denied. The loopback cross-port branch
+    // (Vite dev) is gated by `trust_loopback_cross`: off in release, so a
+    // relayed PS5 page cannot turn its loopback origin into engine-API access.
+    tauri_renderer
+        || (trust_loopback_cross && loopback_name(origin_authority) && loopback_name(host))
 }
 
 /// `/api/collection/games/<id>/cover`, one id segment: the Collection's read-only cover image.
@@ -17115,6 +17132,33 @@ mod loopback_guard_tests {
         headers.insert("origin", "http://localhost:1420".parse().unwrap());
         headers.insert("sec-fetch-site", "cross-site".parse().unwrap());
         assert!(browser_request_allows(&headers, "/api/jobs"));
+    }
+
+    #[test]
+    fn loopback_cross_origin_denied_in_release() {
+        // A page the engine relays from the PS5 (its Minion UI on another loopback
+        // port, e.g. :9180) must not reach the engine API with its loopback origin.
+        let relayed = ("http://127.0.0.1:9180", "127.0.0.1:19113");
+        // Dev (Vite) keeps the exception; release does not.
+        assert!(browser_origin_allows_with(relayed.0, relayed.1, true));
+        assert!(!browser_origin_allows_with(relayed.0, relayed.1, false));
+        // Same-origin and the Tauri renderer are allowed regardless.
+        assert!(browser_origin_allows_with(
+            "http://127.0.0.1:19113",
+            "127.0.0.1:19113",
+            false
+        ));
+        assert!(browser_origin_allows_with(
+            "http://tauri.localhost",
+            "127.0.0.1:19113",
+            false
+        ));
+        // A foreign web origin is still denied either way.
+        assert!(!browser_origin_allows_with(
+            "https://evil.example",
+            "127.0.0.1:19113",
+            true
+        ));
     }
 
     #[test]

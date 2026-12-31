@@ -7,12 +7,15 @@
 //! bytes, and the file is checked against the same SHA-256. "No answer" is a connection that
 //! fails, breaks or stays silent. A 404 or a rate limit is an answer, and is reported as before.
 //!
+//! GitHub's `latest.json` counts only with that signature too (#1442): whoever can change a release's
+//! files could otherwise change the manifest and its SHA-256 along with them.
+//!
 //! With github.com answering nobody else is asked. The API allows 60 requests an hour per
 //! address: a check spends at most two, a download at most two more.
 //!
 //! A mirror ([`MIRRORS`]) holds copies of the release files. It is asked when neither of GitHub's
 //! addresses answers, or first when the person chose it in Settings. What a mirror says is
-//! believed only when we signed it: its `latest.json` counts only with an Ed25519 signature over
+//! believed only when we signed it, like GitHub's: its `latest.json` counts only with an Ed25519 signature over
 //! its exact bytes (`latest.json.sig`, made by publish.yml) by one of [`PUBLIC_KEYS`]. Without a
 //! key in that list there are no mirrors at all. The files' SHA-256 come from that manifest, and
 //! its URLs stay GitHub's: they are what a check offers and `update_download` accepts, so nothing
@@ -61,6 +64,8 @@ const USER_AGENT: &str = "ps5upload-updater";
 
 /// The name of a release's update manifest among its files.
 const MANIFEST: &str = "latest.json";
+/// Its signature, beside it in the same release.
+const SIGNATURE: &str = "latest.json.sig";
 
 /// A release list or one release, with notes and file list: tens of KiB each.
 const RELEASE_MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -293,6 +298,11 @@ pub(crate) struct Release {
     assets: Vec<Asset>,
 }
 
+#[derive(serde::Deserialize)]
+struct Version {
+    version: String,
+}
+
 /// A request to the API for one of its JSON answers.
 pub(crate) fn api_json(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
     client
@@ -483,11 +493,13 @@ pub(crate) async fn newest_manifest(
     let chosen = sources.chosen(choice);
     let client = manifest_client(Default::default())?;
     let ask_github = async {
-        if prerelease {
+        let manifest = if prerelease {
             prerelease_manifest(&client, github, max, log).await
         } else {
             stable_manifest(&client, github, max, log).await
-        }
+        }?;
+        check_signature(&client, sources, &manifest, log).await?;
+        Ok(manifest)
     };
     let ask_chosen = async {
         match chosen {
@@ -528,6 +540,43 @@ pub(crate) async fn newest_manifest(
         }
     }
     Err(why)
+}
+
+/// Whether GitHub's `manifest` is signed, by the signature in the release it is for. That release is
+/// named by the manifest's own version, not "latest": a release promoted between the two requests
+/// would otherwise give the signature of another manifest. A manifest that names a wrong version
+/// finds no signature that fits it.
+async fn check_signature(
+    client: &reqwest::Client,
+    sources: &Sources,
+    manifest: &[u8],
+    log: Log<'_>,
+) -> Result<(), Miss> {
+    if sources.keys.is_empty() {
+        return Ok(());
+    }
+    let github = &sources.github;
+    let refuse = |why: &str| {
+        log(&format!("GitHub's latest.json not used: {why}"));
+        Miss::Answer(super::updates::unsigned_manifest(why))
+    };
+    let version = read_json::<Version>(manifest)?.version;
+    let url = format!("{}/releases/download/v{version}/{SIGNATURE}", github.web);
+    let Some((tag, name)) = github.release_file(&url) else {
+        return Err(refuse("its version is not one"));
+    };
+    let usual = body_of(client.get(&url), 1024);
+    let other = async {
+        let url = asset_address(client, github, tag, name).await?;
+        body_of(api_file(client, &url), 1024).await
+    };
+    match either_address(github, usual, other, log).await {
+        Ok(signature) if signed(sources.keys, manifest, &signature) => Ok(()),
+        Ok(_) => Err(refuse("its signature is not ours")),
+        // Unreachable is not unsigned: the mirrors may still answer.
+        Err(miss @ Miss::Silent(_)) => Err(miss),
+        Err(Miss::Answer(why)) => Err(refuse(&format!("no signature: {why}"))),
+    }
 }
 
 /// A mirror's `latest.json`, when it has one with a good signature.
@@ -733,18 +782,20 @@ mod tests {
             let release = format!(
                 r#"{{"tag_name":"v9.9.9","draft":false,"assets":[
                     {{"id":1,"name":"latest.json","browser_download_url":"x"}},
-                    {{"id":2,"name":"{NAME}","browser_download_url":"x"}}]}}"#
+                    {{"id":2,"name":"{NAME}","browser_download_url":"x"}},
+                    {{"id":3,"name":"latest.json.sig","browser_download_url":"x"}}]}}"#
             );
             Some(match path {
                 "/releases/latest" | "/releases/tags/v9.9.9" => {
                     reply("200 OK", "", release.as_bytes())
                 }
-                "/releases/assets/1" | "/releases/assets/2" => {
+                "/releases/assets/1" | "/releases/assets/2" | "/releases/assets/3" => {
                     assert!(headers.contains("accept: application/octet-stream"));
                     reply("302 Found", &format!("Location: /files/{path}\r\n"), b"")
                 }
                 "/files//releases/assets/1" => file(LATEST, start),
                 "/files//releases/assets/2" => file(FILE, start),
+                "/files//releases/assets/3" => file(&signature_of(LATEST), start),
                 _ => reply("404 Not Found", "", b""),
             })
         }))
@@ -1056,6 +1107,67 @@ mod tests {
         }
     }
 
+    /// A github.com that offers `manifest`, with `signature` in release 9.9.9 (`None`: a 404).
+    fn github_with(manifest: &'static [u8], signature: Option<Vec<u8>>) -> String {
+        serve(Box::new(move |path, start, _| {
+            Some(match path {
+                "/releases/latest/download/latest.json" => file(manifest, start),
+                "/releases/download/v9.9.9/latest.json.sig" => match &signature {
+                    Some(s) => file(s, start),
+                    None => reply("404 Not Found", "", b""),
+                },
+                _ => reply("404 Not Found", "", b""),
+            })
+        }))
+        .0
+    }
+
+    #[tokio::test]
+    async fn githubs_manifest_counts_only_when_we_signed_it() {
+        const FORGED: &[u8] = br#"{"version":"9.9.9","platforms":{}}"#;
+        const OLD_SIGNED: &[u8] = br#"{"version":"9.9.8"}"#;
+        const NO_VERSION: &[u8] = br#"{"version":"../../../x"}"#;
+        let good = || Some(signature_of(LATEST));
+        for (manifest, signature, fine) in [
+            (LATEST, good(), true),
+            // Another manifest under a release's own signature, none, and one that is no signature.
+            (FORGED, good(), false),
+            (LATEST, None, false),
+            (LATEST, Some(b"AAAA".to_vec()), false),
+            // It names a release that has no signature, or none that could be one.
+            (OLD_SIGNED, good(), false),
+            (NO_VERSION, good(), false),
+        ] {
+            let sources = with_mirror(
+                GitHub::at(&github_with(manifest, signature), &nobody()),
+                &nobody(),
+            );
+            let got = check_from(&sources, None).await;
+            match got {
+                Ok(found) => assert!(fine && found == (LATEST.to_vec(), GITHUB)),
+                Err(e) => assert!(!fine && e.contains("update_bad_manifest"), "{e}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_signature_comes_from_the_other_address_too() {
+        let (api, _) = serve(Box::new(|path, _, _| {
+            let release = br#"{"tag_name":"v9.9.9","assets":[
+                {"id":1,"name":"latest.json","browser_download_url":"x"},
+                {"id":3,"name":"latest.json.sig","browser_download_url":"x"}]}"#;
+            Some(match path {
+                "/releases/latest" | "/releases/tags/v9.9.9" => reply("200 OK", "", release),
+                "/releases/assets/1" => reply("200 OK", "", LATEST),
+                "/releases/assets/3" => reply("200 OK", "", &signature_of(LATEST)),
+                _ => reply("404 Not Found", "", b""),
+            })
+        }));
+        let sources = with_mirror(impatient(&nobody(), &api), &nobody());
+        let found = check_from(&sources, None).await.unwrap();
+        assert_eq!(found, (LATEST.to_vec(), GITHUB));
+    }
+
     #[test]
     fn only_this_projects_release_files_have_another_address() {
         let g = &sources().github;
@@ -1163,10 +1275,11 @@ mod tests {
     #[tokio::test]
     async fn a_chosen_mirror_goes_first_and_anything_else_said_is_automatic() {
         let (web, web_seen) = serve(Box::new(|path, start, _| {
-            Some(file(
-                if path.ends_with(".zip") { FILE } else { LATEST },
-                start,
-            ))
+            Some(match path {
+                p if p.ends_with(".zip") => file(FILE, start),
+                p if p.ends_with(".sig") => file(&signature_of(LATEST), start),
+                _ => file(LATEST, start),
+            })
         }));
         let (mirror, mirror_seen) = good_mirror();
         let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
@@ -1178,7 +1291,10 @@ mod tests {
         // GitHub was asked for its version, not for the file.
         assert_eq!(
             paths(&web_seen),
-            ["/releases/latest/download/latest.json".to_string()]
+            [
+                "/releases/latest/download/latest.json",
+                "/releases/download/v9.9.9/latest.json.sig"
+            ]
         );
         // A page can only name a mirror of ours, not bring one.
         paths(&mirror_seen);
@@ -1211,7 +1327,11 @@ mod tests {
             (OLD, "sourceforge", LATEST),
             (b"no manifest at all".as_slice(), "sourceforge", LATEST),
         ] {
-            let (web, _) = serve(Box::new(move |_, start, _| Some(file(github_has, start))));
+            let (web, _) = serve(Box::new(move |path, start, _| {
+                let signed = path.ends_with(".sig");
+                let signature = signature_of(github_has);
+                Some(file(if signed { &signature } else { github_has }, start))
+            }));
             let sources = with_mirror(GitHub::at(&web, &nobody()), &mirror);
             let found = check_from(&sources, chosen).await.unwrap();
             assert_eq!(found, (manifest.to_vec(), source));

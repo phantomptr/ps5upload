@@ -2050,6 +2050,17 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/installer/jobs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-guard-selftest
 	@echo "✓ installer accept loops back off, stop waits for installs, init bound is monotonic"
+	@echo "Running installer peer gate self-test (host build)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/installer -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-installer-peer-selftest \
+		$(PAYLOAD_DIR)/tests/installer_peer_selftest.c \
+		$(PAYLOAD_DIR)/installer/peer_gate.c \
+		$(PAYLOAD_DIR)/src/mesh.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-peer-selftest
+	@echo "✓ the installer's port follows the owner's block and ask-first choices (#1440)"
 	@echo "Running param.json SDK-rewrite self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-param-selftest \
 		$(PAYLOAD_DIR)/tests/sdk_param_selftest.c
