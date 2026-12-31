@@ -167,9 +167,69 @@ static void release_writes_locked(void) {
            burst ? ", and more were lost in a burst" : "");
 }
 
-/* The drive follows the phase. Caller holds g_mu. */
+/* The system's own word that the console is going to rest, off or into a restart, about 22 s before it
+ * suspends (pp_flags_awake; FW 14.42). Every other sign comes later or not at all when the rest is asked
+ * for in the PS5's own menu: there the lines about ended connections went to the drive (#1454). */
+static atomic_int g_announced;
+static int g_flags_armed;     /* under g_mu: the flags have said "awake" since the start or the last expiry */
+static int64_t g_announced_s; /* under g_mu: monotonic second of the announcement */
+
+#ifdef __PROSPERO__
+int sceKernelOpenEventFlag(intptr_t *ef, const char *name);
+int sceKernelPollEventFlag(intptr_t ef, uint64_t bits, uint32_t mode, uint64_t *out);
+#define ANNOUNCED_MAX_S PP_ANNOUNCED_MAX_S
+#define EVF_ANY_BIT 2u
+#define EVF_NO_BIT_SET 0x80020010u /* a poll of a flag that is 0 */
+
+/* Read-only: never set or cleared. 1 when both could be read. Caller holds g_mu. */
+static int pp_read_flags(uint64_t *info, uint64_t *status) {
+    static intptr_t ef_info, ef_status;
+    static int opened; /* 1: yes, -1: this firmware has no such flags */
+    if (opened == 0)
+        opened = sceKernelOpenEventFlag(&ef_info, "SceSystemStateMgrInfo") == 0 &&
+                         sceKernelOpenEventFlag(&ef_status, "SceSystemStateMgrStatus") == 0
+                     ? 1
+                     : -1;
+    if (opened < 0) return 0;
+    *info = *status = 0;
+    if (sceKernelPollEventFlag(ef_info, ~0ULL, EVF_ANY_BIT, info) != 0) return 0;
+    int rc = sceKernelPollEventFlag(ef_status, ~0ULL, EVF_ANY_BIT, status);
+    if ((uint32_t)rc == EVF_NO_BIT_SET) *status = 0;
+    return rc == 0 || (uint32_t)rc == EVF_NO_BIT_SET;
+}
+#else
+/* The host self-test's. */
+extern int64_t g_test_announced_max_s;
+#define ANNOUNCED_MAX_S g_test_announced_max_s
+int pp_read_flags(uint64_t *info, uint64_t *status);
+#endif
+
+/* Caller holds g_mu. */
+static void look_at_flags_locked(void) {
+    uint64_t info = 0, status = 0;
+    int ok = pp_read_flags(&info, &status);
+    if (ok && pp_flags_awake(info, status)) {
+        g_flags_armed = 1;
+        atomic_store(&g_announced, 0); /* a rest that was called off: the next poll writes the lines */
+    } else if (atomic_load(&g_announced)) {
+        /* Flags that stick, can no longer be read, or mean something else on another firmware must not
+         * hold the log for good. */
+        if (mono_s() - g_announced_s < ANNOUNCED_MAX_S) return;
+        atomic_store(&g_announced, 0);
+        g_flags_armed = 0;
+    } else if (ok && g_flags_armed) {
+        g_announced_s = mono_s();
+        /* The last line on the drive before the rest, while the drive still takes it. */
+        pp_log(1, "the PS5 says it is going down (info %u, status 0x%llx)", (unsigned)(info & 0xffff),
+               (unsigned long long)status);
+        atomic_store(&g_announced, 1);
+        hold_writes_locked();
+    }
+}
+
+/* The drive follows the phase, and the system's announcement before it. Caller holds g_mu. */
 static void apply_writes_locked(void) {
-    if (g_pp.phase == PP_NORMAL) release_writes_locked();
+    if (g_pp.phase == PP_NORMAL && !atomic_load(&g_announced)) release_writes_locked();
     else hold_writes_locked();
     rest_log_drain();
 }
@@ -446,9 +506,9 @@ static int gap_quiet(void) {
 
 /* Never waits: whoever has the lock is a poll or a power request, and those decide it themselves. */
 void power_phase_look(void) {
-    if (atomic_load(&g_no_writes) || !gap_quiet()) return;
     if (pthread_mutex_trylock(&g_mu) != 0) return;
-    if (gap_quiet()) hold_writes_locked(); /* a poll may have run in between */
+    look_at_flags_locked();
+    if (!atomic_load(&g_no_writes) && gap_quiet()) hold_writes_locked();
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -462,7 +522,9 @@ void power_phase_connection_lost(void) {
     pthread_mutex_unlock(&g_mu);
 }
 
-int power_phase_quiet(void) { return atomic_load(&g_phase) != PP_NORMAL || gap_quiet(); }
+int power_phase_quiet(void) {
+    return atomic_load(&g_phase) != PP_NORMAL || atomic_load(&g_announced) || gap_quiet();
+}
 
 int power_phase_falling_asleep(void) {
     long long asked = atomic_load(&g_asked_s);
