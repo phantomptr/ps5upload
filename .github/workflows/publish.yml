@@ -887,7 +887,7 @@ jobs:
   # table (CARGO_PROFILE_RELEASE_STRIP), which took ~24 MB off arm64; Gradle
   # can't strip it (no ndkVersion in the generated project) and debug builds
   # from `make run-android` keep their symbols.
-  # Signing uses the ANDROID_KEYSTORE_* repo secrets (stable signature →
+  # Signing uses the ANDROID_KEYSTORE_* secrets of the release environment (stable signature →
   # seamless updates). Without them the sign step fails and the release
   # ships no APK: one signed with a throwaway key could not update the
   # app people already have.
