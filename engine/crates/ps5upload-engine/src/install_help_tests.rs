@@ -15,6 +15,7 @@ fn conn(id: &str, protocol: Protocol, host: &str, port: u16, share: &str) -> Con
         from_root: false,
         host_key: None,
         insecure_tls: false,
+        user_agent: None,
     }
 }
 

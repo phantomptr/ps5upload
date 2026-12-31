@@ -137,6 +137,7 @@ int smb_share_to_line(const smb_share_t *s, const uint8_t key[32], char *out, si
         sj_kv_str(&b, 1, "base", s->base);
         sj_fmt(&b, ",\"from_root\":%s", s->from_root ? "true" : "false");
         sj_kv_str(&b, 1, "host_key", s->host_key);
+        if (smbd_user_agent_emit(s->proto, s->user_agent)) sj_kv_str(&b, 1, "user_agent", s->user_agent);
     }
     if ((s->password[0] && seal_field(&b, "secret", s->password, key) != 0) ||
         (s->ssh_key[0] && !strcmp(s->proto, "sftp") && seal_field(&b, "key_secret", s->ssh_key, key) != 0)) {
@@ -159,6 +160,10 @@ int smb_share_from_line(const char *line, size_t n, const uint8_t key[32], smb_s
     if (sj_str(line, n, "id", s->id, sizeof s->id) != 1 || strlen(s->id) != SMB_ID_LEN) return -1;
     if (sj_str(line, n, "host", s->host, sizeof s->host) != 1) return -1;
     if (sj_str(line, n, "proto", s->proto, sizeof s->proto) < 0) return -1;
+    /* Old lines lack the field. Other protocols ignore it even when a hand-edited line carries it. */
+    if (smbd_user_agent_proto(s->proto) &&
+        smbd_user_agent_from_json(line, n, "user_agent", s->user_agent, sizeof s->user_agent) < 0)
+        return -1;
     {
         int sr = sj_str(line, n, "share", s->share, sizeof s->share);
         if (sr < 0 || (smb_share_is_smb(s) && sr != 1)) return -1; /* a share is SMB's */
@@ -214,14 +219,18 @@ static int host_key_ok(const char *k) {
 
 int smb_share_check(smb_share_t *s, const char **why) {
     char norm[sizeof s->start_path], bnorm[sizeof s->base];
+    char ua[sizeof s->user_agent];
     const char *w = NULL;
     int smb = smb_share_is_smb(s);
+    ua[0] = '\0';
     if (!smb_proto_port(s->proto)) w = "bad_proto";
     else if (!smbp_host_ok(s->host)) w = "bad_host";
     else if (smb && !smbp_share_ok(s->share)) w = "bad_share";
     else if (!text_ok(s->name, SMB_NAME_MAX)) w = "bad_name";
     else if (!text_ok(s->user, SMB_FIELD_MAX) || (smb && (strchr(s->user, '\\') || strchr(s->user, '/')))) w = "bad_user";
     else if (smb && (!text_ok(s->domain, SMB_FIELD_MAX) || strchr(s->domain, '\\') || strchr(s->domain, '/'))) w = "bad_domain";
+    else if (smbd_user_agent_for_proto(s->proto, s->user_agent, ua, sizeof ua) != 0)
+        w = "bad_user_agent";
     else if (smbp_rel_normalize(s->start_path, norm, sizeof norm) != 0) w = "bad_path";
     else if (!smb && smbp_rel_normalize(s->base, bnorm, sizeof bnorm) != 0) w = "bad_base";
     else if (!host_key_ok(s->host_key)) w = "bad_host_key";
@@ -231,6 +240,7 @@ int smb_share_check(smb_share_t *s, const char **why) {
         return -1;
     }
     memcpy(s->start_path, norm, sizeof norm);
+    memcpy(s->user_agent, ua, sizeof ua); /* canonical trimmed value; always "" outside WebDAV */
     if (smb) {
         snprintf(s->proto, sizeof s->proto, "smb");
         s->base[0] = '\0';

@@ -44,6 +44,8 @@ export interface SmbShare {
   from_root?: boolean;
   /** FTPS / WebDAV over https: the certificate fingerprint accepted; SFTP: the server's key ("SHA256:…"), "" none. */
   host_key?: string;
+  /** WebDAV: the saved User-Agent ("" or absent = the helper's default ps5upload; older helpers omit it). */
+  user_agent?: string;
   has_password: boolean;
   /** SFTP: a private key is saved for it (the key itself never comes back). */
   has_key?: boolean;
@@ -251,6 +253,8 @@ export interface ShareForm {
   host_key?: string;
   /** SFTP: a private key's text (left out when editing: the saved one stays). */
   ssh_key?: string;
+  /** WebDAV only: the trimmed User-Agent to send; "" clears it back to the default (ps5upload). */
+  user_agent?: string;
   /** SFTP: forget the saved key. */
   drop_key?: boolean;
 }
@@ -671,6 +675,8 @@ export function smbErrorText(err: unknown): string | null {
       return t("cw_files_net_err_tls");
     case "bad_proto":
       return t("cw_files_net_err_bad_proto");
+    case "bad_user_agent":
+      return t("cw_files_net_err_bad_user_agent");
     default:
       return null;
   }

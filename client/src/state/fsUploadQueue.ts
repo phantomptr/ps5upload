@@ -177,8 +177,24 @@ function settleSendNow(host: string) {
 /** Pause the console's running copy: it stops the way Stop does (what landed stays), and
  *  what is left of it waits as a paused pick while the line goes on. */
 export function pauseFsUpload(host: string, deps: FsUploadDeps, why: "user" | "sendNow" = "user") {
-  if (!fsUploadForHost(useFsUploadStore.getState(), host).active) return;
-  pausing.set(hostOf(host), why);
+  const cur = fsUploadForHost(useFsUploadStore.getState(), host);
+  if (!cur.active) return;
+  const key = hostOf(host);
+  if (cur.cancelRequested) {
+    // Already ending, as the person asked or for a Send now: another Send now changes nothing
+    // about how (it would make a cancelled copy one that carries on by itself). Their Pause does.
+    if (why === "user" && pausing.has(key)) pausing.set(key, "user");
+    return;
+  }
+  pausing.set(key, why);
+  cancelFsUpload(host, deps);
+}
+
+/** Cancel by the person: the line is held, and a copy a Send now was just pausing is cancelled
+ *  too, not carried on later. */
+export function stopFsUpload(host: string, deps: FsUploadDeps) {
+  pauseFsUploadQueue(host);
+  pausing.delete(hostOf(host));
   cancelFsUpload(host, deps);
 }
 
@@ -265,6 +281,8 @@ export async function drainFsUploadQueue(host: string, deps: FsUploadDeps): Prom
           }
           patch(host, { paused: true });
           settleSendNow(host);
+          // The line is held, but a pick sent now while this copy was ending still goes.
+          if (pick(fsUploadQueueFor(host), true)) continue;
           break;
         }
         settleSendNow(host);

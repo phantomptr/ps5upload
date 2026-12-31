@@ -19,7 +19,7 @@ import { useTr, type Translator } from "../state/lang";
 import { useBetaFeaturesStore } from "../state/betaFeatures";
 import { isTauriEnv } from "../lib/tauriEnv";
 import {
-  FIXED_NAV_ITEMS,
+  UNSECTIONED_NAV_ITEMS,
   isPinnableNav,
   MAX_PINNED,
   NAV_ITEMS,
@@ -105,7 +105,7 @@ interface Command {
 }
 
 /**
- * The palette's screens: Home, Play and Bug report, then the user's pinned screens in pin order,
+ * The palette's screens: the ones outside the sections (Home, Play, …), then the user's pinned screens in pin order,
  * then the rest in sidebar order (same visibility rules as the sidebar).
  */
 export function paletteScreens(
@@ -115,7 +115,7 @@ export function paletteScreens(
   const shown = (i: NavItem) =>
     navItemOffered(i, { inBrowser: where.inBrowser, macOrLinux: where.macOrLinux }) &&
     navItemVisible(i, where.betaEnabled);
-  return [...FIXED_NAV_ITEMS, ...pinnedFirst(NAV_ITEMS, pinned)].filter(shown);
+  return [...UNSECTIONED_NAV_ITEMS, ...pinnedFirst(NAV_ITEMS, pinned)].filter(shown);
 }
 
 /**

@@ -8,6 +8,7 @@ import StatusBar from "./StatusBar";
 import SessionBanner from "./SessionBanner";
 import RemotePlayBanner from "./RemotePlayBanner";
 import EngineDownBanner from "./EngineDownBanner";
+import DataFolderBanner from "./DataFolderBanner";
 import MovedConsoleBanner from "./MovedConsoleBanner";
 import { useMovedConsoleWatch } from "../state/movedConsole";
 import LinkDropBanner from "./LinkDropBanner";
@@ -86,6 +87,7 @@ import { powerTick } from "../api/ps5";
 import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
 import { startSaveBackupWatch } from "../state/saveBackupRuns";
+import { startArchiveLinksWatch } from "../state/archiveLinks";
 import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
@@ -160,7 +162,7 @@ import {
 } from "../state/consoleSettings";
 import { ensurePayloadCurrent, lastEnsureOutcome } from "../lib/ensurePayloadCurrent";
 import { loaderOpenSince, noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
-import { clearHelperSend } from "../state/helperSend";
+import { clearHelperSend, noteHelperAnswer } from "../state/helperSend";
 import { isHelperStopped, noteHelperAnswering } from "../state/helperStopped";
 import { helperSendUnsettled } from "../lib/helperSendGate";
 import { startAutoUpdateLoop } from "../state/helperAutoUpdate";
@@ -561,7 +563,9 @@ function useStatusPolling() {
         delete transferProgressRef.current[key];
       }
       try {
+        const askedAt = Date.now();
         const s = await payloadCheck(probedHost);
+        noteHelperAnswer(probedHost, s, askedAt);
         if (cancelled) return "blind";
         const prev =
           useConnectionStore.getState().runtimeByHost[key] ??
@@ -1884,6 +1888,8 @@ export default function AppShell() {
     const stopSaveBackupSync = startSaveBackupSync();
     // The save backups the engine runs, whoever started them, in the activity indicator (#1412).
     const stopSaveBackupWatch = startSaveBackupWatch();
+    // The lists of download links the engine works through, in the same place (#1430, #1432).
+    const stopArchiveLinksWatch = startArchiveLinksWatch();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).
     const stopPayloadUpdateNotices = startPayloadUpdateNotices();
     // Subscribe-once: cross-store accumulator that credits running
@@ -1910,6 +1916,7 @@ export default function AppShell() {
       stopMeshShare();
       stopSaveBackupSync();
       stopSaveBackupWatch();
+      stopArchiveLinksWatch();
       stopPayloadUpdateNotices();
     };
   }, []);
@@ -2002,6 +2009,7 @@ export default function AppShell() {
         <MovedConsoleBanner />
         <LinkDropBanner />
         <EngineDownBanner />
+        <DataFolderBanner />
         <AndroidLocalNetworkBanner />
         <AndroidStorageAccessBanner />
         <TvModeReturnBar />

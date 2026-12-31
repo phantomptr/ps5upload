@@ -52,6 +52,10 @@ pub enum RemotePkg {
     /// was once put down to the host; on FW 13.60 it was the installer
     /// daemon's own call (fixed in daemon 1.3.9). On every platform.
     Console(ConsoleFile),
+    /// A package stored in an archive on this computer, read where it lies there.
+    InArchive(crate::archive_slices::Slices),
+    /// A package on another PS5 than the one that installs it (#1439).
+    OtherConsole(Arc<crate::install::other_console::ConsolePkg>),
     /// Another source read with a new name over it (Name on the PS5 for a package on a saved
     /// server, #1170): the file there is not changed.
     Renamed {
@@ -66,11 +70,34 @@ impl RemotePkg {
             RemotePkg::Http(r) => r.read_range(start, end),
             RemotePkg::Remote(r) => r.read_range(start, end),
             RemotePkg::Console(c) => c.read_range(start, end),
+            RemotePkg::InArchive(s) => s.read_range(start, end),
+            RemotePkg::OtherConsole(c) => c.read_range(start, end),
             RemotePkg::Renamed { inner, patches } => {
                 let mut bytes = inner.read_range(start, end)?;
                 ps5upload_fpkg::pkg_name::overlay(&mut bytes, start, patches);
                 Ok(bytes)
             }
+        }
+    }
+
+    /// [`Self::read_range`] for a caller that reads one range after another (a response body, a
+    /// megabyte at a time): a package that lies in an archive keeps the volume it read last open
+    /// in `open`, as a package on this computer keeps its part file
+    /// ([`read_split_range_keeping`]). Every other source has no file here to keep.
+    pub fn read_range_keeping(
+        &self,
+        start: u64,
+        end: u64,
+        open: &mut Option<(usize, std::fs::File)>,
+    ) -> std::io::Result<Vec<u8>> {
+        match self {
+            RemotePkg::InArchive(s) => s.read_range_keeping(start, end, open),
+            RemotePkg::Renamed { inner, patches } => {
+                let mut bytes = inner.read_range_keeping(start, end, open)?;
+                ps5upload_fpkg::pkg_name::overlay(&mut bytes, start, patches);
+                Ok(bytes)
+            }
+            _ => self.read_range(start, end),
         }
     }
 
@@ -124,12 +151,15 @@ impl RemotePkg {
         }
     }
 
-    /// The install was stopped: give up what is being fetched from a link. Without this the
-    /// body in flight and the windows read ahead went on fetching after the stop, for as long
-    /// as the host kept answering 429/503 (each has its own clone of the source).
+    /// The install was stopped: give up what is being fetched from a link, or waited for on
+    /// another PS5. Without this the body in flight and the windows read ahead went on fetching
+    /// after the stop, for as long as the host kept answering 429/503 (each has its own clone of
+    /// the source).
     pub fn stop(&self) {
-        if let RemotePkg::Http(r) = self {
-            r.stop();
+        match self {
+            RemotePkg::Http(r) => r.stop(),
+            RemotePkg::OtherConsole(c) => c.stop(),
+            _ => {}
         }
     }
 
@@ -147,12 +177,17 @@ impl RemotePkg {
         }
     }
 
-    /// Fetch ahead of the console. Only the HTTP source needs it: its window
-    /// cache is what lets the origin run ahead of the console. An SMB read on
-    /// a LAN share answers well inside the console's own pacing.
+    /// Fetch ahead of the console. Only the sources with windows need it (a
+    /// link, another PS5): their cache is what lets them run ahead of the
+    /// console. An SMB read on a LAN share answers well inside the console's
+    /// own pacing.
     pub fn prefetch_after(this: &Arc<Self>, offset: u64) {
-        if let RemotePkg::Http(r) = &**this {
-            crate::remote_pkg::RemoteSource::prefetch_after(r, offset);
+        match &**this {
+            RemotePkg::Http(r) => crate::remote_pkg::RemoteSource::prefetch_after(r, offset),
+            RemotePkg::OtherConsole(c) => {
+                crate::install::other_console::ConsolePkg::prefetch_after(c, offset)
+            }
+            _ => {}
         }
     }
 }
@@ -2217,8 +2252,9 @@ pub struct InstallStartRequest {
     /// Set by `link_create_handler`, never by a request body.
     #[serde(skip)]
     pub link_only: bool,
-    /// A package on a saved server the install job has opened already, with the `remote://`
-    /// path it was opened from: served from as it is. Never from a request body.
+    /// A package on a saved server or another PS5 the install job has opened already, with the
+    /// `remote://` or `ps5://` path it was opened from: served from as it is. Never from a
+    /// request body.
     #[serde(skip)]
     pub opened_remote: Option<(String, OpenedRemote)>,
 }
@@ -4106,6 +4142,31 @@ pub(crate) type OpenedRemote = (
 pub(crate) const NO_PACKAGE_HEADER: &str =
     "that file does not look like a PS4/PS5 package (no readable PKG header)";
 
+/// The file at `remote_path`, and its size: on a saved server, or in an archive on this computer.
+async fn open_at(remote_path: &str) -> Result<(RemotePkg, u64), String> {
+    if let Some((archive, entry)) = crate::archive_slices::parse_remote(remote_path) {
+        let found =
+            tokio::task::spawn_blocking(move || crate::archive_slices::find(&archive, &entry));
+        let s = found
+            .await
+            .ok()
+            .flatten()
+            .ok_or("the package can't be read in its archive any more")?;
+        let size = s.size();
+        return Ok((RemotePkg::InArchive(s), size));
+    }
+    let source = open_on_server(remote_path).await?;
+    let size = source.total_size();
+    // Server host only; the path can name a user's folders.
+    crate::log_at!(
+        Info,
+        "install",
+        "remote install: host={} bytes={size}",
+        source.host()
+    );
+    Ok((RemotePkg::Remote(source), size))
+}
+
 async fn open_on_server(
     remote_path: &str,
 ) -> Result<crate::remote::range::RemoteRangeSource, String> {
@@ -4123,10 +4184,9 @@ async fn open_on_server(
 /// Whether the file on a saved server that [`open_remote_package`] found no header in is a
 /// package that is not whole yet.
 pub(crate) async fn remote_unfinished(remote_path: &str) -> Option<ps5upload_pkg::Unfinished> {
-    let source = open_on_server(remote_path).await.ok()?;
-    let size = source.total_size();
+    let (source, size) = open_at(remote_path).await.ok()?;
     tokio::task::spawn_blocking(move || {
-        let mut f = RemotePkgReader::new(Arc::new(RemotePkg::Remote(source)), size);
+        let mut f = RemotePkgReader::new(Arc::new(source), size);
         ps5upload_pkg::unfinished_from(&mut f, size, size)
     })
     .await
@@ -4136,17 +4196,8 @@ pub(crate) async fn remote_unfinished(remote_path: &str) -> Option<ps5upload_pkg
 
 /// Open a package on a saved server and read its header through ranges.
 pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemote, String> {
-    let source = open_on_server(remote_path).await?;
-    let total_size = source.total_size();
-    // Server host only; the path can name a user's folders.
-    crate::log_at!(
-        Info,
-        "install",
-        "remote install: host={} bytes={}",
-        source.host(),
-        total_size
-    );
-    let remote = Arc::new(RemotePkg::Remote(source));
+    let (source, total_size) = open_at(remote_path).await?;
+    let remote = Arc::new(source);
     let probe = Arc::clone(&remote);
     let (head, fingerprint) = tokio::task::spawn_blocking(move || {
         let read_at = |offset: u64, len: u64| -> Option<Vec<u8>> {
@@ -4163,12 +4214,16 @@ pub(crate) async fn open_remote_package(remote_path: &str) -> Result<OpenedRemot
     })
     .await
     .map_err(|e| format!("remote package probe task panicked/cancelled: {e}"))??;
-    let name = remote_path
-        .rsplit('/')
-        .next()
-        .unwrap_or(remote_path)
-        .to_string();
+    let in_archive = crate::archive_slices::parse_remote(remote_path).map(|(_, entry)| entry);
+    let name = in_archive.as_deref().unwrap_or(remote_path);
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name).to_string();
     Ok((remote, total_size, head, fingerprint, name))
+}
+
+/// The package at `path`, when the install job has opened it already.
+fn opened_at(req: &InstallStartRequest, path: &str) -> Option<OpenedRemote> {
+    let (at, opened) = req.opened_remote.as_ref()?;
+    (at == path).then(|| opened.clone())
 }
 
 /// Resolve an install that streams from a package on a saved server.
@@ -4181,12 +4236,8 @@ async fn resolve_remote_fs_source(
     }
     // The install job opened it already, to read its header: the same open handle and
     // fingerprint serve the console, rather than a second sign-in, open and sampled read.
-    let opened = match req
-        .opened_remote
-        .as_ref()
-        .filter(|(path, _)| path == remote_path)
-    {
-        Some((_, o)) => o.clone(),
+    let opened = match opened_at(req, remote_path) {
+        Some(o) => o,
         None => open_remote_package(remote_path).await?,
     };
     let (remote, total_size, head, fingerprint, name) = opened;
@@ -4194,11 +4245,16 @@ async fn resolve_remote_fs_source(
     Ok((vec![], vec![], total_size, metadata, Some(remote)))
 }
 
-/// A package already on the console, to be served back to it from here.
+/// A package already on the console, to be served back to it from here; or one on another PS5,
+/// which the install job has opened.
 async fn resolve_console_source(
     url: &str,
     req: &InstallStartRequest,
 ) -> Result<ResolvedSource, String> {
+    if let Some((remote, size, head, fingerprint, name)) = opened_at(req, url) {
+        let metadata = streamed_metadata(req, head, fingerprint, size, &name);
+        return Ok((vec![], vec![], size, metadata, Some(remote)));
+    }
     let (host, path) = console_path_url(url)
         .ok_or_else(|| format!("{url} is not a ps5://<console>/<path> location"))?;
     let mgmt = crate::console_addr(&host);
@@ -4339,6 +4395,10 @@ pub struct ConsoleProbeRequest {
     pub host: String,
     /// Absolute path of a package already on the console.
     pub path: String,
+    /// Read the first part of a package in parts with all its parts, as an install on another
+    /// PS5 does (`source.other_console` of `/api/pkg/install`): `total_size` is then all of them.
+    #[serde(default)]
+    pub parts: bool,
 }
 
 /// Identify a package that is already on the console (R6, #370): after a RAR's packages are
@@ -4354,6 +4414,17 @@ async fn console_probe_handler(Json(req): Json<ConsoleProbeRequest>) -> Response
         );
     }
     let url = format!("ps5://{host}{path}");
+    let opened_remote = if req.parts {
+        let (h, p) = (host.clone(), path.clone());
+        match tokio::task::spawn_blocking(move || crate::install::other_console::open(&h, &p)).await
+        {
+            Ok(Ok((_, opened))) => Some((url.clone(), opened)),
+            Ok(Err((_, why))) => return json_err(StatusCode::BAD_GATEWAY, &why),
+            Err(_) => return json_err(StatusCode::BAD_GATEWAY, "the package was not read"),
+        }
+    } else {
+        None
+    };
     let probe_req = InstallStartRequest {
         ps5_addr: String::new(),
         insecure_tls: false,
@@ -4365,7 +4436,7 @@ async fn console_probe_handler(Json(req): Json<ConsoleProbeRequest>) -> Response
         package_fingerprint: None,
         serve_only: true,
         link_only: false,
-        opened_remote: None,
+        opened_remote,
     };
     match resolve_console_source(&url, &probe_req).await {
         Ok((_, _, total_size, meta, _)) => {
@@ -4592,7 +4663,7 @@ fn read_split_range(s: &InstallSession, start: u64, end: u64) -> std::io::Result
 /// [`read_split_range`] for a caller that reads one range after another (a response body, a
 /// megabyte at a time): the part file it read last stays open in `open`. Opening the file anew
 /// for every megabyte cost a 100 GB install a hundred thousand opens, each of which a virus
-/// scanner on Windows looks at.
+/// scanner on Windows looks at. The same goes for the volume of an archive a package lies in.
 fn read_split_range_keeping(
     s: &InstallSession,
     start: u64,
@@ -4604,7 +4675,7 @@ fn read_split_range_keeping(
     // cache). Everything downstream — 206/Content-Range, the transfer
     // coverage map, cancel — is identical to a local stream install.
     if let Some(remote) = &s.remote {
-        let bytes = remote.read_range(start, end)?;
+        let bytes = remote.read_range_keeping(start, end, open)?;
         // Overlap the NEXT window's origin fetch with serving this one. Without
         // it the proxy only ever pulls as fast as the console consumes, because
         // every window is faulted in on demand and the console blocks while it
@@ -5254,7 +5325,20 @@ pub(crate) fn serving_any(state: &PkgInstallState, files: &[String]) -> bool {
         match r {
             RemotePkg::Remote(r) => Some(r.path()),
             RemotePkg::Renamed { inner, .. } => server_path(inner),
-            RemotePkg::Http(_) | RemotePkg::Console(_) => None,
+            RemotePkg::Http(_)
+            | RemotePkg::Console(_)
+            | RemotePkg::OtherConsole(_)
+            | RemotePkg::InArchive(_) => None,
+        }
+    }
+    fn in_archive(r: &RemotePkg) -> Vec<String> {
+        match r {
+            RemotePkg::InArchive(s) => s
+                .files()
+                .map(|f| f.to_string_lossy().into_owned())
+                .collect(),
+            RemotePkg::Renamed { inner, .. } => in_archive(inner),
+            _ => Vec::new(),
         }
     }
     let served: Vec<String> = {
@@ -5263,7 +5347,11 @@ pub(crate) fn serving_any(state: &PkgInstallState, files: &[String]) -> bool {
             .values()
             .filter(|s| !s.cancelled && (s.shared_link || s.terminal_status.is_none()))
             .flat_map(|s| match &s.remote {
-                Some(r) => server_path(r).map(str::to_string).into_iter().collect(),
+                Some(r) => {
+                    let mut files = in_archive(r);
+                    files.extend(server_path(r).map(str::to_string));
+                    files
+                }
                 None => s
                     .parts
                     .iter()
@@ -7734,7 +7822,9 @@ mod stream_serve_tests {
             let s = state
                 .serve_log
                 .summary("sess1060", std::time::Instant::now());
-            if s.contains("PS5 hung up") || std::time::Instant::now() > deadline {
+            // Both: the last short range is counted as ended a moment after its bytes are out.
+            let settled = s.contains("PS5 hung up") && s.contains(" 0 in flight");
+            if settled || std::time::Instant::now() > deadline {
                 break s;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

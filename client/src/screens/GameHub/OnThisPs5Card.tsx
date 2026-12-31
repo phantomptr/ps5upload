@@ -54,10 +54,12 @@ import { DisplacedInstallNotice } from "./DisplacedInstallNotice";
 import { DumpThisGame, isDumpable, useTitleDumpJobs } from "./DumpThisGame";
 import { GameLibsCrashHint, gameLibsChoices, gameLibsLabel, gameLibsState } from "./gameLibraries";
 import { useCollectionItems, useCollectionLoaded } from "./collectionLink";
+import { GameLocations, useConsoleInstall } from "./GameLocations";
 import { InstalledKindBadge, installedKindOf } from "./installedKind";
 import { readRunningApps } from "./runningAppsRead";
 import { SmpNeededWarning, useSmpState } from "./SmpNeeded";
 import { asksAboutSource, uninstallChoices } from "./uninstallChoice";
+import { gameLocations } from "./whereStored";
 
 /** A game installed from a package is gone once uninstalled: say so when the Collection on
  *  this computer (once read) has no copy of it to install again. */
@@ -113,6 +115,26 @@ export function OnThisPs5Card({
   const smpStatus = smp.status === "checking" ? null : smp.status;
   const krakenTitle = !title.system && krakenTitleIds(smpStatus).has(title.titleId.toUpperCase());
   const krakenGame = krakenTitle ? krakenGameFor(smpStatus, title.titleId) : null;
+  // Where it is stored (#1445): its package on the PS5, and its folders and images on the drives.
+  const installRead = useConsoleInstall(
+    host,
+    title.titleId,
+    `${title.origin}|${title.source}|${title.installedAt ?? ""}`,
+    !title.system,
+  );
+  const drives = useLibraryStore((s) => libraryForHost(s, host));
+  const located = useMemo(
+    () =>
+      title.system
+        ? null
+        : gameLocations(title, drives, { pkg: installRead.install?.pkg, kraken: krakenGame?.path }),
+    [title, drives, installRead.install, krakenGame?.path],
+  );
+  // "Not found" only once everything that could say it has answered.
+  const allRead =
+    installRead.done &&
+    smp.status !== "checking" &&
+    (!title.source || (drives.entries !== null && !drives.loading));
   const ps5Kernel = useConnectionStore((s) => s.ps5Kernel);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ title: string; detail: string } | null>(null);
@@ -273,12 +295,15 @@ export function OnThisPs5Card({
     // gone: the image is deleted after the uninstall, as its row under "On the PS5's drives" does.
     let deleteImage: string | undefined;
     let choices: ReturnType<typeof uninstallChoices> = null;
+    // Registered from a folder once, and installed from a package as well (#1416): the package goes.
+    let packageToo = false;
     if (asksAboutSource(t, { kraken: krakenTitle, smp: smpTitle })) {
       setBusy("uninstall");
       const src = await appUninstallSource(probe.host, t.titleId);
       setBusy(null);
       if (probe.isStale()) return;
       choices = uninstallChoices(src, tr);
+      packageToo = src.reason === "package_installed";
       if (choices) {
         const picked = await choose({
           title: confirmTitle,
@@ -347,7 +372,7 @@ export function OnThisPs5Card({
               undefined,
               "ShadowMount+ put this game on the home screen from a disk image. This removes it from the home screen, but ShadowMount+ adds it back on its next scan while the image is in one of its scan folders. Delete or move the image to keep it off. The image is not deleted.",
             )
-          : t.origin === "registered"
+          : t.origin === "registered" && !packageToo
           ? tr(
               "installed_uninstall_confirm_registered",
               undefined,
@@ -365,10 +390,14 @@ export function OnThisPs5Card({
     setBusy("uninstall");
     setActionError(null);
     try {
+      // The question spoke of this folder or image title alone (its files stay, or go with it):
+      // then only its registration is taken off. A package of the same game that the check
+      // above could not see is refused by the PS5's helper, by name, instead of uninstalled.
+      const ownRowOnly = t.origin === "registered" && !packageToo && !krakenTitle && !smpTitle;
       const res = await appUnregister(
         transferAddr(probe.host),
         t.titleId,
-        deleteSource ? { deleteSource } : undefined,
+        deleteSource ? { deleteSource } : ownRowOnly ? { registrationOnly: true } : undefined,
       );
       audit("app_uninstall", withConsolePrefix(probe.host, t.titleName), {
         context: t.titleId,
@@ -634,10 +663,8 @@ export function OnThisPs5Card({
           </span>
         )}
       </div>
-      {title.source && (
-        <p className="mb-3 truncate font-mono text-xs text-[var(--color-muted)]" title={title.source}>
-          {title.source}
-        </p>
+      {located && (
+        <GameLocations places={located.places} unknown={located.unknown && allRead} volumes={drives.volumes} />
       )}
       {kind === "disc" && smp.absent && (
         <div className="mb-3">
@@ -645,7 +672,7 @@ export function OnThisPs5Card({
         </div>
       )}
       {!title.system && (
-        <DisplacedInstallNotice host={host} titleId={title.titleId} name={title.titleName} />
+        <DisplacedInstallNotice found={installRead.displaced} name={title.titleName} />
       )}
       {actionError && (
         <div className="mb-3">

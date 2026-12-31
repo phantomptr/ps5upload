@@ -12,19 +12,11 @@ import { useBackDismiss } from "../lib/systemBack";
 import { displayPath, isRemotePath } from "../lib/remotePath";
 import { useConnectionsStore, type ConnStatus } from "../state/connections";
 import { getEngineUrl } from "../state/engine";
+import { placeName, placeOf } from "../lib/places";
+import { PlaceIcon } from "./PlaceIcon";
 import { Spinner } from "./Spinner";
 import { useTr } from "../state/lang";
 import { useFitOnScreen } from "./useFitOnScreen";
-
-const PROTOCOL: Record<Connection["protocol"], string> = {
-  smb: "SMB",
-  ftp: "FTP",
-  ftps: "FTPS",
-  sftp: "SFTP",
-  webdav: "WebDAV",
-  webdavs: "WebDAV (HTTPS)",
-  nfs: "NFS",
-};
 
 export interface BrowseButtonProps {
   mode: "file" | "folder";
@@ -155,9 +147,13 @@ export function BrowseMenu(props: {
             className={item}
             onClick={() => props.onPickServer(c.id)}
           >
-            <Server size={14} className={offline ? "text-[var(--color-muted)]" : "text-[var(--color-accent)]"} />
+            <PlaceIcon
+              id={placeOf(c).id}
+              size={14}
+              className={offline ? "text-[var(--color-muted)]" : "text-[var(--color-accent)]"}
+            />
             <span className={`truncate ${offline ? "text-[var(--color-muted)]" : ""}`}>{c.name}</span>
-            <span className="text-xs text-[var(--color-muted)]">({PROTOCOL[c.protocol]})</span>
+            <span className="text-xs text-[var(--color-muted)]">{placeName(placeOf(c).id, tr)}</span>
             {offline && (
               <span className="ms-auto text-xs text-[var(--color-muted)]">
                 {tr("browse_not_reachable", undefined, "not reachable")}

@@ -1,5 +1,6 @@
 // How long each game was played on a PS5: all of it (the console's own total), and since a day as
-// far as this app has kept the totals (engine play_history.rs).
+// far as it is known: from the PS5's own log of finished sessions, or from the totals this app
+// has kept by day (engine play_history.rs, play_sessions.rs).
 
 import { hostOf } from "../lib/addr";
 import { engineFetch } from "../lib/engineFetch";
@@ -19,14 +20,31 @@ export interface PlayedTitle {
   since_secs?: number | null;
 }
 
+/** One of the PS5's users, with the seconds its sessions give that user per game (by title ID). */
+export interface PlayedBy {
+  /** The user's ID on the PS5, as the profile list has it (`uid`). */
+  id: number;
+  secs: Record<string, number>;
+}
+
 export interface PlayHistory {
   titles: PlayedTitle[];
   /** The totals are kept for this PS5, so one can be set. */
   kept?: boolean;
-  /** The day `since_secs` counts from (unix seconds): the one asked for, or the first day kept. */
+  /** Where `since_secs` counts from (unix seconds): the start asked for; else, by `days`, the first
+   *  day kept, and by `sessions` the moment they begin. */
   since?: number | null;
   /** All of the time asked about is in it. */
   whole?: boolean | null;
+  /** What `since_secs` is counted from: the PS5's own log of finished sessions, or the totals this
+   *  app noted from day to day. An older engine leaves it out, and counts by days. */
+  by?: "sessions" | "days" | null;
+  /** By `sessions`: some after `since` may be missing (the PS5 had dropped them before they were
+   *  read). */
+  gaps?: boolean | null;
+  /** By `sessions`: the PS5's users they name, the one who played most first. A session two played
+   *  counts for both. */
+  users?: PlayedBy[];
 }
 
 async function answer<T extends object>(r: Response): Promise<T> {
@@ -35,10 +53,22 @@ async function answer<T extends object>(r: Response): Promise<T> {
   return body;
 }
 
-export async function playHistory(host: string, from?: number, to?: number): Promise<PlayHistory> {
+/** `from`, `to`: the time asked about, named by its days (their UTC starts), which is what the
+ *  daily totals know. `here`: the same time as it begins and ends on this device's clock, for the
+ *  PS5's sessions, which know the moment each ended. */
+export async function playHistory(
+  host: string,
+  from?: number,
+  to?: number,
+  here?: { from: number; to?: number },
+): Promise<PlayHistory> {
   const q = new URLSearchParams({ addr: hostOf(host) });
   if (from !== undefined) q.set("from", String(from));
   if (to !== undefined) q.set("to", String(to));
+  if (from !== undefined && here) {
+    q.set("from_local", String(here.from));
+    if (here.to !== undefined) q.set("to_local", String(here.to));
+  }
   const r = await engineFetch(`${getEngineUrl()}/api/play-history?${q}`, { timeoutMs: 30_000 });
   const body = await answer<PlayHistory>(r);
   return { ...body, titles: body.titles ?? [] };

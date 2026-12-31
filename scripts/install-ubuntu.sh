@@ -42,6 +42,14 @@ APT_DEPS=(
   unzip
   pkg-config
   python3
+  xxd              # the helper's Makefile embeds files with it
+  # The system's own clang with its libclang: bindgen (the desktop app's JPEG XR decoder)
+  # needs a matching pair, which the versioned LLVM below is not by itself.
+  clang
+  libclang-dev
+  # For the AppImage that `make dist-linux` makes.
+  patchelf
+  libfuse2
   # LLVM 23 toolchain — required by the PS5 SDK's `prospero-clang` wrapper,
   # which dispatches into `${llvm-bindir}/clang` + `${llvm-bindir}/ld.lld`.
   # SDK v0.50 supports llvm 16–23; we pin to 22, the major CI builds
@@ -79,7 +87,12 @@ fi
 # Add the LLVM apt repo (Ubuntu 24.04 doesn't ship llvm-23 natively).
 log "Adding LLVM apt repository for llvm-23"
 if ! apt-cache show clang-23 >/dev/null 2>&1; then
-  require gpg || { $SUDO apt-get update && $SUDO apt-get install -y gnupg; }
+  # That script fetches the repository's key with curl and checks it with gpg: a fresh system
+  # (a container, WSL) has neither.
+  if ! require curl || ! require gpg; then
+    $SUDO apt-get update
+    $SUDO apt-get install -y curl gnupg ca-certificates
+  fi
   $SUDO bash "$REPO_ROOT/scripts/install-llvm-apt.sh" 23
 else
   ok "llvm-23 already available in apt"

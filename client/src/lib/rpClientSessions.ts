@@ -93,32 +93,136 @@ export interface RpPadFeedback {
   /** The pads the page saw at the first rumble, and how many had a vibration actuator. */
   rumble_pads?: number;
   rumble_actuators?: number;
+  /** Rumble levels made of haptics frames where the pad cannot play those (lib/dualSense.ts), by
+   *  where they went, as for rumble. Absent: none were made. */
+  haptics_rumble_hid?: number;
+  haptics_rumble_browser?: number;
+  haptics_rumble_none?: number;
+  /** Light-bar colours from the console, those handed to the desktop app's writer (changes only),
+   *  and the last colour (#rrggbb). */
+  light_received?: number;
+  light_sent?: number;
+  light_last?: string;
   native?: Record<string, number> | null;
 }
 
+/** Where one session's controller effects from the PS5 went, as counts: what a bug report and the
+ *  session's last log line say (#1435: from a device nobody has, this shows what arrives and is
+ *  dropped). */
+export interface PadFeedbackCounts {
+  /** The session was started in DualSense mode. Only then does the PS5 send trigger effects and
+   *  haptics; otherwise it sends plain rumble. Only the desktop app starts one, with a DualSense. */
+  dualsense_mode: boolean;
+  /** Rumble levels: written to a DualSense by the desktop app, played through the Gamepad API's
+   *  vibration, or nowhere (no controller here takes it). `not_passed_on`: vibration is off in
+   *  Settings, or the picture is not on this device. */
+  rumble: { received: number; to_dualsense_hid: number; to_gamepad_api: number; to_nowhere: number; not_passed_on: number };
+  /** Adaptive trigger effects: handed to the desktop app's DualSense writer, or nowhere. */
+  trigger_effects: { received: number; to_dualsense_hid: number; to_nowhere: number };
+  /** Haptics frames (10 ms of sound each): handed to the desktop app for the DualSense (its sound
+   *  device, or rumble made of them), or nowhere. `as_rumble`: the rumble levels made of them, by
+   *  where those went. */
+  haptics_audio: {
+    received: number;
+    to_dualsense: number;
+    to_nowhere: number;
+    as_rumble: { to_dualsense_hid: number; to_gamepad_api: number; to_nowhere: number };
+  };
+  /** Light-bar colours: each new colour is handed to the desktop app's DualSense writer; where
+   *  there is no such writer (a browser, a phone) they go nowhere. */
+  light_bar: { received: number; to_dualsense_hid: number; to_nowhere: number; last: string | null };
+  /** Times the PS5 said its own vibration and trigger-effect strength settings. */
+  strength_settings: number;
+  /** The controllers the page saw at the first rumble, and how many could vibrate. */
+  pads_at_first_rumble: { pads: number; with_vibration: number } | null;
+  /** The desktop app's own counts: what was written to the pad, and what failed. */
+  desktop_counts: Record<string, number> | null;
+}
+
+const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** `f` as counts by where each kind of effect went. `lightWriter`: the stream had the desktop
+ *  app's light-bar writer. */
+export function padFeedbackCounts(f: RpPadFeedback, lightWriter: boolean): PadFeedbackCounts {
+  const ds = !!f.dualsense;
+  const rumble = count(f.rumble_received);
+  const went = count(f.rumble_hid) + count(f.rumble_browser) + count(f.rumble_none);
+  const triggers = count(f.triggers_received);
+  const haptics = count(f.haptics_received);
+  const light = count(f.light_received);
+  return {
+    dualsense_mode: ds,
+    rumble: {
+      received: rumble,
+      to_dualsense_hid: count(f.rumble_hid),
+      to_gamepad_api: count(f.rumble_browser),
+      to_nowhere: count(f.rumble_none),
+      not_passed_on: Math.max(0, rumble - went),
+    },
+    trigger_effects: { received: triggers, to_dualsense_hid: ds ? triggers : 0, to_nowhere: ds ? 0 : triggers },
+    haptics_audio: {
+      received: haptics,
+      to_dualsense: ds ? haptics : 0,
+      to_nowhere: ds ? 0 : haptics,
+      as_rumble: {
+        to_dualsense_hid: count(f.haptics_rumble_hid),
+        to_gamepad_api: count(f.haptics_rumble_browser),
+        to_nowhere: count(f.haptics_rumble_none),
+      },
+    },
+    light_bar: {
+      received: light,
+      to_dualsense_hid: count(f.light_sent),
+      to_nowhere: lightWriter ? 0 : light,
+      last: typeof f.light_last === "string" ? f.light_last : null,
+    },
+    strength_settings: count(f.intensity_received),
+    pads_at_first_rumble:
+      f.rumble_pads === undefined ? null : { pads: count(f.rumble_pads), with_vibration: count(f.rumble_actuators) },
+    desktop_counts: f.native ? { ...f.native } : null,
+  };
+}
+
+/** The counts in one line, for the log and report.md. */
+export function padFeedbackLine(c: PadFeedbackCounts): string {
+  const h = c.haptics_audio;
+  const made = h.as_rumble.to_dualsense_hid + h.as_rumble.to_gamepad_api + h.as_rumble.to_nowhere;
+  return [
+    `DualSense mode ${c.dualsense_mode ? "on" : "off"}`,
+    `rumble ${c.rumble.received} (to a DualSense ${c.rumble.to_dualsense_hid}, through the Gamepad API ${c.rumble.to_gamepad_api}, nowhere ${c.rumble.to_nowhere}, not passed on ${c.rumble.not_passed_on})`,
+    `trigger effects ${c.trigger_effects.received} (to a DualSense ${c.trigger_effects.to_dualsense_hid}, nowhere ${c.trigger_effects.to_nowhere})`,
+    `haptics ${h.received} (to a DualSense ${h.to_dualsense}, nowhere ${h.to_nowhere}${made ? `, ${made} rumble levels made of them` : ""})`,
+    `light bar ${c.light_bar.received} (to a DualSense ${c.light_bar.to_dualsense_hid}, nowhere ${c.light_bar.to_nowhere})`,
+  ].join("; ");
+}
+
+/** What a session's record takes. */
+export type RpSessionFields = Partial<
+  Pick<
+    RpClientSession,
+    | "codec_asked"
+    | "video_path"
+    | "draw_path"
+    | "hdr"
+    | "audio_path"
+    | "frames_decoded"
+    | "frames_received"
+    | "behind_skips"
+    | "behind_frames"
+    | "behind_avoided"
+    | "frame_format"
+    | "picture_input"
+    | "page_stalls"
+    | "pad_feedback"
+    | "decode_facts"
+  >
+>;
+
 export interface RpClientSessionHandle {
-  set(
-    fields: Partial<
-      Pick<
-        RpClientSession,
-        | "codec_asked"
-        | "video_path"
-        | "draw_path"
-        | "hdr"
-        | "audio_path"
-        | "frames_decoded"
-        | "frames_received"
-        | "behind_skips"
-        | "behind_frames"
-        | "behind_avoided"
-        | "frame_format"
-        | "picture_input"
-        | "page_stalls"
-        | "pad_feedback"
-        | "decode_facts"
-      >
-    >,
-  ): void;
+  set(fields: RpSessionFields): void;
+  /** What the session's record reads as while it runs (its counts so far), asked only when the
+   *  sessions are read: a report made mid-session has them. Forgotten when the session ends. */
+  live(read: () => RpSessionFields): void;
   /** False once the session holds MAX_EVENTS: the event is dropped, and the caller neither logs
    *  nor sends it (a decoder failing on every frame would otherwise flood both). */
   event(ev: RpDecoderEvent): boolean;
@@ -128,6 +232,8 @@ export interface RpClientSessionHandle {
 }
 
 const ring: RpClientSession[] = [];
+/** Each running session's `live` reader. */
+const lives = new Map<RpClientSession, () => RpSessionFields>();
 
 const cut = (s: string): string => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s);
 
@@ -146,10 +252,16 @@ export function beginRpClientSession(codecAsked: string | null, now = Date.now()
     end_reason: null,
   };
   ring.push(s);
-  while (ring.length > RP_CLIENT_SESSIONS) ring.shift();
+  while (ring.length > RP_CLIENT_SESSIONS) {
+    const gone = ring.shift();
+    if (gone) lives.delete(gone);
+  }
   return {
     set(fields) {
       Object.assign(s, fields);
+    },
+    live(read) {
+      if (s.ended_at === null) lives.set(s, read);
     },
     event(ev) {
       if (s.events.length >= MAX_EVENTS) return false;
@@ -165,18 +277,31 @@ export function beginRpClientSession(codecAsked: string | null, now = Date.now()
       if (s.ended_at !== null) return;
       s.ended_at = Date.now();
       s.end_reason = cut(reason);
+      lives.delete(s);
     },
   };
 }
 
+/** A running session with what it reads as now. */
+function asNow(s: RpClientSession): RpClientSession {
+  const read = lives.get(s);
+  if (!read) return s;
+  try {
+    return { ...s, ...read() };
+  } catch {
+    return s;
+  }
+}
+
 /** The kept sessions, oldest first (copies). */
 export function rpClientSessions(): RpClientSession[] {
-  return ring.map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, decode_facts: s.decode_facts ? { ...s.decode_facts } : s.decode_facts, pad_feedback: s.pad_feedback ? { ...s.pad_feedback, native: s.pad_feedback.native ? { ...s.pad_feedback.native } : s.pad_feedback.native } : s.pad_feedback, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
+  return ring.map(asNow).map((s) => ({ ...s, page_stalls: s.page_stalls ? { ...s.page_stalls } : s.page_stalls, decode_facts: s.decode_facts ? { ...s.decode_facts } : s.decode_facts, pad_feedback: s.pad_feedback ? { ...s.pad_feedback, native: s.pad_feedback.native ? { ...s.pad_feedback.native } : s.pad_feedback.native } : s.pad_feedback, events: s.events.map((e) => ({ ...e })), fallbacks: [...s.fallbacks] }));
 }
 
 /** For tests. */
 export function resetRpClientSessions(): void {
   ring.length = 0;
+  lives.clear();
 }
 
 /** The facts of a video decoder config worth keeping: never its description's bytes. */

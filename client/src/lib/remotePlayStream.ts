@@ -665,11 +665,14 @@ import { PressLatch } from "./psButton";
 import { HOST_MSE_EDGE, MsePlayer, MseSound, mseJumpsText, mseOpusSupported } from "../pad/watchPlayer";
 import {
   beginRpClientSession,
+  padFeedbackCounts,
+  padFeedbackLine,
   seenWebcodecsPath,
   videoConfigFacts,
   webcodecsPath,
   type RpClientSessionHandle,
   type RpDecoderEvent,
+  type RpPadFeedback,
 } from "./rpClientSessions";
 
 function sameBytes(a: Uint8Array | null, b: Uint8Array): boolean {
@@ -1425,6 +1428,10 @@ export class RemotePlayStream {
     rumble_none: number;
     rumble_pads?: number;
     rumble_actuators?: number;
+    /** Rumble levels made of haptics frames (`vibrate`), by where they went; absent: none. */
+    haptics_rumble_hid?: number;
+    haptics_rumble_browser?: number;
+    haptics_rumble_none?: number;
     /** Light-bar colours from the console, those handed to the app's writer (changes only), and
      *  the last colour (#rrggbb). */
     light_received: number;
@@ -2101,6 +2108,8 @@ export class RemotePlayStream {
     if (this.pictureOn) this.openSound();
     const pref = this.o.codec ?? "auto";
     this.diag = beginRpClientSession(pref);
+    // A report made while the session runs has its controller effects so far.
+    this.diag.live(() => ({ pad_feedback: this.padFeedback() }));
     const [hevc, hdr] = await Promise.all([
       pref === "h264" ? Promise.resolve(false) : chooseCodec(width, height).then((c) => c === "h265"),
       pref === "hdr" ? hdrSupport(width, height) : Promise.resolve(null),
@@ -2873,12 +2882,14 @@ export class RemotePlayStream {
    *  a DualSense's haptics where they cannot be played (lib/dualSense.ts). */
   vibrate(strong: number, weak: number): void {
     if (!this.pictureOn || (this.o.rumble && !this.o.rumble())) return;
-    this.rumbleOut(strong, weak, false);
+    this.rumbleOut(strong, weak, "haptics");
   }
 
-  /** One rumble level to the pads (sendRumble). `counted`: the console's own rumble, counted in
-   *  the session's record as played only where it really went to a pad. */
-  private rumbleOut(strong: number, weak: number, counted: boolean): void {
+  /** One rumble level to the pads (sendRumble). `counted`: the console's own rumble ("rumble",
+   *  counted in the session's record as played only where it really went to a pad), a level made
+   *  of haptics frames ("haptics", counted by where it went), or one this page plays again or
+   *  stops (null). */
+  private rumbleOut(strong: number, weak: number, counted: "rumble" | "haptics" | null): void {
     this.rumbling = strong > 0 || weak > 0;
     // A level holds until the console changes it, as on a controller on the PS5 itself; the
     // browser plays one for a second (playRumble), so a steady one is played again before that.
@@ -2887,19 +2898,21 @@ export class RemotePlayStream {
     if (this.rumbling) {
       this.rumbleHold = setTimeout(() => {
         this.rumbleHold = null;
-        if (this.rumbling && this.pictureOn) this.rumbleOut(strong, weak, false);
+        if (this.rumbling && this.pictureOn) this.rumbleOut(strong, weak, null);
       }, RUMBLE_HOLD_MS);
     }
     const pads = this.o.gamepads?.() ?? navigator.getGamepads?.() ?? [];
-    if (counted && this.feedback.rumble_pads === undefined) {
+    if (counted === "rumble" && this.feedback.rumble_pads === undefined) {
       const seen = rumblePads(pads);
       this.feedback.rumble_pads = seen.pads;
       this.feedback.rumble_actuators = seen.actuators;
     }
     void sendRumble(this.o.dualSense ?? this.o.padRumble, pads, strong, weak).then((path) => {
-      if (counted) {
+      if (counted === "rumble") {
         this.feedback[`rumble_${path}`]++;
         if (path !== "none") this.feedback.rumble_played++;
+      } else if (counted === "haptics") {
+        this.feedback[`haptics_rumble_${path}`] = (this.feedback[`haptics_rumble_${path}`] ?? 0) + 1;
       }
       if (path === this.rumblePath || this.rumblePathLines >= 6) return;
       this.rumblePath = path;
@@ -2918,9 +2931,14 @@ export class RemotePlayStream {
   /** Playing the current rumble level again before the browser's second runs out. */
   private rumbleHold: ReturnType<typeof setTimeout> | null = null;
 
+  /** The console's controller effects so far, for the session's record. */
+  private padFeedback(): RpPadFeedback {
+    return { dualsense: !!this.o.dualSense, ...this.feedback };
+  }
+
   /** Stop the motors (the stream paused, the window was left, the page went away). */
   private stopRumble(): void {
-    if (this.rumbling) this.rumbleOut(0, 0, false);
+    if (this.rumbling) this.rumbleOut(0, 0, null);
   }
 
   /** One `[5][Opus packet]` mic frame; dropped while the socket is down. */
@@ -2983,12 +3001,15 @@ export class RemotePlayStream {
       this.diag.end(this.endReason ?? (this.stopping ? "stopped" : this.engineEnded ? "ended" : "closed"));
       // The controller effects: what came, and (the desktop app) what its readers did with it.
       const diag = this.diag;
-      const fed = { dualsense: !!this.o.dualSense, ...this.feedback };
+      const fed = this.padFeedback();
       diag.set({ pad_feedback: fed });
+      // Once a session, in the log too: what the PS5 sent for the controller and where each kind
+      // went (#1435: on a device nobody has, this is what shows effects arriving and being dropped).
+      log.info("remote-play", `controller effects from the PS5: ${padFeedbackLine(padFeedbackCounts(fed, !!this.o.padLight))}`);
       // Taken again once the readers answer: a rumble's path is known only once its write is
       // answered, which may be after the end.
       void this.o.padStats?.().then(
-        (native) => native && diag.set({ pad_feedback: { dualsense: !!this.o.dualSense, ...this.feedback, native } }),
+        (native) => native && diag.set({ pad_feedback: { ...this.padFeedback(), native } }),
         () => {},
       );
     }
@@ -3084,7 +3105,7 @@ export class RemotePlayStream {
     if (s.rumble) {
       this.feedback.rumble_received++;
       if (!this.pictureOn || (this.o.rumble && !this.o.rumble())) return;
-      this.rumbleOut(s.rumble[0], s.rumble[1], true);
+      this.rumbleOut(s.rumble[0], s.rumble[1], "rumble");
       return;
     }
     if (s.light) {

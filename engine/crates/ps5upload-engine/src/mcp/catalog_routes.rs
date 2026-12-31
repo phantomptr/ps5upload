@@ -100,6 +100,15 @@ const INVITE_READS: &[&str] = &["/api/join", "/api/ps5/rp/pad-link"];
 /// (`share_create`, a POST) answers with its link, which is what the user asked for.
 const SHARE_LINK_FIELDS: &[&str] = &["url", "lan_url", "room", "link"];
 
+/// A cloud drive's sign-in under way (`/api/remote/connections/{id}/sign-in`): the page, the code
+/// to type there and the QR code. As with a tailnet's link, whoever finishes it decides whose drive
+/// is connected, so only the app shows them.
+const CLOUD_SIGN_IN_FIELDS: &[&str] = &["url", "user_code", "qr"];
+
+fn is_cloud_sign_in(plain: &str) -> bool {
+    plain.starts_with("/api/remote/") && plain.contains("/sign-in")
+}
+
 /// A read of `/api/share` or anything below it.
 fn is_share_read(method: &str, plain: &str) -> bool {
     method.eq_ignore_ascii_case("GET")
@@ -113,6 +122,7 @@ pub(crate) fn may_hold_agent_secrets(method: &str, path: &str) -> bool {
     plain.contains("tailnet")
         || (method.eq_ignore_ascii_case("GET") && INVITE_READS.contains(&plain.as_str()))
         || is_share_read(method, &plain)
+        || is_cloud_sign_in(&plain)
 }
 
 /// What an agent may not read in an in-process answer (`McpState::api_call`): a tailnet sign-in
@@ -143,6 +153,9 @@ pub(crate) fn redact_for_agents(method: &str, path: &str, value: &mut Value) -> 
     }
     let mut any = strip(value, SIGN_IN_FIELDS);
     let plain = plain_path(path);
+    if is_cloud_sign_in(&plain) {
+        any |= strip(value, CLOUD_SIGN_IN_FIELDS);
+    }
     if is_share_read(method, &plain) && strip(value, SHARE_LINK_FIELDS) {
         if let Value::Object(map) = value {
             map.insert("link_hidden".to_string(), json!(true));
@@ -312,6 +325,16 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ampr/trace/generate"),
     ("POST", "/api/ampr/trace/start"),
     ("POST", "/api/ampr/trace/stop"),
+    ("GET", "/api/archive-links"),
+    ("POST", "/api/archive-links"),
+    ("POST", "/api/archive-links/{id}/cancel"),
+    ("POST", "/api/archive-links/{id}/password"),
+    ("POST", "/api/archive-links/{id}/remove"),
+    ("POST", "/api/archive-links/{id}/retry"),
+    ("DELETE", "/api/archive-passwords"),
+    ("GET", "/api/archive-passwords"),
+    ("POST", "/api/archive-passwords"),
+    ("DELETE", "/api/archive-passwords/{id}"),
     ("POST", "/api/archive/entries"),
     ("GET", "/api/at-work"),
     ("GET", "/api/automations"),
@@ -375,6 +398,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/consoles"),
     ("PUT", "/api/consoles"),
     ("PATCH", "/api/consoles/settings"),
+    ("GET", "/api/data-folder"),
     ("GET", "/api/debug/crash"),
     ("GET", "/api/diag/features"),
     ("GET", "/api/diag/log-level"),
@@ -861,12 +885,18 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/queue/{id}/resume"),
     ("POST", "/api/rar/inspect"),
     ("POST", "/api/rar/packages"),
+    ("GET", "/api/remote/cloud"),
     ("GET", "/api/remote/connections"),
     ("POST", "/api/remote/connections"),
     ("DELETE", "/api/remote/connections/{id}"),
     ("PUT", "/api/remote/connections/{id}"),
     ("POST", "/api/remote/connections/{id}/host-key"),
     ("GET", "/api/remote/connections/{id}/shares"),
+    ("DELETE", "/api/remote/connections/{id}/sign-in"),
+    ("GET", "/api/remote/connections/{id}/sign-in"),
+    ("POST", "/api/remote/connections/{id}/sign-in"),
+    ("POST", "/api/remote/connections/{id}/sign-in/finish"),
+    ("POST", "/api/remote/connections/{id}/sign-out"),
     ("POST", "/api/remote/connections/{id}/test"),
     ("POST", "/api/remote/fetch"),
     ("POST", "/api/remote/fetch/cleanup"),
@@ -891,10 +921,14 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/save-backup/import-ps4"),
     ("GET", "/api/save-backup/latest"),
     ("GET", "/api/save-backup/list"),
+    ("POST", "/api/save-backup/loose"),
+    ("POST", "/api/save-backup/loose/restore"),
     ("GET", "/api/save-backup/note"),
     ("POST", "/api/save-backup/now"),
+    ("POST", "/api/save-backup/openable"),
     ("GET", "/api/save-backup/picture"),
     ("GET", "/api/save-backup/ps2"),
+    ("POST", "/api/save-backup/reset-check"),
     ("POST", "/api/save-backup/restore"),
     ("POST", "/api/save-backup/restore-file"),
     ("POST", "/api/save-backup/restore-to-console"),
@@ -1020,6 +1054,24 @@ pub(crate) fn as_json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cloud_sign_in_never_shows_an_agent_where_to_finish_it() {
+        let path = "/api/remote/connections/drive-1a2b/sign-in";
+        let mut v = json!({
+            "status": "waiting", "url": "https://example.test/x", "user_code": "ABCD",
+            "qr": "https://example.test/x?c=ABCD", "expires_in": 300,
+        });
+        for method in ["GET", "POST"] {
+            assert!(may_hold_agent_secrets(method, path));
+        }
+        assert!(redact_for_agents("POST", path, &mut v));
+        assert_eq!(v, json!({ "status": "waiting", "expires_in": 300 }));
+        // An error's code stays.
+        let mut v = json!({ "status": "denied", "code": "denied" });
+        assert!(!redact_for_agents("GET", path, &mut v));
+    }
+
     use std::collections::BTreeSet;
 
     /// One function of a source file, up to its closing brace at the start of a line.
@@ -1144,6 +1196,14 @@ mod tests {
             "pub fn router<",
         )));
         routes.extend(routes_in(function(
+            include_str!("../archive_links.rs"),
+            "pub fn router(",
+        )));
+        routes.extend(routes_in(function(
+            include_str!("../archive_passwords.rs"),
+            "pub fn router(",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../ops.rs"),
             "pub(crate) fn router(",
         )));
@@ -1196,6 +1256,8 @@ mod tests {
             "pkg_install::api_router",
             "pkg_install::host_router",
             "queue_api::router",
+            "archive_links::router",
+            "archive_passwords::router",
             "remote_download::router",
         ]);
         assert_eq!(merged, known);

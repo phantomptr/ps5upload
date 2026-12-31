@@ -11,6 +11,8 @@ import type { ProfileUser, SaveEntry } from "../../api/ps5";
 import { useTr, type Translator } from "../../state/lang";
 import { humanizeCaught } from "../../lib/humanizeError";
 import CopyToUserDialog from "./CopyToUserDialog";
+import LooseSaves, { type LooseFound, type LoosePick, type LooseWhere } from "./LooseSaveFiles";
+import { looseGames } from "./looseSaves";
 import { usbBackupOwner, usbRestoreTargets, type UsbBackup, type UsbRestoreTarget } from "./saveUsers";
 
 /** `2026-11-01_101500` as `2026-11-01 10:15:00`; anything else as it is. */
@@ -37,6 +39,9 @@ export default function UsbBackupsDialog({
   gameName,
   load,
   restore,
+  gameIds,
+  findLoose,
+  restoreLoose,
   onShowAll,
   onClose,
   onDone,
@@ -51,6 +56,12 @@ export default function UsbBackupsDialog({
   load: (titleId?: string) => Promise<UsbBackup[]>;
   /** Puts `b` into `t`'s save; throws with the reason when it can't. */
   restore: (b: UsbBackup, t: UsbRestoreTarget) => Promise<void>;
+  /** The games on the PS5, to say which one save files are from. */
+  gameIds: readonly string[];
+  /** Looks for save files that are in no backup. */
+  findLoose: (where: LooseWhere) => Promise<LooseFound | null>;
+  /** Puts them into `t`'s save; throws with the reason when it can't. */
+  restoreLoose: (p: LoosePick, t: UsbRestoreTarget) => Promise<void>;
   onShowAll?: () => void;
   onClose: () => void;
   onDone?: () => void;
@@ -59,6 +70,7 @@ export default function UsbBackupsDialog({
   const [backups, setBackups] = useState<UsbBackup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<UsbBackup | null>(null);
+  const [loose, setLoose] = useState<LoosePick | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -82,6 +94,20 @@ export default function UsbBackupsDialog({
         targets={targets}
         run={(t) => restore(picked, t)}
         onClose={() => setPicked(null)}
+        onDone={onDone}
+      />
+    );
+  }
+
+  if (loose) {
+    return (
+      <CopyToUserDialog
+        title={tr("saves_usb_restore_title", undefined, "Restore from a USB backup")}
+        game={gameName(loose.titleId)}
+        source={{ kind: "backup", when: loose.file.path }}
+        targets={usbRestoreTargets(users, saves, loose.titleId)}
+        run={(t) => restoreLoose(loose, t)}
+        onClose={() => setLoose(null)}
         onDone={onDone}
       />
     );
@@ -174,6 +200,14 @@ export default function UsbBackupsDialog({
             })}
           </ul>
         )}
+        <LooseSaves
+          titleId={titleId}
+          games={looseGames([...gameIds, ...saves.map((s) => s.title_id)], gameName)}
+          gameName={gameName}
+          find={findLoose}
+          onRestore={setLoose}
+          disabled={noTargets}
+        />
         <div className="flex flex-wrap justify-end gap-2">
           {titleId && onShowAll && (
             <Button variant="ghost" size="sm" onClick={onShowAll}>

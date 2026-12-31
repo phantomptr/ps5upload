@@ -704,6 +704,12 @@ fn link_target_refused(addr: std::net::SocketAddr) -> bool {
     }
 }
 
+/// Whether a request to `uri` goes through the configured proxy. A host in NO_PROXY is connected to
+/// directly though a proxy is set, so a check of the addresses must not be left out for it.
+pub(crate) fn goes_through_proxy(config: &ureq::config::Config, uri: &ureq::http::Uri) -> bool {
+    config.proxy().is_some_and(|p| !p.is_no_proxy(uri))
+}
+
 /// Name resolution that drops refused addresses. At this level it covers every hop of a redirect
 /// and a name that resolves differently the second time, which a check of the URL up front cannot.
 #[derive(Debug)]
@@ -720,8 +726,8 @@ impl ureq::unversioned::resolver::Resolver for GuardedResolver {
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         let found = self.inner.resolve(uri, config, timeout)?;
-        // Through a proxy this is the proxy's own address, which the operator chose.
-        if config.proxy().is_some() {
+        // Through a proxy it is the proxy that connects, which the operator chose.
+        if goes_through_proxy(config, uri) {
             return Ok(found);
         }
         let mut kept = self.empty();
@@ -757,7 +763,11 @@ fn unreachable_message(e: &ureq::Error) -> String {
         ureq::Error::TooManyRedirects => format!(
             "the link redirects more than {LINK_MAX_REDIRECTS} times without reaching a file"
         ),
-        e => format!("could not reach the package URL: {e}"),
+        // It can quote where a redirect led, with the key of a signed link.
+        e => {
+            ps5upload_core::secret_text::log_line(&format!("could not reach the package URL: {e}"))
+                .into_owned()
+        }
     }
 }
 
@@ -1984,7 +1994,7 @@ impl RemoteSource {
 /// The host of `url` for a log line, and nothing else of it: not the `user:password@` before
 /// it, nor a path or query (a link with no path kept its `?token=…` when the host was cut out
 /// of the text by hand).
-fn log_host(url: &str) -> String {
+pub(crate) fn log_host(url: &str) -> String {
     url.parse::<axum::http::Uri>()
         .ok()
         .and_then(|u| u.host().map(str::to_string))
@@ -3092,6 +3102,45 @@ pub(crate) mod origin_tests {
 
     fn refused_port(addr: std::net::SocketAddr) -> bool {
         addr.port() == REFUSED_PORT.load(Ordering::SeqCst)
+    }
+
+    /// A proxy is set, but the host is in NO_PROXY: ureq connects to it directly.
+    #[test]
+    fn a_guarded_fetch_refuses_a_host_that_goes_around_the_proxy() {
+        let reached = Arc::new(AtomicUsize::new(0));
+        let hit = reached.clone();
+        let inner = spawn_scripted_origin(move |_| {
+            hit.fetch_add(1, Ordering::SeqCst);
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        let agent = |no_proxy: &str| {
+            let proxy = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
+                .host("192.0.2.1")
+                .port(9)
+                .no_proxy(no_proxy)
+                .build()
+                .unwrap();
+            ureq::Agent::with_parts(
+                ureq::Agent::config_builder()
+                    .proxy(Some(proxy))
+                    .timeout_global(Some(Duration::from_millis(500)))
+                    .build(),
+                ureq::unversioned::transport::DefaultConnector::default(),
+                GuardedResolver {
+                    inner: Default::default(),
+                    refused: link_target_refused,
+                },
+            )
+        };
+        let err = agent("127.0.0.1")
+            .get(format!("http://{inner}/secret"))
+            .call()
+            .expect_err("this computer is refused");
+        assert!(err.to_string().contains("open to the network"), "{err}");
+        assert_eq!(reached.load(Ordering::SeqCst), 0, "nothing reached it");
+        let uri: ureq::http::Uri = format!("http://{inner}/x").parse().unwrap();
+        assert!(!goes_through_proxy(agent("127.0.0.1").config(), &uri));
+        assert!(goes_through_proxy(agent("other.lan").config(), &uri));
     }
 
     /// Checked at connect time, so a redirect to a refused address is stopped as well (and the

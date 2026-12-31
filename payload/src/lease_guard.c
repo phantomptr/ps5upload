@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "ava1_app_gen.h"
 #include "ava1_gen.h"
@@ -139,6 +140,18 @@ int lease_guard_check(lease_op_t op, const char *const *paths, int n, const char
     free(h);
     free(w);
     return refused;
+}
+
+int lease_install_by_other(const char *asker_hex) {
+    lease_hit_t hit;
+    char client[sizeof hit.owner.client];
+    memset(&hit, 0, sizeof hit);
+    if (!lease_guard_check(LEASE_OP_INSTALL, NULL, 0, "", LEASE_DEVICE_CONSOLE, "installer.ensure", &hit, NULL, 0, NULL, 0))
+        return 0;
+    if (!asker_hex || !*asker_hex || strcasecmp(hit.owner.device, asker_hex) != 0) return 1;
+    /* The asker's own: whoever else holds the slot is found by asking as that owner. */
+    snprintf(client, sizeof client, "%s", hit.owner.client);
+    return lease_guard_check(LEASE_OP_INSTALL, NULL, 0, "", asker_hex, client, &hit, NULL, 0, NULL, 0);
 }
 
 static int guard_job(lease_op_t op, const char *const *paths, int n, const char *title, const char *hex,

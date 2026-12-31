@@ -3,6 +3,11 @@
 pub fn hint_for(error: &str) -> Option<&'static str> {
     let e = error.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| e.contains(n));
+    // The hints below are about a server of one's own: its share, its certificate, its network.
+    if of_a_cloud_drive(error) {
+        return has(&["can't reach", "took too long", "connection broke"])
+            .then_some("Check this computer's internet connection.");
+    }
     // A reply code stands alone: "522 SSL ..." is one, the port in "port 52233" is not.
     let has_code = |code: &str| {
         e.split(|c: char| !c.is_ascii_alphanumeric())
@@ -51,6 +56,26 @@ pub fn hint_for(error: &str) -> Option<&'static str> {
     }
 }
 
+/// The hint for `e`. A cloud drive's own refusals say what to do themselves.
+pub(crate) fn hint_of(e: &super::RemoteError) -> Option<&'static str> {
+    match e {
+        super::RemoteError::Cloud { .. } => None,
+        _ => hint_for(&e.to_string()),
+    }
+}
+
+/// Whether these are a cloud drive's words (remote/cloud): they begin with its name, or say that
+/// it was not reached. A server that is merely called like one has its port or a path after the
+/// name.
+fn of_a_cloud_drive(error: &str) -> bool {
+    let said = error.strip_prefix("Can't reach ").unwrap_or(error);
+    super::cloud::Service::ALL.iter().any(|service| {
+        said.strip_prefix(service.name()).is_some_and(|rest| {
+            rest.is_empty() || [" ", ": ", "'s "].iter().any(|s| rest.starts_with(s))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +115,46 @@ mod tests {
             .unwrap()
             .contains("session reuse"));
         assert_eq!(hint_for("something else"), None);
+    }
+
+    /// The words of the cloud drives (remote/cloud), which name the service first.
+    #[test]
+    fn a_cloud_drive_gets_no_advice_about_a_server_of_ones_own() {
+        for said in [
+            "Google Drive refused the request (HTTP 400)",
+            "Baidu Pan: the request was refused (error 2)",
+            "OneDrive has a problem right now (HTTP 522)",
+            "Dropbox: the request was refused (HTTP 409)",
+            "Google Drive: reading tls-timeout.pkg failed (HTTP 500)",
+            "Google Drive: the secure connection failed",
+            "Baidu Pan's limit for your app is reached. Baidu allows an app without a review 10 \
+             requests per hour: try again in an hour",
+            "OneDrive refused the request (HTTP 400)",
+        ] {
+            assert_eq!(hint_for(said), None, "{said}");
+        }
+        for said in [
+            "Can't reach Google Drive",
+            "OneDrive took too long to answer",
+            "Baidu Pan: the connection broke",
+        ] {
+            assert_eq!(
+                hint_for(said),
+                Some("Check this computer's internet connection."),
+                "{said}"
+            );
+        }
+        // A server of one's own that is named like one keeps the advice for servers.
+        for said in [
+            "Can't reach Dropbox:445: timed out",
+            "Can't reach onedrive.local:21: connection refused",
+            "Can't reach 10.0.0.5:445: timed out opening \\\\nas\\OneDrive",
+        ] {
+            assert!(hint_for(said).unwrap().contains("same network"), "{said}");
+        }
+        assert!(hint_for("access denied opening /Dropbox/Games")
+            .unwrap()
+            .contains("permissions"));
     }
 
     #[test]

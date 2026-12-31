@@ -22,6 +22,7 @@ import {
   type ConsoleShareProto,
 } from "../../api/consoleShares";
 import type { Connection } from "../../api/remote";
+import { DEFAULT_USER_AGENT, isWebdavShareProto, userAgentProblem } from "../../lib/userAgent";
 import { useConnectionStore } from "../../state/connection";
 import { useTr } from "../../state/lang";
 
@@ -41,6 +42,13 @@ const PROTO_LABEL: Record<ConsoleShareProto, string> = {
 const isFtp = (p: ConsoleShareProto) => p === "ftp" || p === "ftps" || p === "sftp";
 /** The password crosses the network as plain text. */
 export const isClearText = (p: ConsoleShareProto) => p === "ftp" || p === "webdav";
+/**
+ * Switching the kind clears a trusted certificate (another server) and, when leaving WebDAV,
+ * its User-Agent too: it is never kept around for another kind.
+ */
+export function switchShareProto(f: ShareForm, proto: ConsoleShareProto): ShareForm {
+  return { ...f, proto, host_key: "", userAgent: isWebdavShareProto(proto) ? f.userAgent : "" };
+}
 
 export interface ShareForm {
   /** "" while adding. */
@@ -63,6 +71,8 @@ export interface ShareForm {
   fromPc: boolean;
   /** SFTP: a private key's text to send ("" = keep the console's saved one, or none). */
   ssh_key: string;
+  /** WebDAV: User-Agent for this connection; blank uses the helper's default. */
+  userAgent: string;
 }
 
 export const emptyShareForm = (): ShareForm => ({
@@ -80,6 +90,7 @@ export const emptyShareForm = (): ShareForm => ({
   host_key: "",
   fromPc: false,
   ssh_key: "",
+  userAgent: "",
 });
 
 const portText = (proto: ConsoleShareProto, port: number) => (port && port !== PROTO_PORT[proto] ? String(port) : "");
@@ -97,6 +108,7 @@ export function formOfShare(s: ConsoleShare): ShareForm {
     server: isFtp(s.proto) ? bracketed(s.host) : `${s.proto === "webdavs" ? "https" : "http"}://${bracketed(s.host)}${dav ? `/${dav}` : ""}`,
     port: portText(s.proto, s.port),
     from_root: s.from_root,
+    userAgent: isWebdavShareProto(s.proto) ? (s.user_agent ?? "") : "",
   };
 }
 
@@ -114,6 +126,7 @@ export function formOfConnection(c: Connection): ShareForm {
     proto,
     user: c.user,
     fromPc: true,
+    userAgent: isWebdavShareProto(proto) ? (c.user_agent ?? "") : "",
   };
   if (proto === "smb") {
     return {
@@ -162,13 +175,37 @@ export function shareInput(f: ShareForm, protocols: ConsoleShareProto[] | null =
     ...(isFtp(f.proto) ? { from_root: f.from_root } : {}),
     ...(!smb && f.host_key ? { host_key: f.host_key } : {}),
     ...(f.proto === "sftp" && f.ssh_key.trim() ? { ssh_key: `${f.ssh_key.trim()}\n` } : {}),
+    // WebDAV only; always sent for it, "" included (clears the saved one back to the default).
+    ...(isWebdavShareProto(f.proto) ? { user_agent: f.userAgent.trim() } : {}),
   };
 }
+
+/** The WebDAV-only User-Agent input of the console server form. */
+export function ShareUserAgentField({ form, tr, set }: { form: ShareForm; tr: Tr; set: (p: Partial<ShareForm>) => void }) {
+  if (!isWebdavShareProto(form.proto)) return null;
+  return (
+    <Input
+      label={tr("conn_user_agent", undefined, "User-Agent (optional)")}
+      value={form.userAgent}
+      placeholder={DEFAULT_USER_AGENT}
+      autoComplete="off"
+      spellCheck={false}
+      hint={tr("conn_user_agent_hint", undefined, "Leave blank to use the default: ps5upload. Applies only to this WebDAV connection.")}
+      onChange={(e) => set({ userAgent: e.target.value })}
+      data-testid="cshares-user-agent"
+      data-field="user_agent"
+    />
+  );
+}
+
+const badUserAgent = (tr: Tr) =>
+  tr("cshares_bad_user_agent", undefined, "User-Agent may use only printable ASCII characters (no line breaks) and at most 256 characters.");
 
 /** Why the form cannot be sent yet, or null. */
 export function formProblem(f: ShareForm, protocols: ConsoleShareProto[] | null, tr: Tr): string | null {
   if (f.proto !== "smb" && !protocols?.includes(f.proto)) return oldHelperText(tr);
   if (Number.isNaN(portOf(f))) return tr("cshares_bad_port", undefined, "The port is a number from 1 to 65535.");
+  if (isWebdavShareProto(f.proto) && userAgentProblem(f.userAgent)) return badUserAgent(tr);
   return null;
 }
 
@@ -201,6 +238,8 @@ export function shareErrorText(e: unknown, tr: Tr, proto?: ConsoleShareProto): s
       return tr("cshares_err_full", undefined, "This PS5 already keeps 16 servers of this kind. Remove one first.");
     case "bad_host":
       return tr("cshares_err_host", undefined, "That server address is not valid.");
+    case "bad_user_agent":
+      return badUserAgent(tr);
     case "tls_failed":
       return tr("cshares_err_tls", undefined, "The PS5 could not make a secure connection to that server. It needs a server that allows TLS 1.2.");
     case "bad_proto":
@@ -435,7 +474,11 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
               ariaLabel={tr("conn_protocol", undefined, "Protocol")}
               segments={kinds.map((p) => ({ value: p, label: PROTO_LABEL[p] }))}
               value={form.proto}
-              onChange={(p) => set({ proto: p as ConsoleShareProto, host_key: "" })}
+              onChange={(p) => {
+                const proto = p as ConsoleShareProto;
+                // A User-Agent belongs to WebDAV only: switching away drops it (not kept for later).
+                setForm((f) => (f ? switchShareProto(f, proto) : f));
+              }}
             />
             {!protocols && !form.id ? <p className="text-xs text-[var(--color-muted)]">{oldHelperText(tr)}</p> : null}
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -497,6 +540,7 @@ export function ConsoleShares({ pcServers }: { pcServers: Connection[] }) {
                 />
               ) : null}
             </div>
+            <ShareUserAgentField form={form} tr={tr} set={set} />
             {isFtp(form.proto) ? (
               <Toggle
                 checked={form.from_root}

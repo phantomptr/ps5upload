@@ -96,6 +96,8 @@
  *   ava1/ava1_journal.c   1  dir    journal: tmp -> final
  *   ava1/ava1_store.c     1  dir    key and trust stores: tmp -> final
  *   ava1/ava1_recv.c      2  dir    outboard renames inside the job folder
+ *   installer/log_rotate.c 1 dir    the installer daemon's log at its start: installer.log -> installer.log.old
+ *                                   (the second name is made from the first; same folder)
  *   (the extractor payload, not counted by the test: extractor/src/xsink.c 1 dir, an extracted file's
  *   .ps5u-x-<pid>-<n>.part beside it -> its name; extractor/src/xreq.c 1 dir, status.json.tmp -> status.json;
  *   and the SMB daemon, also not counted: smb/smbd_main.c 1 dir, smbd.log -> smbd.log.old;

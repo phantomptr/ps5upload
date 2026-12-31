@@ -4,6 +4,8 @@
 //! engine. An item is one call of an existing route (`/api/transfer/*`, `/api/link/download`,
 //! `/api/pkg/install`, and Convert's `/api/exfat/build`, `/api/fpkg/build`, `/api/folder/build`, so
 //! a chain of convert-then-send runs unattended) followed through `/api/jobs/{id}`, so there is no second way to move bytes.
+//! `/api/pkg/install-parts` (a package in parts on the console) answers only when the PS5 is done
+//! with it: its answer is the item's end.
 //!
 //! Rules a client can rely on:
 //! - In order, one at a time per console; different consoles run side by side.
@@ -57,6 +59,7 @@ const MAX_FINISHED: usize = 200;
 /// belongs in a direct `/api/transfer/file-list` call.
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_LABEL_CHARS: usize = 200;
+const MAX_TAG_CHARS: usize = 100;
 const MAX_HOLDER_CHARS: usize = 100;
 const DEFAULT_HOLD_S: u64 = 30;
 const MAX_HOLD_S: u64 = 300;
@@ -89,6 +92,9 @@ pub(crate) enum ItemKind {
     Download,
     #[serde(rename = "install")]
     Install,
+    /// A package in parts on the console, by its first part.
+    #[serde(rename = "install_parts")]
+    InstallParts,
     #[serde(rename = "image_build")]
     ImageBuild,
     #[serde(rename = "package_build")]
@@ -99,8 +105,8 @@ pub(crate) enum ItemKind {
 
 /// The kinds, by the names a client uses.
 const KIND_NAMES: &str = "upload_file, upload_dir, upload_zip, upload_7z, upload_rar, \
-                          upload_tar, upload_file_list, link_download, download, install, image_build, \
-                          package_build, folder_build";
+                          upload_tar, upload_file_list, link_download, download, install, \
+                          install_parts, image_build, package_build, folder_build";
 
 impl ItemKind {
     fn parse(name: &str) -> Option<Self> {
@@ -119,6 +125,7 @@ impl ItemKind {
             ItemKind::LinkDownload => "/api/link/download",
             ItemKind::Download => "/api/transfer/download",
             ItemKind::Install => "/api/pkg/install",
+            ItemKind::InstallParts => "/api/pkg/install-parts",
             ItemKind::ImageBuild => "/api/exfat/build",
             ItemKind::PackageBuild => "/api/fpkg/build",
             ItemKind::FolderBuild => "/api/folder/build",
@@ -133,11 +140,17 @@ impl ItemKind {
         }
     }
 
+    /// The PS5 installs: once it has begun, only the PS5 stops it.
+    fn installs(self) -> bool {
+        matches!(self, ItemKind::Install | ItemKind::InstallParts)
+    }
+
     /// The route takes a `tx_id`, so a stopped run picks up where it was.
     fn resumes(self) -> bool {
         !matches!(
             self,
             ItemKind::Install
+                | ItemKind::InstallParts
                 | ItemKind::Download
                 | ItemKind::ImageBuild
                 | ItemKind::PackageBuild
@@ -167,6 +180,7 @@ impl ItemKind {
             ItemKind::LinkDownload => reads::<crate::LinkDownloadReq>(body),
             ItemKind::Download => reads::<crate::TransferDownloadReq>(body),
             ItemKind::Install => reads::<crate::install::InstallRequest>(body),
+            ItemKind::InstallParts => reads::<crate::InstallPartsReq>(body),
             ItemKind::ImageBuild => reads::<crate::fpkg_api::ExfatBuildReq>(body),
             ItemKind::PackageBuild => reads::<crate::fpkg_api::BuildReq>(body),
             ItemKind::FolderBuild => reads::<crate::fpkg_api::FolderBuildReq>(body),
@@ -217,6 +231,9 @@ pub(crate) struct Item {
     console: String,
     kind: ItemKind,
     label: String,
+    /// The name its adder gave it to find it again by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tag: Option<String>,
     status: Status,
     /// The route's body, without any secret.
     request: Value,
@@ -243,7 +260,8 @@ pub(crate) struct Item {
     /// With code `destructive_guard`: what the install would replace, "game", "update" or "unknown".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaces: Option<String>,
-    /// How an install ended: installed, may_not_launch, unverified.
+    /// How an install ended: installed, may_not_launch, unverified. Of a package in parts:
+    /// installed, or delivered (the PS5 has all of an update or add-on, which can't be confirmed).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     verdict: Option<String>,
     /// What the install says about its end.
@@ -391,6 +409,19 @@ fn renamed_sources(v: &mut Value, from: &str, addr: &str) {
     }
 }
 
+/// An install whose package lies on the console `from` (`source.other_console`) reads it at its
+/// new address, whichever console installs it.
+fn read_from_moved(request: &mut Value, from: &str, addr: &str) {
+    if let Some(console) = request.pointer_mut("/source/other_console/console") {
+        let there = console
+            .as_str()
+            .is_some_and(|c| crate::install::console_id(c).eq_ignore_ascii_case(from));
+        if there {
+            *console = json!(crate::install::console_id(addr));
+        }
+    }
+}
+
 /// A name for an item that was not given one: the last part of where it goes or comes from.
 fn default_label(kind: ItemKind, body: &Value) -> String {
     let field = |name: &str| body.get(name).and_then(Value::as_str);
@@ -405,6 +436,7 @@ fn default_label(kind: ItemKind, body: &Value) -> String {
                 })
             })
         }
+        ItemKind::InstallParts => field("path"),
         ItemKind::UploadFile => field("src"),
         ItemKind::UploadDir => field("src_dir"),
         ItemKind::UploadZip => field("zip_path"),
@@ -563,6 +595,9 @@ impl Book {
         }
         let (mut moved, mut packages) = (Vec::new(), Vec::new());
         for item in &mut self.items {
+            if !matches!(item.status, Status::Running | Status::Done) {
+                read_from_moved(&mut item.request, from, addr);
+            }
             if item.console != from || matches!(item.status, Status::Running | Status::Done) {
                 continue;
             }
@@ -680,6 +715,8 @@ struct Inner {
     /// The engine's API: what items call.
     api: OnceLock<Router>,
     installs: OnceLock<PkgInstallStateHandle>,
+    /// The link lists, which put their unpacks and installs on this queue.
+    links: OnceLock<crate::archive_links::ArchiveLinks>,
     probe: Probe,
     same_console: SameConsole,
     timing: Timing,
@@ -753,7 +790,7 @@ fn after_restart(book: &mut Book) -> bool {
         if was == Status::Running {
             item.status = Status::Interrupted;
             item.code = Some("interrupted".to_string());
-            item.error = Some(if item.kind == ItemKind::Install {
+            item.error = Some(if item.kind.installs() {
                 "The engine stopped during this install, and the console may have gone on with \
                  it. Check the console first: resume runs the install again."
                     .to_string()
@@ -797,6 +834,7 @@ impl QueueState {
             book: Mutex::new(book),
             api: OnceLock::new(),
             installs: OnceLock::new(),
+            links: OnceLock::new(),
             probe,
             same_console,
             timing,
@@ -851,23 +889,89 @@ impl QueueState {
         let _ = self.0.api.set(api);
     }
 
+    /// The link lists that work through this queue.
+    pub(crate) fn set_links(&self, links: crate::archive_links::ArchiveLinks) {
+        let _ = self.0.links.set(links);
+    }
+
+    pub(crate) fn tick(&self) -> Duration {
+        self.0.timing.tick
+    }
+
+    /// The item that was added with this `tag`, whatever became of it.
+    pub(crate) fn tagged(&self, tag: &str) -> Option<String> {
+        let book = self.book();
+        let found = book.items.iter().find(|i| i.tag.as_deref() == Some(tag));
+        found.map(|item| item.id.clone())
+    }
+
+    /// Takes an item that has not started (it waits, or is paused) off the queue, for its owner
+    /// as the engine starts: before [`Self::attach`], so that it cannot start meanwhile. False
+    /// when it is not there or has run.
+    pub(crate) fn drop_unstarted(&self, id: &str) -> bool {
+        {
+            let mut book = self.book();
+            let waits = |at: &usize| book.items[*at].status.waiting();
+            let Some(at) = book.find(id).filter(waits) else {
+                return false;
+            };
+            book.items.remove(at);
+        }
+        self.save_now();
+        true
+    }
+
+    /// Whether the console's helper answers and it is not on its way into rest mode.
+    pub(crate) async fn console_answers(&self, addr: &str) -> bool {
+        if !(self.0.probe)(addr.to_string()).await {
+            return false;
+        }
+        let host = addr.to_string();
+        !tokio::task::spawn_blocking(move || crate::falls_asleep::resting(&host))
+            .await
+            .unwrap_or(false)
+    }
+
     /// Whether anything on the queue waits, runs or is paused, for any console.
     fn unfinished(&self) -> bool {
-        self.book().items.iter().any(|i| !i.status.finished())
+        self.0.links.get().is_some_and(|links| links.active())
+            || self.book().items.iter().any(|i| !i.status.finished())
     }
 
     /// The packages on the console at `addr` that an install item still has to read: its
-    /// `source.console_path`, while the item waits (queued or paused) or runs. Console clean-up
-    /// leaves them alone: nothing on the console knows this queue.
+    /// `source.console_path` (the first part, for a package in parts), while the item waits
+    /// (queued or paused) or runs. So are those an install on another console reads from this one
+    /// (`source.other_console`). Console clean-up leaves them alone: nothing on the console
+    /// knows this queue.
     pub(crate) fn console_packages_wanted(&self, addr: &str) -> Vec<String> {
         let console = crate::helper_stop::console_key(addr);
         self.book()
             .items
             .iter()
-            .filter(|item| item.kind == ItemKind::Install && !item.status.finished())
-            .filter(|item| crate::helper_stop::console_key(&item.console) == console)
-            .filter_map(|item| item.request.get("source")?.get("console_path")?.as_str())
+            .filter(|item| item.kind.installs() && !item.status.finished())
+            .filter_map(|item| {
+                let here = |addr: &str| crate::helper_stop::console_key(addr) == console;
+                let source = item.request.get("source");
+                if let Some(other) = source.and_then(|s| s.get("other_console")) {
+                    let there = other.get("console")?.as_str().is_some_and(here);
+                    return other.get("path")?.as_str().filter(|_| there);
+                }
+                if !here(&item.console) {
+                    return None;
+                }
+                match item.kind {
+                    ItemKind::InstallParts => item.request.get("path")?.as_str(),
+                    _ => source?.get("console_path")?.as_str(),
+                }
+            })
             .map(str::to_string)
+            .chain(
+                self.0
+                    .links
+                    .get()
+                    .into_iter()
+                    .flat_map(|links| links.wanted_on_console(&console)),
+            )
             .collect()
     }
 
@@ -891,6 +995,8 @@ impl QueueState {
                 Value::Array(a) => a.iter().for_each(|v| sources(v, named, out)),
                 Value::Object(o) => o
                     .iter()
+                    // A package on another PS5: its path is not one here.
+                    .filter(|(k, _)| k.as_str() != "other_console")
                     .for_each(|(k, v)| sources(v, NAMES.contains(&k.as_str()), out)),
                 _ => {}
             }
@@ -903,6 +1009,14 @@ impl QueueState {
             .filter(|i| !matches!(i.kind, ItemKind::Download | ItemKind::LinkDownload))
             .map(|i| i.request.clone())
             .collect();
+        let downloaded = self.0.links.get().map(|links| links.wanted_files());
+        if downloaded.into_iter().flatten().any(|path| {
+            files
+                .iter()
+                .any(|f| crate::image_edit_in_place::touches(&path, f))
+        }) {
+            return true;
+        }
         requests.iter().any(|r| {
             let mut found = Vec::new();
             sources(r, false, &mut found);
@@ -1055,7 +1169,7 @@ impl QueueState {
     }
 
     fn console_is_in_use(&self, console: &str) -> bool {
-        crate::helper_stop::is_busy(console)
+        crate::helper_stop::holds_queue(console)
             // A restore's automatic finish runs without the install slot; the install would be
             // refused as busy meanwhile.
             || crate::title_restore_api::console_busy(console)
@@ -1106,7 +1220,7 @@ impl QueueState {
         let head_installs = {
             let book = self.book();
             book.find(&head)
-                .is_some_and(|at| book.items[at].kind == ItemKind::Install)
+                .is_some_and(|at| book.items[at].kind.installs())
         };
         if head_installs {
             let c = console.to_string();
@@ -1144,7 +1258,12 @@ impl QueueState {
         Step::Run(head)
     }
 
-    async fn call(&self, method: Method, path: &str, body: Option<&Value>) -> (StatusCode, Value) {
+    pub(crate) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> (StatusCode, Value) {
         let Some(api) = self.0.api.get() else {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1241,10 +1360,7 @@ impl QueueState {
         };
         let Some((kind, body)) = start else { return };
         let (status, reply) = self.call(Method::POST, kind.route(), Some(&body)).await;
-        if kind == ItemKind::Install
-            && status == StatusCode::CONFLICT
-            && reply.get("error").and_then(Value::as_str) == Some("busy")
-        {
+        if install_slot_taken(kind, status, &reply) {
             // Another install took the console first: back in line, ahead of the rest.
             {
                 let mut book = self.book();
@@ -1259,6 +1375,11 @@ impl QueueState {
             }
             self.announce("requeued", id);
             self.save().await;
+            return;
+        }
+        if kind == ItemKind::InstallParts {
+            // The route answers when the PS5 is done with the package: its answer is the end.
+            self.finish(id, parts_end(status, &reply)).await;
             return;
         }
         if !status.is_success() {
@@ -1454,6 +1575,50 @@ impl End {
     }
 }
 
+/// The console was busy with another install when this one was to start, so nothing was begun:
+/// the install route's `busy`, and for a package in parts the helper's own words.
+fn install_slot_taken(kind: ItemKind, status: StatusCode, reply: &Value) -> bool {
+    let error = reply.get("error").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        ItemKind::Install => status == StatusCode::CONFLICT && error == "busy",
+        ItemKind::InstallParts => {
+            let busy = ["pkg_install_busy", "pkg_install_daemon_busy"];
+            !status.is_success() && busy.iter().any(|word| error.contains(word))
+        }
+        _ => false,
+    }
+}
+
+/// How the install of a package in parts ended, from what its route answered. A refusal's `code`
+/// is the helper's own word for it (`pkg_part_missing`, `pkg_install_already_installed`, ...).
+fn parts_end(status: StatusCode, reply: &Value) -> End {
+    let field = |name: &str| reply.get(name).and_then(Value::as_str);
+    if status.is_success() {
+        return End {
+            verdict: Some(field("verdict").unwrap_or("delivered").to_string()),
+            ..End::with_status(Status::Done)
+        };
+    }
+    let error = field("error").unwrap_or("");
+    if error == "cancelled" {
+        return End {
+            code: Some("cancelled".to_string()),
+            ..End::with_status(Status::Cancelled)
+        };
+    }
+    let mut end = End::refused(status, reply);
+    // `payload rejected PKG_INSTALL(<first part>): <cause>`.
+    let said = error.split_once("): ").map_or(error, |(_, cause)| cause);
+    let word = said
+        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+        .next()
+        .unwrap_or("");
+    if word.starts_with("pkg_") {
+        end.code = Some(word.to_string());
+    }
+    end
+}
+
 /// A transfer job's end, from its snapshot. `None` while it runs.
 fn job_end(state: &Value) -> Option<End> {
     let field = |name: &str| state.get(name).and_then(Value::as_str);
@@ -1523,7 +1688,7 @@ fn install_end(state: &Value) -> Option<End> {
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 
-fn fail(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
+pub(crate) fn fail(status: StatusCode, code: &str, error: impl Into<String>) -> Response {
     (status, Json(json!({ "error": error.into(), "code": code }))).into_response()
 }
 
@@ -1536,13 +1701,13 @@ fn no_such_item(id: &str) -> Response {
 }
 
 /// The console's address and the key its line goes by.
-fn named_console(console: Option<String>) -> Option<(String, String)> {
+pub(crate) fn named_console(console: Option<String>) -> Option<(String, String)> {
     let addr = crate::required_console_addr(console)?;
     let key = crate::install::console_id(&addr).to_ascii_lowercase();
     (!key.is_empty()).then_some((addr, key))
 }
 
-fn no_console() -> Response {
+pub(crate) fn no_console() -> Response {
     fail(
         StatusCode::BAD_REQUEST,
         "missing_console",
@@ -1557,7 +1722,7 @@ struct ListQuery {
 }
 
 /// GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:
-/// each item is `{id, console, kind, label, status, request, stop_on_failure, added_at_ms,
+/// each item is `{id, console, kind, label, tag?, status, request, stop_on_failure, added_at_ms,
 /// started_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,
 /// position?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`
 /// (stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's
@@ -1603,6 +1768,11 @@ struct AddBody {
     request: Value,
     #[serde(default)]
     label: Option<String>,
+    /// A name of the adder's own, kept with the item and given back with it: at most 100
+    /// characters. For an adder that has to find its item again when it could not write the
+    /// item's id down (it was stopped in between).
+    #[serde(default)]
+    tag: Option<String>,
     /// Among the console's waiting items, from 0. Left out, the end of the line.
     #[serde(default)]
     position: Option<usize>,
@@ -1681,12 +1851,24 @@ async fn add_handler(State(queue): State<QueueState>, Json(body): Json<AddBody>)
         })
         .filter(|label| !label.is_empty())
         .unwrap_or_else(|| default_label(kind, &request));
+    let tag = body.tag.filter(|tag| !tag.is_empty());
+    if tag
+        .as_ref()
+        .is_some_and(|t| t.chars().count() > MAX_TAG_CHARS)
+    {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            format!("tag must be at most {MAX_TAG_CHARS} characters"),
+        );
+    }
     let id = format!("q-{}", uuid::Uuid::new_v4().simple());
     let item = Item {
         id: id.clone(),
         console: console.clone(),
         kind,
         label,
+        tag,
         status: Status::Queued,
         request,
         stop_on_failure: body.stop_on_failure,
@@ -1757,7 +1939,7 @@ async fn pause_handler(State(queue): State<QueueState>, Path(id): Path<String>) 
                 item.status = Status::Paused;
             }
             Status::Paused => {}
-            Status::Running if item.kind == ItemKind::Install => {
+            Status::Running if item.kind.installs() => {
                 return fail(
                     StatusCode::CONFLICT,
                     "install_cannot_pause",
@@ -1857,9 +2039,10 @@ struct RemoveBody {
 
 /// POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download
 /// needs `cancel: true`: it stops and goes (202). A running install is never removed: the console
-/// goes on with it whatever the queue says. An install from a package on this computer that has
-/// ended without its session (one the PS5 may resume) gives that session up as it goes: the
-/// package is free to rename, and the PS5, should it come back for it, is told it is over.
+/// goes on with it whatever the queue says (one of a package in parts until the PS5 is done). An
+/// install from a package on this computer that has ended without its session (one the PS5 may
+/// resume) gives that session up as it goes: the package is free to rename, and the PS5, should
+/// it come back for it, is told it is over.
 async fn remove_handler(
     State(queue): State<QueueState>,
     Path(id): Path<String>,
@@ -1886,6 +2069,14 @@ async fn remove_handler(
             return no_such_item(&id);
         };
         if book.items[at].status == Status::Running {
+            if book.items[at].kind == ItemKind::InstallParts {
+                return fail(
+                    StatusCode::CONFLICT,
+                    "install_running",
+                    "a running install cannot be removed: the item can go once the PS5 is done \
+                     with the package",
+                );
+            }
             if book.items[at].kind == ItemKind::Install {
                 return fail(
                     StatusCode::CONFLICT,
@@ -2011,6 +2202,9 @@ async fn moved_handler(State(queue): State<QueueState>, Json(body): Json<MovedBo
                 format!("{to} could not be shown to be the console at {from}: nothing was changed"),
             );
         }
+    }
+    if let Some(links) = queue.0.links.get() {
+        links.follow_console(&from, &to, &addr).await;
     }
     let (moved, packages) = queue.book().follow(&from, &to, &addr);
     // An ended install's session names the old address, where nobody asks for it any more; kept, it
@@ -2245,6 +2439,7 @@ mod tests {
             console: "10.0.0.2".into(),
             kind,
             label: String::new(),
+            tag: None,
             status: Status::Queued,
             request,
             stop_on_failure: false,
@@ -2281,6 +2476,8 @@ mod tests {
             it
         };
         let on_console = |p: &str| json!({"ps5_addr": "10.0.0.2", "source": {"console_path": p}});
+        let from_other =
+            |c: &str, p: &str| json!({"source": {"other_console": {"console": c, "path": p}}});
         queue.book().items = vec![
             item("10.0.0.2", Status::Queued, on_console("/data/pkg/a.pkg")),
             item("10.0.0.2", Status::Paused, on_console("/data/pkg/b.pkg")),
@@ -2301,11 +2498,36 @@ mod tests {
                 Status::Queued,
                 json!({"ps5_addr": "10.0.0.2", "source": {"host_file": "/Users/me/x.pkg"}}),
             ),
+            // One on .3 that reads its package from .2 (#1439), and one here that reads from .3.
+            item(
+                "10.0.0.3",
+                Status::Queued,
+                from_other("10.0.0.2", "/data/o.pkg"),
+            ),
+            item(
+                "10.0.0.2",
+                Status::Queued,
+                from_other("10.0.0.3", "/data/p.pkg"),
+            ),
         ];
         assert_eq!(
             queue.console_packages_wanted("10.0.0.2:9120"),
-            vec!["/data/pkg/a.pkg", "/data/pkg/b.pkg", "/data/pkg/c.pkg"]
+            vec![
+                "/data/pkg/a.pkg",
+                "/data/pkg/b.pkg",
+                "/data/pkg/c.pkg",
+                "/data/o.pkg"
+            ]
         );
+        assert!(queue
+            .console_packages_wanted("10.0.0.3")
+            .contains(&"/data/p.pkg".to_string()));
+        // It is a file of a PS5, not one of this computer's.
+        assert!(!queue.wants_source(&["/data/o.pkg".to_string()]));
+        // The PS5 the package is on got another address.
+        queue.book().follow("10.0.0.2", "10.0.0.7", "10.0.0.7");
+        let wanted = queue.console_packages_wanted("10.0.0.7");
+        assert!(wanted.contains(&"/data/o.pkg".to_string()), "{wanted:?}");
         assert!(queue.console_packages_wanted("10.0.0.9").is_empty());
     }
 
@@ -2454,6 +2676,76 @@ mod tests {
                 .status,
             Status::Cancelled
         );
+    }
+
+    #[test]
+    fn the_end_of_a_package_in_parts_is_read_from_its_routes_answer() {
+        let parts = ItemKind::InstallParts;
+        let refusal = |cause: &str| json!({ "error": format!("payload rejected PKG_INSTALL(/a/pkg_library/G_0.pkg): {cause}") });
+        let bad = StatusCode::BAD_GATEWAY;
+        for busy in [
+            "pkg_install_busy",
+            "pkg_install_busy_by: PC",
+            "pkg_install_daemon_busy",
+        ] {
+            assert!(install_slot_taken(parts, bad, &refusal(busy)), "{busy}");
+        }
+        assert!(!install_slot_taken(
+            parts,
+            bad,
+            &refusal("pkg_part_missing: G_1.pkg")
+        ));
+        assert!(!install_slot_taken(
+            parts,
+            StatusCode::OK,
+            &json!({ "ok": true })
+        ));
+        // The install route's own word, and only for that route.
+        let conflict = StatusCode::CONFLICT;
+        assert!(install_slot_taken(
+            ItemKind::Install,
+            conflict,
+            &json!({ "error": "busy" })
+        ));
+        assert!(!install_slot_taken(
+            parts,
+            conflict,
+            &json!({ "error": "busy" })
+        ));
+        assert!(!install_slot_taken(
+            ItemKind::UploadFile,
+            conflict,
+            &json!({ "error": "busy" })
+        ));
+
+        let done = parts_end(
+            StatusCode::OK,
+            &json!({ "ok": true, "verdict": "installed" }),
+        );
+        assert_eq!(
+            (done.status, done.verdict.as_deref()),
+            (Status::Done, Some("installed"))
+        );
+        // The helper's word, not a folder that happens to be named like one.
+        let failed = parts_end(bad, &refusal("pkg_install_already_installed"));
+        assert_eq!(failed.status, Status::Failed);
+        assert_eq!(
+            failed.code.as_deref(),
+            Some("pkg_install_already_installed")
+        );
+        let failed = parts_end(bad, &refusal("pkg_part_size: G_1.pkg"));
+        assert_eq!(failed.code.as_deref(), Some("pkg_part_size"));
+        let old = json!({ "error": "pkg_install_parts_unsupported" });
+        let failed = parts_end(StatusCode::NOT_IMPLEMENTED, &old);
+        assert_eq!(
+            failed.code.as_deref(),
+            Some("pkg_install_parts_unsupported")
+        );
+        // Not the helper's: the status says what kind of failure.
+        let failed = parts_end(bad, &json!({ "error": "the helper did not answer" }));
+        assert_eq!(failed.code.as_deref(), Some("bad_gateway"));
+        let stopped = parts_end(conflict, &json!({ "error": "cancelled" }));
+        assert_eq!(stopped.status, Status::Cancelled);
     }
 
     #[test]

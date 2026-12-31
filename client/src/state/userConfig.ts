@@ -11,6 +11,7 @@ import { useEngineStore, normalizeEngineUrl, setLiveEngineUrl } from "./engine";
 import { useSaveSettingsStore, normalizeSavePath } from "./saveSettings";
 import { useAccessibilityStore } from "./accessibility";
 import { useNavSidebarStore } from "./navSidebar";
+import { storedHidden } from "../layout/navItems";
 import { navListsFromSettings, type NavSettings } from "./navSettings";
 import { useBetaFeaturesStore } from "./betaFeatures";
 import { safeGetItem, safeRemoveItem } from "../lib/safeStorage";
@@ -86,7 +87,7 @@ function snapshotCurrent(): SettingsSnapshot {
       bandwidth_cap_mbps: useUploadSettingsStore.getState().bandwidthCapMbps,
     },
     nav: {
-      hidden: useNavSidebarStore.getState().hidden,
+      hidden: storedHidden(useNavSidebarStore.getState().hidden),
       closed_sections: useNavSidebarStore.getState().closedSections,
       pinned: useNavSidebarStore.getState().pinned,
     },
@@ -344,7 +345,7 @@ export async function hydrateFromUserConfig(): Promise<void> {
     // mirror write on every launch.
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
     if (
-      !same(nav.hidden, ns.hidden) ||
+      !same(nav.hidden, storedHidden(ns.hidden)) ||
       !same(nav.closedSections, ns.closedSections) ||
       (nav.pinned !== undefined && !same(nav.pinned, ns.pinned))
     ) {

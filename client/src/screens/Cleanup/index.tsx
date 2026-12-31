@@ -340,9 +340,20 @@ export default function CleanupScreen() {
     if (planRequest) setPlanning(true);
   });
 
+  /** The PS5 this screen shows; "" once it is closed. */
+  const hostNow = useRef(host);
+  useEffect(() => {
+    hostNow.current = host;
+    return () => {
+      hostNow.current = "";
+    };
+  }, [host]);
+
   const runScan = useCallback(
     async (keepSummary = false) => {
-      if (!host) return;
+      // Asked for by something that began under another PS5 (a removal that ended after the
+      // switch): its scan would be shown under this one.
+      if (!host || hostNow.current !== host) return;
       const run = ++live.current;
       finished.current = null;
       setScanning(true);
@@ -512,7 +523,14 @@ export default function CleanupScreen() {
               {error ?? errorText(tr, runError)}
             </Callout>
           ) : null}
-          {payloadStatus === "up" && !planning ? <NotPlayedCard host={host} /> : null}
+          {payloadStatus === "up" && !planning ? (
+            <NotPlayedCard
+              host={host}
+              scan={scan && scan.state === "done" && !scanning ? { id: scan.scan_id, items, cut: scan.truncated } : null}
+              disabled={starting || applying !== null}
+              onRemoved={() => void runScan(true)}
+            />
+          ) : null}
 
           {planning && host ? (
             <SpacePlanner

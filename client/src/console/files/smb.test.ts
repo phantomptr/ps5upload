@@ -576,4 +576,27 @@ describe("FTP and WebDAV servers", () => {
     expect(isClearText("ftp") && isClearText("webdav")).toBe(true);
     expect(isClearText("ftps") || isClearText("webdavs") || isClearText("smb")).toBe(false);
   });
+
+  it("passes a WebDAV User-Agent through to the save call (blank included), and adds none for another kind", async () => {
+    const base = { name: "NAS", share: "", user: "", domain: "", start_path: "" };
+    mockCall.mockResolvedValue({ share: share(), dialect: "" });
+    const sent = (n: number) => mockCall.mock.calls[n][1] as Record<string, unknown>;
+    await saveShare({ ...base, proto: "webdav", server: "http://nas/dav", user_agent: " PS5Upload-Test/1.0 " });
+    expect(sent(0)).toMatchObject({ proto: "webdav", server: "http://nas/dav", user_agent: " PS5Upload-Test/1.0 " });
+    await saveShare({ ...base, proto: "webdavs", server: "https://nas/dav", user_agent: "" });
+    expect("user_agent" in sent(1)).toBe(true);
+    expect(sent(1).user_agent).toBe("");
+    await saveShare({ ...base, proto: "ftp", server: "nas" });
+    expect("user_agent" in sent(2)).toBe(false);
+    await saveShare({ ...base, proto: "ftps", server: "nas", share: "Media" });
+    expect("user_agent" in sent(3)).toBe(false);
+  });
+
+  it("words the helper's bad_user_agent refusal", () => {
+    const msg = smbErrorText(new ApiError(400, "bad_user_agent"));
+    expect(msg).toBe(t("cw_files_net_err_bad_user_agent"));
+    expect(msg).toContain("User-Agent");
+    expect(msg).toContain("ASCII");
+    expect(smbErrorText(new ApiError(400, "something_else"))).toBeNull();
+  });
 });

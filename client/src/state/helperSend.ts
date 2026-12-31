@@ -76,6 +76,16 @@ export interface HelperProbe {
   error?: string | null;
 }
 
+/** Sends waiting for their helper, by console: told when another look at it got an answer. */
+const waitingFor = new Map<string, Set<(probe: HelperProbe, askedAt: number) => void>>();
+
+/** The app's status poll got an answer (`askedAt`: when it asked). A send waiting for that helper
+ *  ends with it: waiting for its own next look missed a console that restarted in between, and
+ *  "Starting the helper…" stayed up until the send gave up. */
+export function noteHelperAnswer(host: string, probe: HelperProbe, askedAt: number): void {
+  for (const tell of waitingFor.get(hostOf(host)) ?? []) tell(probe, askedAt);
+}
+
 /** What the run needs from the app. Injected so it is testable without a console. */
 export interface HelperSendDeps<P extends HelperProbe = HelperProbe> {
   /** "stuck" when the console's loader would take the send and never answer, "not-a-ps5" when
@@ -170,38 +180,60 @@ export async function runHelperSend<P extends HelperProbe>(
   let engineMisses = 0;
   await deps.sleep(1500);
   const attempts = deps.maxAttempts ?? 20;
-  for (let i = 0; i < attempts; i++) {
-    if (i > 0) await deps.sleep(1000);
-    try {
-      const probe = await deps.check(host);
-      if (probe.reachable && (!deps.isNew || deps.isNew(probe))) {
-        deps.onUp(host, probe);
-        store.put(host, null);
-        deps.onOk(host, text.running);
-        return "ok";
-      }
-      if (probe.error) {
-        lastError = probe.error;
-        // The helper answered but this app may not use it yet. Sending again cannot fix
-        // that: stop asking and open pairing, which explains it and offers the fix.
-        if (deps.isNotPaired(probe.error)) {
-          deps.onNotPaired(host, probe.error);
-          return fail(text.notPaired(probe.error), false, true);
+  // What the status poll saw meanwhile counts too, when it asked no earlier than this send would.
+  const from = Date.now();
+  let seen: P | null = null;
+  let wake: () => void = () => {};
+  const seenElsewhere = new Promise<void>((r) => (wake = r));
+  const tell = (p: HelperProbe, askedAt: number) => {
+    if (askedAt < from || !p.reachable || (deps.isNew && !deps.isNew(p as P))) return;
+    seen = p as P;
+    wake();
+  };
+  const key = hostOf(host);
+  const tells = waitingFor.get(key) ?? new Set();
+  waitingFor.set(key, tells.add(tell));
+  try {
+    return await waitForAnswer();
+  } finally {
+    tells.delete(tell);
+    if (tells.size === 0) waitingFor.delete(key);
+  }
+
+  async function waitForAnswer(): Promise<HelperSendResult> {
+    for (let i = 0; i < attempts; i++) {
+      if (i > 0) await Promise.race([deps.sleep(1000), seenElsewhere]);
+      try {
+        const probe = seen ?? (await Promise.race([deps.check(host), seenElsewhere.then(() => seen as P)]));
+        if (probe.reachable && (!deps.isNew || deps.isNew(probe))) {
+          deps.onUp(host, probe);
+          store.put(host, null);
+          deps.onOk(host, text.running);
+          return "ok";
+        }
+        if (probe.error) {
+          lastError = probe.error;
+          // The helper answered but this app may not use it yet. Sending again cannot fix
+          // that: stop asking and open pairing, which explains it and offers the fix.
+          if (deps.isNotPaired(probe.error)) {
+            deps.onNotPaired(host, probe.error);
+            return fail(text.notPaired(probe.error), false, true);
+          }
+        }
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+        if (isEngineUnreachable(lastError)) {
+          engineMisses += 1;
+          if (engineMisses >= 3) return fail(text.engineUnreachable(lastError));
+          continue;
         }
       }
-    } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e);
-      if (isEngineUnreachable(lastError)) {
-        engineMisses += 1;
-        if (engineMisses >= 3) return fail(text.engineUnreachable(lastError));
-        continue;
-      }
+      engineMisses = 0;
     }
-    engineMisses = 0;
+    if (isEngineUnreachable(lastError))
+      return fail(text.engineUnreachable(lastError));
+    return fail(text.timeout(lastError ? ` Last probe: ${lastError}.` : ""));
   }
-  if (isEngineUnreachable(lastError))
-    return fail(text.engineUnreachable(lastError));
-  return fail(text.timeout(lastError ? ` Last probe: ${lastError}.` : ""));
 }
 
 /** Forgets a console's failed send (the user moved on). A running one stays. */

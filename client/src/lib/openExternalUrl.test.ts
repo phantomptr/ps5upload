@@ -48,6 +48,16 @@ describe("openExternalUrl", () => {
     expect(message).toContain("https://example.com/app.apk");
   });
 
+  it("never logs what comes after the ? of an address", async () => {
+    const url = "https://accounts.example.com/auth?state=secret-state&code=ABCD";
+    mockedOpen.mockRejectedValue(new Error(`cannot open ${url}`));
+    expect(await openExternalUrl(url)).toBe(false);
+    const message = String(mockedWarn.mock.calls[0][1]);
+    expect(message).toContain("https://accounts.example.com/auth");
+    expect(message).not.toContain("secret-state");
+    expect(message).not.toContain("ABCD");
+  });
+
   it("opens a new tab in the self-hosted web UI, which has no opener", async () => {
     tauri = false;
     const open = vi.fn(() => ({}) as Window);

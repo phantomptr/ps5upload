@@ -7,6 +7,7 @@
 //! By user:  <name>_<8 hex>/Encrypted/PS5/<TITLE>[ - <game>]/<TITLE>_user<8 hex>_<stamp>.zip
 //!           <name>_<8 hex>/Encrypted/PS4/<TITLE>[ - <game>]/…     (PS4 saves on the PS5)
 //!           <name>_<8 hex>/Decrypted/PS5/<TITLE>[ - <game>]/…     (decrypted exports)
+//! By game, the openable copies of backups (`save_openable`) go in `<TITLE>/Decrypted/`.
 //! ```
 //!
 //! Backups are kept per PS5: a new one goes in `PS5-<the console's id>/` inside the game's folder
@@ -268,12 +269,14 @@ fn with_console_dirs(list: &List, dir: String) -> Vec<String> {
 }
 
 /// Every folder of a place that may hold `kind` files of `title_id`, relative to the place: the
-/// by-game `<TITLE>` (for `Encrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`;
+/// by-game `<TITLE>` (`<TITLE>/Decrypted` for `Decrypted`), then each user's `<kind>/<PS5|PS4>/<TITLE>[ - <game>]`;
 /// after each, every PS5's own folder in it (`PS5-<id>`).
 pub fn title_dirs(list: &List, kind: Kind, title_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     if kind == Kind::Encrypted {
         out.extend(with_console_dirs(list, title_id.to_string()));
+    } else {
+        out.extend(with_console_dirs(list, join(title_id, kind.dir())));
     }
     for (u, _) in user_dirs(list) {
         for p in [Platform::Ps5, Platform::Ps4] {
@@ -430,8 +433,9 @@ pub fn same_console_id(a: &str, b: &str) -> bool {
 
 /// [`to_prune`] where a backup can't be opened to see which PS5 made it (a server, a PS5 drive).
 /// A PS5 that says which it is leaves the shared place alone: nothing there can be told to be
-/// its own. One that does not say is where it always was, in the shared place, and keeps its
-/// versions there as before.
+/// its own. For one that does not say, only what this engine noted making for it goes
+/// (`save_backup::made_together` with `made`, the backup just stored): another PS5 that does not
+/// say either keeps its backups in the same folder.
 pub fn to_prune_unread(
     files: &[Found],
     title_id: &str,
@@ -439,9 +443,10 @@ pub fn to_prune_unread(
     tag: Option<&str>,
     keep: u32,
     console: Option<&str>,
+    made: &str,
 ) -> Vec<Found> {
-    to_prune(files, title_id, user, tag, keep, console, &|_| {
-        console.is_none()
+    to_prune(files, title_id, user, tag, keep, console, &|f| {
+        console.is_none() && crate::save_backup::made_together(made, &f.name)
     })
 }
 
@@ -487,11 +492,12 @@ impl Owner {
 /// save): `<TITLE>`. By user: the user's folder already there (found by its account
 /// ID, so a renamed user keeps theirs), else `<name>_<8 hex>`; in it `<kind>/<PS5|PS4>/`, then the
 /// game's folder already there, else `<TITLE>` or `<TITLE> - <game>`. Err for a decrypted file
-/// that has no user folder to go in.
+/// of an emulator's save, which has none.
 pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<String, String> {
     let platform = match (layout, owner.platform) {
         (Layout::ByUser, Some(p)) => p,
         _ if kind == Kind::Encrypted => return Ok(owner.in_console_dir(owner.title_id.clone())),
+        (_, Some(_)) => return Ok(owner.in_console_dir(join(&owner.title_id, kind.dir()))),
         _ => return Err("only a PS4 or PS5 game's save has a Decrypted folder".into()),
     };
     let user = user_dirs(list)
@@ -514,11 +520,20 @@ pub fn place(list: &List, layout: Layout, kind: Kind, owner: &Owner) -> Result<S
     Ok(owner.in_console_dir(join(&base, &game)))
 }
 
-/// The tag of a decrypted copy made with each automatic backup (`…_<stamp>_decrypted.zip`): its
-/// own versions to keep, apart from the backups'.
+/// The tag of a decrypted copy made with a backup (`…_<stamp>_decrypted.zip`, `save_openable`):
+/// its own versions to keep, apart from the backups'.
 pub const DECRYPTED_TAG: &str = "decrypted";
 
-/// The decrypted files of `title_id` in a place (each user's `Decrypted/<PS5|PS4>/<game>`).
+/// The openable copy of the backup file `file` of `title_id` in a place.
+pub fn openable_of(list: &List, title_id: &str, file: &str) -> Option<Found> {
+    let name = crate::save_openable::name_for(file)?;
+    decrypted_files(list, title_id)
+        .into_iter()
+        .find(|f| f.name == name)
+}
+
+/// The decrypted files of `title_id` in a place (`<TITLE>/Decrypted`, and each user's
+/// `Decrypted/<PS5|PS4>/<game>`).
 pub fn decrypted_files(list: &List, title_id: &str) -> Vec<Found> {
     let mut out = Vec::new();
     for dir in title_dirs(list, Kind::Decrypted, title_id) {
@@ -857,7 +872,7 @@ pub(crate) mod tests {
             file("2199-01-01_000000"),
         ];
         let gone = |keep| -> Vec<String> {
-            to_prune_unread(&files, "PPSA01234", 1, None, keep, None)
+            to_prune(&files, "PPSA01234", 1, None, keep, None, &|_| true)
                 .into_iter()
                 .map(|f| f.name.trim_start_matches(&stem).to_string())
                 .collect()
@@ -942,19 +957,19 @@ pub(crate) mod tests {
         // Keep 2. A has four of its own (both layouts): its two oldest go. Not one of B's, and
         // not one of the shared ones, which can't be told to be A's.
         assert_eq!(
-            rels(to_prune_unread(&files, T, 1, None, 2, Some(A))),
+            rels(to_prune_unread(&files, T, 1, None, 2, Some(A), &name(12))),
             [
                 format!("PPSA01234/PS5-{A}/{}", name(10)),
                 format!("PPSA01234/PS5-{A}/{}", name(12)),
             ]
         );
         assert_eq!(
-            rels(to_prune_unread(&files, T, 1, None, 2, Some(B))),
+            rels(to_prune_unread(&files, T, 1, None, 2, Some(B), &name(12))),
             [format!("PPSA01234/PS5-{B}/{}", name(11))]
         );
         assert_eq!(shared_count(&files, T, 1, None), 3);
         // Even keeping one, with far more than that in the place.
-        assert!(to_prune_unread(&files, T, 1, None, 1, Some(B))
+        assert!(to_prune_unread(&files, T, 1, None, 1, Some(B), &name(12))
             .iter()
             .all(|f| f.console() == Some(B)));
         // A shared one known to be A's (its note says so) counts as A's, and goes first.
@@ -967,10 +982,14 @@ pub(crate) mod tests {
                 format!("PPSA01234/PS5-{A}/{}", name(12)),
             ]
         );
-        // A PS5 that does not say which it is keeps its versions in the shared place, as it
-        // always did, and never touches a console's own folder.
+        // A PS5 that does not say which it is keeps its versions in the shared place, and never
+        // touches a console's own folder, nor what is not known to be its own.
+        assert!(to_prune_unread(&files, T, 1, None, 2, None, &name(28)).is_empty());
+        for day in 1..=3 {
+            crate::save_backup::note_made("says-nothing", &name(day));
+        }
         assert_eq!(
-            rels(to_prune_unread(&files, T, 1, None, 2, None)),
+            rels(to_prune_unread(&files, T, 1, None, 2, None, &name(3))),
             [format!("PPSA01234/{}", name(1))]
         );
     }

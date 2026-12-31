@@ -32,8 +32,8 @@ export interface BulkPlan {
 }
 
 /** A later part of a split package whose first part is in the same folder: it installs with
- *  that one, never on its own. */
-function isLaterPart(name: string, names: Set<string>): boolean {
+ *  that one, never on its own. `names`: the folder's files, in lower case. */
+export function isLaterPart(name: string, names: ReadonlySet<string>): boolean {
   const suffix = SUFFIX_PART.exec(name);
   if (suffix) return names.has(suffix[1].toLowerCase());
   const counted = countedPart(name);
@@ -89,6 +89,12 @@ export function withoutReadParts<T extends { name: string }>(
     pkgs: pkgs.filter((p) => !parts.has(p.name)),
     skipped: [...skipped, ...found.map((p) => ({ name: p.name, reason: "split_part" as const }))],
   };
+}
+
+/** Whether `name` in a folder of one PS5 can be installed on another from there: a package, or the
+ *  first of its parts. Not a set counted from `Game.pkg.001`. */
+export function installableElsewhere(name: string, entries: readonly ListedEntry[]): boolean {
+  return isInstallPackagePath(name) && hasInstallable([name], entries);
 }
 
 /** Whether a selection holds at least one package to install. */

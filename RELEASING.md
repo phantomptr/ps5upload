@@ -397,8 +397,7 @@ node scripts/release/sign-manifest.mjs public-key ~/.config/ps5upload/update-sig
 ```
 
 The last line prints the public key: it goes into `PUBLIC_KEYS` as a string, with a line in the
-changelog and the FAQ, in the release that is to use the mirror. Keep a copy of the private key: if
-it is lost, installed apps can use the mirror again only after an update from GitHub.
+changelog and the FAQ, in the release that is to use the mirror.
 
 After each promotion:
 
@@ -408,11 +407,31 @@ scripts/release/mirror-sourceforge.sh v14.1.0
 ```
 
 It refuses a release that isn't promoted, isn't signed by a key in this checkout's app, or is older
-than the mirror's. Without the secret a release comes out as before, unsigned, with a warning, and
-`verify-release.sh` warns too.
+than the mirror's.
+
+The app checks the same signature on GitHub's own `latest.json`. So without the secret, or with a key
+that is not in `PUBLIC_KEYS`, publish fails before it makes a release, and `verify-release.sh` does
+not promote one without `latest.json.sig`. If the key is lost, installed apps can't update
+themselves any more, from anywhere: keep a copy of it.
 
 To change the key: put the new public key beside the old one, release, and set the secret to the new
 key only when most people have that release.
+
+## The release environment
+
+The publish jobs that sign (`build-client`, `build-android`, `create-release`) run in the GitHub
+environment `release`, trial builds in `release-trial`. GitHub makes both by itself, without rules.
+They protect the signing keys only after this, once, by an admin (Settings > Environments):
+
+1. `release` > Deployment branches and tags > Selected: tags `v*`. A required reviewer is optional;
+   it holds every release until someone approves it.
+2. Put the secrets in `release`: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+   `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, the `AZURE_*` six, `MACOS_SIGNING_P12_BASE64`,
+   `MACOS_SIGNING_P12_PASSWORD` and `UPDATE_SIGNING_KEY`.
+3. Publish a pre-release and check that it is signed. Then delete the repository secrets of the same
+   names: until then any workflow on any branch can still read them.
+
+Trial builds are then unsigned.
 
 ## Gradle checksums (Android)
 

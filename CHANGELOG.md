@@ -6,6 +6,70 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+Tried on a real PS5 (firmware 13.60): the new helper and installer, installing a package, uninstalling one, and reading the play sessions. The rest of what happens on the PS5 was tested with stand-ins. Where something else is untested, the line says so.
+
+### New
+
+- **Google Drive, OneDrive and Baidu Netdisk as sources.** Add your drive under **Shared Folders**, sign in on the service's own page, and pick games and packages from it as from a NAS. PS5Upload only reads there. You need a key of your own from the service; the FAQ says how to get one. Not tried with real accounts yet.
+- **Baidu Netdisk through OpenList or AList works too**, on the computer and in Minion: PS5Upload now gives the app name Baidu asks for. You can set that name (User-Agent) for other servers. Not tried with a real account. Thanks to jianku789.
+- **Shared Folders: add a NAS, a server or a cloud drive without knowing its protocol.** Pick where your games are, fill in what that place needs, press **Connect**. Your saved servers stay as they are.
+- **Archives from links go on without the page, and while the PS5 is off (#1432, #1429).** PS5Upload keeps the list itself, downloads one file after another, then unpacks and installs. Cancel keeps what was downloaded, and **Retry** goes on from there. The game is installed before its update and DLC, whatever the order of your links.
+- **Archives need less space.** A package that is only stored in a ZIP or RAR installs straight from it. Games in several files (`Game_0.pkg`, `Game.pkg.0`, `Game.pkg.001`) install as the one package they are.
+- **Save your archive passwords (#1436).** They are tried first when a RAR needs one, and you are asked only when none fits. They stay sealed on the computer PS5Upload runs on. RAR only: password-protected ZIP and 7z files can't be opened.
+- **Install a package that is on one PS5 on another, without copying it first (#1439).** In **Files**, the menu of a `.pkg` has **Install on another console…**. It reads the package from the first PS5 through this computer, so leave all three on. The package stays where it is, and packages in parts work too. Not tried on real PS5s yet.
+- **A game's page says where the game is stored (#1445).** You see the drive and the full path of each copy, with buttons to copy the path and to open it in Files.
+- **See what each game really takes up, and remove just the parts you pick.** **Clean Up › Show games by size** lists the game, its update, add-ons, saves, screenshots and clips. Nothing is ticked beforehand, and saves are never deleted.
+- **Your year of play time, from the PS5's own log (#1433).** The play time card now also counts the sessions the PS5 notes itself. If its log doesn't reach back to 1 January, the card says since when it counts. Send the helper again after updating.
+- **Hide Play and Rooms, and put your pinned screens in order (#1431).** **Edit** beside **Pinned** in the sidebar shows arrows to move a screen.
+- **New to PS5Upload? The first steps are one click away (#1238)** on Home and in **Add a PS5**, while no PS5 is set up.
+- **Build PS5Upload yourself.** The README and the FAQ have the steps for Windows, macOS and Linux, and how to check a download against this source. The Linux steps were followed on a fresh Ubuntu 24.04, the others not on a clean machine.
+
+### Saves
+
+- **Backups to a network share look at your PS5 again (#1437).** With no PS5 picked under **Automatic backups**, the backup to the share ended at once and copied nothing. Now it covers every PS5 in the app.
+- **Backups also keep a copy for other PS5s.** A PS5 with other firmware may not open a sealed save. Backups you start yourself now also hold the save's own files, and a restore uses them by itself when the PS5 can't open the backup. The user needs a save of the game there first. You can switch it off in **Save Data › Backup settings**.
+- **Before you reset your PS5, see which saves would be lost.** The new check in **Backup & Restore** lists saves with no backup outside the PS5, with an older backup, or with no copy for other PS5s.
+- **Restore save files that aren't in a backup** (`sdimg_…`, copied by hand for example), under **Save Data › Restore from a USB backup…**.
+- **Clearer words when a backup can't be opened:** the message names both firmwares and says what to do next. Every backup now notes the game, firmware, user and time it was made.
+- **Versions to keep never removes another PS5's backups.** Two PS5s with Remote Play switched off that share a backup folder were counted together. Older backups from such a PS5 stay until you delete them.
+- **Smaller fixes.** Restore from USB skips a backup that was cut short. A full disk is called a full disk. Settings backups survive a computer clock that ran ahead. Two devices reading saves at the same time no longer mix them up. With an older helper on the PS5, automatic backups no longer write a save back to make its decrypted copy.
+
+### Installing and uninstalling
+
+- **Uninstalling a game that was installed from a package really removes it (#1416).** If it had been added from a folder before, only the icon went and the package kept its full size. The question before says what goes, and the PS5 refuses to remove more than that.
+- **A slow stream install says why, where that is certain:** reading on this computer is slow, or the connection runs at the limit of 100 Mbit, most often because of the cable.
+- **A job no longer fails when the connection drops just as it starts.** PS5Upload waits up to 10 seconds for a PS5 that answered a moment ago.
+- **Minion: Stop works during a long wait for the installer,** and other devices see that the PS5 is installing. More WebDAV downloads at once and a longer wait can be set in Minion's settings. Thanks to jianku789.
+- **An automation no longer puts the PS5 in rest mode between two items of PS5Upload's own queue.** Rest from Home Assistant waits for it too.
+- **Send now in Files no longer brings back an upload you were pausing or cancelling.**
+- **After sending the helper, the app goes on as soon as any of its checks sees it.** **Starting the helper…** could stay up for a minute.
+
+### Remote Play and phones
+
+- **Keyboard and mouse on Windows: Esc no longer brings up the menu bar or holds the mouse back (#1414).** **Ctrl+Alt**, holding Esc or switching windows gives the mouse back as before. Not tried on a real Windows PC.
+- **Android: no more white layer over the whole app when you use a controller (phantomptr/ps4upload#228).** The first D-pad press could put it over every page until you closed the app. Fixed on an Android 13 emulator, not tried on a PlayStation Portal.
+- **A bug report shows how your controllers appear to the app (#1435, #1358),** never a serial number. On a PlayStation Portal, play in Remote Play for a moment (press a button and move a stick), then send a report. It tells us what triggers and vibration need there.
+
+### Security
+
+- **Block and Ask first now hold for installs too (#1440).** The PS5's installer let every device on your network in. Now it refuses a device you blocked, and with **Ask before a new device can connect** on it lets in only devices you allowed. With the usual settings nothing changes. It also acts only on a complete, correct request. The new installer comes with your next install.
+- **The app installs an update only with our own signature (#1442),** from GitHub as well as from SourceForge.
+- **Android: the PS5's own page can't reach the rest of the app (#1441).** If you use a local web tool on another port, start the engine with `PS5UPLOAD_TRUST_LOOPBACK_ORIGIN=1`.
+- **A link or a WebDAV server can't send PS5Upload or the PS5 into your home network,** also with a proxy set. A NAS at home that passes a download on to another device at home works as before. A WebDAV folder that moved now says where, instead of looking empty.
+- **Keys in links stay out of the logs and error messages.**
+- **A damaged or hostile `.7z` is turned away before it can crash the app,** and the built-in Tailscale connection is harder to trip up.
+
+### Good to know
+
+- **After a PS5 reset, the app says what to do.** A reset PS5 has a new key, so the app takes it for a different one and asks. The question now says so.
+- **Docker on a NAS: when PS5Upload can't write to its data folder, it says so,** with the folder, its owner and the command that repairs it. New in the FAQ, in English and Chinese: PS5Upload on a NAS. 中文：数据文件夹无法写入时，页面会直接说明原因和解决方法；常见问题中新增了在 NAS 上运行的中文说明。
+- **Saved servers and cloud drives made by a newer version are kept when you go back to this one.**
+- **Bug reports say more** about save restores, archives from links, uninstalls and the installer. No names, links or passwords.
+- **The security notes match what the app does:** which ports aren't encrypted, what other devices can reach, and what a Play Room hub can see.
+- **Automation: the engine's queue installs a package in parts that is on the PS5** (`install_parts`), and an item can carry a name of your own (`tag`).
+
+## 14.0.20
+
 - **Very large files get through even when the connection keeps breaking.** After every break, both sides read and checked again everything that had already arrived. With a 100 GB file on a slow drive that took longer than ten minutes, and when the connection broke again before that, the transfer stood still for good. Now the app and the PS5 remember what they have checked, and go on right away. A file that somebody changes in the meantime is still noticed. Tried on a simulated PS5: 600 MB with a break every 4 seconds finished in 45 seconds, and stood still before. This needs the new helper, so send it again after the update. Not tried on a real PS5.
 - **Folders with thousands of files get through a bad connection too.** The PS5 first lists what is in a folder, and small files were sent only once a megabyte of them was together. When the connection broke before that, both started over and the download never began. Now the list goes on where it was, and what is there is sent right away. Needs the new helper, so send it again after updating.
 - **A folder download no longer stands still after a very short break.** When the connection broke while the PS5 was still listing the folder, the download could stay at the same point for up to 15 minutes.

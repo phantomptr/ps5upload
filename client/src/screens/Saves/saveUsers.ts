@@ -88,22 +88,28 @@ const TIMESTAMP = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
  * before per-user folders (timestamps straight under the title) are used only when
  * `onlyUserOfTitle` — this user is the only one with a save of the title on the console — since
  * nothing says whose they are.
+ *
+ * `holdsZip(rel)`: whether that folder has the backup's zip. One cut short (the drive pulled out,
+ * the PS5 off) leaves the newest folder without it, and the good one before it is the newest.
  */
 export async function latestUsbBackup(
   listDir: (rel: string) => Promise<string[]>,
   id: number,
   onlyUserOfTitle: boolean,
+  holdsZip: (rel: string) => Promise<boolean>,
 ): Promise<string | null> {
+  const newest = async (names: string[], dir: string): Promise<string | null> => {
+    for (const n of names.filter((x) => TIMESTAMP.test(x)).sort().reverse()) {
+      if (await holdsZip(dir + n)) return dir + n;
+    }
+    return null;
+  };
   const hex = userHex(id);
   const top = await listDir("");
   const mine = top.find((n) => n.toLowerCase() === hex || n.toLowerCase().endsWith(`-${hex}`));
-  if (mine) {
-    const stamps = (await listDir(mine)).filter((n) => TIMESTAMP.test(n)).sort();
-    if (stamps.length) return `${mine}/${stamps[stamps.length - 1]}`;
-  }
-  if (!onlyUserOfTitle) return null;
-  const legacy = top.filter((n) => TIMESTAMP.test(n)).sort();
-  return legacy.length ? legacy[legacy.length - 1] : null;
+  const own = mine ? await newest(await listDir(mine), `${mine}/`) : null;
+  if (own || !onlyUserOfTitle) return own;
+  return newest(top, "");
 }
 
 /** A user folder's name under `<base>/<title_id>/`: `<name>-<uid hex>` or just `<uid hex>`. */

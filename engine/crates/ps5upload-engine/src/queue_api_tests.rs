@@ -42,6 +42,9 @@ struct FakeJobs {
     console_tasks: Option<Value>,
     /// Paths `/api/ps5/fs/delete` was asked for.
     deleted: Vec<String>,
+    /// What `/api/pkg/install-parts` answers, one per call: a call waits for its answer, as the
+    /// route waits for the PS5.
+    parts_answers: std::collections::VecDeque<(StatusCode, Value)>,
 }
 
 impl Fake {
@@ -124,9 +127,26 @@ impl Fake {
                 }
             })
         };
+        let parts = {
+            let fake = self.clone();
+            post(move |Json(body): Json<Value>| {
+                let fake = fake.clone();
+                async move {
+                    let route = "/api/pkg/install-parts".to_string();
+                    fake.lock().started.push((route, body));
+                    loop {
+                        if let Some((status, answer)) = fake.lock().parts_answers.pop_front() {
+                            return (status, Json(answer));
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }
+            })
+        };
         Router::new()
             .route("/api/ps5/console-tasks", tasks)
             .route("/api/ps5/fs/delete", delete)
+            .route("/api/pkg/install-parts", parts)
             .route("/api/transfer/file", start("/api/transfer/file", "job_id"))
             .route("/api/transfer/rar", start("/api/transfer/rar", "job_id"))
             .route("/api/link/download", start("/api/link/download", "job_id"))
@@ -538,6 +558,108 @@ async fn a_running_install_cannot_pause_or_go() {
     engine.wait_status(&id, "cancelled").await;
 }
 
+/// A package in parts on the console: its route answers only when the PS5 is done, and that
+/// answer is the item's end. Meanwhile it is an install like any other: the PS5 goes on with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_package_in_parts_ends_with_what_its_route_answers() {
+    let fake = Fake::default();
+    let engine = engine_on(None, Some(&fake));
+    let console = "127.0.4.3";
+    let add = |tag: &'static str| {
+        json!({
+            "console": console,
+            "kind": "install_parts",
+            "request": {"path": "/data/pkg/Game_0.pkg", "host": "10.9.9.9"},
+            "tag": tag,
+        })
+    };
+    let (status, item) = engine.post("/api/queue", add("mine-1")).await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    assert_eq!(item["label"], "Game_0.pkg");
+    assert_eq!(item["tag"], "mine-1");
+    assert_eq!(
+        item["request"]["addr"], console,
+        "the item's console is the only one"
+    );
+    assert!(item["request"].get("host").is_none());
+    let id = item["id"].as_str().unwrap().to_string();
+    wait_started(&fake, 1).await;
+    engine.wait_status(&id, "running").await;
+    for (what, code) in [
+        ("pause", "install_cannot_pause"),
+        ("remove", "install_running"),
+    ] {
+        let (status, refused) = engine
+            .post(&format!("/api/queue/{id}/{what}"), json!({"cancel": true}))
+            .await;
+        assert_eq!(
+            (status, refused["code"].as_str()),
+            (StatusCode::CONFLICT, Some(code))
+        );
+    }
+    let hold = json!({"console": console, "holder": "app"});
+    assert_eq!(
+        engine.post("/api/queue/hold", hold).await.0,
+        StatusCode::CONFLICT
+    );
+    let installed = json!({"ok": true, "verdict": "installed", "title_id": "CUSA00001"});
+    fake.lock()
+        .parts_answers
+        .push_back((StatusCode::OK, installed));
+    let done = engine.wait_status(&id, "done").await;
+    assert_eq!(done["verdict"], "installed");
+
+    // Busy with another install when its turn came: nothing was begun, so it waits and asks
+    // again. Then what the helper found wrong with the set is the item's code.
+    {
+        let mut jobs = fake.lock();
+        let refusal = |cause: &str| {
+            let error = format!("payload rejected PKG_INSTALL(/data/pkg/Game_0.pkg): {cause}");
+            (StatusCode::BAD_GATEWAY, json!({ "error": error }))
+        };
+        jobs.parts_answers
+            .push_back(refusal("pkg_install_busy_by: Living room"));
+        jobs.parts_answers
+            .push_back(refusal("pkg_part_missing: Game_2.pkg"));
+    }
+    let (_, item) = engine.post("/api/queue", add("mine-2")).await;
+    let id = item["id"].as_str().unwrap().to_string();
+    let failed = engine.wait_status(&id, "failed").await;
+    assert_eq!(fake.started().len(), 3, "asked again after the busy answer");
+    assert_eq!(failed["runs"], 1, "the refused start does not count");
+    assert_eq!(failed["code"], "pkg_part_missing");
+    assert!(
+        failed["error"].as_str().unwrap().contains("Game_2.pkg"),
+        "{failed}"
+    );
+    // An update or add-on in parts that the PS5 has all of can't be confirmed from here.
+    let delivered = json!({"ok": true, "verdict": "delivered"});
+    fake.lock()
+        .parts_answers
+        .push_back((StatusCode::OK, delivered));
+    let (_, item) = engine.post("/api/queue", add("mine-3")).await;
+    let id = item["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        engine.wait_status(&id, "done").await["verdict"],
+        "delivered"
+    );
+
+    // A name that is too long, and a request the route could not read.
+    let long = "t".repeat(101);
+    let mut bad = add("x");
+    bad["tag"] = json!(long);
+    assert_eq!(
+        engine.post("/api/queue", bad).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut bad = add("x");
+    bad["request"] = json!({});
+    assert_eq!(
+        engine.post("/api/queue", bad).await.0,
+        StatusCode::BAD_REQUEST
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_busy_install_slot_means_wait_not_fail() {
     let fake = Fake::default();
@@ -758,6 +880,39 @@ async fn a_restart_keeps_the_line_and_never_restarts_what_ran() {
     assert_eq!(status, StatusCode::OK);
     wait_started(&fake2, 2).await;
     assert_eq!(fake2.started()[1].1["dest"], "/data/ran.bin");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The engine stops while the PS5 installs a package from its parts: the helper there goes on, so
+/// the next engine does not start it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_never_starts_an_install_from_parts_again() {
+    let path = scratch("restart-parts");
+    let console = "127.0.6.2";
+    let fake = Fake::default();
+    let id = {
+        let engine = engine_on(Some(path.clone()), Some(&fake));
+        let add = json!({
+            "console": console,
+            "kind": "install_parts",
+            "request": {"path": "/data/pkg/Game_0.pkg"},
+        });
+        let (_, item) = engine.post("/api/queue", add).await;
+        let id = item["id"].as_str().unwrap().to_string();
+        wait_started(&fake, 1).await;
+        engine.wait_status(&id, "running").await;
+        id
+    };
+    let fake2 = Fake::default();
+    let engine = engine_on(Some(path.clone()), Some(&fake2));
+    let was = engine.item(&id).await;
+    assert_eq!(was["status"], "interrupted");
+    assert!(
+        was["error"].as_str().unwrap().contains("may have gone on"),
+        "{was}"
+    );
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert!(fake2.started().is_empty(), "nothing starts by itself");
     let _ = std::fs::remove_file(&path);
 }
 

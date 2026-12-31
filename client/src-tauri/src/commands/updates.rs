@@ -678,6 +678,11 @@ pub(crate) fn bad_manifest(e: &serde_json::Error) -> String {
     )
 }
 
+/// A `latest.json` without our signature.
+pub(crate) fn unsigned_manifest(why: &str) -> String {
+    coded("update_bad_manifest", serde_json::json!({ "detail": why }))
+}
+
 /// A request that never got an answer, with every underlying cause for the log.
 pub(crate) fn network_error(e: &reqwest::Error) -> String {
     coded(

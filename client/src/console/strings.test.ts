@@ -42,7 +42,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   _setStringsLoaderForTests(null);
-  chooseLanguage("");
+  setLanguage("en");
   vi.unstubAllGlobals();
 });
 

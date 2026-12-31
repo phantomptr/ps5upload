@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 
@@ -43,6 +43,63 @@ function useInstalledSizes(host: string, titles: readonly InstalledTitle[]) {
   return sizes;
 }
 
+/** A game's row, which opens its page: its name, when it was last played, whether there is a copy to
+ *  install again, and `size` at its end. */
+export function GameRowLink({
+  host,
+  title: t,
+  lastPlayedMs,
+  noCopy,
+  size,
+}: {
+  host: string;
+  title: Pick<InstalledTitle, "titleId" | "titleName">;
+  /** undefined: nothing is said about it (a game that isn't installed). */
+  lastPlayedMs?: number | null;
+  noCopy?: boolean;
+  size: ReactNode;
+}) {
+  const tr = useTr();
+  const lang = useLangStore((s) => s.lang);
+  return (
+    <Link
+      to={gamePath(t.titleId)}
+      className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2 hover:bg-[var(--color-surface-3)]"
+      data-testid="installed-game"
+    >
+      <GameIcon host={host} titleId={t.titleId} label={t.titleName} size={32} rounded="rounded" />
+      <span className="min-w-0 flex-1 basis-[9rem]">
+        <span className="block break-words text-sm font-medium text-[var(--color-text)]">{t.titleName || t.titleId}</span>
+        <span className="block text-xs text-[var(--color-muted)]">
+          {lastPlayedMs === undefined
+            ? t.titleName && t.titleId
+            : lastPlayedMs === null
+              ? tr("cleanup_plan_played_unknown", undefined, "Last played: unknown")
+              : tr("cleanup_plan_played", { when: formatLastSeen(lastPlayedMs, undefined, lang) }, "Last played {when}")}
+          {noCopy && (
+            <span className="text-[var(--color-warn)]">
+              {" · "}
+              {tr("cleanup_games_no_copy", undefined, "You have no copy to install again")}
+            </span>
+          )}
+        </span>
+      </span>
+      <span className="ms-auto shrink-0 text-end text-sm tabular-nums text-[var(--color-text)]">{size}</span>
+      <ChevronRight size={14} aria-hidden className="shrink-0 text-[var(--color-muted)] rtl:rotate-180" />
+    </Link>
+  );
+}
+
+/** Title IDs with a copy in the Collection on this computer; null until that was read: "no copy" is
+ *  not said on a guess. */
+export function useCollectionCopies(): ReadonlySet<string> | null {
+  const games = useCollectionStore((s) => s.library?.games);
+  useEffect(() => {
+    if (!useCollectionStore.getState().library) void loadCollection();
+  }, []);
+  return useMemo(() => (games ? gamesWithCopy(games) : null), [games]);
+}
+
 /**
  * The installed games with the room each takes and when it was last played, largest first. Only a
  * way to each game's page, where its own Uninstall asks: nothing is ticked or removed here.
@@ -60,17 +117,11 @@ export function InstalledGames({
   volumes?: string[];
 }) {
   const tr = useTr();
-  const lang = useLangStore((s) => s.lang);
   const byHost = usePlayTimeStore((s) => s.byHost);
   const lastSeenByHost = usePlayTimeStore((s) => s.lastSeenByHost);
   const tracked = useTrackedPlay(host);
   const sizes = useInstalledSizes(host, titles);
-  // Null until the collection was read: "no copy" is not said on a guess.
-  const games = useCollectionStore((s) => s.library?.games);
-  useEffect(() => {
-    if (!useCollectionStore.getState().library) void loadCollection();
-  }, []);
-  const copies = useMemo(() => (games ? gamesWithCopy(games) : null), [games]);
+  const copies = useCollectionCopies();
   const rows = titles
     .map((title): SizedTitle => ({
       title,
@@ -98,37 +149,21 @@ export function InstalledGames({
       <ul className="max-h-[50vh] divide-y divide-[var(--color-border)] overflow-y-auto">
         {rows.map(({ title: t, size, lastPlayedMs }) => (
           <li key={t.titleId}>
-            <Link
-              to={gamePath(t.titleId)}
-              className="flex min-h-11 items-center gap-3 px-1 py-2 hover:bg-[var(--color-surface-3)]"
-              data-testid="installed-game"
-            >
-              <GameIcon host={host} titleId={t.titleId} label={t.titleName} size={32} rounded="rounded" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-[var(--color-text)]">{t.titleName || t.titleId}</span>
-                <span className="block text-xs text-[var(--color-muted)]">
-                  {lastPlayedMs === null
-                    ? tr("cleanup_plan_played_unknown", undefined, "Last played: unknown")
-                    : tr("cleanup_plan_played", { when: formatLastSeen(lastPlayedMs, undefined, lang) }, "Last played {when}")}
-                  {t.origin === "pkg" && copies && !copies.has(t.titleId.toUpperCase()) && (
-                    <span className="text-[var(--color-warn)]">
-                      {" · "}
-                      {tr("cleanup_games_no_copy", undefined, "You have no copy to install again")}
-                    </span>
-                  )}
-                </span>
-              </span>
-              <span className="shrink-0 text-end text-sm tabular-nums text-[var(--color-text)]">
-                {size
+            <GameRowLink
+              host={host}
+              title={t}
+              lastPlayedMs={lastPlayedMs}
+              noCopy={t.origin === "pkg" && !!copies && !copies.has(t.titleId.toUpperCase())}
+              size={
+                size
                   ? formatBytes(size.bytes)
                   : size === null && (
                       <span className="text-xs text-[var(--color-muted)]">
                         {tr("cleanup_games_size_unknown", undefined, "Size not known")}
                       </span>
-                    )}
-              </span>
-              <ChevronRight size={14} aria-hidden className="shrink-0 text-[var(--color-muted)] rtl:rotate-180" />
-            </Link>
+                    )
+              }
+            />
           </li>
         ))}
       </ul>

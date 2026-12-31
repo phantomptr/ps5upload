@@ -112,15 +112,25 @@ describe("More's pin switch", () => {
 describe("More's Pinned group", () => {
   const screen = () => renderToStaticMarkup(<MemoryRouter><MoreScreen /></MemoryRouter>);
 
+  it("lists Play and Rooms with their switch, the way back once hidden (#1431)", () => {
+    store.hidden = ["/play"];
+    const html = screen();
+    expect(html).toContain('href="/play"');
+    expect(html).toContain('aria-label="Show Play in the sidebar"');
+    expect(html).toContain('aria-label="Hide Rooms from the sidebar"');
+    expect(html).not.toContain('aria-label="Hide Bug Report from the sidebar"');
+  });
+
   it("is absent until something is pinned", () => {
     expect(screen()).not.toContain('data-testid="more-pinned"');
   });
 
-  it("lists pins in pin order under Bug report, and keeps them in their sections", () => {
+  it("lists pins in pin order above Bug report, and keeps them in their sections", () => {
     store.pinned = ["/processes", "/files"];
     const html = screen();
     const at = html.indexOf('data-testid="more-pinned"');
-    expect(at).toBeGreaterThan(html.indexOf('href="/bug-report"'));
+    expect(at).toBeGreaterThan(-1);
+    expect(at).toBeLessThan(html.indexOf('href="/bug-report"'));
     const group = html.slice(at, html.indexOf("</section>", at));
     expect(group.indexOf('href="/processes"')).toBeLessThan(group.indexOf('href="/files"'));
     // Until Edit: plain rows (name, chevron, pin), no arrows.

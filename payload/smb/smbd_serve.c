@@ -25,6 +25,12 @@
 #define REQ_MAX 8192
 #define IO_TIMEOUT_S 60
 #define SLICE_MS 250
+/* The stack of a session's own threads. The reader thread runs the share's whole client under it:
+ * WebDAV's redirects and sign-in, TLS, SFTP. A thread's default stack on the PS5 is 64 KiB
+ * (measured on 13.60: src/runtime.c create_worker_thread), which a redirected read came within a
+ * few KiB of. The size every other thread of the daemon that reaches a share has (smbd_main.c
+ * CONN_STACK, davfs.c WORKER_STACK). */
+#define SERVE_STACK (256u * 1024u)
 #define FIXED_LM ((time_t)1735689600) /* the installer daemon's: a fixed date in the past */
 
 enum { SL_FREE = 0, SL_WANTED, SL_FETCHING, SL_READY };
@@ -718,6 +724,41 @@ static void *listener(void *arg) {
 
 /* ---- sessions ---- */
 
+/* A joinable thread of the session with SERVE_STACK; the default stack when the attribute cannot
+ * be set up, which the log is told once (the default is a quarter of it). pthread_create's
+ * answer. */
+static int session_thread(pthread_t *t, void *(*fn)(void *), void *arg) {
+    static int said;
+    pthread_attr_t at;
+    int rc, set = pthread_attr_init(&at);
+    if (set == 0) {
+        set = pthread_attr_setstacksize(&at, SERVE_STACK);
+        rc = pthread_create(t, &at, fn, arg);
+        pthread_attr_destroy(&at);
+    } else {
+        rc = pthread_create(t, NULL, fn, arg);
+    }
+    if (set != 0 && !__atomic_exchange_n(&said, 1, __ATOMIC_SEQ_CST))
+        smbd_log("serve: a session thread's %u KiB stack was not taken (%d); it runs on the system's default",
+                 SERVE_STACK / 1024u, set);
+    return rc;
+}
+
+void serve_log_stack(void) {
+    pthread_attr_t at;
+    int made = pthread_attr_init(&at), set = -1;
+    if (made == 0) {
+        set = pthread_attr_setstacksize(&at, SERVE_STACK);
+        pthread_attr_destroy(&at);
+    }
+    /* What a thread really got cannot be read back with a call this daemon already makes on a
+     * console, so this says what is asked for and whether the system takes that size. */
+    smbd_log("serve: session threads (the reader of a stream install and its listener) ask for a %u KiB stack: %s "
+             "(attribute %d, size %d)",
+             SERVE_STACK / 1024u, made == 0 && set == 0 ? "taken" : "NOT taken, they would run on the system's default",
+             made, set);
+}
+
 static void summarize(const session_t *s, const char *state) {
     memset(&g_last, 0, sizeof g_last);
     g_last.have = 1;
@@ -893,12 +934,12 @@ int serve_start(xfs_t *fs, void (*fs_close)(xfs_t *), const char *path, const ch
         teardown(s);
         return XE_IO;
     }
-    if (pthread_create(&s->fetcher, NULL, s->win ? fetcher_window : fetcher, s) != 0) {
+    if (session_thread(&s->fetcher, s->win ? fetcher_window : fetcher, s) != 0) {
         teardown(s);
         return XE_NOMEM;
     }
     s->have_fetcher = 1;
-    if (pthread_create(&s->listener, NULL, listener, s) != 0) {
+    if (session_thread(&s->listener, listener, s) != 0) {
         teardown(s);
         return XE_NOMEM;
     }

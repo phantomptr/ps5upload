@@ -38,7 +38,7 @@ fn call_json(
 }
 
 /// `{"ok":true,"shares":[{id,name,proto,host,port,share,user,domain,start_path,base,from_root,
-/// host_key,has_password,path}],"max","protocols"}`; a helper older than FTP and WebDAV sends no
+/// host_key,user_agent,has_password,path}],"max","protocols"}`; a helper older than FTP and WebDAV sends no
 /// `protocols` (nor `proto`: SMB only).
 pub fn list(addr: &str) -> Result<Value> {
     call_json(addr, m::SMB_SHARES_LIST, &serde_json::json!({}), None)
@@ -50,7 +50,8 @@ pub fn list(addr: &str) -> Result<Value> {
 /// "smb://nas/Share/folder", "ftps://nas/games", "https://nas/dav"), `port` (a number over the
 /// server text's), `share`, `user`, `password` (absent with an `id`: the saved one is kept),
 /// `domain`, `start_path`, `base` (WebDAV's DAV folder), `from_root` (FTP: paths from the server's
-/// "/"), `host_key` (the TLS certificate or SFTP server key fingerprint the user trusted), `ssh_key`
+/// "/"), `host_key` (the TLS certificate or SFTP server key fingerprint the user trusted), `user_agent`
+/// (WebDAV: an optional connection-specific User-Agent; blank restores the helper default), `ssh_key`
 /// (SFTP: a private key's text; the console keeps it encrypted), `drop_key` (SFTP: forget the
 /// saved key). Anything else, and a field
 /// of the wrong type, is left out.
@@ -68,6 +69,7 @@ pub fn save_body(req: &Value) -> Value {
         "start_path",
         "base",
         "host_key",
+        "user_agent",
         "ssh_key",
     ] {
         if let Some(v) = req.get(key).filter(|v| v.is_string()) {
@@ -159,6 +161,7 @@ mod tests {
             "base": "",
             "from_root": true,
             "host_key": "SHA256:abc",
+            "user_agent": "AlistClient/1.0",
         }));
         assert_eq!(
             body,
@@ -166,15 +169,24 @@ mod tests {
                 "name": "NAS", "proto": "ftps", "server": "nas.local", "port": 990, "share": "",
                 "user": "amy", "start_path": "games", "base": "", "from_root": true,
                 "host_key": "SHA256:abc",
+                "user_agent": "AlistClient/1.0",
             })
         );
         // a port that is no port, and fields of the wrong type, stay out
         let bad = save_body(&serde_json::json!({
-            "server": "nas", "port": 70000, "from_root": "yes", "proto": 1,
+            "server": "nas", "port": 70000, "from_root": "yes", "proto": 1, "user_agent": 1,
         }));
         assert_eq!(bad, serde_json::json!({ "server": "nas" }));
         let zero = save_body(&serde_json::json!({ "server": "nas", "port": 0 }));
         assert!(zero.get("port").is_none());
+        // A present empty string is meaningful: it resets a saved WebDAV User-Agent.
+        let reset = save_body(&serde_json::json!({
+            "proto": "webdav", "server": "nas", "user_agent": "",
+        }));
+        assert_eq!(
+            reset,
+            serde_json::json!({ "proto": "webdav", "server": "nas", "user_agent": "" })
+        );
     }
 
     #[test]

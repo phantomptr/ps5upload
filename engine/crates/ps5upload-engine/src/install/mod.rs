@@ -19,6 +19,8 @@ pub mod serve_log;
 
 pub(crate) mod open_notice;
 
+pub(crate) mod other_console;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -445,6 +447,7 @@ pub fn status_from_ensure(e: &ic::Ensure) -> InstallStatus {
     s.reason = Some(match e.reason {
         Some(DPI_REASON_LOADER_UNREACHABLE) => FailReason::LoaderUnreachable,
         Some(DPI_REASON_NO_IMAGE) => FailReason::NoImage,
+        Some(ic::NOT_ALLOWED) => FailReason::DeviceNotAllowed,
         _ => FailReason::NoBringup,
     });
     s.hint = e.error.clone();
@@ -550,6 +553,7 @@ pub fn reason_from_reply(reply: &Result<ic::InstallReply, String>) -> Option<Fai
         Ok(ic::InstallReply::BadPath) | Ok(ic::InstallReply::BadRequest) => {
             Some(FailReason::BadRequest)
         }
+        Ok(ic::InstallReply::NotAllowed) => Some(FailReason::DeviceNotAllowed),
         Ok(ic::InstallReply::LoopbackFailed) | Ok(ic::InstallReply::NotReady { .. }) => {
             Some(FailReason::NoBringup)
         }
@@ -1126,9 +1130,16 @@ async fn hand_over_url(
             }
         }
     };
+    // Sony's call can be out for hours: it is not waited for once the package is lost.
+    let given_up = async {
+        tokio::select! {
+            _ = state.jobs.stop_requested(job) => {}
+            _ = source_console_lost(state, sid) => {}
+        }
+    };
     let out = reach::watch_handover(
         call,
-        state.jobs.stop_requested(job),
+        given_up,
         asked,
         watch,
         reach::NO_FETCH_GIVE_UP,
@@ -1140,7 +1151,12 @@ async fn hand_over_url(
         Ok(reach::Handover::Answered(reply)) => HandedOver::Reply(reply),
         Ok(reach::Handover::Stopped(call)) => {
             follow_abandoned(state, ip, call);
-            HandedOver::Reply(Err("stopped by the user".into()))
+            let why = if state.jobs.is_cancelled(job) {
+                "stopped by the user"
+            } else {
+                "the package on the other PS5 can't be read any more"
+            };
+            HandedOver::Reply(Err(why.into()))
         }
         Ok(reach::Handover::NeverAsked(call)) => {
             follow_abandoned(state, ip, call);
@@ -1619,7 +1635,30 @@ pub async fn install_handler(
         )
             .into_response();
     }
-    if let Source::ConsolePath(path) = &req.source {
+    if let Source::OtherConsole { console, path } = &req.source {
+        let bad = |error: &str| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"ok":false,"error":error})),
+            )
+                .into_response()
+        };
+        if console_id(console).is_empty()
+            || !path.starts_with('/')
+            || path.contains('\0')
+            || path.split('/').any(|seg| seg == "..")
+        {
+            return bad(
+                "other_console needs the PS5 the package is on and its absolute path there",
+            );
+        }
+        if same_ps5(console, &req.ps5_addr).await {
+            return bad(
+                "the package is on the PS5 that is to install it: use console_path for that",
+            );
+        }
+    }
+    if let Source::ConsolePath(path) | Source::OtherConsole { path, .. } = &req.source {
         if is_installed_content_path(path) {
             return (
                 StatusCode::BAD_REQUEST,
@@ -1688,7 +1727,7 @@ pub async fn install_handler(
             "remote://{connection}/{}",
             path.trim_start_matches('/')
         )),
-        Source::ConsolePath(_) | Source::Url(_) => None,
+        Source::ConsolePath(_) | Source::Url(_) | Source::OtherConsole { .. } => None,
     };
     let reading = match reading
         .map(|p| crate::image_edit_in_place::Reading::take(std::path::Path::new(&p)))
@@ -1702,6 +1741,16 @@ pub async fn install_handler(
             )
                 .into_response()
         }
+    };
+    // The PS5 the package is on: its helper is not stopped, nor that drive ejected, meanwhile.
+    let read_from = match &req.source {
+        Source::OtherConsole { console, path } => {
+            match crate::helper_stop::try_enter_reading(console, &[path]) {
+                Some(guard) => Some(guard),
+                None => return crate::helper_stop::stopping_refusal(),
+            }
+        }
+        _ => None,
     };
     let job = match state.jobs.begin(&req.ps5_addr) {
         Ok(j) => j,
@@ -1718,12 +1767,26 @@ pub async fn install_handler(
     let st = state.clone();
     let job2 = job.clone();
     tokio::spawn(async move {
-        let _reading = reading;
+        let _reading = (reading, read_from);
         // Released however the task ends (finalize also releases it on the normal path).
         let _slot = SlotRelease::new(st.clone(), job2.clone());
         run_install(st, job2, req).await;
     });
     Json(serde_json::json!({"ok":true,"job":job})).into_response()
+}
+
+/// Whether `a` and `b` are one PS5: by address, or by the key each was paired with (a console can
+/// have two addresses).
+async fn same_ps5(a: &str, b: &str) -> bool {
+    let (a, b) = (console_id(a), console_id(b));
+    if a.eq_ignore_ascii_case(&b) {
+        return true;
+    }
+    let by_key = ps5upload_ava1::pool().same_console(&a, &b);
+    matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), by_key).await,
+        Ok(ps5upload_ava1::ConsoleMatch::Same)
+    )
 }
 
 /// Sony's "not now", seen while the installer recovers from an earlier install. The install queue waits
@@ -1912,7 +1975,7 @@ fn nexhen_target(source: &Source) -> Option<String> {
     let t = match source {
         Source::ConsolePath(p) => p.clone(),
         Source::Url(u) => u.clone(),
-        Source::HostFile(_) | Source::Remote { .. } => return None,
+        Source::HostFile(_) | Source::Remote { .. } | Source::OtherConsole { .. } => return None,
     };
     ps5upload_core::nexhen::install_target_ok(&t).then_some(t)
 }
@@ -2208,6 +2271,68 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             remote_opened = Some((remote, opened));
         }
     }
+    // And for a package on another PS5 (#1439). One that can't be read ends the install here:
+    // nothing has reached the console yet.
+    let mut other: Option<std::sync::Arc<other_console::ConsolePkg>> = None;
+    let mut _held_there = None;
+    let mut _away_note = None;
+    if let Source::OtherConsole { console, path } = &req.source {
+        let (console, path) = (console.clone(), path.clone());
+        let (c, p) = (console.clone(), path.clone());
+        let opened = unless_stopped(
+            &state,
+            &job,
+            tokio::task::spawn_blocking(move || other_console::open(&c, &p)),
+        )
+        .await;
+        if ended_by_stop(&state, &job, &req, started, None).await {
+            return;
+        }
+        let opened = opened
+            .and_then(Result::ok)
+            .unwrap_or_else(|| Err((FailReason::SourceGone, "the package was not read".into())));
+        match opened {
+            Ok((source, opened)) => {
+                let h = opened.2.clone();
+                let label = format!("Installing {} on another PS5", h.title_id);
+                let (c, s, j) = (console.clone(), source.clone(), job.clone());
+                _held_there = tokio::task::spawn_blocking(move || {
+                    other_console::hold_files(&c, &s, &j, &label)
+                })
+                .await
+                .ok()
+                .flatten();
+                fill_from_header(
+                    &mut req,
+                    &h.content_id,
+                    &h.title_id,
+                    &h.category,
+                    &h.app_ver,
+                );
+                remote_title = Some(h.title.clone()).filter(|t| !t.trim().is_empty());
+                known_header = Some(h);
+                remote_opened = Some((other_console_url(&console, &path), opened));
+                _away_note = Some(note_source_away(&state, &job, &source));
+                other = Some(source);
+            }
+            Err((reason, hint)) => {
+                crate::log_at!(
+                    Warn,
+                    "install",
+                    "{tag}: the package on the PS5 at {} can't be installed from there: {hint}",
+                    console_id(&console)
+                );
+                state.jobs.update(&job, |s| {
+                    s.phase = Phase::Failed;
+                    s.verdict = Some(Verdict::Failed);
+                    s.reason = Some(reason);
+                    s.hint = Some(hint.clone());
+                });
+                finalize(&state, &job, &req, started).await;
+                return;
+            }
+        }
+    }
     if known_header
         .as_ref()
         .is_some_and(|h| h.authenticity == ps5upload_pkg::PkgAuthenticity::Retail)
@@ -2335,11 +2460,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         return;
     }
     let refusal = if is_bare_later_part(&req.source, &mgmt).await {
-        Some((
-            FailReason::LaterPart,
-            "This file is a later part of a package. Install the first part instead, with all the parts in one folder."
-                .to_string(),
-        ))
+        Some((FailReason::LaterPart, LATER_PART_HINT.to_string()))
     } else if let Some(how) = unfinished {
         Some(how.refusal())
     } else if let Some(t) = &title_id {
@@ -2394,6 +2515,32 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         };
     if ended_by_stop(&state, &job, &req, started, None).await {
         return;
+    }
+    // A device the PS5 turns away gets no answer to "is it installed" either: asking it about
+    // replacing a game would be the wrong question.
+    if may_erase {
+        let (m, i) = (mgmt.clone(), console_id(&req.ps5_addr));
+        let refused = tokio::task::spawn_blocking(move || {
+            let asked = ps5upload_core::fs_ops::fs_stat_with_timeout(
+                &m,
+                "/data",
+                std::time::Duration::from_secs(5),
+            );
+            asked.is_err_and(|e| turns_device_away(&format!("{e:#}")))
+                || ic::hello(&i).is_err_and(|e| e == ic::NOT_ALLOWED_TEXT)
+        })
+        .await
+        .unwrap_or(false);
+        if refused {
+            state.jobs.update(&job, |s| {
+                s.phase = Phase::Failed;
+                s.verdict = Some(Verdict::Failed);
+                s.reason = Some(FailReason::DeviceNotAllowed);
+                s.hint = Some(ic::NOT_ALLOWED_TEXT.into());
+            });
+            finalize(&state, &job, &req, started).await;
+            return;
+        }
     }
     if erases_game || may_erase || (reapplied_update && !req.options.allow_destructive_reinstall) {
         state.jobs.update(&job, |s| {
@@ -2505,7 +2652,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // as 0x80431068 after 30 s (#342). Asked before anything is sent to the console, so a "no"
     // leaves nothing behind there and Upload & install can run at once. Asked first of all:
     // the answer does not have to wait for an earlier install's call (below).
-    if matches!(req.source, Source::HostFile(_) | Source::Remote { .. }) {
+    if matches!(
+        req.source,
+        Source::HostFile(_) | Source::Remote { .. } | Source::OtherConsole { .. }
+    ) {
         if let Some(block) = reach_check(&state, &job, &ip, &req).await {
             fail_unreachable(&state, &job, &req, started, block).await;
             return;
@@ -2831,7 +2981,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                     _ => (r, None, was_short),
                 }
             }
-            Source::HostFile(_) | Source::Remote { .. } => {
+            Source::HostFile(_) | Source::Remote { .. } | Source::OtherConsole { .. } => {
                 // The console was asked whether it reaches this engine before the daemon was
                 // brought up (above).
                 match create_serve_session(&state, &job, &req, remote_opened.take()).await {
@@ -2994,14 +3144,15 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     // How long the PS5 prepared a streamed package and where that time went (#1098), at info so
     // a bug report always has it.
     if let (Ok(ic::InstallReply::Accepted { .. }), Some(sid)) = (&reply, &session_id) {
+        let answered = std::time::Instant::now();
         crate::log_at!(
             Info,
             "install",
             "{tag}: {}",
             serve_log::prepare_line(
                 deliver_started,
-                std::time::Instant::now(),
-                state.serve_log.pace(sid),
+                answered,
+                state.serve_log.pace(sid, answered)
             )
         );
     }
@@ -3036,6 +3187,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             0,
             Some("the installer could not serve the package on the PS5".into()),
         ),
+        Ok(ic::InstallReply::NotAllowed) => (false, 0, Some(ic::NOT_ALLOWED_TEXT.into())),
         Ok(ic::InstallReply::Sony { code, hint }) => (false, *code, hint.clone()),
         Ok(ic::InstallReply::Unknown(s)) => (
             false,
@@ -3075,7 +3227,11 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         } else {
             None
         };
-        let hint = if let Some(at) = source_failed {
+        // The package's own PS5 went away, or its file changed: that is why, whatever code came.
+        let source_trouble = other.as_ref().and_then(|s| s.trouble());
+        let hint = if let Some(t) = &source_trouble {
+            Some(t.hint())
+        } else if let Some(at) = source_failed {
             Some(link_source_failed_hint(at, code))
         } else if via_plain_path {
             Some(path_fallback_refused_hint(code))
@@ -3089,7 +3245,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             hint
         };
         if let Some(sid) = &session_id {
-            if release_after_refusal(&reply) {
+            if release_after_refusal(&reply) || source_trouble.is_some() {
                 crate::pkg_install::release_serve_session(&state.sessions, sid);
             }
         }
@@ -3110,7 +3266,10 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
         state.jobs.update(&job, |s| {
             s.phase = Phase::Failed;
             s.verdict = Some(Verdict::Failed);
-            let reason = serve_failure
+            let reason = source_trouble
+                .as_ref()
+                .map(|t| t.reason())
+                .or(serve_failure)
                 .or_else(|| reason_from_reply(&reply))
                 .unwrap_or_else(|| refusal_reason(never_fetched, code, route));
             s.retry_with_stream = stream_retry_offered(Some(reason), &req.source, &category, true);
@@ -3148,6 +3307,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     let mut stalled_rereading = false;
     // The PS5 read the package's header and has asked for nothing since (#1050): said once, while
     // it lasts. Never ends the install by itself.
+    let mut pace_window = serve_log::PaceWindow::default();
     let mut header_quiet = space::HeaderQuiet::new(std::time::Instant::now());
     // The PS5 stopped asking in the middle of the package (#1060): said once, with what it asked
     // for last and the drives' space, while it lasts. Never ends the install by itself.
@@ -3211,8 +3371,16 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 last_grow = std::time::Instant::now();
             }
             last_covered = covered;
+            // What the last stretch said, until the next one is over: a stretch that names no
+            // cause takes the note back, as does a PS5 that stopped asking.
+            let now = std::time::Instant::now();
+            let pace = session_id
+                .as_ref()
+                .and_then(|sid| state.serve_log.pace(sid, now));
+            let lately = pace.and_then(|(_, pace)| pace_window.observe(now, pace));
             state.jobs.update(&job, |s| {
                 s.metrics.served_bytes = covered;
+                s.metrics.lately = lately;
                 if total > 0 {
                     s.metrics.total_bytes = total;
                 }
@@ -3228,6 +3396,12 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
                 ) {
                     note_delivery_quiet(&state, &job, sid, &mgmt, change, (served, covered, total));
                 }
+            }
+            // A console waiting for a package whose own PS5 is away has not stalled: how long
+            // that may last is the source's to say (`other_console::Limits::away`).
+            if other.as_ref().is_some_and(|s| s.is_away()) {
+                last_move = std::time::Instant::now();
+                last_grow = last_move;
             }
             let p = if let Some(p) = dphase.as_deref().and_then(daemon_phase_progress) {
                 p
@@ -3258,7 +3432,7 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             if state.jobs.is_cancelled(&job) {
                 break DeliveryProgress::Cancelled;
             }
-            if origin_changed() {
+            if origin_changed() || other.as_ref().is_some_and(|s| s.trouble().is_some()) {
                 break DeliveryProgress::Stalled;
             }
             let round = tokio::time::sleep(std::time::Duration::from_secs(2));
@@ -3268,6 +3442,8 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
     if header_quiet.is_quiet() {
         state.jobs.update(&job, |s| s.waiting = None);
     }
+    // The package no longer streams: how fast it went lately is not how it goes now.
+    state.jobs.update(&job, |s| s.metrics.lately = None);
     // A stall because the file behind the link changed fails with that reason. It is a stall all
     // the same for the session below: a 410 would still make the console delete its download.
     let link_changed = delivery == DeliveryProgress::Stalled && origin_changed();
@@ -3327,6 +3503,28 @@ async fn run_install(state: PkgInstallStateHandle, job: String, mut req: Install
             s.verdict = Some(Verdict::Failed);
             s.reason = Some(FailReason::OriginChanged);
             s.hint = Some(crate::remote_pkg::ORIGIN_CHANGED.into());
+            s.shortened = shortened;
+            s.metrics.phase_ms.insert("deliver".into(), deliver_ms);
+        });
+        finalize(&state, &job, &req, started).await;
+        return;
+    }
+    if let Some(t) = other
+        .as_ref()
+        .filter(|_| delivery == DeliveryProgress::Stalled)
+        .and_then(|s| s.trouble())
+    {
+        crate::log_at!(
+            Warn,
+            "install",
+            "{tag}: the package on the other PS5 can't be read any more ({t:?}) at {last_served} bytes"
+        );
+        state.jobs.update(&job, |s| {
+            s.phase = Phase::Failed;
+            s.verdict = Some(Verdict::Failed);
+            s.reason = Some(t.reason());
+            s.hint = Some(t.hint());
+            s.waiting = None;
             s.shortened = shortened;
             s.metrics.phase_ms.insert("deliver".into(), deliver_ms);
         });
@@ -3765,6 +3963,62 @@ pub fn category_from_header(
     })
 }
 
+/// How a package on another PS5 is named to the start handler, which gets it opened.
+fn other_console_url(console: &str, path: &str) -> String {
+    format!("ps5://{}{path}", console_id(console))
+}
+
+/// Ends the task it holds when dropped.
+struct EndWithJob(tokio::task::JoinHandle<()>);
+
+impl Drop for EndWithJob {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Says in the job's status that the PS5 with the package doesn't answer, for as long as it
+/// doesn't: at any point of the install, also while Sony's call is still out.
+fn note_source_away(
+    state: &PkgInstallStateHandle,
+    job: &str,
+    source: &std::sync::Arc<other_console::ConsolePkg>,
+) -> EndWithJob {
+    let (state, job, source) = (state.clone(), job.to_string(), source.clone());
+    EndWithJob(tokio::spawn(async move {
+        let mut said = false;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let away = source.is_away();
+            if away || said {
+                state.jobs.update(&job, |s| {
+                    if away {
+                        s.waiting = Some(reach::Waiting::SourceConsole);
+                    } else if s.waiting == Some(reach::Waiting::SourceConsole) {
+                        s.waiting = None;
+                    }
+                });
+                said = away;
+            }
+        }
+    }))
+}
+
+/// Ends once session `sid`'s package lies on another PS5 and can't be read from there any more
+/// (`ConsolePkg::trouble`); never for any other package.
+async fn source_console_lost(state: &PkgInstallStateHandle, sid: &str) {
+    let source = {
+        let s = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        s.get(sid).and_then(|x| x.remote.clone())
+    };
+    let Some(crate::pkg_install::RemotePkg::OtherConsole(source)) = source.as_deref() else {
+        return std::future::pending().await;
+    };
+    while source.trouble().is_none() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
 /// Reuse the existing start handler in serve-only mode to create a pkg-host
 /// session for a host/remote source, returning (session_id, url).
 async fn create_serve_session(
@@ -3776,6 +4030,7 @@ async fn create_serve_session(
     let path = match &req.source {
         Source::HostFile(p) => p.clone(),
         Source::Remote { connection, path } => format!("remote://{connection}/{path}"),
+        Source::OtherConsole { console, path } => other_console_url(console, path),
         _ => {
             return Err(ServeFailure::plain(
                 "create_serve_session called for a non-stream source",
@@ -3940,6 +4195,12 @@ fn named_as_later_part(name: &str) -> bool {
     }
 }
 
+/// `name` is or may be a file of a package in parts, or the container of one.
+pub(crate) fn part_of_a_set(name: &str) -> bool {
+    use crate::collection::split::{container_stem, named_part, suffix_part};
+    named_part(name).is_some() || suffix_part(name).is_some() || container_stem(name).is_some()
+}
+
 /// The source is a later part sent on its own: named as one, and without a package header. A
 /// `Game_sc.pkg` has one, of a PS5 package's container (#1391), which is never a package by itself.
 async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
@@ -3977,6 +4238,16 @@ async fn is_bare_later_part(source: &Source, mgmt: &str) -> bool {
     .await
     .unwrap_or(false)
 }
+
+/// Whether a failed call to the helper says that it doesn't let this device in (blocked, waiting to
+/// be allowed, or not paired).
+fn turns_device_away(error: &str) -> bool {
+    ["not_paired", "pairing_closed"]
+        .iter()
+        .any(|cause| error.contains(cause))
+}
+
+const LATER_PART_HINT: &str = "This file is a later part of a package. Install the first part instead, with all the parts in one folder.";
 
 /// Why the file an install names is not a package the installer can be given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4836,6 +5107,13 @@ pub(crate) async fn read_source_header(
                 .ok()
                 .map(|(_, _, h, _, _)| h)
         }
+        Source::OtherConsole { console, path } => {
+            let (c, p) = (console.clone(), path.clone());
+            tokio::task::spawn_blocking(move || other_console::open(&c, &p).ok().map(|(_, o)| o.2))
+                .await
+                .ok()
+                .flatten()
+        }
         Source::Url(url) => {
             let u = url.clone();
             tokio::task::spawn_blocking(move || {
@@ -4898,7 +5176,7 @@ async fn log_install_space(
                 Source::ConsolePath(p) => {
                     ps5upload_core::fs_ops::fs_stat(&m, p).ok().map(|s| s.size)
                 }
-                Source::Remote { .. } => remote_size,
+                Source::Remote { .. } | Source::OtherConsole { .. } => remote_size,
                 Source::Url(_) => None,
             };
             let drives = ps5upload_core::volumes::list_volumes(&m)
@@ -6204,6 +6482,22 @@ mod tests {
             store.begin("192.168.1.5:9114").is_ok(),
             "after finish, admitted again"
         );
+    }
+
+    #[test]
+    fn a_device_the_ps5_turns_away_is_told_from_one_it_cannot_answer() {
+        let refused = ps5upload_core::mgmt::MgmtError {
+            label: "FS_STAT(/data)".into(),
+            status: 1,
+            cause: "not_paired".into(),
+        };
+        assert!(turns_device_away(&refused.to_string()));
+        for other in [
+            "management call FS_STAT(/data) failed: network: timed out",
+            "payload rejected FS_STAT(/data): busy",
+        ] {
+            assert!(!turns_device_away(other), "{other}");
+        }
     }
 
     #[test]

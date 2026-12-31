@@ -54,6 +54,7 @@ import {
 import { runBytes } from "../lib/resumedProgress";
 import { archiveFormat, type SourceKind } from "./upload";
 import { rarPasswordProblem } from "../lib/rarPassword";
+import { rememberArchivePassword } from "./archivePasswords";
 import { jobLiveFromSnapshot, type JobLive } from "../lib/jobLive";
 import {
   runPkgInstall,
@@ -76,7 +77,7 @@ import { labelEngineJob } from "../lib/bgWork";
 import { withConsolePrefix } from "./roster";
 import { hostOf, mgmtAddr } from "../lib/addr";
 import { log } from "./logs";
-import { isRemotePath } from "../lib/remotePath";
+import { isOnThisComputer, isRemotePath } from "../lib/remotePath";
 import { partialUploadPath } from "../lib/partialUpload";
 import { resumableTxId } from "../lib/resumeGuard";
 import { startTransferDirRecover } from "../api/unfinished";
@@ -590,8 +591,10 @@ interface QueueState {
   sendNow: (id: string) => void;
   /** Retry one archive row that failed for a missing or wrong password, with the password
    *  the person just typed. The password lives on the in-memory item only (the save redacts
-   *  it) and is never logged. False when the password is empty or the row is not a failed one. */
-  retryWithPassword: (id: string, password: string) => boolean;
+   *  it) and is never logged. False when the password is empty or the row is not a failed one.
+   *  `remember`: the engine also keeps it with the saved archive passwords (#1436), unless the
+   *  archive refuses it. */
+  retryWithPassword: (id: string, password: string, remember?: boolean) => boolean;
   /** Deletes the partial file a single-file upload left when the drive filled up, and gives
    *  the row a new job id so its next attempt starts fresh. Throws with the console's reason. */
   discardPartial: (id: string) => Promise<void>;
@@ -1038,7 +1041,7 @@ export function unreachableStreamIds(items: readonly QueueItem[], host: string):
         !!it.streamUnreachable &&
         hostOf(it.addr) === hostOf(host) &&
         it.install?.via === "stream" &&
-        !isRemotePath(it.install.source),
+        isOnThisComputer(it.install.source),
     )
     .map((it) => it.id);
 }
@@ -2697,7 +2700,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 e instanceof InstallItemError &&
                 e.result.stagedFallbackRecommended &&
                 next.install?.via === "stream" &&
-                !isRemotePath(next.install.source)
+                isOnThisComputer(next.install.source)
                   ? { fallbackToUpload: true }
                   : {}),
                 ...(isInstall && e instanceof InstallItemError && e.result.streamUnreachable
@@ -3216,7 +3219,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         !it ||
         it.status !== "failed" ||
         it.install?.via !== "stream" ||
-        isRemotePath(it.install.source)
+        !isOnThisComputer(it.install.source)
       ) {
         return {
           ok: false,
@@ -3670,11 +3673,18 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
       return true;
     },
 
-    retryWithPassword(id, password) {
+    retryWithPassword(id, password, remember = false) {
       if (!password) return false;
       const item = get().items.find((candidate) => candidate.id === id);
       if (!item || item.status !== "failed") return false;
       if (!rarPasswordProblem(item.errorReason, item.error)) return false;
+      if (remember) {
+        // The archive as the engine reads it: a server's archive by the copy it was read from.
+        const local = isRemotePath(item.sourcePath)
+          ? (archiveCopies.get(item.id) ?? existingCopyOf(item.sourcePath))
+          : item.sourcePath;
+        void rememberArchivePassword(password, local ?? null);
+      }
       set((s) => ({
         items: s.items.map((candidate) =>
           candidate.id === id ? { ...candidate, rarPassword: password } : candidate,

@@ -58,6 +58,10 @@ impl ServerDest {
         let Some((conn, _)) = remote.store.get(id) else {
             return Err(RemoteError::UnknownConnection(id.to_string()));
         };
+        // Said before anything is built for hours, not at the first write.
+        if let Some(service) = conn.protocol.cloud() {
+            return Err(crate::remote::cloud::read_only(service));
+        }
         let dir = crate::remote::path::parse(&format!("remote://{id}/{}", dir.trim()))?.path;
         Ok(Self {
             id: id.to_string(),

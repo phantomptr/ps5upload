@@ -17,6 +17,10 @@ vi.mock("../lib/materialize", () => ({
 vi.mock("../lib/ensurePayloadCurrent", () => ({
   ensurePayloadCurrent: vi.fn(async () => {}),
 }));
+const rememberArchivePassword = vi.fn(async (_password: string, _archive?: string | null) => {});
+vi.mock("./archivePasswords", () => ({
+  rememberArchivePassword: (password: string, archive?: string | null) => rememberArchivePassword(password, archive),
+}));
 vi.mock("../api/ps5", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../api/ps5")>();
   return {
@@ -1026,6 +1030,23 @@ describe("queue recovery and persistence visibility", () => {
     expect(saved).not.toContain("s3cret");
     // An empty password retries nothing; a row that did not fail for a password is refused.
     expect(useUploadQueueStore.getState().retryWithPassword(it0.id, "")).toBe(false);
+    // Nobody asked for it to be remembered.
+    expect(rememberArchivePassword).not.toHaveBeenCalled();
+  });
+
+  it("has the engine remember a typed archive password only when asked to (#1436)", () => {
+    addItem("192.168.1.10:9113", "game.rar");
+    const [it0] = useUploadQueueStore.getState().items;
+    const failed = { ...it0, sourceKind: "archive" as const, status: "failed" as const, error: "rar_password_required" };
+    useUploadQueueStore.setState({ items: [failed] });
+    expect(useUploadQueueStore.getState().retryWithPassword(it0.id, "s3cret", true)).toBe(true);
+    // With the archive it was typed for: the engine saves it only if that archive takes it.
+    expect(rememberArchivePassword).toHaveBeenCalledWith("s3cret", "/src/game.rar");
+    // A row that did not fail for a password remembers nothing.
+    rememberArchivePassword.mockClear();
+    useUploadQueueStore.setState({ items: [{ ...failed, error: "disk full" }] });
+    expect(useUploadQueueStore.getState().retryWithPassword(it0.id, "s3cret", true)).toBe(false);
+    expect(rememberArchivePassword).not.toHaveBeenCalled();
   });
 
   it("surfaces a failed save and clears the warning after a successful save", async () => {

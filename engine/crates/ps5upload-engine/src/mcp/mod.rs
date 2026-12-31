@@ -25,7 +25,7 @@ mod dispatch;
 mod http;
 mod jsonrpc;
 mod prompts;
-mod resources;
+pub(crate) mod resources;
 pub(crate) mod stdio;
 mod tools;
 

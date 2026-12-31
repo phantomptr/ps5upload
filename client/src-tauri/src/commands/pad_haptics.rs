@@ -132,6 +132,15 @@ pub fn set_strength(s: u8) {
     STRENGTH.store(s, Ordering::Relaxed);
 }
 
+/// The controller's stream in a word, for a bug report (pad_report.rs).
+pub fn state_name() -> &'static str {
+    match STATE.load(Ordering::Relaxed) {
+        PLAYING => "playing",
+        OPENING => "opening",
+        _ => "closed",
+    }
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod output {
     use super::*;

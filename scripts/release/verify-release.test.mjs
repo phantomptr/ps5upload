@@ -118,15 +118,16 @@ test("an extra file nobody attested fails, and so does one without a SHA-256", (
   assert.match(r.out, /FAIL {2}GitHub gives no SHA-256 for: /);
 });
 
-test("latest.json.sig may be missing, but a wrong one is not promoted", () => {
+test("a release without latest.json.sig, or with a wrong one, is not promoted", () => {
   const assets = complete();
   assert.ok(assets.some((a) => a.name === "latest.json.sig"));
   assert.match(run(assets, attest(assets)).out, /ok {4}latest\.json: signature good/);
 
   const unsigned = assets.filter((a) => a.name !== "latest.json.sig");
-  const without = run(unsigned, attest(unsigned));
-  assert.equal(without.code, 0, without.out);
-  assert.match(without.out, /warn {2}missing \(optional\): latest\.json\.sig/);
+  const without = run(unsigned, attest(unsigned), ["--promote"]);
+  assert.equal(without.code, 1, without.out);
+  assert.match(without.out, /FAIL {2}missing: latest\.json\.sig/);
+  assert.doesNotMatch(without.calls, /release edit/);
 
   const wrong = run(assets, attest(assets), ["--promote"], signature("another release"));
   assert.equal(wrong.code, 1, wrong.out);

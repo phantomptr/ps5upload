@@ -1482,16 +1482,51 @@ static void t_window_runs(void) {
     big_done(&t);
 }
 
+/* The Minion's WebDAV concurrency selector reaches the copy as a runtime window size: the six
+ * offered values each hold exactly that many reads in flight, zero keeps the old default, and a
+ * direct caller's oversized value is clamped to COPY_WIN_MAX. */
+static void t_window_slots(void) {
+    static const struct {
+        unsigned requested, slots;
+    } cases[] = {
+        { 0, COPY_WIN_BLOCKS }, { 4, 4 }, { 6, 6 }, { 8, 8 },
+        { 12, 12 }, { 14, 14 }, { 16, 16 }, { 17, COPY_WIN_MAX },
+    };
+    size_t i;
+
+    CHECK(copy_window_slots(0) == COPY_WIN_BLOCKS);
+    CHECK(copy_window_slots(1) == 1 && copy_window_slots(17) == COPY_WIN_MAX);
+    CHECK(copy_window_slots(0xffffffffu) == COPY_WIN_MAX);
+    for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        static big_t t;
+        unsigned slots = cases[i].slots;
+        big_init(&t, 1000);
+        t.o.window_blocks = cases[i].requested;
+        t.ms.short_reads = 1;
+        CHECK(big_run(&t) == 0);
+        CHECK(big_same(&t, "big.bin") && t.md.gaps == 0);
+        CHECK(t.pr.bytes_done == BIG_LEN && g_read_bytes == BIG_LEN && g_written_bytes == BIG_LEN);
+        CHECK(t.ms.starts > 0 && t.ms.ooo > 0 && t.ms.max_np == (int)slots);
+        CHECK(g_max_ahead <= (uint64_t)slots * 1000u);
+        CHECK(t.ms.misuse == 0 && t.ms.np == 0);
+        CHECK(t.ms.open_handles == 0 && t.md.open_handles == 0 && mem_parts(&t.md) == 0);
+        CHECK(t.ms.closes_nowait == 1 && t.pr.files_done == 1);
+        big_done(&t);
+    }
+}
+
 /* no_window: one read at a time on a second thread. no_pipe (Minion's setting off): no window, no
  * thread, and the source closed the way it always was. */
 static void t_window_off(void) {
     static big_t t;
     big_init(&t, 1000);
+    t.o.window_blocks = 16;
     t.o.no_window = 1;
     CHECK(copy_run(&t.src, "big.bin", &t.dst, "big.bin", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
     CHECK(big_same(&t, "big.bin") && t.ms.starts == 0 && t.ms.closes_nowait == 1);
     big_done(&t);
     big_init(&t, 1000);
+    t.o.window_blocks = 16;
     t.o.no_pipe = 1;
     CHECK(copy_run(&t.src, "big.bin", &t.dst, "big.bin", &t.o, &t.pr, t.failed, sizeof t.failed) == 0);
     CHECK(big_same(&t, "big.bin") && t.ms.starts == 0 && t.ms.closes_nowait == 0 && g_readers == 0);
@@ -1520,6 +1555,7 @@ static void t_window(void) {
     t_window_errors();
     t_window_sizes();
     t_window_runs();
+    t_window_slots();
     t_window_off();
 }
 

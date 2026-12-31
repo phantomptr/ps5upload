@@ -7,10 +7,12 @@ import {
   remoteApi,
   type Connection,
   type ConnectionInput,
+  RemoteApiError,
+  type RemoteErrorCode,
   type SecretInput,
 } from "../api/remote";
 
-export type ConnStatus = "unknown" | "reachable" | "auth-failed" | "offline";
+export type ConnStatus = "unknown" | "reachable" | "auth-failed" | "offline" | "signed-out";
 
 export interface ConnectionsState {
   connections: Connection[];
@@ -25,7 +27,9 @@ export interface ConnectionsState {
   nameOf: (id: string) => string | undefined;
 }
 
-export function statusOf(error: string): ConnStatus {
+export function statusOf(error: string, code?: RemoteErrorCode): ConnStatus {
+  if (code === "signed_out" || code === "not_signed_in") return "signed-out";
+  if (code === "auth_failed") return "auth-failed";
   return /sign-in failed/i.test(error) ? "auth-failed" : "offline";
 }
 
@@ -63,9 +67,9 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
     let result: ConnStatus;
     try {
       const r = await remoteApi.test(id);
-      result = r.ok ? "reachable" : statusOf(r.error);
+      result = r.ok ? "reachable" : statusOf(r.error, r.code);
     } catch (e) {
-      result = statusOf(e instanceof Error ? e.message : String(e));
+      result = statusOf(e instanceof Error ? e.message : String(e), e instanceof RemoteApiError ? e.code : undefined);
     }
     set((st) => ({ status: { ...st.status, [id]: result } }));
     return result;

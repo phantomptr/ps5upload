@@ -4,6 +4,8 @@ import {
   MAX_EVENTS,
   RP_CLIENT_SESSIONS,
   beginRpClientSession,
+  padFeedbackCounts,
+  padFeedbackLine,
   resetRpClientSessions,
   rpClientSessions,
   seenWebcodecsPath,
@@ -33,6 +35,69 @@ describe("rpClientSessions", () => {
     expect(r.pad_feedback).toEqual({ ...fed, native: { pad_opens: 6, pad_lost: 5, triggers_written: 14 } });
     r.pad_feedback!.native!.pad_lost = 0;
     expect(rpClientSessions()[0].pad_feedback?.native?.pad_lost).toBe(5);
+  });
+
+  it("reads a running session's counts when asked, and no more once it has ended (#1435)", () => {
+    let rumble = 0;
+    let reads = 0;
+    const fed = () => ({ dualsense: false, rumble_received: rumble, rumble_played: 0, triggers_received: 0, intensity_received: 0, haptics_received: 0 });
+    const s = beginRpClientSession("h264");
+    s.live(() => {
+      reads++;
+      return { pad_feedback: fed() };
+    });
+    // Nothing is read until the sessions are.
+    expect(reads).toBe(0);
+    rumble = 7;
+    expect(rpClientSessions()[0].pad_feedback?.rumble_received).toBe(7);
+    rumble = 9;
+    expect(rpClientSessions()[0].pad_feedback?.rumble_received).toBe(9);
+    expect(reads).toBe(2);
+    // The end keeps what was set last, and lets go of the reader (and so of the stream behind it).
+    s.set({ pad_feedback: fed() });
+    s.end("stopped");
+    rumble = 99;
+    expect(rpClientSessions()[0].pad_feedback?.rumble_received).toBe(9);
+    expect(reads).toBe(2);
+    // One given after the end is not kept.
+    s.live(() => ({ pad_feedback: fed() }));
+    expect(rpClientSessions()[0].pad_feedback?.rumble_received).toBe(9);
+  });
+
+  it("a reader that throws leaves the session as it was recorded", () => {
+    const s = beginRpClientSession("h264");
+    s.set({ video_path: "mse" });
+    s.live(() => {
+      throw new Error("the stream is gone");
+    });
+    expect(rpClientSessions()[0].video_path).toBe("mse");
+  });
+
+  it("says where each kind of controller effect went, and in one line (#1435)", () => {
+    const c = padFeedbackCounts(
+      { dualsense: false, rumble_received: 12, rumble_played: 4, rumble_hid: 1, rumble_browser: 3, rumble_none: 5, triggers_received: 2, intensity_received: 1, haptics_received: 30, light_received: 8, light_sent: 0, light_last: "#102030" },
+      false,
+    );
+    expect(c.rumble).toEqual({ received: 12, to_dualsense_hid: 1, to_gamepad_api: 3, to_nowhere: 5, not_passed_on: 3 });
+    expect(c.trigger_effects).toEqual({ received: 2, to_dualsense_hid: 0, to_nowhere: 2 });
+    expect(c.haptics_audio.to_nowhere).toBe(30);
+    expect(c.light_bar).toEqual({ received: 8, to_dualsense_hid: 0, to_nowhere: 8, last: "#102030" });
+    expect(c.strength_settings).toBe(1);
+    expect(padFeedbackLine(c)).toBe(
+      "DualSense mode off; rumble 12 (to a DualSense 1, through the Gamepad API 3, nowhere 5, not passed on 3); trigger effects 2 (to a DualSense 0, nowhere 2); haptics 30 (to a DualSense 0, nowhere 30); light bar 8 (to a DualSense 0, nowhere 8)",
+    );
+    // With the desktop app's writers: handed over, and a repeated colour is not a colour lost.
+    const d = padFeedbackCounts(
+      { dualsense: true, rumble_received: 0, rumble_played: 0, triggers_received: 2, intensity_received: 0, haptics_received: 30, haptics_rumble_browser: 10, light_received: 8, light_sent: 1 },
+      true,
+    );
+    expect(d.trigger_effects).toEqual({ received: 2, to_dualsense_hid: 2, to_nowhere: 0 });
+    expect(d.light_bar.to_nowhere).toBe(0);
+    expect(padFeedbackLine(d)).toContain("haptics 30 (to a DualSense 30, nowhere 0, 10 rumble levels made of them)");
+    // An older record with no counts at all reads as zeros, never NaN.
+    const old = padFeedbackCounts({ dualsense: false } as never, false);
+    expect(old.rumble).toEqual({ received: 0, to_dualsense_hid: 0, to_gamepad_api: 0, to_nowhere: 0, not_passed_on: 0 });
+    expect([old.trigger_effects.received, old.haptics_audio.received, old.light_bar.received, old.strength_settings]).toEqual([0, 0, 0, 0]);
   });
 
   it("stops taking decoder events once a session holds MAX_EVENTS, and says so", () => {

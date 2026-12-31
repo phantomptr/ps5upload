@@ -200,7 +200,8 @@ pub(crate) struct UninstallPlan {
     /// The Uninstall may ask about deleting `path`.
     pub offer: bool,
     /// Why not: `not_registered` (a package install or a system title: Uninstall removes it
-    /// all), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,
+    /// all), `package_installed` (it is registered from a folder too, and its package is on a
+    /// drive: Uninstall removes that, #1416), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,
     /// `shared_image`, `shared_folder`, `not_a_game`, `holds_other_game`, `unreadable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
@@ -223,6 +224,8 @@ impl UninstallPlan {
         }
     }
 }
+
+const PACKAGE_INSTALLED: &str = "package_installed";
 
 /// How long a folder's size may take to read before the answer says "at least".
 const WALK_WALL: Duration = Duration::from_secs(90);
@@ -337,6 +340,11 @@ pub(crate) fn checked_for_delete(
 /// [`current`], plus the size: an image's file size, or a walk of the folder (which also
 /// refuses a folder holding another game).
 pub(crate) fn plan(addr: &str, title_id: &str) -> UninstallPlan {
+    // First: what a leftover registration names says nothing about the package on the drive, and
+    // the Uninstall removes that. "Your files stay" was the wrong thing to say then.
+    if crate::pkg_install::base_package_on_disk(addr, title_id) == Some(true) {
+        return UninstallPlan::none(title_id, PACKAGE_INSTALLED);
+    }
     let src = match current(addr, title_id) {
         Ok(s) => s,
         Err(r) => return UninstallPlan::none(title_id, r),

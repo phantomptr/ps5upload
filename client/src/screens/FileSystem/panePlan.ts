@@ -82,7 +82,9 @@ export type PaneBlock =
   /** Nothing in the app deletes files on a saved server, so it can't move from one. */
   | "no-delete-server"
   /** A folder's copy here can't be checked file by file before its original goes: files only. */
-  | "files-only";
+  | "files-only"
+  /** The other side is a cloud drive: it is only read from. */
+  | "cloud-read-only";
 
 export type PaneRoute =
   /** `engineMoves`: the engine itself checks the copy and deletes the source (a move to a
@@ -91,14 +93,15 @@ export type PaneRoute =
   | { ok: false; block: PaneBlock };
 
 /** The operation `op` toward `toward` uses with the other pane on `place`, or why there is none.
- *  `folders`: the items to send include a folder.
+ *  `folders`: the items to send include a folder. `cloud`: `place` is a cloud drive.
  *
  *  A move deletes the source only after its copy was checked whole. Never from this computer or
  *  a saved server: the app deletes files on neither. To a saved server the engine checks every
  *  file and folder and deletes the source itself. To this computer and between consoles the app
  *  checks a file by its size, but has no cheap way to check every file of a folder, so a folder
  *  there is copied, not moved. */
-export function paneRoute(place: Place, toward: Toward, op: PaneOp, folders = false): PaneRoute {
+export function paneRoute(place: Place, toward: Toward, op: PaneOp, folders = false, cloud = false): PaneRoute {
+  if (cloud && toward === "other") return { ok: false, block: "cloud-read-only" };
   if (op === "move" && toward === "ps5" && place.kind !== "console")
     return { ok: false, block: place.kind === "server" ? "no-delete-server" : "no-delete-computer" };
   if (op === "move" && folders && place.kind !== "server") return { ok: false, block: "files-only" };

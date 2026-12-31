@@ -2384,7 +2384,7 @@ fn to_console_job(
     };
     // Our own write there: the folder sizes above it are no longer right (#974).
     crate::folder_sizes::changed(addr, &[path]);
-    ps5upload_ava1::console::require_ava1(addr)
+    ps5upload_ava1::console::require_for_job(addr)
         .map_err(|f| anyhow::Error::from(ps5upload_ava1::upload::ConsoleFailure::on(addr, f)))?;
     let data = ps5upload_core::state_dir::state_dir();
     match fs_ops::fs_stat(addr, path) {

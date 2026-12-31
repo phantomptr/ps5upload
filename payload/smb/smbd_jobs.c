@@ -11,6 +11,7 @@
 #include "smbd_library.h"
 #include "smbd_log.h"
 #include "smbd_proto.h"
+#include "davfs.h"
 
 #define JOB_STACK (512u * 1024u)
 /* Room a copy leaves on the console's disk beyond what it writes. */
@@ -57,7 +58,7 @@ static const char *state_name(job_state_t s) {
 static void *job_main(void *arg) {
     job_t *j = arg;
     xfs_t smb, local;
-    unsigned chunk = 0, win = 0;
+    unsigned chunk = 0, win = 0, win_slots = 0;
     int rc;
     smbd_name_thread();
     j->conn.cancel = &j->pr.cancel; /* a cancel ends the connection's waits too */
@@ -76,6 +77,14 @@ static void *job_main(void *arg) {
         chunk = smb.ops->chunk ? (unsigned)smb.ops->chunk(&smb) : 0;
         /* 0: the server takes no multi-credit reads, so no window (one read at a time) */
         win = smb.ops->read_window && j->read_ahead ? (unsigned)smb.ops->read_window(&smb) : 0;
+        if (j->kind == JOB_DOWN && win) {
+            if (j->conn.proto == RP_WEBDAV || j->conn.proto == RP_WEBDAVS) {
+                int conns = davfs_conns_effective(j->conn.dav_conns);
+                o.window_blocks = copy_window_slots((unsigned)conns);
+            }
+            /* Other protocols keep the default window. This is also the real count for the log. */
+            win_slots = copy_window_slots(o.window_blocks);
+        }
         o.overwrite = j->overwrite;
         o.thread_start = smbd_name_thread; /* a big file's reader thread (smbd_copy.h) */
         /* Minion's "Faster copy from network shares" (#1017, on unless turned off): a second thread
@@ -115,7 +124,7 @@ static void *job_main(void *arg) {
                  j->id, kind_name(j->kind), state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "",
                  j->failed, (unsigned long long)j->pr.bytes_done, (unsigned)j->pr.files_done, (unsigned)j->pr.reconnects, secs,
                  mib10 / 10, mib10 % 10, j->info[0] ? j->info : rfs_proto_name(j->conn.proto), chunk / 1024u, j->read_ahead ? "on" : "off",
-                 j->kind == JOB_DOWN && win ? (unsigned)COPY_WIN_BLOCKS : 0u, j->kind == JOB_DOWN ? win / 1024u : 0u);
+                 win_slots, j->kind == JOB_DOWN ? win / 1024u : 0u);
     } else {
         smbd_log("job %s %s %s: %s%s%s (%llu bytes, %u files, %u reconnects)", j->id, kind_name(j->kind),
                  state_name(j->state), rc ? smbp_err_token(rc) : "ok", j->failed[0] ? " at " : "", j->failed,

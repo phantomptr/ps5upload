@@ -37,6 +37,8 @@ pub struct Pace {
     pub wait: Duration,
     pub pauses: u64,
     pub longest_wait: Duration,
+    /// How long the PS5 had at least one request open. The rest of the time it asked for nothing.
+    pub asked: Duration,
 }
 
 impl Pace {
@@ -50,6 +52,68 @@ impl Pace {
         }
         self.longest_wait = self.longest_wait.max(waited);
     }
+}
+
+/// How often [`PaceWindow`] says how it went.
+pub const LATELY_EVERY: Duration = Duration::from_secs(30);
+
+/// How a session's bytes went out in the last stretch of [`LATELY_EVERY`], when that stretch was
+/// an even flow: the PS5 asked for data all through it and never paused. Only then is where the
+/// time went where the speed came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Lately {
+    pub bytes_per_sec: u64,
+    /// Reading the package on this computer took the time. When false, waiting for the PS5 to
+    /// take the data did, which the network and its drive can both be the reason of.
+    pub reading: bool,
+}
+
+/// Turns a session's running totals into what happened lately.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PaceWindow {
+    from: Option<(Instant, Pace)>,
+    /// What the last stretch that is over said.
+    said: Option<Lately>,
+}
+
+impl PaceWindow {
+    /// What there is to say now: what the last full stretch said, until the next one is over. A
+    /// stretch says nothing, and so takes back what was said before, when no cause can be named
+    /// for its speed (see [`even_flow`]).
+    pub fn observe(&mut self, now: Instant, pace: Pace) -> Option<Lately> {
+        let Some((at, was)) = self.from else {
+            self.from = Some((now, pace));
+            return None;
+        };
+        let took = now.saturating_duration_since(at);
+        if took >= LATELY_EVERY {
+            self.from = Some((now, pace));
+            self.said = even_flow(took, was, pace);
+        }
+        self.said
+    }
+}
+
+/// What a stretch of `took` says, from the totals at its start and its end. Nothing when nothing
+/// went out, when the PS5 asked for no data for more than a tenth of it or let a chunk wait for
+/// [`PAUSE`] or longer (the speed of such a stretch is the PS5's own doing: it prepares, writes
+/// or has stopped), and when neither reading here nor waiting for the PS5 took most of the time
+/// its requests were open. Requests at once add their times up, so those are measured against
+/// each other, and only the time with a request open against the clock.
+fn even_flow(took: Duration, was: Pace, pace: Pace) -> Option<Lately> {
+    let bytes = pace.bytes.saturating_sub(was.bytes);
+    let paused = pace.pauses > was.pauses;
+    let asked = pace.asked.saturating_sub(was.asked);
+    if bytes == 0 || paused || asked < took.mul_f64(0.9) {
+        return None;
+    }
+    let read = pace.read.saturating_sub(was.read);
+    let wait = pace.wait.saturating_sub(was.wait);
+    let most = (read + wait).mul_f64(0.7);
+    (read > most || wait > most).then(|| Lately {
+        bytes_per_sec: (bytes as f64 / took.as_secs_f64()) as u64,
+        reading: read > most,
+    })
 }
 
 /// How a range response ended.
@@ -92,6 +156,8 @@ struct SessionLog {
     /// When the first range of the session was asked for.
     first_at: Option<Instant>,
     pace: Pace,
+    /// Since when a response has been in flight without a break.
+    asked_since: Option<Instant>,
 }
 
 impl SessionLog {
@@ -108,6 +174,7 @@ impl SessionLog {
             touched: now,
             first_at: None,
             pace: Pace::default(),
+            asked_since: None,
         }
     }
 
@@ -160,6 +227,9 @@ impl ServeLogs {
             let seq = l.next_seq;
             l.next_seq += 1;
             l.requests += 1;
+            if l.in_flight == 0 {
+                l.asked_since = Some(now);
+            }
             l.in_flight += 1;
             l.first_at.get_or_insert(now);
             l.pace.requests += 1;
@@ -182,6 +252,11 @@ impl ServeLogs {
     pub fn finish(&self, sid: &str, seq: u64, sent: u64, outcome: Outcome, now: Instant) -> bool {
         self.with(sid, now, false, |l| {
             l.in_flight = l.in_flight.saturating_sub(1);
+            if l.in_flight == 0 {
+                if let Some(since) = l.asked_since.take() {
+                    l.pace.asked += now.saturating_duration_since(since);
+                }
+            }
             let mut log_it = false;
             match &outcome {
                 Outcome::HungUp => l.hung_up += 1,
@@ -211,11 +286,16 @@ impl ServeLogs {
         self.with(sid, now, false, |l| l.pace.add(n, read, waited));
     }
 
-    /// When the session's first range was asked for, and how its bytes went out since.
-    pub fn pace(&self, sid: &str) -> Option<(Instant, Pace)> {
+    /// When the session's first range was asked for, and how its bytes went out since, up to
+    /// `now`.
+    pub fn pace(&self, sid: &str, now: Instant) -> Option<(Instant, Pace)> {
         let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let l = map.get(sid)?;
-        Some((l.first_at?, l.pace))
+        let mut pace = l.pace;
+        if let Some(since) = l.asked_since {
+            pace.asked += now.saturating_duration_since(since);
+        }
+        Some((l.first_at?, pace))
     }
 
     /// A request for a known session answered `status` without a body: how many the session has
@@ -526,17 +606,17 @@ mod tests {
         let logs = ServeLogs::default();
         let t0 = Instant::now();
         let ms = Duration::from_millis;
-        assert_eq!(logs.pace("s"), None);
+        assert_eq!(logs.pace("s", t0), None);
         // A chunk for a session never asked for is not kept.
         logs.chunk("s", 9, ms(1), ms(1), t0);
-        assert_eq!(logs.pace("s"), None);
+        assert_eq!(logs.pace("s", t0), None);
         let a = logs.begin("s", 0, 99, t0 + ms(500));
         logs.chunk("s", 60, ms(2), ms(10), t0 + ms(510));
         logs.chunk("s", 40, ms(1), ms(5_120), t0 + ms(5_700));
         logs.finish("s", a, 100, Outcome::Done, t0 + ms(5_700));
         logs.begin("s", 100, 199, t0 + ms(6_000));
         logs.chunk("s", 100, ms(3), PAUSE, t0 + ms(7_000));
-        let (first, p) = logs.pace("s").unwrap();
+        let (first, p) = logs.pace("s", t0 + ms(7_000)).unwrap();
         assert_eq!(first, t0 + ms(500));
         assert_eq!(
             p,
@@ -547,8 +627,31 @@ mod tests {
                 wait: ms(6_130),
                 pauses: 2,
                 longest_wait: ms(5_120),
+                // 500 to 5700 with the first request open, and since 6000 with the second:
+                // the 300 ms between them the PS5 asked for nothing.
+                asked: ms(5_200 + 1_000),
             }
         );
+    }
+
+    #[test]
+    fn the_time_the_ps5_asked_for_data_is_counted_once_for_requests_at_once() {
+        let logs = ServeLogs::default();
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let a = logs.begin("s", 0, 9, t0);
+        let b = logs.begin("s", 10, 19, t0 + s(1));
+        logs.finish("s", a, 10, Outcome::Done, t0 + s(2));
+        assert_eq!(
+            logs.pace("s", t0 + s(3)).unwrap().1.asked,
+            s(3),
+            "one still open"
+        );
+        logs.finish("s", b, 10, Outcome::Done, t0 + s(4));
+        assert_eq!(logs.pace("s", t0 + s(9)).unwrap().1.asked, s(4));
+        let c = logs.begin("s", 20, 29, t0 + s(10));
+        logs.finish("s", c, 4, Outcome::HungUp, t0 + s(11));
+        assert_eq!(logs.pace("s", t0 + s(20)).unwrap().1.asked, s(5));
     }
 
     #[test]
@@ -605,5 +708,70 @@ mod tests {
         // A response that finishes for a session no longer kept changes nothing.
         assert!(!logs.finish("gone", 0, 1, Outcome::ReadError("x".into()), t0));
         assert!(!logs.knows("gone"));
+    }
+
+    /// A stretch of 30 s as it adds up: `n` megabytes go out in chunks of one, each read in
+    /// `read` and handed to the PS5 in `wait`, with a request open for `asked` of the time.
+    fn stretch(p: &mut Pace, n: u64, read: Duration, wait: Duration, asked: Duration) {
+        for _ in 0..n {
+            p.add(1 << 20, read, wait);
+        }
+        p.asked += asked;
+    }
+
+    #[test]
+    fn a_stretch_says_how_fast_it_went_and_who_was_waited_for() {
+        let t0 = Instant::now();
+        let (s, ms) = (Duration::from_secs, Duration::from_millis);
+        let mut w = PaceWindow::default();
+        let mut p = Pace::default();
+        assert_eq!(w.observe(t0, p), None);
+        // The PS5 asks all the time and takes each megabyte in 90 ms: it, or the way to it, is
+        // what the speed comes from.
+        stretch(&mut p, 320, ms(3), ms(90), s(30));
+        assert_eq!(w.observe(t0 + s(10), p), None, "not yet over");
+        let l = w.observe(t0 + s(30), p).unwrap();
+        assert_eq!((l.bytes_per_sec, l.reading), ((320 << 20) / 30, false));
+        // It is what is said until the next stretch is over.
+        assert_eq!(w.observe(t0 + s(45), p), Some(l));
+        // The next stretch counts only what came since: now the drive here is the slow part.
+        stretch(&mut p, 150, ms(190), ms(5), s(30));
+        let l = w.observe(t0 + s(60), p).unwrap();
+        assert_eq!((l.bytes_per_sec, l.reading), ((150 << 20) / 30, true));
+        // Nothing went out: what was said of the stretch before is no longer true.
+        assert_eq!(w.observe(t0 + s(90), p), None);
+        assert_eq!(w.observe(t0 + s(100), p), None);
+    }
+
+    #[test]
+    fn a_stretch_the_ps5_paused_in_names_no_cause() {
+        let t0 = Instant::now();
+        let (s, ms) = (Duration::from_secs, Duration::from_millis);
+        let said = |fill: &dyn Fn(&mut Pace)| {
+            let mut w = PaceWindow::default();
+            let mut p = Pace::default();
+            w.observe(t0, p);
+            fill(&mut p);
+            w.observe(t0 + s(30), p)
+        };
+        // It asked for nothing for 25 s, then took 300 MB in 5 s, most of which was reading
+        // them here at 75 MB/s. The 10 MB/s of the whole stretch is the PS5's pause, not this
+        // computer's drive.
+        assert_eq!(said(&|p| stretch(p, 300, ms(13), ms(3), s(5))), None);
+        // The same pause with a request open: it took nothing for 25 s, then 330 MB in a
+        // burst. 11 MB/s over the stretch is no 100 Mbit connection.
+        let paused = |p: &mut Pace| {
+            p.add(1 << 20, ms(3), s(25));
+            stretch(p, 330, ms(3), ms(12), s(30));
+        };
+        assert_eq!(said(&paused), None);
+        // Reading and waiting took about as long: neither is the cause.
+        assert_eq!(said(&|p| stretch(p, 300, ms(50), ms(50), s(30))), None);
+        // Two requests at once that read for 12 s each, and then 17 s of nothing: the reading
+        // adds up to most of the stretch, the time it took does not.
+        assert_eq!(said(&|p| stretch(p, 300, ms(80), ms(5), s(13))), None);
+        // And without any of that, it is said.
+        assert!(said(&|p| stretch(p, 150, ms(190), ms(5), s(30))).is_some_and(|l| l.reading));
+        assert!(said(&|p| stretch(p, 320, ms(3), ms(90), s(29))).is_some_and(|l| !l.reading));
     }
 }

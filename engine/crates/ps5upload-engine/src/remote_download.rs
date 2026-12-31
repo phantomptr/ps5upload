@@ -88,6 +88,8 @@ pub struct Download {
     pub written: AtomicU64,
     pub done: AtomicBool,
     pub cancelled: AtomicBool,
+    /// The one who cancelled it wants what arrived kept, to go on from later.
+    pub keep_partial: AtomicBool,
     pub error: Mutex<Option<String>>,
     /// True while a worker writes the partial. A cancelled download stays live until its
     /// worker has exited: the worker, not the cancel request, removes its own partial, so a
@@ -165,11 +167,13 @@ fn remove_partial(partial: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// The worker is done with the partial. Under the same lock the cancel request takes, so
-/// exactly one of them removes a cancelled download's partial.
+/// exactly one of them removes a cancelled download's partial. One cancelled with
+/// `keep_partial` leaves it, as a failed one does.
 fn finish_worker(dl: &Download) {
     let mut running = dl.worker_running.lock().unwrap_or_else(|e| e.into_inner());
     *running = false;
-    if dl.cancelled.load(Ordering::Relaxed) && !dl.done.load(Ordering::Relaxed) {
+    let drop_it = dl.cancelled.load(Ordering::Relaxed) && !dl.keep_partial.load(Ordering::Relaxed);
+    if drop_it && !dl.done.load(Ordering::Relaxed) {
         match remove_partial(&dl.partial) {
             Ok(()) => crate::log_info!("link-download cancelled: removed the partial file"),
             Err(e) => crate::log_warn!("link-download cancelled: could not remove partial: {e}"),
@@ -234,6 +238,10 @@ pub struct DownloadIdQuery {
 #[derive(Debug, Deserialize)]
 pub struct DownloadCancelRequest {
     pub id: String,
+    /// Leave what arrived (`<name>.partial` and its note) where it is: the next download of the
+    /// same link goes on from it. Without it the unfinished file is removed.
+    #[serde(default)]
+    pub keep_partial: bool,
 }
 
 /// The local file name for a download. A link that serves a package need not say so in its
@@ -308,6 +316,34 @@ fn live_download_for(registry: &DownloadRegistry, path: &std::path::Path) -> Opt
         .iter()
         .find(|(_, other)| other.path == path && is_live(other))
         .map(|(id, _)| id.clone())
+}
+
+/// Removes what an unfinished download of `path` left (its `.partial` and that file's note),
+/// unless a download is writing it now. For the owner of the link once nothing will go on from
+/// it. `path` itself, a finished download, is never touched.
+pub(crate) fn forget_partial(registry: &DownloadRegistry, path: &std::path::Path) {
+    // Held while the files go: no download of this file can start in between.
+    let items = registry.items.lock().unwrap_or_else(|e| e.into_inner());
+    let mut written = false;
+    for dl in items.values().filter(|d| d.path == path) {
+        // The worker's own lock: it reads `keep_partial` under it when it ends.
+        let running = dl.worker_running.lock().unwrap_or_else(|e| e.into_inner());
+        if *running && dl.cancelled.load(Ordering::Relaxed) {
+            // Stopped and on its way out, its file kept for a retry that will not come now:
+            // its worker takes the file along.
+            dl.keep_partial.store(false, Ordering::Relaxed);
+        }
+        let ended = dl.done.load(Ordering::Relaxed)
+            || dl.cancelled.load(Ordering::Relaxed)
+            || dl.error.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        written |= *running || !ended;
+    }
+    if written {
+        return;
+    }
+    if let Err(e) = remove_partial(&partial_path(path)) {
+        crate::log_warn!("link-download: could not remove an unfinished file: {e}");
+    }
 }
 
 fn already_downloading(path: &std::path::Path, busy: String) -> Response {
@@ -438,6 +474,7 @@ async fn start_handler(
         written: AtomicU64::new(if complete { total } else { 0 }),
         done: AtomicBool::new(complete),
         cancelled: AtomicBool::new(false),
+        keep_partial: AtomicBool::new(false),
         error: Mutex::new(None),
         worker_running: Mutex::new(!complete),
         ended: Mutex::new(complete.then(std::time::Instant::now)),
@@ -481,7 +518,8 @@ async fn start_handler(
                 // The partial stays: the next try of the same link resumes from it.
                 Err(e) => {
                     crate::log_warn!("link-download failed: host={} err={}", dl.url_host, e);
-                    *dl.error.lock().unwrap_or_else(|x| x.into_inner()) = Some(e.to_string());
+                    *dl.error.lock().unwrap_or_else(|x| x.into_inner()) =
+                        Some(ps5upload_core::secret_text::log_line(&e.to_string()).into_owned());
                 }
                 Ok(true) => {
                     dl.done.store(true, Ordering::Relaxed);
@@ -800,8 +838,9 @@ async fn cancel_handler(
     let Some(dl) = dl else {
         return json_err(StatusCode::NOT_FOUND, "no such download");
     };
-    // The partial goes: a half-written .pkg left in the downloads folder is worse than no
-    // file, since installing one fails late and confusingly. Only ever the incomplete one --
+    // The partial goes, unless the caller keeps it to go on from (`keep_partial`): a
+    // half-written file nobody comes back for only takes room. It never has the package's
+    // name. Only ever the incomplete one --
     // a download that already finished is a file the user asked for, whatever a late cancel
     // says. A running worker removes it itself when it sees the cancel; deleting it here
     // could hit a retry that already owns the name.
@@ -809,14 +848,17 @@ async fn cancel_handler(
     // is left alone. The registry lock is held throughout (before the worker's, as in
     // `is_live`), so no retry can register in between.
     let (dl2, id, state) = (dl.clone(), req.id.clone(), state.clone());
+    let keep = req.keep_partial;
     let _ = tokio::task::spawn_blocking(move || {
         let items = state.items.lock().unwrap_or_else(|e| e.into_inner());
         let retry_owns_it = items
             .iter()
             .any(|(other_id, o)| *other_id != id && o.path == dl2.path && is_live(o));
         let running = dl2.worker_running.lock().unwrap_or_else(|e| e.into_inner());
+        // Before `cancelled`: the worker reads both once it sees that one.
+        dl2.keep_partial.store(keep, Ordering::Relaxed);
         dl2.cancelled.store(true, Ordering::Relaxed);
-        if !*running && !retry_owns_it && !dl2.done.load(Ordering::Relaxed) {
+        if !keep && !*running && !retry_owns_it && !dl2.done.load(Ordering::Relaxed) {
             match remove_partial(&dl2.partial) {
                 Ok(()) => crate::log_info!("link-download cancelled: removed the partial file"),
                 Err(e) => {
@@ -1165,7 +1207,10 @@ mod tests {
         register_unless_busy(&state, "first", dl.clone()).unwrap();
         let resp = cancel_handler(
             State(state.clone()),
-            Json(DownloadCancelRequest { id: "first".into() }),
+            Json(DownloadCancelRequest {
+                id: "first".into(),
+                keep_partial: false,
+            }),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1196,10 +1241,71 @@ mod tests {
             State(state.clone()),
             Json(DownloadCancelRequest {
                 id: "failed".into(),
+                keep_partial: false,
             }),
         )
         .await;
         assert!(retry.partial.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A caller that will go on later keeps what arrived: neither the worker nor the cancel
+    /// removes it. It goes when its owner says that nothing will go on from it, and never
+    /// while a download writes it. The finished file is nobody's to remove.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancel_that_keeps_the_partial_leaves_it_until_it_is_forgotten() {
+        let dir = scratch("keep");
+        let dl = download_for(&dir, 10);
+        *dl.worker_running.lock().unwrap() = true;
+        let note = sidecar_path(&dl.partial);
+        std::fs::write(&dl.partial, b"half").unwrap();
+        std::fs::write(&note, b"{}").unwrap();
+        let state: DownloadStateHandle = Arc::default();
+        register_unless_busy(&state, "first", dl.clone()).unwrap();
+        let keep = || {
+            Json(DownloadCancelRequest {
+                id: "first".into(),
+                keep_partial: true,
+            })
+        };
+        cancel_handler(State(state.clone()), keep()).await;
+        finish_worker(&dl);
+        assert!(dl.partial.exists() && note.exists());
+        // Asked again once it has ended: kept as well.
+        cancel_handler(State(state.clone()), keep()).await;
+        assert!(dl.partial.exists() && note.exists());
+
+        std::fs::write(&dl.path, b"a finished one").unwrap();
+        forget_partial(&state, &dl.path);
+        assert!(!dl.partial.exists() && !note.exists());
+        assert!(dl.path.exists());
+
+        // Forgotten while the cancelled download is still on its way out: its file is not
+        // pulled from under it, and its worker takes the file along when it ends.
+        let leaving = download_for(&dir, 10);
+        *leaving.worker_running.lock().unwrap() = true;
+        std::fs::write(&leaving.partial, b"half").unwrap();
+        let state: DownloadStateHandle = Arc::default();
+        register_unless_busy(&state, "leaving", leaving.clone()).unwrap();
+        let stop = Json(DownloadCancelRequest {
+            id: "leaving".into(),
+            keep_partial: true,
+        });
+        cancel_handler(State(state.clone()), stop).await;
+        forget_partial(&state, &leaving.path);
+        assert!(leaving.partial.exists(), "it is still being written");
+        finish_worker(&leaving);
+        assert!(!leaving.partial.exists());
+
+        // Somebody's download that runs is left alone, whoever asks.
+        let theirs = download_for(&dir, 10);
+        *theirs.worker_running.lock().unwrap() = true;
+        std::fs::write(&theirs.partial, b"theirs").unwrap();
+        let state: DownloadStateHandle = Arc::default();
+        register_unless_busy(&state, "theirs", theirs.clone()).unwrap();
+        forget_partial(&state, &theirs.path);
+        finish_worker(&theirs);
+        assert!(theirs.partial.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

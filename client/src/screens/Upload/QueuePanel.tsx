@@ -94,7 +94,7 @@ import {
   type QueueItemStatus,
   HANDED_TO_SMP,
 } from "../../state/uploadQueue";
-import { isRemotePath } from "../../lib/remotePath";
+import { isRemotePath, parseConsoleFilePath } from "../../lib/remotePath";
 import { recoveryResendsHelper } from "../../lib/uploadRecovery";
 import { useTransferStore } from "../../state/transfer";
 import { useConnectionStore } from "../../state/connection";
@@ -2029,8 +2029,8 @@ export function QueueRow({
         rarPasswordProblem(item.errorReason, item.error) && (
           <RarPasswordPrompt
             problem={rarPasswordProblem(item.errorReason, item.error)!}
-            onSubmit={(pw) =>
-              useUploadQueueStore.getState().retryWithPassword(item.id, pw)
+            onSubmit={(pw, remember) =>
+              useUploadQueueStore.getState().retryWithPassword(item.id, pw, remember)
             }
           />
         )}
@@ -2872,6 +2872,9 @@ function installSourceLabel(
       undefined,
       "Stream install from a saved server",
     );
+  }
+  if (req?.via === "stream" && parseConsoleFilePath(req.source)) {
+    return tr("queue_install_from_other_ps5", undefined, "Stream install from another PS5");
   }
   if (req?.via === "stream") {
     return tr(

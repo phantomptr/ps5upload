@@ -2012,7 +2012,8 @@ export default function InstallPackageScreen({
       <>
         {packagePanel}
         {helperUp && noticesEl}
-        {helperUp && (
+        {/* Links are downloaded by the engine, so they can be added while the PS5 is off (#1429). */}
+        {hostReady && (
           <FoldSection
             id="send-more"
             title={tr("send_more_ways", undefined, "From a Link or an Archive")}
@@ -2022,7 +2023,7 @@ export default function InstallPackageScreen({
               "Install from a URL, or the packages inside an archive",
             )}
           >
-            {linkEl}
+            {helperUp && linkEl}
             {archiveEl}
           </FoldSection>
         )}

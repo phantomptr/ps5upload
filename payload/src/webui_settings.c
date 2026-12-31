@@ -23,6 +23,8 @@ void webui_settings_defaults(webui_settings_t *out) {
     out->tz_min = 0;
     out->smb_read_ahead = 1;
     out->hide_rp_connection_status = 0;
+    out->webdav_conns = WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT;
+    out->install_wait_s = WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT;
 }
 
 int webui_settings_tile_wanted(const webui_settings_t *s) { return s->enabled && s->tile; }
@@ -89,6 +91,20 @@ int webui_settings_load(const char *path, webui_settings_t *out) {
             s.tz_min = (int)tz;
         }
     }
+    {
+        long long conns = 0;
+        /* A bad value is the default, never a garbled file: it must not reset other settings. */
+        if (webui_json_i64(buf + a, b - a, "webdav_conns", &conns) == 1 &&
+            webui_settings_webdav_conns_ok(conns))
+            s.webdav_conns = (int)conns;
+    }
+    {
+        long long wait_s = 0;
+        /* A bad value is the default, never a garbled file: it must not reset other settings. */
+        if (webui_json_i64(buf + a, b - a, "install_wait_s", &wait_s) == 1 &&
+            webui_settings_install_wait_ok(wait_s))
+            s.install_wait_s = (int)wait_s;
+    }
     *out = s;
     return 0;
 }
@@ -110,6 +126,20 @@ int webui_settings_save(const char *path, const webui_settings_t *s) {
     /* Omit the default-off experimental preference unless explicitly enabled. */
     if (s->hide_rp_connection_status) {
         k = snprintf(text + len, sizeof text - len, ",\"hide_rp_connection_status\":true");
+        if (k < 0 || (size_t)k >= sizeof text - len) return -1;
+        len += (size_t)k;
+    }
+    /* Only a supported non-default value is written; older helpers ignore the extra integer key. */
+    if (s->webdav_conns != WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT &&
+        webui_settings_webdav_conns_ok(s->webdav_conns)) {
+        k = snprintf(text + len, sizeof text - len, ",\"webdav_conns\":%d", s->webdav_conns);
+        if (k < 0 || (size_t)k >= sizeof text - len) return -1;
+        len += (size_t)k;
+    }
+    /* Only a supported non-default value is written; older helpers ignore the extra integer key. */
+    if (s->install_wait_s != WEBUI_SETTINGS_INSTALL_WAIT_S_DEFAULT &&
+        webui_settings_install_wait_ok(s->install_wait_s)) {
+        k = snprintf(text + len, sizeof text - len, ",\"install_wait_s\":%d", s->install_wait_s);
         if (k < 0 || (size_t)k >= sizeof text - len) return -1;
         len += (size_t)k;
     }

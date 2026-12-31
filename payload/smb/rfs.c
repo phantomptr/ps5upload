@@ -47,6 +47,8 @@ void rconn_clear(rconn_t *c) {
     for (i = 0; i < sizeof c->password; i++) p[i] = 0;
     p = c->ssh_key;
     for (i = 0; i < sizeof c->ssh_key && p[i]; i++) p[i] = 0;
+    p = c->user_agent;
+    for (i = 0; i < sizeof c->user_agent; i++) p[i] = 0;
 }
 
 #ifndef SMBD_NO_SMB

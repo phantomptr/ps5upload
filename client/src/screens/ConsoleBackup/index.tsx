@@ -34,6 +34,7 @@ import { useTr } from "../../state/lang";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ResetGuide } from "./Guide";
 import { MatchPane } from "./MatchPane";
+import { ResetCheck } from "./ResetCheck";
 import { useSaveGameName } from "../Saves/gameNames";
 import { restoreAfterConfirm, restoreConfirmOptions } from "./restoreConfirm";
 
@@ -63,7 +64,7 @@ function groupWhy(tr: Tr, id: BackupGroupId): string {
       return tr(
         "cb_why_saves",
         undefined,
-        "Every game's saves, for every user. They only open on this PS5, so they can't move to another console this way.",
+        "Every game's saves, for every user. PS5 saves also get a copy for other PS5s, unless the game is running or that is switched off in Save Data.",
       );
     case "trophies":
       return tr(
@@ -169,6 +170,7 @@ function Results({ status }: { status: BackupStatus }) {
   const waiting = status.outcomes.filter((o) => o.result === "needs_save");
   // Copied, but these files never held still: their names are the detail.
   const changing = status.outcomes.filter((o) => o.result === "done" && o.detail);
+  const sealedOnly = status.outcomes.filter((o) => o.no_openable);
   return (
     <div className="space-y-2" data-testid="cb-results">
       {status.state === "failed" && (
@@ -206,6 +208,20 @@ function Results({ status }: { status: BackupStatus }) {
                 "Start each game once as that user and save, then run this restore again. Doing it again is safe.",
               )}
             </>
+          }
+        />
+      )}
+      {sealedOnly.length > 0 && (
+        <WarningCard
+          title={tr("saves_openable_missing", undefined, "Backed up, but without a copy for other PS5s")}
+          detail={
+            <ul className="space-y-1" data-testid="cb-no-openable">
+              {sealedOnly.map((o, i) => (
+                <li key={`${i}-${o.item}`} className="break-words">
+                  <OutcomeName outcome={o} />: {humanizePs5Error(o.no_openable ?? "")}
+                </li>
+              ))}
+            </ul>
           }
         />
       )}
@@ -282,6 +298,7 @@ function BackupPane({
 
   return (
     <div className="space-y-4">
+      <ResetCheck key={addr} addr={addr} disabled={busy} game={(id) => <GameName id={id} />} />
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">

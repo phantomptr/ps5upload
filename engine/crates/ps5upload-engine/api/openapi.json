@@ -32,14 +32,69 @@
               "null"
             ]
           },
+          "has_date": {
+            "description": "`play_sessions`: the log has a day for each session.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "more": {
+            "description": "`play_sessions`: older rows wait below `next`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "next": {
+            "description": "`play_sessions`: the last row this page looked at. The next page is `play_sessions:<next>`.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "not_games": {
+            "description": "`play_sessions`: rows of this page left out as the system's own apps and dialogs.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ActivityDbRow"
             },
             "type": "array"
           },
+          "sessions": {
+            "description": "`play_sessions` only: one page of the PS5's finished game sessions, newest first. None from\na helper that does not know the query (it answers the error `unknown query`).",
+            "items": {
+              "$ref": "#/components/schemas/PlaySession"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "source": {
             "type": "string"
+          },
+          "unreadable": {
+            "description": "`play_sessions`: rows of this page left out because they are no session's.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "user_columns": {
+            "description": "`play_sessions`: how many of the log's four user columns there are.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -400,6 +455,44 @@
         },
         "required": [
           "kind"
+        ],
+        "type": "object"
+      },
+      "Answer": {
+        "description": "What the check found.",
+        "properties": {
+          "clock_unread": {
+            "description": "Why the PS5's clock could not be read; null when it was. A backup that does not note what\nthe save was is then compared by this computer's clock alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_counted": {
+            "description": "The PS5's drives whose backups are not counted because a reset can take them too: its\nM.2 drive, when backups go there.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "saves": {
+            "items": {
+              "$ref": "#/components/schemas/Row"
+            },
+            "type": "array"
+          },
+          "unread": {
+            "items": {
+              "$ref": "#/components/schemas/Unread"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "saves",
+          "unread",
+          "not_counted",
+          "clock_unread"
         ],
         "type": "object"
       },
@@ -1511,6 +1604,38 @@
         "required": [
           "uid",
           "name"
+        ],
+        "type": "object"
+      },
+      "BesideBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "backup": {
+            "description": "The backup, a `.zip` on a USB or M.2 drive of the PS5 or its `/data`.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The PS5 save folder that was backed up.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The comment the app wrote into the backup (`GET /api/save-backup/note`), which the small\nfile beside it then repeats: it was asked for before the save was read, so it says what\nthe save was then. Left out, the file says what can be told now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "addr",
+          "folder",
+          "backup"
         ],
         "type": "object"
       },
@@ -2834,6 +2959,26 @@
         ],
         "type": "object"
       },
+      "CloudView": {
+        "description": "A cloud drive's sign-in as the app shows it.",
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in": {
+            "description": "`none`, `ok`, or `again` when it expired or was withdrawn.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sign_in",
+          "account"
+        ],
+        "type": "object"
+      },
       "CommsBody": {
         "properties": {
           "addr": {
@@ -3070,6 +3215,13 @@
           "user": {
             "description": "Empty = guest (SMB) or anonymous (FTP).",
             "type": "string"
+          },
+          "user_agent": {
+            "description": "WebDAV only: an optional custom User-Agent. Missing, `null` or omitted from the file means\nthe built-in default (`ps5upload`), so connections saved by older versions need no rewrite.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3089,6 +3241,13 @@
       },
       "ConnectionBody": {
         "properties": {
+          "client_secret": {
+            "description": "Cloud drives: the secret of the person's own app there.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "connection": {
             "$ref": "#/components/schemas/ConnectionInput"
           },
@@ -3130,6 +3289,7 @@
             "type": "boolean"
           },
           "host": {
+            "description": "The server's address. A cloud drive has none; every other protocol needs it.",
             "type": "string"
           },
           "insecure_tls": {
@@ -3157,12 +3317,18 @@
           },
           "user": {
             "type": "string"
+          },
+          "user_agent": {
+            "description": "WebDAV only: optional connection-level User-Agent. Missing/blank means the default.\n`None` when omitted also lets an older client update other fields without clearing it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "name",
-          "protocol",
-          "host"
+          "protocol"
         ],
         "type": "object"
       },
@@ -3170,6 +3336,17 @@
         "allOf": [
           {
             "properties": {
+              "cloud": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CloudView"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Cloud drives only."
+              },
               "has_secret": {
                 "type": "boolean"
               }
@@ -3476,6 +3653,10 @@
               "console",
               "addr"
             ]
+          },
+          "parts": {
+            "description": "Read the first part of a package in parts with all its parts, as an install on another\nPS5 does (`source.other_console` of `/api/pkg/install`): `total_size` is then all of them.",
+            "type": "boolean"
           },
           "path": {
             "description": "Absolute path of a package already on the console.",
@@ -4258,6 +4439,10 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "keep_partial": {
+            "description": "Leave what arrived (`<name>.partial` and its note) where it is: the next download of the\nsame link goes on from it. Without it the unfinished file is removed.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5249,7 +5434,10 @@
           "part_missing",
           "parts_on_console",
           "no_package",
-          "not_a_package"
+          "not_a_package",
+          "device_not_allowed",
+          "source_console_away",
+          "source_console_changed"
         ],
         "type": "string"
       },
@@ -5483,6 +5671,29 @@
         "required": [
           "files",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "FindBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "on_console": {
+            "description": "It is on a drive of the PS5 at `addr`, else on the computer the engine runs on.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The folder to look in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
         ],
         "type": "object"
       },
@@ -10089,6 +10300,24 @@
         ],
         "type": "object"
       },
+      "Lately": {
+        "description": "How a session's bytes went out in the last stretch of [`LATELY_EVERY`], when that stretch was\nan even flow: the PS5 asked for data all through it and never paused. Only then is where the\ntime went where the speed came from.",
+        "properties": {
+          "bytes_per_sec": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reading": {
+            "description": "Reading the package on this computer took the time. When false, waiting for the PS5 to\ntake the data did, which the network and its drive can both be the reason of.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bytes_per_sec",
+          "reading"
+        ],
+        "type": "object"
+      },
       "LaunchReq": {
         "properties": {
           "host": {
@@ -10832,6 +11061,10 @@
           },
           "path": {
             "type": "string"
+          },
+          "refresh": {
+            "description": "Asks a cloud drive anew where a listing is kept for some minutes.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -11294,6 +11527,17 @@
       },
       "Metrics": {
         "properties": {
+          "lately": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lately"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While a package streams from this computer: how fast it went lately, and whether reading it\nhere was what took the time ([`super::serve_log::Lately`]). Only of a stretch in which the\nPS5 took data evenly; absent while no cause can be named, and once the stream is over."
+          },
           "phase_ms": {
             "additionalProperties": {
               "minimum": 0,
@@ -12269,6 +12513,25 @@
         },
         "type": "object"
       },
+      "Openable": {
+        "description": "What became of the openable copy of a backup the person asked for.",
+        "properties": {
+          "made": {
+            "type": "boolean"
+          },
+          "why": {
+            "description": "Why there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "made"
+        ],
+        "type": "object"
+      },
       "OrganizeApplyReq": {
         "properties": {
           "moves": {
@@ -12707,6 +12970,21 @@
         ],
         "type": "object"
       },
+      "PasswordBody": {
+        "properties": {
+          "password": {
+            "type": "string"
+          },
+          "remember": {
+            "description": "Save it with the archive passwords as well (`/api/archive-passwords`).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "PasswordReq": {
         "properties": {
           "addr": {
@@ -12739,6 +13017,17 @@
         },
         "required": [
           "drive"
+        ],
+        "type": "object"
+      },
+      "PastedBody": {
+        "properties": {
+          "pasted": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pasted"
         ],
         "type": "object"
       },
@@ -13416,6 +13705,41 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "PlaySession": {
+        "description": "One finished game session as the PS5's system log has it (`play_sessions`). Its day and its ids\nare the log's own text: the helper reads no date out of them.",
+        "properties": {
+          "app_session_id": {
+            "description": "The document's `appSessionId` (digits), which looks like the session's start. Empty when it\nhas none.",
+            "type": "string"
+          },
+          "created_date": {
+            "description": "The row's `created_date`: when the session ended. Empty when the log has no such column.",
+            "type": "string"
+          },
+          "fg_seconds": {
+            "description": "Seconds in the foreground.",
+            "type": "integer"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "users": {
+            "description": "`user_id0` to `user_id3` as the log has them: the PS5's users in the session.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "title_id",
+          "created_date",
+          "app_session_id",
+          "fg_seconds",
+          "users"
+        ],
         "type": "object"
       },
       "PlayTotalReq": {
@@ -14261,7 +14585,11 @@
           "sftp",
           "webdav",
           "webdavs",
-          "nfs"
+          "nfs",
+          "gdrive",
+          "onedrive",
+          "baidu",
+          "dropbox"
         ],
         "type": "string"
       },
@@ -15562,6 +15890,13 @@
               "null"
             ]
           },
+          "openable": {
+            "description": "Where on a drive of the PS5 the backup's openable copy is (`save_openable`), if it has one:\nfetched only when this PS5 can't open the backup. Without it, one beside `zip` is used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "save_path": {
             "description": "The save folder on the console: the save's own from the saves list, or, for a user with\nno save of the game yet, where theirs goes (`/user/home/<8 hex>/savedata_prospero/<TITLE>`).",
             "type": "string"
@@ -16228,6 +16563,39 @@
         ],
         "type": "string"
       },
+      "Row": {
+        "properties": {
+          "backup_at": {
+            "description": "Unix seconds, by the clock of the computer that made the backup. None with no backup, and\nfor one whose name is a time still to come.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "changed_at": {
+            "description": "Unix seconds, by the PS5's clock.",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title_id",
+          "user_id",
+          "state",
+          "changed_at",
+          "backup_at"
+        ],
+        "type": "object"
+      },
       "Run": {
         "description": "What a running Workshop job is making, for a client that did not start it.",
         "properties": {
@@ -16507,6 +16875,13 @@
           "file": {
             "description": "The zip's name; it is in one of the folders under `saves/`.",
             "type": "string"
+          },
+          "openable": {
+            "description": "Whether an openable copy of it is in the backup too (`save_openable`). Left out when those\nwere switched off, the save needs none, or the backup is from before there were any.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "path": {
             "description": "The save folder on the console it came from.",
@@ -17795,6 +18170,19 @@
         ],
         "type": "string"
       },
+      "SignInBody": {
+        "properties": {
+          "done_text": {
+            "description": "What the browser's tab says at the end, in the person's language.",
+            "type": "string"
+          },
+          "failed_text": {
+            "description": "What it says when the sign-in was not completed: refused there, or not taken.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Skipped": {
         "properties": {
           "container": {
@@ -18193,6 +18581,34 @@
               "url"
             ],
             "type": "object"
+          },
+          {
+            "description": "A package on another PS5 (#1439): `console` is that PS5, `path` the package there (its\nfirst part, when it is in parts). This engine reads it and serves it to the console.",
+            "properties": {
+              "other_console": {
+                "properties": {
+                  "console": {
+                    "type": "string",
+                    "x-aliases": [
+                      "addr",
+                      "host"
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "console",
+                  "path"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "other_console"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -18545,6 +18961,16 @@
           "path"
         ],
         "type": "object"
+      },
+      "State": {
+        "description": "What a reset would do to one save.",
+        "enum": [
+          "ok",
+          "none",
+          "old",
+          "sealed"
+        ],
+        "type": "string"
       },
       "Step": {
         "description": "One thing it does, in the order given.",
@@ -19377,6 +19803,10 @@
           }
         ],
         "description": "A backup with what is known about its moment."
+      },
+      "ToolDef": {
+        "description": "Written by hand in the engine: the source has no field list for this.",
+        "x-rust-type": "ToolDef"
       },
       "TraceReq": {
         "properties": {
@@ -20278,7 +20708,7 @@
                 "type": "boolean"
               },
               "reason": {
-                "description": "Why not: `not_registered` (a package install or a system title: Uninstall removes it\nall), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,\n`shared_image`, `shared_folder`, `not_a_game`, `holds_other_game`, `unreadable`.",
+                "description": "Why not: `not_registered` (a package install or a system title: Uninstall removes it\nall), `package_installed` (it is registered from a folder too, and its package is on a\ndrive: Uninstall removes that, #1416), `gone`, `shadowmount`, `image_not_mounted`, `image_unknown`, `unsafe_path`,\n`shared_image`, `shared_folder`, `not_a_game`, `holds_other_game`, `unreadable`.",
                 "type": [
                   "string",
                   "null"
@@ -20375,6 +20805,22 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "Unread": {
+        "description": "A place that could not be looked at.",
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "why"
         ],
         "type": "object"
       },
@@ -20724,7 +21170,8 @@
           "previous_install",
           "reach_check",
           "console_fetch",
-          "header_only"
+          "header_only",
+          "source_console"
         ],
         "type": "string"
       },
@@ -21226,6 +21673,69 @@
         },
         "type": "object"
       },
+      "engine.archive_links.AddBody": {
+        "properties": {
+          "console": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "addr",
+              "host"
+            ]
+          },
+          "drive": {
+            "description": "The drive of the console that archives are unpacked to, by its mount point (`/mnt/ext1`):\nthe one a person uses for packages. Left out: internal storage.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "insecure_tls": {
+            "type": "boolean"
+          },
+          "install": {
+            "description": "Unpack and install as well.",
+            "type": "boolean"
+          },
+          "links": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "password": {
+            "description": "A RAR's password.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "links"
+        ],
+        "type": "object"
+      },
+      "engine.archive_passwords.AddBody": {
+        "properties": {
+          "archive_path": {
+            "description": "The archive the password was typed for (its first part, on the engine's computer).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "type": "object"
+      },
       "engine.automations.Input": {
         "description": "The fields the settings send, each optional when changing one.",
         "properties": {
@@ -21493,6 +22003,13 @@
           "item": {
             "description": "The console path, or a game's title id.",
             "type": "string"
+          },
+          "no_openable": {
+            "description": "A save that was backed up, but why without an openable copy.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "result": {
             "description": "`done`, `failed`, or `needs_save`: that user has no save of the game to put it in yet.",
@@ -22306,6 +22823,13 @@
           "stop_on_failure": {
             "description": "If this item fails, the ones after it are paused for someone to look at.",
             "type": "boolean"
+          },
+          "tag": {
+            "description": "A name of the adder's own, kept with the item and given back with it: at most 100\ncharacters. For an adder that has to find its item again when it could not write the\nitem's id down (it was stopped in between).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -22608,6 +23132,13 @@
             },
             "type": "array"
           },
+          "asked_openable": {
+            "description": "An openable copy with each backup the person starts.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "console_drive": {
             "description": "The PS5 drive that also gets a copy of each backup (`/data`, `/mnt/ext<N>`,\n`/mnt/usb<N>`); \"\" for none.",
             "type": [
@@ -22863,6 +23394,72 @@
           "addr",
           "path",
           "file"
+        ],
+        "type": "object"
+      },
+      "engine.save_loose.RestoreBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "on_console": {
+            "type": "boolean"
+          },
+          "path": {
+            "description": "The folder with the save files.",
+            "type": "string"
+          },
+          "title_id": {
+            "description": "The game they are of: from `loose`, or as the person says.",
+            "type": "string"
+          },
+          "to_user": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr",
+          "path",
+          "title_id",
+          "to_user"
+        ],
+        "type": "object"
+      },
+      "engine.save_reset_check.CheckBody": {
+        "properties": {
+          "addr": {
+            "type": "string",
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "folder": {
+            "description": "The folder the app last kept whole-PS5 backups in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "usb": {
+            "description": "The app's USB save path on the PS5 (Settings), where Save to USB puts backups.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "utc_offset_min": {
+            "description": "How far the app's clock is ahead of UTC, in minutes: those backups are named in its time.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "addr"
         ],
         "type": "object"
       },
@@ -23945,9 +24542,537 @@
         }
       }
     },
+    "/api/archive-links": {
+      "get": {
+        "description": "GET /api/archive-links?console= — the lists of one console, or of all: `{lists}`, each `{id,\nconsole, added_at_ms, install, state, active, code?, first_archive?, links, units}`. `state` is\n`running`, `waiting_console`, `needs_password`, `failed`, `cancelled` or `done`. A link is `{id,\nname?, path?, status, written, total, error?}`: the address itself is never given out. A unit is\nan archive (or the packages that came as links of their own, without a name): `{id, name?, status,\nstage, dest?, done_bytes, total_bytes, packages: [{name, status, message?}], error?, code?}`.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "console",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "addr",
+              "host"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "lists": {
+                      "items": {},
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The lists of one console, or of all: `{lists}`, each `{id, console, added_at_ms, install, state, active, code?, first_archive?, links, units}`",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "host"
+            ],
+            "in": "query",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new\nlist. 201 with it. The engine downloads the links one after another and, with `install`,\nunpacks and installs what they hold, waiting for the console when it is off. Archives are\nunpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is\nthere and can be written, else to internal storage; packages that are only stored in a ZIP or\nRAR are installed from the archive and need neither.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.archive_links.AddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "201": {
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "A new list",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "host"
+            ],
+            "in": "body",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/archive-links/{id}/cancel": {
+      "post": {
+        "description": "POST /api/archive-links/{id}/cancel {item?} — stops one link or archive, or the whole list. What\na download had fetched stays for a retry, as `<file>.partial`, until the list is removed;\nfinished files stay. An archive whose missing part is cancelled goes on without it. An install\nthe PS5 is busy with is not stopped, only what comes after it, also over a restart.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentEncoding": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stops one link or archive, or the whole list",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/archive-links/{id}/password": {
+      "post": {
+        "description": "POST /api/archive-links/{id}/password {password, remember?} — for the RARs of the list that ask\nfor one. With `remember` the password is also saved with the archive passwords, for the next\narchive that needs it: unless every archive that asked says for certain that it is not its own\n(the list then asks again, as for any wrong password). The answer does not say whether it was.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "For the RARs of the list that ask for one",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/archive-links/{id}/remove": {
+      "post": {
+        "description": "POST /api/archive-links/{id}/remove — forgets a list nothing works on. The downloaded files\nstay; what an unfinished download of it left (`<file>.partial`) goes.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {},
+                    "removed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Forgets a list nothing works on",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/archive-links/{id}/retry": {
+      "post": {
+        "description": "POST /api/archive-links/{id}/retry {item?} — what failed or was cancelled runs again: one link or\narchive, or all of them. Downloads go on from what arrived; installed packages stay as they are.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentEncoding": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "What failed or was cancelled runs again: one link or archive, or all of them",
+        "tags": [
+          "archive-links"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/archive-passwords": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords — takes all of them out. Answers the (empty) list, with\n`removed`: how many there were.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes all of them out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "description": "GET /api/archive-passwords — the saved archive passwords, never one of them itself:\n`{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`. `length` is in\ncharacters; `ends_with` is the last one, from six characters on. `kept`: false when they are\nnot written down and end with the engine (it has no key to seal them with).",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The saved archive passwords, never one of them itself: `{count, max, kept, passwords: [{id, length, ends_with?, added_at_ms}]}`",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "description": "POST /api/archive-passwords {password, archive_path?} — saves a password (at most 256 bytes;\n50 are kept). Answers the list as `GET` does, with `id` and `added` (false: it was saved\nalready). With `archive_path`, the RAR it was typed for: a password that archive says for\ncertain is not its own is refused (422 `rar_password_wrong`) and not saved; an archive that\ncannot check a password leaves it as typed. 409 `archive_passwords_full` at the limit.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.archive_passwords.AddBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "added": {},
+                    "id": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Saves a password (at most 256 bytes; 50 are kept)",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/archive-passwords/{id}": {
+      "delete": {
+        "description": "DELETE /api/archive-passwords/{id} — takes one out. Answers the list, with `removed: true`;\n404 `no_such_password` when there is none of that id.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "removed": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes one out",
+        "tags": [
+          "archive-passwords"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
     "/api/archive/entries": {
       "post": {
-        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`.",
+        "description": "POST /api/archive/entries — what a ZIP, 7z, RAR or tar holds, as the rows \"Choose files\"\nticks (#969): each package, each folder that holds no package, each loose file beside a\npackage. Read from the listing alone; a ZIP's packages also have their headers read. The\nticked rows go back as `=path` entries in the transfer's `excludes`. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24833,6 +25958,10 @@
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
           },
           "default": {
             "$ref": "#/components/responses/Error",
@@ -27172,6 +28301,44 @@
             "required": true
           },
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/data-folder": {
+      "get": {
+        "description": "GET /api/data-folder — whether the engine can keep anything: `{ok, problem?}`, `problem` being\n`{dir, owner?, user?, error, command?, restart, read_only}` (`dir` is what can't be written: the\ndata folder, or the pairing key's folder or file in it; owner and user as `uid:gid`; `command`\nrepairs it in Docker; `restart` when only a restart is missing; `read_only` when it is mounted\nthat way). The app shows it on every screen.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "problem": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "data-folder"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
         }
       }
     },
@@ -38625,6 +39792,15 @@
                         }
                       },
                       "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
                     }
                   ]
                 }
@@ -38675,6 +39851,15 @@
                         "job": {},
                         "ok": {
                           "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
                         }
                       },
                       "type": "object"
@@ -40056,7 +41241,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
         "parameters": [
           {
             "in": "query",
@@ -40089,6 +41274,30 @@
                 "null"
               ]
             }
+          },
+          {
+            "description": "The same start as a moment where the asker is (unix seconds): the year's first second in\ntheir time zone. `from` names a day (its UTC start), which is all the daily totals know; the\nPS5's sessions know the moment each ended and are counted from this one. Left out: `from`.",
+            "in": "query",
+            "name": "from_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The same for the end. Left out: `to`.",
+            "in": "query",
+            "name": "to_local",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -40097,9 +41306,17 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "by": {},
+                    "gaps": {},
                     "kept": {},
                     "since": {},
                     "titles": {
+                      "items": {
+                        "x-rust-type": "_"
+                      },
+                      "type": "array"
+                    },
+                    "users": {
                       "items": {
                         "x-rust-type": "_"
                       },
@@ -52998,7 +54215,15 @@
                 "schema": {
                   "properties": {
                     "bound": {},
-                    "new_pad": {},
+                    "new_pad": {
+                      "additionalProperties": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "type": "object"
+                    },
                     "ok": {
                       "type": "boolean"
                     },
@@ -61006,7 +62231,7 @@
     },
     "/api/queue": {
       "get": {
-        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
+        "description": "GET /api/queue?console= — one console's line, or every console's. Answers `{items, consoles}`:\neach item is `{id, console, kind, label, tag?, status, request, stop_on_failure, added_at_ms,\nstarted_at_ms?, finished_at_ms?, job_id?, runs, error?, code?, verdict?, hint?, progress?,\nposition?}`, `status` one of `queued`, `running`, `paused`, `done`, `failed`, `cancelled`\n(stopped, not failed: `code` `cancelled`) or `interrupted`; `position` is a waiting item's\nplace in its console's line.",
         "parameters": [
           {
             "in": "query",
@@ -61514,7 +62739,7 @@
     },
     "/api/queue/{id}/remove": {
       "post": {
-        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says. An install from a package on this computer that has\nended without its session (one the PS5 may resume) gives that session up as it goes: the\npackage is free to rename, and the PS5, should it come back for it, is told it is over.",
+        "description": "POST /api/queue/{id}/remove — drops an item that is not running. A running upload or download\nneeds `cancel: true`: it stops and goes (202). A running install is never removed: the console\ngoes on with it whatever the queue says (one of a package in parts until the PS5 is done). An\ninstall from a package on this computer that has ended without its session (one the PS5 may\nresume) gives that session up as it goes: the package is free to rename, and the PS5, should\nit come back for it, is told it is over.",
         "parameters": [
           {
             "in": "path",
@@ -61651,7 +62876,7 @@
     },
     "/api/rar/inspect": {
       "post": {
-        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted).",
+        "description": "POST /api/rar/inspect — desktop only. Counts + uncompressed size of a\n`.rar` (multi-volume opens from the first part; `password` for encrypted). Without a\n`password`, a saved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -61702,7 +62927,7 @@
     },
     "/api/rar/packages": {
       "post": {
-        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send. On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there.",
+        "description": "POST /api/rar/packages — the `.pkg` entries of a ZIP, 7z or RAR (any folder depth), from\nthe headers alone, so several packages in one archive can be found before anything is\nunpacked (R6, #370). `PKG_ALLOW` is the same allow-list the unpack passes as `excludes`, so\nwhat is listed here is exactly what `/api/transfer/rar` will send (with `!*.fpkg` and\n`!*.pkg.#`, the later files of a package in parts, beside it). On a phone only RAR is\nrefused: ZIP and 7z are pure Rust and their unpack routes exist there. A RAR without a\n`password` is opened with a saved one that fits (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -61751,6 +62976,46 @@
         "summary": "The packages inside a ZIP, 7z or RAR archive",
         "tags": [
           "transfer"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/remote/cloud": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "services": {
+                      "items": {
+                        "$ref": "#/components/schemas/ToolDef"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The cloud drives this version offers, and what each needs",
+        "tags": [
+          "remote-sources"
         ],
         "x-ps5upload": {
           "access": "loopback",
@@ -61881,6 +63146,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -61942,6 +63211,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "500": {
             "$ref": "#/components/responses/Error",
@@ -62016,6 +63289,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62078,6 +63355,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62094,6 +63375,249 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-in": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stop signing in to a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "How a cloud drive's sign-in is going",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Start signing in to a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-in/finish": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PastedBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Finish a cloud drive's sign-in with a pasted address or code",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/remote/connections/{id}/sign-out": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Sign out of a cloud drive",
+        "tags": [
+          "remote-sources"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "json-unknown"
         }
       }
     },
@@ -62136,6 +63660,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -62199,6 +63727,10 @@
           "409": {
             "$ref": "#/components/responses/Error",
             "description": "Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -62385,6 +63917,10 @@
             "$ref": "#/components/responses/Error",
             "description": "Not found"
           },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
+          },
           "502": {
             "$ref": "#/components/responses/Error",
             "description": "The console or remote end failed"
@@ -62446,6 +63982,10 @@
           "404": {
             "$ref": "#/components/responses/Error",
             "description": "Not found"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error",
+            "description": "Too many requests"
           },
           "502": {
             "$ref": "#/components/responses/Error",
@@ -62548,7 +64088,7 @@
         }
       },
       "put": {
-        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy}`.",
+        "description": "`PUT /api/save-backup` — change any of `{enabled, dir, keep, interval_minutes, hosts, add_hosts, remove_hosts, include_hosts, skip_hosts, console_drive, layout, game_names, decrypted_copy, asked_openable}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -63189,7 +64729,7 @@
     },
     "/api/save-backup/export": {
       "post": {
-        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends, and opens on any PS5.",
+        "description": "`POST /api/save-backup/export` `{addr, folder, to}` (#886) — \"Save as a file for a friend or\nanother PS5\" straight into that user's `Decrypted/PS5/<TITLE>` folder of the backup folder\n(`to: \"local\"`) or of the network-share backups' folder (`\"server\"`): `{ok, path, file}`. The\nfile is the one `/api/save-backup/share` sends: the save's own files, not sealed.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -63606,9 +65146,150 @@
         }
       }
     },
+    "/api/save-backup/loose": {
+      "post": {
+        "description": "`POST /api/save-backup/loose` `{addr, path, on_console}` — the folders with PS5 save files\n(`sdimg_…`) in `path` or below it: `{found: [{path, images, size, title_id, user}], cut}`.\n`title_id` is null when no folder's name says it; `cut`: not every folder was looked at.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cut": {
+                      "type": "string"
+                    },
+                    "found": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Find PS5 save files (sdimg_…) that are in no backup, on a PS5 drive or this computer",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/loose/restore": {
+      "post": {
+        "description": "`POST /api/save-backup/loose/restore` `{addr, path, on_console, title_id, to_user}` — the save\nfiles in `path` into `to_user`'s save of the game, as a backup from another PS5 goes in: opened\non the PS5 first, away from the saves, the save there now backed up first and put back if a\nstep fails. The files are never changed. PS5 saves only. Files that say they are of another\ngame than `title_id` are refused with nothing changed; `game: {title_id, name}` in the answer\nis the game they name, when they name one.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.save_loose.RestoreBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "missing": {}
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Put loose PS5 save files into a user's save of a game",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/save-backup/note": {
       "get": {
-        "description": "`GET /api/save-backup/note?addr=&user_id=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
+        "description": "`GET /api/save-backup/note?addr=&user_id=&title_id=&folder=` — the comment for a backup zip the app writes itself\n(Saves › Back up, Save to USB), so a restore can tell where it came from.",
         "parameters": [
           {
             "in": "query",
@@ -63629,6 +65310,30 @@
             "schema": {
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "The game, for its name and ID in the comment. An older app leaves it out.",
+            "in": "query",
+            "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The save's folder on the PS5, asked for before the app reads the save: the comment then\nsays what the save is now (`save_about::Listed`). Left out, it says nothing of that.",
+            "in": "query",
+            "name": "folder",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         ],
@@ -63678,7 +65383,7 @@
     },
     "/api/save-backup/now": {
       "post": {
-        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.",
+        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.\n`{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or\nthe save needs none.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -63698,7 +65403,8 @@
                     "file": {},
                     "ok": {
                       "type": "boolean"
-                    }
+                    },
+                    "openable": {}
                   },
                   "type": "object"
                 }
@@ -63728,6 +65434,71 @@
           }
         },
         "summary": "One user's save of a game, now",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/openable": {
+      "post": {
+        "description": "`POST /api/save-backup/openable` `{addr, folder, backup}` — what goes beside a backup just made\nto a drive of the PS5 (Saves › Back up to USB): the small file saying what it is\n(`save_about`), and its openable copy: `{openable: {made, why?}}`,\nnull when they are switched off or the save needs none. Never an error for a save that can't\nbe opened: the backup itself is there.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BesideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "openable": {
+                      "$ref": "#/components/schemas/Openable"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Put a copy for other PS5s beside a backup on a PS5 drive",
         "tags": [
           "saves"
         ],
@@ -63864,6 +65635,66 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/save-backup/reset-check": {
+      "post": {
+        "description": "`POST /api/save-backup/reset-check` `{addr, usb?, utc_offset_min?, folder?}` — what a reset of\nthe PS5 would do to each save: `{saves: [{title_id, user_id, state, changed_at, backup_at}],\nunread: [{place, why}], not_counted: [drive], clock_unread}`, `state` one of `none` (no backup\naway from the PS5), `old` (changed after it), `sealed` (no copy for other PS5s) and `ok`.\n`not_counted`: drives of the PS5 whose backups are left out because a reset can take them too\n(the M.2). `clock_unread`: why the PS5's clock could not be read, else null. It changes\nnothing.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/engine.save_reset_check.CheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Answer"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Which saves a reset of the PS5 would lose, and which have no copy for other PS5s",
+        "tags": [
+          "saves"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
         }
       }
     },
@@ -64905,24 +66736,7 @@
                     "ok": {
                       "type": "boolean"
                     },
-                    "parts": {
-                      "maxItems": 2,
-                      "minItems": 2,
-                      "prefixItems": [
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        {
-                          "minimum": 0,
-                          "type": "integer"
-                        }
-                      ],
-                      "type": [
-                        "array",
-                        "null"
-                      ]
-                    }
+                    "parts": {}
                   },
                   "type": "object"
                 }
@@ -68996,7 +70810,7 @@
     },
     "/api/transfer/rar": {
       "post": {
-        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model.",
+        "description": "POST /api/transfer/rar — desktop only. Host-extract the `.rar` (any volume\nset, optional password) to a temp dir, then stream the tree to the PS5 via\nthe directory transfer. Mirrors `transfer_7z_handler`'s job model. Without a `password`, a\nsaved one that opens the archive is used (`/api/archive-passwords`).",
         "requestBody": {
           "content": {
             "application/json": {
@@ -70297,6 +72111,12 @@
       "name": "archive"
     },
     {
+      "name": "archive-links"
+    },
+    {
+      "name": "archive-passwords"
+    },
+    {
       "name": "at-work"
     },
     {
@@ -70324,6 +72144,9 @@
     {
       "description": "Which consoles exist and whether they answer.",
       "name": "consoles"
+    },
+    {
+      "name": "data-folder"
     },
     {
       "description": "The engine itself: version, events, logs, spec.",

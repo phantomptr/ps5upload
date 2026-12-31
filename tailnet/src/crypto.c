@@ -2,6 +2,8 @@
  * and wrappers over Monocypher (X25519, ChaCha20-Poly1305, Poly1305). */
 #include "crypto.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "monocypher.h"
@@ -386,6 +388,16 @@ int tn_aead_open(uint8_t *out, const uint8_t key[32], const uint8_t nonce[12],
 	return r == 0 ? 0 : -1;
 }
 
+/* A CSPRNG failure is unrecoverable: every key, nonce and entropy seed in the
+ * node depends on it, and no caller checked the old -1 return, so silently
+ * returning a half-filled buffer meant weak key material could be generated and
+ * persisted. Fail loudly and stop instead. */
+static int rng_fail(void)
+{
+	fprintf(stderr, "tailnet: system CSPRNG unavailable; aborting to avoid weak keys\n");
+	abort();
+}
+
 int tn_random(void *buf, size_t n)
 {
 	uint8_t *p = buf;
@@ -396,13 +408,13 @@ int tn_random(void *buf, size_t n)
 		size_t m = n < 256 ? n : 256;
 		size_t got = m;
 		if (sysctl(mib, 2, p, &got, NULL, 0) != 0 || got == 0)
-			return -1;
+			return rng_fail();
 		p += got;
 		n -= got;
 	}
 	return 0;
 #elif defined(_WIN32)
-	return BCRYPT_SUCCESS(BCryptGenRandom(NULL, p, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ? 0 : -1;
+	return BCRYPT_SUCCESS(BCryptGenRandom(NULL, p, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) ? 0 : rng_fail();
 #elif defined(__linux__)
 	while (n > 0) {
 		/* the syscall: Android's libc has getrandom() only from API 28 */
@@ -410,7 +422,7 @@ int tn_random(void *buf, size_t n)
 		if (r < 0) {
 			if (errno == EINTR)
 				continue;
-			return -1;
+			return rng_fail();
 		}
 		p += r;
 		n -= (size_t)r;

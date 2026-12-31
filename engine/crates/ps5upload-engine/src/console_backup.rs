@@ -32,6 +32,8 @@ use serde_json::{json, Value};
 
 use crate::save_backup::{self, back_up_one, enc, folder_entries, get, list_saves, post};
 use crate::save_copy;
+use crate::save_layout::Arrange;
+use crate::save_openable::Openable;
 
 /// The manifest at the top of a backup folder.
 const MANIFEST: &str = "backup.json";
@@ -120,6 +122,10 @@ pub struct SavedGame {
     pub file: String,
     #[serde(default)]
     pub bytes: u64,
+    /// Whether an openable copy of it is in the backup too (`save_openable`). Left out when those
+    /// were switched off, the save needs none, or the backup is from before there were any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openable: Option<bool>,
 }
 
 /// A user on the console when the backup was made, for matching them to a user on a reset console.
@@ -168,6 +174,9 @@ pub struct Outcome {
     /// copies may mix old and new.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// A save that was backed up, but why without an openable copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_openable: Option<String>,
 }
 
 fn outcome(group: &str, item: &str, r: Result<(), String>) -> Outcome {
@@ -181,6 +190,7 @@ fn outcome(group: &str, item: &str, r: Result<(), String>) -> Outcome {
         item: item.into(),
         result: result.into(),
         detail,
+        no_openable: None,
     }
 }
 
@@ -694,6 +704,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
 
     let saves_dir = root.join(SAVES_DIR);
     let saves_dir_s = saves_dir.to_string_lossy().into_owned();
+    let open_too = save_backup::settings().asked_openable;
     let mut step = 0;
     let mut away = false;
     for entry in &saves {
@@ -722,6 +733,7 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
                         .map(|f| f.to_string_lossy().into_owned())
                         .unwrap_or_default(),
                     bytes: entry.size.max(0) as u64,
+                    openable: None,
                 });
                 Ok(())
             }
@@ -730,8 +742,15 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
         if let Some(why) = run_over(&result) {
             return Err(why);
         }
+        let saved = result.is_ok();
         note(&mut m, GROUP_SAVES, &entry.title_id, result, &[]);
         write_manifest(&root, &m)?;
+        if saved {
+            let openable = openable_copy(host, entry, &m, &saves_dir_s, open_too)?;
+            if keep_openable(&mut m, openable) {
+                write_manifest(&root, &m)?;
+            }
+        }
     }
     for (path, group) in &folders {
         stopped()?;
@@ -760,6 +779,58 @@ fn back_up(host: &str, dir: &str, wanted: &[String]) -> Result<(), String> {
     }
     m.complete = true;
     write_manifest(&root, &m)
+}
+
+/// Makes the openable copy of the save `entry` just backed up (the last of `m.saves`), when `on`.
+/// Err only for what ends the whole run: a cancel, or a PS5 that went to rest.
+fn openable_copy(
+    host: &str,
+    entry: &SaveEntry,
+    m: &Manifest,
+    saves_dir: &str,
+    on: bool,
+) -> Result<Option<Openable>, String> {
+    let Some(file) = m.saves.last().map(|s| s.file.clone()) else {
+        return Ok(None);
+    };
+    let mut over = None;
+    let reads_only = || save_backup::helper_reads_only(host);
+    let openable = crate::save_openable::asked(on, entry, reads_only, || {
+        let r = save_backup::stoppable(
+            || stopped().is_err(),
+            || {
+                save_backup::export_decrypted_local(
+                    host,
+                    entry,
+                    saves_dir,
+                    Arrange::default(),
+                    Some((&file, KEEP_ALL)),
+                )
+            },
+        );
+        over = run_over(&r.as_ref().map(|_| ()).map_err(Clone::clone));
+        r
+    });
+    match over {
+        Some(why) => Err(why),
+        None => Ok(openable),
+    }
+}
+
+/// Notes what became of the openable copy of the save backed up last; whether there was anything
+/// to note.
+fn keep_openable(m: &mut Manifest, openable: Option<Openable>) -> bool {
+    let (Some(o), Some(s)) = (openable, m.saves.last_mut()) else {
+        return false;
+    };
+    s.openable = Some(o.made);
+    let why = o.why;
+    update(|st| {
+        if let Some(last) = st.outcomes.last_mut() {
+            last.no_openable = why;
+        }
+    });
+    true
 }
 
 /// Copies the console folder `path` into the backup. A file that was written to meanwhile is copied
@@ -913,6 +984,43 @@ fn find_zip(saves: &Path, s: &SavedGame) -> Option<PathBuf> {
     look(&saves.join(&s.title_id), &s.file, DEPTH).or_else(|| look(saves, &s.file, DEPTH))
 }
 
+/// The zip of `s` in the backup folder `root`.
+pub(crate) fn zip_of(root: &Path, s: &SavedGame) -> Option<PathBuf> {
+    let ok = save_backup::plain(&s.title_id) && save_backup::plain(&s.file);
+    ok.then(|| find_zip(&root.join(SAVES_DIR), s)).flatten()
+}
+
+/// The backups of the PS5 at `host` (its id `here`, when known) in `folder`, which is one itself or
+/// the folder they were made in: each one's folder and the saves its list names.
+pub(crate) fn backups_of(
+    folder: &Path,
+    host: &str,
+    here: Option<&str>,
+) -> Vec<(PathBuf, Vec<SavedGame>)> {
+    // One backup picked last (to restore it) has the others beside it.
+    let is_one = folder
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("ps5-backup-"));
+    let around = folder.parent().filter(|_| is_one).unwrap_or(folder);
+    let inside = std::fs::read_dir(around)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("ps5-backup-"))
+        .map(|e| e.path());
+    std::iter::once(folder.to_path_buf())
+        .chain(inside)
+        .filter_map(|dir| {
+            let m = read_manifest(&dir).ok()?;
+            let ours = match (m.console.as_deref(), here) {
+                (Some(made), Some(here)) => crate::save_layout::same_console_id(made, here),
+                _ => m.host == host,
+            };
+            ours.then_some((dir, m.saves))
+        })
+        .collect()
+}
+
 fn restore_save(
     host: &str,
     root: &Path,
@@ -940,6 +1048,7 @@ fn restore_save(
             to,
             Some(s.user_id),
             beside,
+            None,
         )
         // Their own save, so this only comes up when the PS5 has none of the game: said as what to
         // do about it.
@@ -1287,6 +1396,7 @@ mod tests {
             path: "/user/home/10000001/savedata/CUSA90021".into(),
             file: file.into(),
             bytes: 1,
+            openable: None,
         };
         for (i, dir) in [
             "CUSA90021",                                              // before 13.0.7
@@ -1333,6 +1443,62 @@ mod tests {
         assert_eq!(local_path(root, "/data/..\\..\\x"), None);
         assert!(!restorable("/data/..\\..\\x"));
         assert!(!restorable("/data/a\\b"));
+    }
+
+    /// The manifest says whether a save's openable copy is there; one from before says nothing, and
+    /// a failed copy leaves the save itself as done.
+    #[test]
+    fn a_missing_openable_copy_is_noted_and_fails_nothing() {
+        let old: SavedGame = serde_json::from_str(
+            r#"{"title_id":"PPSA01234","user_id":1,"path":"/p","file":"a.zip"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.openable, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("openable"));
+        let mut m = Manifest {
+            saves: vec![old],
+            ..Manifest::default()
+        };
+        assert!(!keep_openable(&mut m, None));
+        assert!(keep_openable(
+            &mut m,
+            Some(Openable::of::<()>(&Err("would not open".into())))
+        ));
+        assert_eq!(m.saves[0].openable, Some(false));
+        assert!(m.failed.is_empty());
+    }
+
+    #[test]
+    fn the_backups_of_one_ps5_are_told_from_anothers() {
+        crate::save_openable::in_temp(|tmp| {
+            for (name, console, host) in [
+                ("ps5-backup-1", Some("A0B1"), "10.0.0.9"),
+                ("ps5-backup-2", Some("C2D3"), "10.0.0.1"),
+                ("ps5-backup-3", None, "10.0.0.1"),
+                ("other", Some("A0B1"), "10.0.0.1"),
+            ] {
+                std::fs::create_dir_all(tmp.join(name)).unwrap();
+                let m = Manifest {
+                    format: FORMAT,
+                    console: console.map(String::from),
+                    host: host.into(),
+                    ..Manifest::default()
+                };
+                write_manifest(&tmp.join(name), &m).unwrap();
+            }
+            let names = |folder: &Path| {
+                let mut n: Vec<String> = backups_of(folder, "10.0.0.1", Some("A0B1"))
+                    .iter()
+                    .map(|(d, _)| d.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect();
+                n.sort();
+                n
+            };
+            assert_eq!(names(tmp), ["ps5-backup-1", "ps5-backup-3"]);
+            let beside = names(&tmp.join("ps5-backup-2"));
+            assert_eq!(beside, ["ps5-backup-1", "ps5-backup-3"]);
+            assert_eq!(names(&tmp.join("other")), ["other"]);
+        });
     }
 
     #[test]

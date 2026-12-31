@@ -233,7 +233,51 @@ async fn transfer_rar_with_no_ava1_listener_is_helper_not_ava1() {
         bandwidth_cap_mbps: None,
         password: Some("unrar".to_string()),
     };
-    let resp = transfer_rar_handler(State(state_for(&jobs)), Json(req))
+    let resp = transfer_rar_handler(State(state_for(&jobs)), None, Json(req))
+        .await
+        .into_response();
+    assert_eq!(resp.status(), StatusCode::ACCEPTED);
+    assert_helper_not_ava1(&jobs).await;
+}
+
+/// A RAR whose names are encrypted, sent without a password: refused before a job exists, as
+/// ever; with the saved archive passwords behind the route (#1436) the one that opens it is used
+/// and the upload starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn transfer_rar_takes_a_saved_password_when_none_is_given() {
+    if !ps5upload_core::rar_helper::helper_path().is_file() {
+        eprintln!("skipped: no ps5upload-unrar helper in this build");
+        return;
+    }
+    let rar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ps5upload-core/testdata/rar/comment-hpw-password.rar");
+    let jobs: Arc<Mutex<HashMap<Uuid, JobState>>> = Arc::new(Mutex::new(HashMap::new()));
+    let req = || TransferRarReq {
+        addr: Some("127.0.0.1:9113".to_string()),
+        tx_id: None,
+        dest_root: "/data/x".to_string(),
+        archive_path: rar.to_string_lossy().into_owned(),
+        excludes: vec![],
+        bandwidth_cap_mbps: None,
+        password: None,
+    };
+    let saved = crate::archive_passwords::Saved::new(None);
+    saved.add("not this one").unwrap();
+    let with = |saved: &crate::archive_passwords::Saved| Some(axum::Extension(saved.clone()));
+    for behind in [None, with(&saved)] {
+        let resp = transfer_rar_handler(State(state_for(&jobs)), behind, Json(req()))
+            .await
+            .into_response();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let said = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        assert!(said.contains("rar_password_required"), "{said}");
+    }
+    assert!(jobs.lock().unwrap().is_empty());
+    saved.add("password").unwrap();
+    let resp = transfer_rar_handler(State(state_for(&jobs)), with(&saved), Json(req()))
         .await
         .into_response();
     assert_eq!(resp.status(), StatusCode::ACCEPTED);
@@ -854,7 +898,7 @@ fn a_failed_transfer_leaves_a_record_with_no_local_path_and_no_address() {
         "Secret",
         "one.bin",
         "127.0.0.1",
-        "9113",
+        ":9113",
         &*dir.to_string_lossy(),
     ] {
         assert!(!text.contains(banned), "{banned} leaked: {text}");

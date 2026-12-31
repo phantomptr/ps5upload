@@ -293,6 +293,18 @@ pub fn require_in_traced(
     cap: u64,
     trace: &mut SessionTrace,
 ) -> Result<(), UploadFailure> {
+    require_with(pool, console, cap, trace, true)
+}
+
+/// [`require_in_traced`]; without `ask_loader`, a closed helper port is never followed by a
+/// connection to the loader's port (the answer then is "starting", and nothing is remembered).
+fn require_with(
+    pool: &Pool,
+    console: &str,
+    cap: u64,
+    trace: &mut SessionTrace,
+    ask_loader: bool,
+) -> Result<(), UploadFailure> {
     // A failed attempt is repeated for a few seconds without dialling again: the client polls
     // many endpoints, and each fresh handshake with an unpaired console can show a pairing code
     // and count against the console's connection cap, while an unreachable one blocks for the
@@ -337,6 +349,11 @@ pub fn require_in_traced(
         }
         // Nothing on the helper's port: say whether the loader is up, which decides what the
         // person does next (#447: "not running or an old version" sent people in circles).
+        Ok(Err(Ava1Error::Io(io)))
+            if io.kind() == std::io::ErrorKind::ConnectionRefused && !ask_loader =>
+        {
+            return Err(helper_not_ava1_because(HELPER_STARTING_MESSAGE));
+        }
         Ok(Err(Ava1Error::Io(io))) if io.kind() == std::io::ErrorKind::ConnectionRefused => {
             let seen = loader_seen(
                 console,
@@ -383,7 +400,10 @@ pub fn require_in_traced(
             }
         }
         Ok(Err(e)) => (classify(&e), None),
-        Ok(Ok(s)) if s.peer_caps() & cap == cap => return Ok(()),
+        Ok(Ok(s)) if s.peer_caps() & cap == cap => {
+            pool.note_ready(console);
+            return Ok(());
+        }
         // It answered but does not serve what this app needs: an older helper. Not cached:
         // the session is live and asking again costs nothing.
         Ok(Ok(_)) => return Err(helper_not_ava1_because(HELPER_TOO_OLD_MESSAGE)),
@@ -477,6 +497,77 @@ pub fn require_ava1(console: &str) -> Result<(), UploadFailure> {
     require_in(pool(), console, gen::CAP_DATA_PLANE)
 }
 
+/// A console that was ready this long ago is taken to be away for a moment only.
+const READY_LATELY: Duration = Duration::from_secs(60);
+/// How long the start of a job waits for such a console.
+const COMES_BACK_WITHIN: Duration = Duration::from_secs(10);
+
+/// [`require_ava1`] for the start of a job: a link that breaks just then is no reason to fail a
+/// job that would have waited for it a second later. Only for a console that was ready a moment
+/// ago; any other gets its answer at once. Blocking.
+pub fn require_for_job(console: &str) -> Result<(), UploadFailure> {
+    require_for_job_in(pool(), console, COMES_BACK_WITHIN, Duration::from_secs(1))
+}
+
+/// [`require_for_job`] on `pool`, waiting up to `wait` and asking every `every`.
+pub fn require_for_job_in(
+    pool: &Pool,
+    console: &str,
+    wait: Duration,
+    every: Duration,
+) -> Result<(), UploadFailure> {
+    let mut last = match require_in(pool, console, gen::CAP_DATA_PLANE) {
+        Ok(()) => return Ok(()),
+        Err(f) => f,
+    };
+    let began = std::time::Instant::now();
+    let until = began + wait;
+    // One line for a wait, with how it ended: a job that started late, or failed after a wait,
+    // is then explained in a bug report.
+    let waited = |how: &str| {
+        let ms = began.elapsed().as_millis();
+        if ms >= 500 {
+            ps5upload_core::core_log!(
+                "job start: {} was ready a moment ago and stopped answering; waited {ms} ms: {how}",
+                ps5upload_core::events::console_host(console)
+            );
+        }
+    };
+    while away_for_a_moment(pool, console, &last) && std::time::Instant::now() < until {
+        std::thread::sleep(every);
+        // Only the helper's own port is asked, never the loader's: a console that is starting
+        // must be left alone there (#1265).
+        if port_answers(&pool.dial_addr(console), RECHECK_TIMEOUT) {
+            pool.clear_refusal(console);
+            let mut trace = SessionTrace::default();
+            match require_with(pool, console, gen::CAP_DATA_PLANE, &mut trace, false) {
+                Ok(()) => {
+                    waited("it answers again, the job starts");
+                    return Ok(());
+                }
+                // Its port closed again between the two: still away, with the first answer.
+                Err(f) if f.detail == HELPER_STARTING_MESSAGE => {}
+                Err(f) => last = f,
+            }
+        }
+    }
+    waited(&format!("still not ready ({})", last.reason));
+    Err(last)
+}
+
+/// `failure` can pass by itself: the console was ready lately, it is not in rest mode, and it did
+/// not answer with a no of its own (not paired, an older helper).
+fn away_for_a_moment(pool: &Pool, console: &str, failure: &UploadFailure) -> bool {
+    pool.ready_within(console, READY_LATELY)
+        // A helper that answered said no itself (another version, another console): asking it
+        // again changes nothing.
+        && !helper_answered(&failure.reason)
+        && failure.reason != NOT_PAIRED
+        && failure.reason != "ava1_not_paired"
+        && failure.detail != HELPER_TOO_OLD_MESSAGE
+        && pool.recent_power(console) != Some(Power::Rest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +598,84 @@ mod tests {
             assert_eq!(f.detail, HELPER_DOWN_LOADER_DOWN_MESSAGE);
         }
         assert!(f.detail.contains("port 9021"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_job_waits_a_moment_only_for_a_console_that_was_ready_just_now() {
+        let _gate = alone_with_the_gate();
+        let d = crate::test_tmp::temp_path(format!("p5a-moment-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // Its port refuses for now, then something answers there (no helper, so still an Err).
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let p = Pool::new(d.join("ava")).with_addr(format!("127.0.0.1:{port}"));
+        let (wait, every) = (Duration::from_millis(600), Duration::from_millis(50));
+
+        // Never ready before: the answer comes at once.
+        let first = require_for_job_in(&p, "c", Duration::from_secs(600), every).unwrap_err();
+        assert_eq!(first.reason, "helper_not_ava1");
+
+        // Ready a moment ago: it is waited for, and the failure is the same when it stays away.
+        p.note_ready("c");
+        assert!(away_for_a_moment(&p, "c", &first));
+        let t = std::time::Instant::now();
+        let gone = require_for_job_in(&p, "c", wait, every).unwrap_err();
+        assert!(t.elapsed() >= wait);
+        assert_eq!(gone.detail, first.detail);
+
+        // Its own no is never waited out.
+        let no = |reason: &str, detail: &str| UploadFailure {
+            reason: reason.into(),
+            detail: detail.into(),
+        };
+        assert!(!away_for_a_moment(&p, "c", &no(NOT_PAIRED, "")));
+        assert!(!away_for_a_moment(
+            &p,
+            "c",
+            &no("helper_not_ava1", HELPER_TOO_OLD_MESSAGE)
+        ));
+        // Nor the no of a helper that answered: another version, another console.
+        for reason in [
+            HELPER_TOO_NEW,
+            HELPER_ALIVE_UNREADABLE,
+            "ava1_wrong_console",
+        ] {
+            assert!(!away_for_a_moment(&p, "c", &no(reason, "")), "{reason}");
+        }
+        // Nor a console in rest mode.
+        p.note_verdict("c", "x", "y", Some(Power::Rest));
+        assert!(!away_for_a_moment(&p, "c", &first));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The wait's look at a console whose helper port is closed never goes on to the loader's
+    /// port, and leaves nothing behind that the next check would answer from.
+    #[test]
+    fn the_wait_never_asks_the_loader() {
+        use ps5upload_core::loader_gate;
+        let d = crate::test_tmp::temp_path(format!("p5a-wait-loader-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // A port nothing listens on: bound, read, and closed again.
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let p = Pool::new(d.join("ava")).with_addr(format!("127.0.0.1:{port}"));
+        let name = "wait-no-loader.invalid";
+        loader_gate::tests_forget_boot(name);
+        let mut trace = SessionTrace::default();
+        let f = require_with(&p, name, gen::CAP_DATA_PLANE, &mut trace, false).unwrap_err();
+        assert_eq!(f.reason, HELPER_NOT_AVA1);
+        assert_eq!(f.detail, HELPER_STARTING_MESSAGE);
+        assert!(p.recent_refusal(name).is_none(), "nothing is remembered");
+        // A check of the loader would have noted its port under the console's name: closed, so
+        // that an open one seen next starts the quiet time of a console that boots.
+        loader_gate::note_loader(name, true);
+        assert!(loader_gate::quiet(name).is_none(), "the loader was asked");
+        loader_gate::tests_forget_boot(name);
         let _ = std::fs::remove_dir_all(&d);
     }
 

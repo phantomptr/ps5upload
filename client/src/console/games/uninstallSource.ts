@@ -4,7 +4,8 @@
  * a title registered from a folder or one of our image mounts (/mnt/ps5upload/*); never a drive
  * root, a top folder of /data, the console's own folders, a source another registered game
  * shares, or a folder holding another game. A package install, a ShadowMount+ title, or a source
- * already gone: nothing to ask, the plain uninstall.
+ * already gone: nothing to ask, the plain uninstall. A game that is registered from a folder and has
+ * its package on a drive as well (#1416): nothing to ask either, and the uninstall takes the package.
  */
 import { ApiError, call } from "../api";
 import { walkFolder, type WalkDeps } from "../files/folderSize";
@@ -23,6 +24,9 @@ export interface SourcePlan {
   partial: boolean;
 }
 
+/** Uninstall removes the game's installed package, whatever folder it was registered from. */
+export const PACKAGE_INSTALLED = "package_installed";
+
 type Resolved = { kind: "folder" | "image"; path: string; mountPoint: string | null } | { reason: string };
 
 const IMAGE_EXTS = [".ffpkg", ".exfat", ".ffpfs", ".ffpfsc", ".img"];
@@ -30,6 +34,11 @@ const RESERVED_TOP = ["user", "ps5upload", "system", "system_ex", "preinst"];
 
 const clean = (p: string) => p.replace(/\/+$/, "") || "/";
 const within = (a: string, b: string) => a === b || a.startsWith(`${b}/`);
+
+/** A title ShadowMount+ mounted: its registration is that tool's, and so is taking it off. */
+export function mountedByShadowMount(source: string): boolean {
+  return within(clean(source), "/mnt/shadowmnt");
+}
 
 /** A path Uninstall may delete as a game's own (see the module comment). */
 export function deletable(p: string): boolean {
@@ -86,7 +95,18 @@ interface Stat {
   missing?: true;
 }
 
-/** What Uninstall of `titleId` can offer to delete, read now; null when nothing (or unreadable).
+/** Whether the game's own package is on the internal drive or an extended one (the engine's
+ *  base_package_on_disk). A place that can't be read is no proof of one. */
+async function packageOnDisk(titleId: string, volumes: { path: string }[], stat: (p: string) => Promise<Stat>): Promise<boolean> {
+  for (const root of ["", ...volumes.map((v) => clean(v.path)).filter((p) => p.startsWith("/mnt/ext"))]) {
+    const st = await stat(`${root}/user/app/${titleId.toUpperCase()}/app.pkg`).catch((): Stat => ({ missing: true }));
+    if (st.kind === "file") return true;
+  }
+  return false;
+}
+
+/** What Uninstall of `titleId` can offer to delete, read now; null when nothing (or unreadable), and
+ *  PACKAGE_INSTALLED when it removes the game's package.
  *  `stopped`: the question was cancelled (or another one asked); the reads stop there, the folder
  *  walk included, and the answer is null. */
 export async function planSource(
@@ -94,14 +114,16 @@ export async function planSource(
   callFn: CallFn = call,
   walk?: WalkDeps,
   stopped: () => boolean = () => false,
-): Promise<SourcePlan | null> {
+): Promise<SourcePlan | typeof PACKAGE_INSTALLED | null> {
   try {
+    const stat = (path: string) => callFn<Stat>("/api/fs/stat", { path, missing_ok: true });
+    const vols = await callFn<{ volumes?: { path: string; source_image?: string }[] }>("/api/volumes").catch(() => null);
+    if (stopped()) return null;
+    if (await packageOnDisk(titleId, vols?.volumes ?? [], stat)) return PACKAGE_INSTALLED;
     const reg = parseRegistered(await callFn<unknown>("/api/apps/registered"));
     if (!reg.whole) return null;
-    const vols = await callFn<{ volumes?: { path: string; source_image?: string }[] }>("/api/volumes").catch(() => null);
     const r = resolveSource(titleId, [...reg.apps.values()], vols?.volumes ?? []);
     if ("reason" in r) return null;
-    const stat = (path: string) => callFn<Stat>("/api/fs/stat", { path, missing_ok: true });
     if (stopped()) return null;
     const st = await stat(r.path);
     if (st.missing || st.kind !== (r.kind === "image" ? "file" : "dir")) return null;

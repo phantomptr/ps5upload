@@ -46,9 +46,9 @@ describe("Servers on Home", () => {
       />,
     );
     expect(out).toContain("NAS");
-    expect(out).toContain("SMB");
+    expect(out).toContain("NAS or shared folder");
     expect(out).toContain("Seedbox");
-    expect(out).toContain("SFTP");
+    expect(out).toContain("SSH server (SFTP)");
     expect((out.match(/>Browse</g) ?? []).length).toBe(2);
     expect(out).toContain("Add a server");
   });

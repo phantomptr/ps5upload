@@ -44,6 +44,38 @@ describe("the sidebar's hidden screens", () => {
     expect(store.getState().closedSections).toEqual([]);
   });
 
+  it("shows a Play that was hidden before this version, and keeps the other choices", async () => {
+    const storage = installWindowStub({
+      [HIDDEN_KEY]: JSON.stringify(["/cheats", "/play"]),
+      [PINNED_KEY]: JSON.stringify(["/files"]),
+    });
+    const store = await freshStore();
+    expect(store.getState().hidden).toEqual(["/cheats"]);
+    expect(store.getState().pinned).toEqual(["/files"]);
+    // Hidden now, it stays hidden, also after another change and a relaunch.
+    store.getState().toggleHidden("/play");
+    store.getState().toggleHidden("/shell");
+    expect(storage.getItem(HIDDEN_KEY)).not.toContain('"/play"');
+    const again = await freshStore();
+    expect(again.getState().hidden).toEqual(["/cheats", "/play", "/shell"]);
+    again.getState().toggleHidden("/play");
+    expect((await freshStore()).getState().hidden).toEqual(["/cheats", "/shell"]);
+  });
+
+  it("takes both kinds from another browser through the engine", async () => {
+    const storage = installWindowStub();
+    const store = await freshStore();
+    const { reloadSettings } = await import("../lib/liveSettings");
+    const arrives = (list: string[]) => {
+      storage.setItem(HIDDEN_KEY, JSON.stringify(list));
+      reloadSettings([HIDDEN_KEY]);
+      return store.getState().hidden;
+    };
+    // One still on the old version, then one on this version.
+    expect(arrives(["/cheats", "/play"])).toEqual(["/cheats"]);
+    expect(arrives(["/cheats", "/play#hidden"])).toEqual(["/cheats", "/play"]);
+  });
+
   it("treats a damaged stored value as nothing hidden", async () => {
     installWindowStub({ [HIDDEN_KEY]: "{not json", [CLOSED_KEY]: JSON.stringify([1, "nav_section_help"]) });
     const s = (await freshStore()).getState();

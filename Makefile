@@ -57,6 +57,31 @@ ifeq ($(shell uname -s),Darwin)
   export LLVM_CONFIG
 endif
 
+# The desktop app's JPEG XR decoder is bound with bindgen, which needs libclang and the clang it
+# belongs to. With several LLVM versions installed (the PS5 SDK wants a newer one than the
+# system's) it can load one version's libclang and read another's headers, and the build then
+# fails with "no field ... on type tagPKImageDecode". On Linux the system's own pair is named,
+# unless the environment already says which.
+ifeq ($(shell uname -s),Linux)
+  ifndef LIBCLANG_PATH
+    SYSTEM_LIBCLANG := $(shell sh scripts/system-libclang.sh)
+    ifneq ($(SYSTEM_LIBCLANG),)
+      export LIBCLANG_PATH := $(SYSTEM_LIBCLANG)
+      CLANG_PATH ?= $(patsubst %/lib,%/bin/clang,$(SYSTEM_LIBCLANG))
+      export CLANG_PATH
+    endif
+  endif
+endif
+
+# rustup puts cargo in ~/.cargo/bin, and a terminal only finds it there once it was opened anew:
+# right after `make install-ubuntu` or `make install-macos`, the same window would stop at
+# "rustc is not installed". (Not on Windows: its make takes PATH in Windows' own form.)
+ifneq ($(OS),Windows_NT)
+  ifneq ($(wildcard $(HOME)/.cargo/bin),)
+    export PATH := $(HOME)/.cargo/bin:$(PATH)
+  endif
+endif
+
 PAYLOAD_DIR := payload
 PAYLOAD_ELF := $(PAYLOAD_DIR)/ps5upload.elf
 # The PS5Upload installer daemon (our own; :9115, FW 11+ pkg installs).
@@ -701,14 +726,16 @@ dist-linux: ENGINE_TARGET := x86_64-unknown-linux-gnu
 dist-linux: payload setup-client
 	@$(MAKE) _engine-release ENGINE_TARGET=$(ENGINE_TARGET)
 	@echo "Building Linux x64 distribution (Tauri)..."
-	@cd $(CLIENT_DIR) && npm run dist:linux
+	@# As our releases build it: the AppImage tools run unpacked (no FUSE needed, so also in a
+	@# container) and leave the libraries as they are (their own strip stops at newer ones).
+	@cd $(CLIENT_DIR) && APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true npm run dist:linux
 	@echo "✓ Linux x64 packages built: $(CLIENT_DIR)/src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/"
 
 dist-linux-arm: ENGINE_TARGET := aarch64-unknown-linux-gnu
 dist-linux-arm: payload setup-client
 	@$(MAKE) _engine-release ENGINE_TARGET=$(ENGINE_TARGET)
 	@echo "Building Linux ARM64 distribution (Tauri)..."
-	@cd $(CLIENT_DIR) && npm run dist:linux-arm
+	@cd $(CLIENT_DIR) && APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true npm run dist:linux-arm
 	@echo "✓ Linux ARM64 packages built: $(CLIENT_DIR)/src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/"
 
 #──────────────────────────────────────────────────────────────────────────────
@@ -1142,6 +1169,12 @@ test-payload: payload check-elfldr
 		-o $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest \
 		$(PAYLOAD_DIR)/tests/unregister_outcome_selftest.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-unregister-outcome-selftest
+	@echo "Running install wait self-test (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-install-wait-selftest \
+		$(PAYLOAD_DIR)/tests/install_wait_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-install-wait-selftest
+	@echo "✓ the wait for the installer's answer renews the install lock as it goes, and a Stop ends it"
 	@echo "Running folder re-bind self-test (host build, #1084)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-folder-rebind-selftest \
@@ -1264,12 +1297,17 @@ test-payload: payload check-elfldr
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-ftp-parse-selftest
 	@echo "✓ MLSD, Unix and Windows listings from real servers, passive replies, FEAT and PWD read right; random lines are refused safely"
 	@$(MAKE) --no-print-directory $(BEARSSL_HOST_LIB)
-	@echo "Running TLS fingerprint and certificate-name self-test and fuzz loop (host build, ASan + UBSan)..."
+	@echo "Running the rule for where a WebDAV redirect may lead (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/smb -o $(SELFTEST_DIR)/ps5upload-net-scope-selftest $(PAYLOAD_DIR)/tests/net_scope_selftest.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-net-scope-selftest
+	@echo "Running TLS fingerprint, certificate-name and connection address self-test and fuzz loop (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
-		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
+		-DNIO_SELFTEST -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
 		-o $(SELFTEST_DIR)/ps5upload-nio-selftest $(PAYLOAD_DIR)/tests/nio_selftest.c $(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-nio-selftest
 	@echo "✓ certificate fingerprints match the desktop app's; names and expiry come out of a certificate, broken ones are refused"
+	@echo "✓ a redirect never connects to loopback, and from a server on the internet never to an address at home, whichever address of a name it is"
 	@echo "Running the FTP client against a fake server (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
 		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc \
@@ -1294,6 +1332,25 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/smb/nio.c $(BEARSSL_HOST_LIB)
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-http-auth-selftest
 	@echo "✓ HTTP answers, WebDAV listings from real servers and Digest sign-in (RFC vectors) read right; random input is refused safely"
+	@echo "Running WebDAV redirect URL self-test and fuzz loop (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb \
+		-o $(SELFTEST_DIR)/ps5upload-dav-url-selftest $(PAYLOAD_DIR)/tests/dav_url_selftest.c $(PAYLOAD_DIR)/smb/dav_url.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-dav-url-selftest
+	@echo "Running WebDAV User-Agent self-test (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
+		-o $(SELFTEST_DIR)/ps5upload-user-agent-selftest $(PAYLOAD_DIR)/tests/user_agent_selftest.c $(PAYLOAD_DIR)/smb/smbd_json.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-user-agent-selftest
+	@echo "Running the WebDAV client against fake servers (host build, ASan + UBSan)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-DNIO_SELFTEST -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include -Ithird_party/bearssl/inc -I$(PAYLOAD_DIR)/third_party/yxml \
+		-o $(SELFTEST_DIR)/ps5upload-davfs-selftest $(PAYLOAD_DIR)/tests/davfs_selftest.c $(PAYLOAD_DIR)/smb/davfs.c \
+		$(PAYLOAD_DIR)/smb/dav_url.c $(PAYLOAD_DIR)/smb/dav_xml.c $(PAYLOAD_DIR)/smb/http_auth.c $(PAYLOAD_DIR)/smb/nio.c \
+		$(PAYLOAD_DIR)/smb/smbd_path.c $(PAYLOAD_DIR)/src/http1.c $(SELFTEST_DIR)/yxml-asan.o $(BEARSSL_HOST_LIB)
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-davfs-selftest
+	@echo "✓ a read a WebDAV server sends on arrives whole and never reaches loopback or, from the internet, the home network; a folder that moved says where instead of listing as empty"
+	@echo "Checking the WebDAV client's stack frames (the PS5 build's compiler and flags)..."
+	@$(MAKE) --no-print-directory -C $(PAYLOAD_DIR)/smb frame-check
 	@echo "Running game library scan self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \
@@ -2013,7 +2070,8 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/tests/installer_selftest.c \
 		$(PAYLOAD_DIR)/installer/protocol.c \
 		$(PAYLOAD_DIR)/installer/pathsafe.c \
-		$(PAYLOAD_DIR)/installer/jobs.c
+		$(PAYLOAD_DIR)/installer/jobs.c \
+		$(PAYLOAD_DIR)/installer/log_rotate.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-selftest
 	@echo "✓ installer request parse, replies, path safety and admission are sound"
 	@echo "Running installer HTTP/coverage self-test (host build)..."
@@ -2050,6 +2108,17 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/installer/jobs.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-guard-selftest
 	@echo "✓ installer accept loops back off, stop waits for installs, init bound is monotonic"
+	@echo "Running installer peer gate self-test (host build)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/installer -I$(PAYLOAD_DIR)/include -I$(AVA1_C) -I$(AVA1_C)/gen -I$(PAYLOAD_DIR)/gen \
+		-o $(SELFTEST_DIR)/ps5upload-installer-peer-selftest \
+		$(PAYLOAD_DIR)/tests/installer_peer_selftest.c \
+		$(PAYLOAD_DIR)/installer/peer_gate.c \
+		$(PAYLOAD_DIR)/src/mesh.c \
+		$(PAYLOAD_DIR)/src/webui_codec.c \
+		$(AVA1_C)/gen/ava1_gen.c $(PAYLOAD_DIR)/gen/ava1_app_gen.c $(AVA1_C)/ava1_wire.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-installer-peer-selftest
+	@echo "✓ the installer's port follows the owner's block and ask-first choices (#1440)"
 	@echo "Running param.json SDK-rewrite self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -o $(SELFTEST_DIR)/ps5upload-sdk-param-selftest \
 		$(PAYLOAD_DIR)/tests/sdk_param_selftest.c

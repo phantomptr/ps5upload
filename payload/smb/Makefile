@@ -47,11 +47,11 @@ LIBS := -lpthread
 
 # The network sources: rfs.c picks the backend (SMB, FTP/FTPS, WebDAV, SFTP) for a connection.
 SSH_SRCS := ssh/ssh_buf.c ssh/ssh_crypto.c ssh/ssh_kex.c ssh/ssh_key.c ssh/ssh.c ssh/sftp_wire.c ssh/sftpfs.c
-NET_SRCS := rfs.c nio.c ftp_parse.c ftpfs.c davfs.c dav_xml.c http_auth.c ../src/http1.c $(SSH_SRCS)
+NET_SRCS := rfs.c nio.c ftp_parse.c ftpfs.c davfs.c dav_url.c dav_xml.c http_auth.c ../src/http1.c $(SSH_SRCS)
 SRCS := smbd_main.c smbd_jobs.c smbd_copy.c smbd_path.c smbd_json.c smbd_smbfs.c smbd_localfs.c smbd_partsfs.c smbd_library.c smbd_image.c smbd_serve.c \
         ../src/pkg_info.c ../src/pkg_name.c ../src/pkg_parts.c ../installer/http_range.c ../installer/jobs.c $(NET_SRCS)
 HEADERS := smbd_copy.h smbd_fs.h smbd_jobs.h smbd_json.h smbd_library.h smbd_image.h smbd_log.h smbd_partsfs.h smbd_path.h smbd_serve.h \
-           rfs.h nio.h ftp_parse.h ftpfs.h davfs.h dav_xml.h http_auth.h ../include/http1.h $(wildcard ssh/*.h) \
+           rfs.h nio.h net_scope.h ftp_parse.h ftpfs.h davfs.h dav_url.h dav_xml.h http_auth.h ../include/http1.h $(wildcard ssh/*.h) \
            ../include/smbd_proto.h ../include/config.h ../include/pkg_info.h ../include/pkg_name.h ../include/pkg_parts.h ../installer/http_range.h ../installer/jobs.h
 
 all: $(ELF)
@@ -76,8 +76,22 @@ $(YXML_OBJ): $(YXML_DIR)/yxml.c $(YXML_DIR)/yxml.h Makefile
 $(ELF): $(SRCS) $(HEADERS) $(SMB2_OBJS) $(BR_OBJS) $(YXML_OBJ) $(MONO_OBJ) $(SDK_CRT1) Makefile
 	$(CC) $(CFLAGS) $(LDFLAGS) -nostartfiles -o $@ $(SRCS) $(SMB2_OBJS) $(BR_OBJS) $(YXML_OBJ) $(MONO_OBJ) $(SDK_CRT1) $(LIBS)
 
+# The WebDAV client keeps nothing the size of a URL (8 KiB) on a stack: a stream install's reader
+# thread runs all of it, and a thread's stack on the PS5 is small (smbd_serve.c SERVE_STACK). Its
+# sources compiled as the daemon is, with a stack frame over FRAME_MAX bytes an error; `make
+# test-payload` runs this.
+FRAME_SRCS := davfs.c dav_url.c
+FRAME_MAX := 8192
+frame-check: $(FRAME_SRCS) $(HEADERS) Makefile
+	@mkdir -p build/frame-check
+	@for f in $(FRAME_SRCS); do \
+		$(CC) $(CFLAGS) -Wframe-larger-than=$(FRAME_MAX) -Werror=frame-larger-than= -c \
+			-o build/frame-check/$${f%.c}.o $$f || exit 1; \
+	done
+	@echo "✓ no stack frame in $(FRAME_SRCS) is larger than $(FRAME_MAX) bytes"
+
 clean:
 	rm -f $(ELF)
 	rm -rf build
 
-.PHONY: all clean
+.PHONY: all clean frame-check

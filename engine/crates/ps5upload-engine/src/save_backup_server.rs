@@ -120,8 +120,8 @@ pub struct ServerSettings {
     /// By user: a game's new folder is `<TITLE> - <game>` when the console names the game.
     #[serde(default)]
     pub game_names: bool,
-    /// By user: each backup of a PS5 save also leaves a decrypted copy (one that opens on any
-    /// PS5) in the user's Decrypted folder on the server, `keep` of them.
+    /// By user: each backup of a PS5 save also leaves a decrypted copy (the save's own files, not
+    /// sealed) in the user's Decrypted folder on the server, `keep` of them.
     #[serde(default)]
     pub decrypted_copy: bool,
     /// Folders on the PS5 backed up with the saves (#899): a port's or an emulator's saves kept in
@@ -499,14 +499,29 @@ fn persist(g: &Shared) {
     }
 }
 
-/// The consoles a pass covers: the chosen ones, or every console the app knows.
+/// The consoles a pass covers: the chosen ones, or every console the app knows. Not only those the
+/// backups to this computer cover: with none chosen there, no console was looked at, and the
+/// backup ended at once as if nothing had changed (#1437).
 fn hosts_of(s: &ServerSettings) -> Vec<String> {
     if s.hosts.is_empty() {
-        local::settings().hosts
+        every_host(crate::consoles_api::saved_hosts(), local::settings().hosts)
     } else {
         s.hosts.clone()
     }
 }
+
+/// `listed`, and those of `backed_up_here` that are not in it.
+fn every_host(mut listed: Vec<String>, backed_up_here: Vec<String>) -> Vec<String> {
+    for h in backed_up_here {
+        if !listed.contains(&h) {
+            listed.push(h);
+        }
+    }
+    listed
+}
+
+/// What "Back up now" answers when there is no console to look at.
+const NO_CONSOLE: &str = "no PS5 to back up: add your PS5 in PS5Upload first";
 
 // ── the server ──────────────────────────────────────────────────────────
 
@@ -807,6 +822,24 @@ pub(crate) async fn store_verified_with(
         crate::log_warn!("save backup to server: no checksum file for {target}: {e}");
     }
     let _ = std::fs::remove_file(&sum_file);
+    // And what it is, to read there; the zip's comment says the same.
+    let about_file = scratch.with_extension("about.json");
+    if let (Some(text), Some(at)) = (
+        crate::save_about::text_of(zip),
+        crate::save_about::file_of(&target),
+    ) {
+        let sent = match std::fs::write(&about_file, text) {
+            Ok(()) => fs
+                .put_file(&at, &about_file, &quiet_progress())
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = sent {
+            crate::log_warn!("save backup to server: {at} was not written: {e}");
+        }
+        let _ = std::fs::remove_file(&about_file);
+    }
     // Older backups go only once the new one is there and checked, counted in both layouts.
     // The backup is made by now: a listing that fails prunes nothing there this time, and does
     // not fail the backup (it would be sent again at the next look, a second copy beside this).
@@ -814,13 +847,16 @@ pub(crate) async fn store_verified_with(
     // console's in the same share are never counted or deleted.
     let files = with_listings(fs, folder, |list| layout::backup_files(list, title_id)).await;
     let (tag, console) = (backup_tag(name), layout::console_of_rel(rel));
-    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console) {
+    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console, name) {
         let p = layout::join(folder, &old.rel());
         if p == target {
             continue;
         }
         let _ = fs.remove_file(&p).await;
         let _ = fs.remove_file(&sidecar(&p)).await;
+        if let Some(about) = crate::save_about::file_of(&p) {
+            let _ = fs.remove_file(&about).await;
+        }
     }
     local::note_shared_left(folder, &files, title_id, user_id, tag, console);
     Ok(Verified {
@@ -974,6 +1010,9 @@ pub(crate) fn store_asked(host: &str, entry: &SaveEntry, zip: &Path) -> Result<(
 fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<(), String> {
     let s = settings();
     let owner = local::owner_of(host, entry, s.arrange());
+    if owner.console.is_none() {
+        local::note_made(host, name);
+    }
     let tmp = make_temp_dir(&entry.title_id)?;
     let result = store_zip(&s, &owner, name, zip, &tmp.join("readback.zip"));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
@@ -981,12 +1020,13 @@ fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<
 }
 
 /// A decrypted copy of the PS5 save `entry` on `host` in the user's Decrypted folder on the
-/// server (#886); `auto_keep`: made with an automatic backup (that many kept), else one the person
-/// asked for. Read back and checked like a backup. The file's path on the server.
+/// server (#886); `with`: the openable copy of that backup, laid out as the backups are, this many
+/// kept. Else one the person asked for. Read back and checked like a backup. The file's path on
+/// the server.
 pub(crate) fn export_decrypted(
     host: &str,
     entry: &SaveEntry,
-    auto_keep: Option<u32>,
+    with: Option<(&str, u32)>,
 ) -> Result<String, String> {
     let s = settings();
     if s.target.trim().is_empty() {
@@ -997,20 +1037,20 @@ pub(crate) fn export_decrypted(
     }
     let shared = crate::save_copy::share_file(&crate::save_copy::Live::new(host), &entry.path)?;
     let arrange = Arrange {
-        layout: Layout::ByUser,
+        layout: with.map_or(Layout::ByUser, |_| s.layout),
         game_names: s.game_names,
     };
     let mut owner = local::owner_of(host, entry, arrange);
-    if auto_keep.is_none() {
+    if with.is_none() {
         // A file the person asked for is never deleted by the app: it goes where it always did.
         owner.console = None;
     }
-    let name = local::decrypted_name(entry, auto_keep.is_some(), &shared.name);
+    let name = local::decrypted_name(with.map(|(b, _)| b), &shared.name)?;
     let scratch = shared.zip.with_file_name("readback.zip");
     let result = rt().block_on(async {
         let (fs, folder) = open_target(&s.target).await?;
         let fs = fs.as_ref();
-        let rel = remote_place(fs, &folder, Layout::ByUser, Kind::Decrypted, &owner).await?;
+        let rel = remote_place(fs, &folder, arrange.layout, Kind::Decrypted, &owner).await?;
         let dir = layout::join(&folder, &rel);
         crate::download_relay::make_dirs(fs, &dir)
             .await
@@ -1024,16 +1064,22 @@ pub(crate) fn export_decrypted(
             let _ = fs.remove_file(&target).await;
             return Err(format!("verification failed: {e}"));
         }
-        if let Some(keep) = auto_keep {
+        if let Some((_, keep)) = with {
             let files = with_listings(fs, &folder, |list| {
                 layout::decrypted_files(list, &entry.title_id)
             })
             .await;
             let tag = Some(layout::DECRYPTED_TAG);
             let console = owner.console.as_deref();
-            for old in
-                layout::to_prune_unread(&files, &entry.title_id, owner.user, tag, keep, console)
-            {
+            for old in layout::to_prune_unread(
+                &files,
+                &entry.title_id,
+                owner.user,
+                tag,
+                keep,
+                console,
+                &name,
+            ) {
                 let p = layout::join(&folder, &old.rel());
                 if p != target {
                     let _ = fs.remove_file(&p).await;
@@ -1161,7 +1207,7 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
     let forget = || drop_session(&target);
     // The server may be changed part-way through a long pass.
     let keep_going = || settings().target == target;
-    let after_share = |host: &str, entry: &SaveEntry| {
+    let after_share = |host: &str, entry: &SaveEntry, file: &str| {
         {
             let mut g = lock();
             note_latest(
@@ -1172,9 +1218,13 @@ fn live_pass(s: &ServerSettings, run: RunRef<'_>, work: Work) -> (ShareOut, Decr
             );
             persist(&g);
         }
-        // A decrypted copy beside it, when asked for: never a reason the backup failed.
+        // A decrypted copy beside it, when asked for: never a reason the backup failed. None
+        // with a helper that writes a read save back: every backup would rewrite the save.
         if local::wants_decrypted(s.decrypted_copy, s.arrange(), entry) {
-            let r = export_decrypted(host, entry, Some(s.keep));
+            let r = crate::save_openable::with_reading_helper(
+                || local::helper_reads_only(host),
+                || export_decrypted(host, entry, Some((file, s.keep))),
+            );
             if let Err(e) = &r {
                 crate::log_warn!(
                     "save backup to server: decrypted copy of {} on {host}: {e}",
@@ -1510,12 +1560,15 @@ fn run_with(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String>
     if trigger != "manual" && last.is_none() {
         return Err("there is no earlier backup to continue".into());
     }
+    let hosts: Vec<(String, Option<String>)> =
+        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
+    if hosts.is_empty() && trigger == "manual" {
+        return Err(NO_CONSOLE.into());
+    }
     let Some(_running) = begin() else {
         return Ok(());
     };
     let run = journal.begin(Which::Share, trigger)?;
-    let hosts: Vec<(String, Option<String>)> =
-        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
     let work = match (&last, trigger) {
         (Some(l), "continue" | "retry") => Work::Carry(l, ids),
         _ => Work::Hosts(&hosts, false),
@@ -1553,7 +1606,17 @@ fn restore(
         })?;
         // The zip is `restore.zip` here: its name on the server says whose it is.
         let owner = parse_backup_name(title_id, file).map(|(user, _)| user);
-        local::restore_file(host, title_id, &zip, save_path, user_id, owner, None)
+        let get = || fetch_openable(title_id, file, &tmp.join("openable.zip"));
+        local::restore_file(
+            host,
+            title_id,
+            &zip,
+            save_path,
+            user_id,
+            owner,
+            None,
+            Some(&get),
+        )
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {
@@ -1579,6 +1642,34 @@ fn mark_restored(host: &str, save_path: &str) {
     persist(&g);
 }
 
+/// Runs `f` with the chosen server folder's listings; Err when it can't be read.
+pub(crate) fn look<T>(f: impl Fn(&layout::List) -> T) -> Result<T, String> {
+    let s = settings();
+    rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        entries_in(fs.as_ref(), &folder).await?;
+        Ok(with_listings(fs.as_ref(), &folder, f).await)
+    })
+}
+
+/// What the small file at `rel` in the chosen server folder holds (a backup's `.about.json`), as
+/// text: its first 64 KiB.
+pub(crate) fn read_text(rel: &str) -> Result<String, String> {
+    let s = settings();
+    rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        let f = fs
+            .open(&layout::join(&folder, rel))
+            .await
+            .map_err(|e| e.to_string())?;
+        let bytes = f
+            .read_at(0, f.size().min(64 * 1024))
+            .await
+            .map_err(|e| e.to_string())?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    })
+}
+
 /// Copies the backup `file` of `title_id` off the server into the local file `dest` (restoring
 /// one to another user, `save_copy`).
 pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), String> {
@@ -1590,6 +1681,41 @@ pub(crate) fn fetch_to(title_id: &str, file: &str, dest: &Path) -> Result<(), St
         let (fs, folder) = open_target(&s.target).await?;
         fetch_backup(fs.as_ref(), &folder, title_id, file, dest).await
     })
+}
+
+/// Copies the openable copy (`save_openable`) of the backup `file` off the server into the local
+/// file `dest`; None when there is none, Err when there is one that does not come over whole (or
+/// the server can't be asked).
+pub(crate) fn fetch_openable(
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let s = settings();
+    let got = rt().block_on(async {
+        let (fs, folder) = open_target(&s.target).await?;
+        openable_from(fs.as_ref(), &folder, title_id, file, dest).await
+    });
+    if let Err(e) = &got {
+        crate::log_warn!("save backup: the openable copy of {file} could not be fetched: {e}");
+    }
+    got.map(|there| there.then(|| dest.to_path_buf()))
+}
+
+/// The openable copy of `file` in `folder` on the server, into `dest`; false when there is none.
+async fn openable_from(
+    fs: &dyn RemoteFs,
+    folder: &str,
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<bool, String> {
+    let found = with_listings(fs, folder, |list| layout::openable_of(list, title_id, file)).await;
+    let Some(found) = found else {
+        return Ok(false);
+    };
+    fetch_file(fs, &layout::join(folder, &found.rel()), dest).await?;
+    check_zip(dest).map(|_| true)
 }
 
 // ── HTTP ────────────────────────────────────────────────────────────────
@@ -1795,6 +1921,10 @@ pub async fn post_run() -> Response {
             "choose a server folder for the backups first",
         );
     }
+    let none = tokio::task::spawn_blocking(|| hosts_of(&settings()).is_empty()).await;
+    if none.unwrap_or(false) {
+        return json_error(StatusCode::BAD_REQUEST, NO_CONSOLE);
+    }
     tokio::task::spawn_blocking(|| {
         if let Err(e) = run_now() {
             crate::log_warn!("save backup to server: {e}");
@@ -1891,6 +2021,23 @@ mod tests {
             mtime,
             kind: "ps5".into(),
         }
+    }
+
+    #[test]
+    fn every_console_the_app_knows_is_covered_when_none_is_chosen() {
+        let v = |h: &[&str]| h.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        // Nothing chosen for the backups to this computer (#1437).
+        assert_eq!(every_host(v(&["10.0.0.5"]), v(&[])), v(&["10.0.0.5"]));
+        // Some chosen there: the others are covered as well, and nobody twice.
+        assert_eq!(
+            every_host(v(&["10.0.0.5", "10.0.0.6"]), v(&["10.0.0.6", "10.0.0.7"])),
+            v(&["10.0.0.5", "10.0.0.6", "10.0.0.7"])
+        );
+        let chosen = ServerSettings {
+            hosts: v(&["10.0.0.9"]),
+            ..ServerSettings::default()
+        };
+        assert_eq!(hosts_of(&chosen), v(&["10.0.0.9"]));
     }
 
     #[test]
@@ -2308,6 +2455,7 @@ mod tests {
         .enumerate()
         {
             let name = format!("{stem}{s}.zip");
+            local::note_made("h", &name);
             let v = store_verified(
                 &fs,
                 &zip,
@@ -2403,6 +2551,9 @@ mod tests {
         );
         let zip = make_zip(&dir, "PPSA01234", b"progress");
         let name = format!("{stem}2026-11-17_101500.zip");
+        for made in [&old_a, &old_b, &name] {
+            local::note_made("h", made.rsplit('/').next().unwrap());
+        }
         store_verified(
             &fs,
             &zip,

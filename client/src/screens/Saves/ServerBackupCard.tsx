@@ -8,6 +8,7 @@ import { displayPath, parseRemotePath } from "../../lib/remotePath";
 import { formatDate } from "../../lib/formatDate";
 import { formatBytes } from "../../lib/format";
 import { hostOf } from "../../lib/addr";
+import { takesFiles } from "../../lib/places";
 import { useConnectionsStore } from "../../state/connections";
 import { useRosterStore } from "../../state/roster";
 import { clampKeep, numberBoxLeft } from "../../state/autoSaveBackup";
@@ -149,7 +150,7 @@ export default function ServerBackupCard({
               label={tr("saves_server_server", undefined, "Server")}
               value={server}
               onChange={(e) => setServer(e.target.value)}
-              options={connections.map((c) => ({ value: c.id, label: c.name }))}
+              options={connections.filter(takesFiles).map((c) => ({ value: c.id, label: c.name }))}
             />
             <div className="mt-1 break-all font-mono text-xs">
               {target
@@ -357,11 +358,21 @@ export default function ServerBackupCard({
           )}
           {!running && shareCheckedNothingNew(status) !== null && (
             <p data-testid="server-save-backup-last-check">
-              {tr(
-                "saves_last_check_none",
-                { when: formatDate(new Date(shareCheckedNothingNew(status)!)) },
-                "Last check: {when}, no new changes.",
-              )}
+              {/* Nothing backed up yet: "no new changes" read as if the saves had been looked at. */}
+              {settings.mode === "after_close" && !status?.last_at
+                ? tr(
+                    "saves_last_check_waits",
+                    {
+                      when: formatDate(new Date(shareCheckedNothingNew(status)!)),
+                      button: tr("saves_auto_run_now", undefined, "Back up now"),
+                    },
+                    "Last check: {when}. A game's save is backed up after you close the game on the PS5. To back up every save now, press “{button}”.",
+                  )
+                : tr(
+                    "saves_last_check_none",
+                    { when: formatDate(new Date(shareCheckedNothingNew(status)!)) },
+                    "Last check: {when}, no new changes.",
+                  )}
             </p>
           )}
           {!running && status?.last_verified && (

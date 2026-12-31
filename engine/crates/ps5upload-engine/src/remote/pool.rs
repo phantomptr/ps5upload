@@ -22,10 +22,21 @@ static GLOBAL: OnceLock<Arc<Remote>> = OnceLock::new();
 /// The engine's store and pool. A failure is not kept: a key that could not be read for a moment,
 /// or one the user has since restored, works on the next call without a restart.
 pub fn global() -> Result<Arc<Remote>, RemoteError> {
-    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     if let Some(r) = GLOBAL.get() {
         return Ok(Arc::clone(r));
     }
+    // A test never opens the saved connections of whoever runs it: it gets the stand-in all tests
+    // of the binary share, whichever of them asks first.
+    #[cfg(test)]
+    return Ok(testing::install_global(&[]));
+    #[cfg(not(test))]
+    open()
+}
+
+/// Opens the store in the data folder, for [`global`].
+#[cfg(not(test))]
+fn open() -> Result<Arc<Remote>, RemoteError> {
+    static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // One at a time: two first calls must not both make a key.
     let _opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = GLOBAL.get() {
@@ -36,10 +47,10 @@ pub fn global() -> Result<Arc<Remote>, RemoteError> {
             "no home folder to keep saved connections in; set PS5UPLOAD_DATA_DIR".to_string(),
         )
     })?;
-    let store = Store::open(&dir).map_err(|e| RemoteError::Io(e.to_string()))?;
+    let store = Arc::new(Store::open(&dir).map_err(|e| RemoteError::Io(e.to_string()))?);
     let r = Arc::new(Remote {
-        store: Arc::new(store),
-        pool: Arc::new(Pool::new(Box::new(RealConnector))),
+        store: Arc::clone(&store),
+        pool: Arc::new(Pool::new(Box::new(EngineConnector { store }))),
     });
     Ok(Arc::clone(GLOBAL.get_or_init(|| r)))
 }
@@ -79,7 +90,33 @@ impl Connector for RealConnector {
                 super::webdav_fs::WebdavFs::connect(conn, secret).await?,
             )),
             Protocol::Nfs => Ok(Arc::new(super::nfs_fs::NfsFs::connect(conn).await?)),
+            Protocol::Gdrive | Protocol::Onedrive | Protocol::Baidu | Protocol::Dropbox => {
+                Err(RemoteError::Cloud {
+                    code: "not_signed_in",
+                    text: "Save the cloud drive and sign in first.".to_string(),
+                })
+            }
         }
+    }
+}
+
+/// [`RealConnector`], and the cloud drives: a sign-in there is renewed as it is used, and the
+/// renewed one has to go back into the store.
+pub struct EngineConnector {
+    pub store: Arc<Store>,
+}
+
+#[async_trait::async_trait]
+impl Connector for EngineConnector {
+    async fn connect(
+        &self,
+        conn: &Connection,
+        secret: &Secret,
+    ) -> Result<Arc<dyn RemoteFs>, RemoteError> {
+        if conn.protocol.cloud().is_some() {
+            return Ok(Arc::new(super::cloud::CloudFs::connect(&self.store, conn)?));
+        }
+        RealConnector.connect(conn, secret).await
     }
 }
 
@@ -455,7 +492,7 @@ pub(crate) fn redact(m: &str, secret: &str) -> String {
     }
 }
 
-fn url_encode(s: &str) -> String {
+pub(crate) fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -512,6 +549,10 @@ pub fn scrub(e: RemoteError, secret: &Secret) -> RemoteError {
         RemoteError::Io(m) => RemoteError::Io(clean(m)),
         RemoteError::Exists(m) => RemoteError::Exists(clean(m)),
         RemoteError::Unsupported(m) => RemoteError::Unsupported(clean(m)),
+        RemoteError::Cloud { code, text } => RemoteError::Cloud {
+            code,
+            text: clean(text),
+        },
         e @ RemoteError::HostKey { .. } => e,
     }
 }
@@ -652,6 +693,19 @@ mod tests {
     use super::*;
     use crate::remote::store::conn;
     use crate::remote::MemFs;
+
+    /// A test that asks for the engine's own store before another has set up the stand-in must
+    /// not get the saved connections of whoever runs the tests. It did: it read them, and every
+    /// test after it that saved a server wrote it into that person's own file, and then failed
+    /// to reach it.
+    #[test]
+    fn a_test_never_gets_the_saved_connections_of_the_data_folder() {
+        let r = global().unwrap();
+        let own = ps5upload_core::state_dir::state_dir();
+        assert_ne!(Some(r.store.dir()), own.as_deref());
+        // It is the stand-in all tests of the binary share, whichever of them asked first.
+        assert!(Arc::ptr_eq(&r, &testing::install_global(&[])));
+    }
 
     #[test]
     fn short_secrets_are_redacted_as_whole_tokens_only() {

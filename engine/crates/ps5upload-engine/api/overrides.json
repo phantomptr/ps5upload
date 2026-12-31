@@ -128,6 +128,9 @@
   "DELETE /api/remote/connections/{id}": {
    "summary": "Forget a saved server"
   },
+  "DELETE /api/remote/connections/{id}/sign-in": {
+   "summary": "Stop signing in to a cloud drive"
+  },
   "DELETE /api/stream/destinations/{id}": {
    "summary": "Remove a Go live destination"
   },
@@ -539,11 +542,17 @@
   "GET /api/queue/{id}": {
    "summary": "One item of the queue"
   },
+  "GET /api/remote/cloud": {
+   "summary": "The cloud drives this version offers, and what each needs"
+  },
   "GET /api/remote/connections": {
    "summary": "Saved network servers"
   },
   "GET /api/remote/connections/{id}/shares": {
    "summary": "A saved server's shares"
+  },
+  "GET /api/remote/connections/{id}/sign-in": {
+   "summary": "How a cloud drive's sign-in is going"
   },
   "GET /api/save-backup": {
    "summary": "Save backup settings and status"
@@ -1140,6 +1149,15 @@
   "POST /api/remote/connections/{id}/host-key": {
    "summary": "Trust a server's host key"
   },
+  "POST /api/remote/connections/{id}/sign-in": {
+   "summary": "Start signing in to a cloud drive"
+  },
+  "POST /api/remote/connections/{id}/sign-in/finish": {
+   "summary": "Finish a cloud drive's sign-in with a pasted address or code"
+  },
+  "POST /api/remote/connections/{id}/sign-out": {
+   "summary": "Sign out of a cloud drive"
+  },
   "POST /api/remote/connections/{id}/test": {
    "summary": "Test a saved server"
   },
@@ -1303,6 +1321,18 @@
   },
   "GET /api/save-backup/console/list": {
    "summary": "One game's save backups on the console's chosen drives"
+  },
+  "POST /api/save-backup/loose": {
+   "summary": "Find PS5 save files (sdimg_…) that are in no backup, on a PS5 drive or this computer"
+  },
+  "POST /api/save-backup/loose/restore": {
+   "summary": "Put loose PS5 save files into a user's save of a game"
+  },
+  "POST /api/save-backup/reset-check": {
+   "summary": "Which saves a reset of the PS5 would lose, and which have no copy for other PS5s"
+  },
+  "POST /api/save-backup/openable": {
+   "summary": "Put a copy for other PS5s beside a backup on a PS5 drive"
   },
   "POST /api/save-backup/export": {
    "summary": "Save a save backup as a file for a friend or another PS5"

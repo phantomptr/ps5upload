@@ -70,6 +70,9 @@ void Promise.all([import("./lib/friendsGuard"), import("./state/engine")]).then(
 );
 // "Detailed logs" (Logs tab): tell the engine, and turn it off when its time is up.
 void import("./lib/logLevels").then((m) => m.installLogLevels());
+// Controllers as they come and go, for a bug report made after playing: a browser lists one only
+// after a button press (lib/controllersReport.ts).
+void import("./lib/controllersReport").then((m) => m.watchControllers());
 
 // Start mirroring stores to ~/.ps5upload/settings.json on every change,
 // and then hydrate from that file (asynchronously) if the user has a

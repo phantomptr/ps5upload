@@ -60,6 +60,7 @@ const NATIVE_ONLY: Record<string, string> = {
   pad_dualsense_light: "the app writes the console's light-bar colour to a DualSense over HID; a browser has no way to set a controller's light (lib/dualSense.ts)",
   pad_dualsense_player: "the app shows the console's player number on a DualSense's player lights over HID; a browser has no way to set them (lib/dualSense.ts)",
   pad_dualsense_stats: "the app counts what its controller readers did for a stream, for a bug report; a browser has no such reader",
+  pad_controllers_report: "the app lists the Sony controllers its own reader sees and whether effects reach one, for a bug report; a browser has no such reader (lib/controllersReport.ts)",
   pad_haptics_set: "the app opens a DualSense's USB audio device for haptics; browsers never start DualSense mode (lib/dualSense.ts)",
   pad_haptics_push: "the app plays a DualSense's haptics on its USB audio device; browsers never start DualSense mode",
   pad_native_start: "the Linux app reads controllers from /dev/input for a WebKitGTK that sees none; a browser has its own Gamepad API (lib/nativePadDesktop.ts)",

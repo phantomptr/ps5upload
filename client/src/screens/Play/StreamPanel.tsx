@@ -1355,7 +1355,7 @@ export function StreamPanel({
   }
 
   const elsewhereProfile = elsewhere ? profiles.find((p) => p.host === elsewhere) : null;
-  const showBar = !playing || (chrome && !kbm.locked) || settingsOpen || fitOpen || gameOpen;
+  const showBar = !playing || (chrome && !kbm.locked && !kbm.taken) || settingsOpen || fitOpen || gameOpen;
   const muted = prefs.muted || prefs.volume === 0;
   // Full screen on an upright phone: the picture across the top, the controller below it.
   const portraitFull = compact && full && portrait;
@@ -1495,9 +1495,11 @@ export function StreamPanel({
           onContextMenu={running ? (e) => e.preventDefault() : undefined}
           onPointerDown={(e) => {
             // Whether the mouse was captured at each of the last two presses: a double click
-            // whose first press was already captured belongs to the game.
+            // whose first press was already captured belongs to the game. So does one while the
+            // web view has taken the lock and the mouse is still the game's (#1414): it left
+            // full screen in the middle of play.
             firstClickCaptured.current = downCaptured.current;
-            downCaptured.current = isCaptured();
+            downCaptured.current = isCaptured() || kbm.taken;
             onPointer(e, "down");
           }}
           onPointerMove={(e) => onPointer(e, "move")}

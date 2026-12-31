@@ -8,6 +8,7 @@ import { FolderOpen } from "lucide-react";
 import { Button } from "../../components";
 import { pickPath } from "../../lib/pickPath";
 import { displayPath, parseRemotePath, remotePath } from "../../lib/remotePath";
+import { takesFiles } from "../../lib/places";
 import { useConnectionsStore } from "../../state/connections";
 import { useTr } from "../../state/lang";
 
@@ -71,7 +72,7 @@ export function ServerDestination({
           <option value="" disabled>
             {tr("fpkg.save_to_server_choose", undefined, "Choose a server")}
           </option>
-          {connections.map((c) => (
+          {connections.filter(takesFiles).map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
             </option>

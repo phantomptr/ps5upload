@@ -57,6 +57,8 @@ pub mod process_mgr;
 pub mod profile;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod rar_helper;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod rar_password;
 pub mod rar_stream;
 pub mod registry;
 pub mod remoteplay;

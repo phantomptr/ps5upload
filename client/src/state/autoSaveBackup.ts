@@ -138,6 +138,7 @@ interface AutoSaveBackupState {
         | "layout"
         | "game_names"
         | "decrypted_copy"
+        | "asked_openable"
         | "folders"
       >
     >,

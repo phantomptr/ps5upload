@@ -14,6 +14,7 @@
 #include "smb_shares.h"
 #include "smbd_json.h"
 #include "webui_smb.h"
+#include "webui_settings.h"
 #include "leases.h"
 
 static int g_fail;
@@ -492,6 +493,39 @@ static void t_paths_and_copy(void) {
     call(webui_smb_remove, body);
 }
 
+/* Streamed installs carry the same configured WebDAV connection count as copies. The daemon uses
+ * it only for WebDAV with read-ahead on; with read-ahead off the request still has one shape. */
+static void t_serve_settings(void) {
+    static const int conns[] = {4, 6, 8, 12, 14, 16};
+    char id[16], path[64], err[128], want[32], *rep;
+    size_t i;
+    call(webui_smb_save, "{\"proto\":\"webdavs\",\"server\":\"https://nas/dav\",\"user\":\"t\",\"password\":\"pw\"}");
+    CHECK(g_status == 200);
+    id_of(g_body, id);
+    snprintf(path, sizeof path, "smb://%s/PS5/PPSA01234.pkg", id);
+    g_next_reply = "{\"session\":\"0123456789abcdef\",\"port\":12345,\"name\":\"PPSA01234.pkg\"}";
+    for (i = 0; i < sizeof conns / sizeof conns[0]; i++) {
+        webui_smb_set_read_ahead(1);
+        webui_smb_set_webdav_conns(conns[i]);
+        rep = webui_smb_serve_start(path, NULL, 0, err, sizeof err);
+        CHECK(rep != NULL);
+        free(rep);
+        snprintf(want, sizeof want, "\"dav_conns\":%d", conns[i]);
+        CHECK(strstr(g_req, "\"op\":\"serve\"") && strstr(g_req, "\"read_ahead\":true") && strstr(g_req, want));
+    }
+    webui_smb_set_read_ahead(0);
+    webui_smb_set_webdav_conns(12);
+    rep = webui_smb_serve_start(path, NULL, 0, err, sizeof err);
+    CHECK(rep != NULL);
+    free(rep);
+    CHECK(!strstr(g_req, "read_ahead") && strstr(g_req, "\"dav_conns\":12"));
+    g_next_reply = NULL;
+    webui_smb_set_read_ahead(1);
+    webui_smb_set_webdav_conns(WEBUI_SETTINGS_WEBDAV_CONNS_DEFAULT);
+    snprintf(path, sizeof path, "{\"id\":\"%s\"}", id);
+    call(webui_smb_remove, path);
+}
+
 /* Leases (leases.h): a NAS copy into a console folder another surface is deleting is refused with the
  * holder; a copy that starts is noted with its share and console keys; a share delete under a NAS
  * copy's read lease is refused. */
@@ -693,6 +727,7 @@ int main(void) {
     t_sftp();
     t_pc_and_library();
     t_paths_and_copy();
+    t_serve_settings();
     t_leases();
     t_status();
     t_job_status();

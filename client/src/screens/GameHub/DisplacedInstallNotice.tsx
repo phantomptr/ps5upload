@@ -1,9 +1,5 @@
-import { useEffect, useState } from "react";
-
-import { fsPathPresent } from "../../api/ps5";
 import { WarningCard } from "../../components";
-import { transferAddr } from "../../lib/addr";
-import { findDisplacedInstall, installWhereLabel, type DisplacedInstall } from "../../lib/consoleInstall";
+import { installWhereLabel, type DisplacedInstall } from "../../lib/consoleInstall";
 import { useTr } from "../../state/lang";
 
 /**
@@ -16,33 +12,8 @@ import { useTr } from "../../state/lang";
  * because the PS5's own record of the game is what changed, PS5Upload kept no copy of it, and
  * editing it blind could lose the game for good.
  */
-export function DisplacedInstallNotice({
-  host,
-  titleId,
-  name,
-}: {
-  host: string;
-  titleId: string;
-  name: string;
-}) {
+export function DisplacedInstallNotice({ found, name }: { found: DisplacedInstall | null; name: string }) {
   const tr = useTr();
-  const [found, setFound] = useState<DisplacedInstall | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setFound(null);
-    if (!host.trim() || !titleId) return;
-    findDisplacedInstall({ exists: (p) => fsPathPresent(transferAddr(host), p) }, titleId)
-      .then((r) => {
-        if (!cancelled) setFound(r);
-      })
-      // The console could not say: nothing to show.
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [host, titleId]);
-
   if (!found) return null;
   const where = installWhereLabel(found.where);
   const steps = [

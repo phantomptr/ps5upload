@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { reachFailText, waitingNote, type ReachFail } from "./streamReach";
+import { reachFailText, slowInstallNote, waitingNote, type ReachFail } from "./streamReach";
 import { isStreamUnreachableError } from "./networkFix";
 import { streamInstallFailHelp } from "./streamInstallHint";
 
@@ -93,5 +93,16 @@ describe("the failed row's help, in any language", () => {
     // Not marked: the general hint still shows, naming the firewall (a translated message
     // cannot be read as a connection error or not).
     expect(streamInstallFailHelp(row)).toEqual({ retryViaUpload: true, hint: true, firewall: true });
+  });
+});
+
+describe("why a running install is slow", () => {
+  it("names the drive here or a 100 Mbit link, and nothing it can't know", () => {
+    expect(slowInstallNote({ bytes_per_sec: 11_000_000, reading: false })).toMatch(/100 Mbit/);
+    expect(slowInstallNote({ bytes_per_sec: 20_000_000, reading: true })).toMatch(/on this computer/);
+    // The PS5 took it slowly: its drive or the network, no telling which.
+    expect(slowInstallNote({ bytes_per_sec: 30_000_000, reading: false })).toBeNull();
+    expect(slowInstallNote({ bytes_per_sec: 110_000_000, reading: true })).toBeNull();
+    expect(slowInstallNote(undefined)).toBeNull();
   });
 });

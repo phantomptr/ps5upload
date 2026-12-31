@@ -5,7 +5,10 @@ import { appsInstalled, type InstalledTitle } from "../../api/ps5";
 import { Button, Callout } from "../../components";
 import { playFor, useTrackedPlay } from "../../lib/trackedPlay";
 import { useTr } from "../../state/lang";
-import { InstalledGames } from "./InstalledGames";
+import type { CleanupItem } from "../../api/cleanup";
+import { hostOf } from "../../lib/addr";
+import { usePartsRun } from "../../state/partsRun";
+import { GameSpace } from "./GameSpace";
 import { usePlayTimeStore } from "../../state/playTime";
 
 /** The installed titles never seen running: Installed Apps' "Only not-seen-playing" list (no
@@ -19,23 +22,38 @@ export function notPlayedTitles(
 
 /**
  * Clean up's pointer at the other big space-taker: the installed games, and how many nobody plays.
- * It does not remove anything itself: the list it opens says what each takes and when it was last
- * played, and leads to its page, where it can be uninstalled with its own confirmation.
+ * The list it opens says what each takes, part by part, and when it was last played; parts of it can
+ * be ticked and removed there (GameSpace).
  */
-export function NotPlayedCard({ host }: { host: string }) {
+export function NotPlayedCard({
+  host,
+  scan,
+  disabled,
+  onRemoved,
+}: {
+  host: string;
+  /** Clean up's finished scan; null while it runs. */
+  scan: { id: number; items: readonly CleanupItem[]; cut?: boolean } | null;
+  disabled: boolean;
+  onRemoved: () => void;
+}) {
   const tr = useTr();
-  const [open, setOpen] = useState(false);
+  // A removal still going on is shown again on the way back here.
+  const [open, setOpen] = useState(() => usePartsRun.getState().running && usePartsRun.getState().host === hostOf(host));
+  const [tick, setTick] = useState(0);
   const playByHost = usePlayTimeStore((s) => s.byHost);
   const lastSeenByHost = usePlayTimeStore((s) => s.lastSeenByHost);
   const tracked = useTrackedPlay(host);
-  const [titles, setTitles] = useState<InstalledTitle[] | null>(null);
+  const [list, setList] = useState<{ host: string; titles: InstalledTitle[]; whole: boolean } | null>(null);
+  // Never another console's list: parts of it can be removed.
+  const titles = list?.host === host ? list.titles : null;
 
   useEffect(() => {
     if (!host) return;
     let cancelled = false;
     appsInstalled(host)
       .then((r) => {
-        if (!cancelled) setTitles(r.titles);
+        if (!cancelled) setList({ host, titles: r.titles, whole: !r.incomplete });
       })
       .catch(() => {
         // No list, no card: Installed Apps says why when it is opened.
@@ -43,7 +61,7 @@ export function NotPlayedCard({ host }: { host: string }) {
     return () => {
       cancelled = true;
     };
-  }, [host]);
+  }, [host, tick]);
 
   const count = useMemo(
     () =>
@@ -54,7 +72,7 @@ export function NotPlayedCard({ host }: { host: string }) {
     [titles, tracked, playByHost, lastSeenByHost, host],
   );
   const games = useMemo(() => (titles ?? []).filter((t) => !t.system), [titles]);
-  if (games.length === 0) return null;
+  if (!titles) return null;
   return (
     <Callout
       tone="info"
@@ -87,7 +105,17 @@ export function NotPlayedCard({ host }: { host: string }) {
       </div>
       {open && (
         <div className="mt-3">
-          <InstalledGames host={host} titles={games} />
+          <GameSpace
+            host={host}
+            titles={titles}
+            allKnown={!!list?.whole}
+            scan={scan}
+            disabled={disabled}
+            onChanged={() => {
+              setTick((n) => n + 1);
+              onRemoved();
+            }}
+          />
         </div>
       )}
     </Callout>

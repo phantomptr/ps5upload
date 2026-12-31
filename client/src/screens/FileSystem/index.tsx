@@ -15,6 +15,7 @@ import { extractedNext } from "../../lib/extractNext";
 import { InstallNameDialog } from "../InstallPackage/InstallNameDialog";
 import type { PkgRename } from "../../api/pkgName";
 import { SendToConsoleDialog } from "./SendToConsoleDialog";
+import { InstallOnConsoleDialog, offersInstallElsewhere } from "./InstallOnConsoleDialog";
 import { BulkInstallDialog } from "./BulkInstallDialog";
 import {
   hasInstallable,
@@ -108,6 +109,7 @@ import { TwoPanesFrame, type PsSide } from "./TwoPanes";
 import { readTwoPanes, TWO_PANES_QUERY, writeTwoPanes, type CopyOutcome } from "./panePlan";
 import { useMediaQuery } from "../../lib/phoneLayout";
 import type { Connection } from "../../api/remote";
+import { takesFiles } from "../../lib/places";
 import { useConnectionsStore } from "../../state/connections";
 import { pickLocalPath } from "../../state/localPicker";
 import { pickPath, pickPaths } from "../../lib/pickPath";
@@ -197,7 +199,7 @@ import { beginTask, trackTask } from "../../state/trackTask";
 import { useActivityHistoryStore } from "../../state/activityHistory";
 import { audit } from "../../state/auditLog";
 import { pushNotification } from "../../state/notifications";
-import { usePkgLibrary } from "../../state/pkgLibrary";
+import { pkgLibraryStore, usePkgLibrary } from "../../state/pkgLibrary";
 import { isRemovableMount } from "../../lib/mountPaths";
 import { useRecentPathsStore } from "../../state/recentPaths";
 import { RecentPathsDropdown } from "./RecentPathsDropdown";
@@ -226,7 +228,6 @@ import {
 import { pollFsDownload } from "../../state/fsDownloadPoll";
 import { useElapsed } from "../../lib/useElapsed";
 import {
-  cancelFsUpload,
   fsUploadForHost,
   runFsUpload,
   clearFsUploadUnreadable,
@@ -235,7 +236,7 @@ import {
   useFsUploadStore,
   type FsUploadActive,
 } from "../../state/fsUpload";
-import { enqueueFsUpload, fsUploadReservations, pauseFsUpload, pauseFsUploadQueue, resumeFsUploadItem, resumeFsUploadQueue, removeFsUploadQueued, sendFsUploadNow, useFsUploadQueue } from "../../state/fsUploadQueue";
+import { enqueueFsUpload, fsUploadReservations, pauseFsUpload, resumeFsUploadItem, resumeFsUploadQueue, removeFsUploadQueued, sendFsUploadNow, stopFsUpload, useFsUploadQueue } from "../../state/fsUploadQueue";
 import { nameKey, type FsExistingEntry } from "../../state/fsUploadPlan";
 import { fsUploadDeps } from "../../state/fsUploadRuntime";
 import { refreshVolumes, refreshVolumesAfterChange, useConsoleVolumes } from "../../state/volumes";
@@ -327,7 +328,7 @@ import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from ".
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 import { jobLiveFromSnapshot } from "../../lib/jobLive";
-import { isRemotePath } from "../../lib/remotePath";
+import { consoleFilePath, isRemotePath } from "../../lib/remotePath";
 import { savingHereText } from "../../lib/savingHere";
 
 function parent(p: string): string {
@@ -672,7 +673,9 @@ export default function FileSystemScreen() {
   const fsBulk = fsBulkOpHandle(host);
   const fsDownload = fsDownloadOpHandle(host);
   // Saved servers, offered as download destinations (8.0.0).
-  const savedServers = useConnectionsStore((st) => st.connections);
+  const allServers = useConnectionsStore((st) => st.connections);
+  // Files are moved and copied to these: a cloud drive is only read from.
+  const savedServers = useMemo(() => allServers.filter(takesFiles), [allServers]);
   const loadServers = useConnectionsStore((st) => st.load);
   const serversLoaded = useConnectionsStore((st) => st.loaded);
   useEffect(() => {
@@ -1771,7 +1774,7 @@ export default function FileSystemScreen() {
 
   /** Stops an "Add files" upload: the engine ends the transfer job, and the batch stops
    *  before the next file. What already landed stays; the half-written file does not. */
-  const cancelUpload = () => { pauseFsUploadQueue(host); return cancelFsUpload(host, fsUploadDeps); };
+  const cancelUpload = () => stopFsUpload(host, fsUploadDeps);
 
   /** Toolbar: pick one or more local files and copy them into this folder. */
   const addFilesHere = async () => {
@@ -2210,6 +2213,38 @@ export default function FileSystemScreen() {
         isDir: e.kind === "dir",
       })),
     );
+  };
+  // "Install on another console…" (#1439): the package waiting for the PS5 that installs it.
+  const [installElsewhere, setInstallElsewhere] = useState<{ name: string; path: string; size: number } | null>(null);
+  /** The menu item for `entry`, beside Send to another console…; none for what can't be installed. */
+  const installElsewhereItem = (entry: DirEntry | undefined): RowMenuItem[] =>
+    entry && offersInstallElsewhere(entry, entries ?? [], otherConsoles)
+      ? [
+          {
+            icon: PackagePlus,
+            label: tr("fs_install_on_action", undefined, "Install on another console…"),
+            run: () =>
+              setInstallElsewhere({
+                name: entry.name,
+                path: joinPath(path, entry.name),
+                size: splitPkgBytes(entry.name, entry.size, entries ?? []),
+              }),
+          },
+        ]
+      : [];
+  const confirmInstallElsewhere = (target: string) => {
+    const pkg = installElsewhere;
+    setInstallElsewhere(null);
+    if (!pkg) return;
+    setSelected(new Set());
+    // Its row in the target's queue says how it goes and ends, and stops it.
+    void pkgLibraryStore(target)
+      .getState()
+      .installStream(consoleFilePath(hostOf(host), pkg.path), target, { displayName: pkg.name, sizeBytes: pkg.size });
+    const name = profileNameForAddr(target, useRosterStore.getState().profiles) || target;
+    pushNotification("info", tr("fs_send_queued", { n: 1, name }, `1 queued for ${name}`), {
+      link: queueLinkFor(target, host),
+    });
   };
   const confirmSend = (target: string, _destDir: string, dests: string[]) => {
     const items = sendItems ?? [];
@@ -3774,7 +3809,7 @@ export default function FileSystemScreen() {
         label: tr("browse_this_device", undefined, "This device…"),
         run: app ? () => void addFilesHere() : () => pickOnDevice("file"),
       },
-      ...savedServers.map((c) => ({
+      ...allServers.map((c) => ({
         icon: Network,
         label: c.name,
         run: () => copyFromServer(c.id),
@@ -3864,7 +3899,7 @@ export default function FileSystemScreen() {
         })),
       // Saved servers (Shared Folders): pick a file there and it is copied into the folder open
       // here, the same as Add files › the server (#1068).
-      ...savedServers.map((c, i) => ({
+      ...allServers.map((c, i) => ({
         icon: Network,
         label: tr("fs_copy_here_from_server", { name: c.name }, `Copy here from ${c.name}…`),
         run: () => copyFromServer(c.id),
@@ -3894,6 +3929,7 @@ export default function FileSystemScreen() {
             },
           ]
         : []),
+      ...(selectedEntries.length === 1 ? installElsewhereItem(selectedEntries[0]) : []),
       {
         icon: KeyRound,
         label: tr("fs_chmod_777", undefined, "Set permissions (777)"),
@@ -4018,6 +4054,15 @@ export default function FileSystemScreen() {
           onConfirm={confirmSend}
         />
       )}
+      {installElsewhere && (
+        <InstallOnConsoleDialog
+          fromHost={hostOf(host)}
+          name={installElsewhere.name}
+          size={installElsewhere.size}
+          onCancel={() => setInstallElsewhere(null)}
+          onConfirm={confirmInstallElsewhere}
+        />
+      )}
       {moveItems && (
         <MoveToDialog
           open
@@ -4096,6 +4141,7 @@ export default function FileSystemScreen() {
                   },
                 ]
               : []),
+            ...installElsewhereItem(menuEntry),
             {
               icon: Scissors,
               label: tr("fs_cut", "Cut"),
@@ -4231,6 +4277,7 @@ export default function FileSystemScreen() {
                   },
                 ]
               : []),
+            ...installElsewhereItem(actionsMenuEntry),
             {
               icon: Link2,
               label: tr("fs_menu_copy_path", undefined, "Copy path"),
@@ -4607,7 +4654,7 @@ export default function FileSystemScreen() {
           </FilesViewFrame>
         )}
 
-        <TwoPanesFrame on={twoPanes} ps={psSide} servers={savedServers} hidden={view !== null}>
+        <TwoPanesFrame on={twoPanes} ps={psSide} servers={allServers} hidden={view !== null}>
         <div hidden={view !== null} data-files-main="">
 
           {/* Volume picker. Renders only when we have at least one
@@ -4763,7 +4810,7 @@ export default function FileSystemScreen() {
                 searchLabel={tr("search", undefined, "Search")}
                 onSearch={runToolbarSearch}
                 driveIcon={
-                  volumes?.length || meshDrives.length || savedServers.length
+                  volumes?.length || meshDrives.length || allServers.length
                     ? currentVolumePath?.startsWith("/mnt/usb") || currentVolumePath?.startsWith("/mnt/ext")
                       ? Usb
                       : HardDrive

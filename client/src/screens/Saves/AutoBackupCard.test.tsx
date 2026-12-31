@@ -19,7 +19,9 @@ import { useRosterStore } from "../../state/roster";
 import { FirstBackupPrompt } from "./AutoBackupConsoles";
 
 describe("automatic backups: a copy on a PS5 drive", () => {
-  const m2: ConsoleDrive = { path: "/mnt/ext0", kind: "ext", total_bytes: 1, free_bytes: 1 };
+  // The M.2 drive is /mnt/ext1, and /mnt/ext0 is USB extended storage (measured on FW 13.60).
+  const m2: ConsoleDrive = { path: "/mnt/ext1", kind: "ext", total_bytes: 1, free_bytes: 1 };
+  const usbExtended: ConsoleDrive = { path: "/mnt/ext0", kind: "ext", total_bytes: 1, free_bytes: 1 };
   const usb: ConsoleDrive = { path: "/mnt/usb0", kind: "usb", total_bytes: 1, free_bytes: 1 };
   const render = (p: Partial<Parameters<typeof ConsoleCopyChoice>[0]>) =>
     renderToStaticMarkup(
@@ -47,16 +49,22 @@ describe("automatic backups: a copy on a PS5 drive", () => {
 
   const internal: ConsoleDrive = { path: "/data", kind: "internal", total_bytes: 1, free_bytes: 1 };
 
-  it("starts on the M.2 drive, else a USB one, else the internal storage", () => {
-    expect(firstConsoleDrive([internal, usb, m2])).toBe("/mnt/ext0");
-    expect(firstConsoleDrive([internal, usb])).toBe("/mnt/usb0");
+  /* The order of what a reset of the console leaves alone: the reset check counts neither the
+   * internal storage nor the M.2, so the copy does not start on them while another drive is in. */
+  it("starts on a USB drive, else USB extended storage, else the M.2, else the internal storage", () => {
+    expect(firstConsoleDrive([internal, m2, usbExtended, usb])).toBe("/mnt/usb0");
+    expect(firstConsoleDrive([internal, m2, usbExtended])).toBe("/mnt/ext0");
+    expect(firstConsoleDrive([internal, m2])).toBe("/mnt/ext1");
     expect(firstConsoleDrive([internal])).toBe("/data");
     expect(firstConsoleDrive([])).toBeNull();
   });
 
   it("says a reset or a format can wipe the copies, and warns more on the internal storage", () => {
     const html = render({ drives: [internal, m2] });
-    expect(html).toContain("A console reset wipes the internal storage, and formatting a drive wipes that drive");
+    // The M.2 drive is named too: a reset can take what is on it with the internal storage.
+    expect(html).toContain(
+      "A console reset wipes the internal storage and can wipe the M.2 drive too, and formatting a drive wipes that drive",
+    );
     expect(html).toContain("the copy on a computer or network share is the safer one");
     expect(html).not.toContain("auto-save-backup-console-internal-warn");
     const on = render({ drive: "/data", drives: [internal, m2] });
@@ -76,8 +84,19 @@ describe("automatic backups: a copy on a PS5 drive", () => {
   it("lists the PS5's M.2 and USB drives with the chosen one selected", () => {
     const html = render({ drive: "/mnt/usb0" });
     expect(html).toMatch(/checked=""/);
-    expect(html).toContain(">M.2 drive (/mnt/ext0)</option>");
+    expect(html).toContain(">M.2 drive (/mnt/ext1)</option>");
     expect(html).toMatch(/<option value="\/mnt\/usb0" selected="">USB drive \(\/mnt\/usb0\)<\/option>/);
+  });
+
+  // A reset can take the M.2 drive with the internal storage, and the note under the picker says
+  // so. A USB drive the PS5 formatted for games is not that drive, and must not be named as it.
+  it("does not call USB extended storage the M.2 drive", () => {
+    const html = render({ drive: "/mnt/ext0", drives: [m2, usbExtended, usb] });
+    expect(html).toMatch(
+      /<option value="\/mnt\/ext0" selected="">USB extended storage \(\/mnt\/ext0\)<\/option>/,
+    );
+    expect(html).toContain(">M.2 drive (/mnt/ext1)</option>");
+    expect(html).not.toContain("M.2 drive (/mnt/ext0)");
   });
 
   it("keeps a chosen drive that is not plugged in, marked so", () => {
@@ -88,9 +107,9 @@ describe("automatic backups: a copy on a PS5 drive", () => {
   it("does not call the chosen drive unplugged before the PS5's drives are read", () => {
     // Loading, no console connected, or the read failed: the drives are not known.
     for (const p of [{ drives: null }, { drives: null, connected: false }, { drives: null, loadError: "down" }]) {
-      const html = render({ drive: "/mnt/ext0", ...p });
+      const html = render({ drive: "/mnt/ext1", ...p });
       expect(html).not.toContain("not plugged in");
-      expect(html).toMatch(/<option value="\/mnt\/ext0" selected="">M.2 drive \(\/mnt\/ext0\)<\/option>/);
+      expect(html).toMatch(/<option value="\/mnt\/ext1" selected="">M.2 drive \(\/mnt\/ext1\)<\/option>/);
     }
   });
 

@@ -18,7 +18,7 @@ game's page. **Upload** and **Install Package** (later **Send to PS5**) are **Up
 **Convert Games** is **Workshop**, the PS5's **On-screen messages** are the **On the PS5** tab of
 **Notifications**, **Network shares** and **Mesh Drive** are **Shared Folders**,
 **Profile** and the Remote Play PIN screen are **Accounts**, and **Remote Play** is **Play**,
-right under Home. **Bug Report** and **Thanks & Support** sit under Play, always shown.
+right under Home. **Bug Report** and **Thanks & Support** are always shown.
 Game Activity's play time is in **Games**; **Search**, **Disk usage** ("What takes space?") and
 **Console snapshots** are in **Files**; processes and ports are the **Running** tab of
 **Payloads**; the **Firmware spoof check** is a card in **Console**; **Devices** and **Health
@@ -80,21 +80,29 @@ how to start it). From there, the steps below take you to your first game.
    PS5 helps, but Wi-Fi works.
 2. **Start the loader on the PS5** (the way your jailbreak does it). Do this after every PS5
    restart: payloads are gone after a restart.
-3. **Add your PS5:** on a computer, **Connection › Add a PS5 › Scan**; on a phone, the same from
-   **More › Connection**. No PS5 found? Type its address under **Or type its address** (on the
-   PS5: **Settings › Network › View Connection Status**). Phone and PS5 must be on the same
-   network.
-4. **Send the helper:** the PS5's card says **Finish setting up**; press **Check**, then **Send
+3. **Use the same network:** connect the computer or phone and the PS5 to the same router. A guest
+   Wi-Fi or a VPN often keeps them apart.
+4. **Add your PS5:** on a computer, **Connection › Add a PS5 › Scan**; on a phone, the same from
+   **More › Connection**. No PS5 found? Type its address under **Or type its address**. The PS5
+   shows it in **Settings › Network › View Connection Status**, as **IPv4 Address**.
+5. **Send the helper:** the PS5's card says **Finish setting up**; press **Check**, then **Send
    helper**. The card says **Ready for uploads** when it's done, and the `helper` dot at the bottom
-   turns green. For a first setup, **Open setup wizard** on the card sends the other payloads you
-   pick too, in the right order.
-5. **Your first upload:** open **Upload & Install**, drop or choose a game folder or package, pick
-   the drive and press **Start**. PS5Upload checks the free space before it sends anything.
-6. **Play it:** the game shows on the PS5's home screen; in PS5Upload, **Games** lists it with its
+   turns green. In the computer app, **Open setup wizard** (on the card, under **Other ways**) also
+   sends the other payloads you pick, in the right order.
+6. **Your first game:** open **Upload & Install**, drop or choose a game folder or package, pick
+   the drive and press **Upload** (for a package, **Install**). PS5Upload checks the free space
+   before it sends anything.
+7. **Play it:** the game shows on the PS5's home screen; in PS5Upload, **Games** lists it with its
    actions.
+8. **Turn on save backups:** open **Save Data**, then **Backup settings › Automatic backups**. Press
+   **Choose folder**, tick **Back up changed saves automatically**, and check that your PS5 is on
+   under **Consoles to back up**.
 
 **Q: The first steps don't work. What now?**
-- **Nothing found, or "Port 9021 is not open":** the loader isn't running. Start it on the PS5
+- **Nothing found, or the PS5 doesn't answer:** is it on, not in rest mode, and on the same network?
+  Turn off a VPN, leave a guest Wi-Fi, and compare the address with the one the PS5 shows: it can
+  change after a restart. Then press **Check**.
+- **"Port 9021 is not open":** the loader isn't running. Start it on the PS5
   again, then **Check**. On Android 17, allow **nearby devices** for PS5Upload (see Android).
 - **Send helper fails or the dot stays red:** wait a few seconds after starting the loader, then
   press **Send helper** once. Sending it again and again while one is starting doesn't help.
@@ -167,11 +175,11 @@ Install** shows both ways side by side, and says when Kraken Mount is running on
 3. Open **Connection** and press **Add a PS5**. **Scan** finds it on your home network; or type
    its IP under **Or type its address**. Its card then shows **Finish setting up**: **Check**,
    then **Send helper**.
-4. First time? **Open setup wizard** on the card runs **Set up your PS5**: it sends the kstuff and
+4. First time? In the computer app, **Open setup wizard** (on the card, under **Other ways**) runs **Set up your PS5**: it sends the kstuff and
    ShadowMount+ files you choose (get them from their project pages), then the helper, in order.
    If something already loads kstuff, send only ps5upload.
 5. Wait for the card to say **Ready for uploads** (the `helper` dot at the bottom turns green).
-6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Start**. The
+6. Open **Upload & Install**, drop or choose your game, pick the drive and click **Upload**. The
    free-space check runs before anything is sent.
 7. Open **Games** to see it, and open the game for its actions (**On the PS5's drives** on its
    page). A `.pkg` goes in the same drop zone: press **Install** on its card. If it will not launch, see "My uploaded game won't launch".
@@ -881,7 +889,10 @@ straight to the console is a Public network.
 To see every port in use on your PS5, and which payload usually sits on it, open **Payloads →
 Running**.
 
-Every connection is encrypted, and the console remembers each device the first time it connects.
+The AVA1 connection on 9120 is encrypted, and the console remembers each device the first time it
+connects. The installer the helper starts (9115) is not encrypted; it refuses devices you blocked, and
+with **Ask before a new device can connect** on, devices you haven't allowed. The ELF loader (9021)
+isn't part of PS5Upload: it is not encrypted and checks nobody.
 With **Ask before a new device can connect** on (on the PS5's card, or **Connection → Devices**),
 a new device waits for an Allow, or types the 6-digit code the TV shows. If a different PS5
 answers at an address you reuse, forget the old one and connect again.
@@ -954,6 +965,107 @@ else owns, the engine names the folder, its own UID:GID and the folder's owner. 
 in the compose file to the folder's owner (`ls -ln` shows the numbers), or run
 `chown -R 65532:65532 <host folder>`. `PS5UPLOAD_DATA_DIR` does not fix this.
 
+**Q: How do I run PS5Upload on a NAS (fnOS, Synology, QNAP, Unraid, ZSpace, UGREEN)?**
+With Docker and a compose file. Any NAS that runs Docker containers for its own processor type
+(64-bit Intel, AMD or ARM) should do.
+
+**1. The compose file.** Make a folder on the NAS, and in it a file named `compose.yaml`:
+
+```yaml
+services:
+  ps5upload:
+    image: ghcr.io/phantomptr/ps5upload-engine-webui:latest
+    container_name: ps5upload
+    restart: unless-stopped
+    network_mode: host
+    # user: "1000:1000"                    # optional, see step 2
+    environment:
+      PS5UPLOAD_ALLOW_IP: "192.168.1.0/24" # your home network
+      PS5UPLOAD_BROWSE_ROOTS: "/pkgs"
+    volumes:
+      - ps5upload-data:/data
+      - ./ps5:/pkgs:ro                     # your packages and game folders
+
+volumes:
+  ps5upload-data:
+```
+
+Change `192.168.1.0/24` to your own network: if the NAS is `192.168.31.5`, write
+`192.168.31.0/24`. Then create a project from this file in your NAS's Docker app (on QNAP:
+**Container Station → Applications → Create**), or run `docker compose up -d` in the folder over
+SSH.
+
+**2. Folder permissions.** PS5Upload must be able to read the folder with your packages and to
+write to `/data`, where it keeps the key it pairs with.
+- Without a `user:` line it runs as user 65532. The `ps5upload-data` volume above fits that, and
+  your package folder must be readable for everyone.
+- Or set `user:` to the owner of your package folder: `ls -ln` in that folder shows both numbers.
+  Decide before the first start. If you change it later, `/data` still belongs to the old user:
+  the page then says that PS5Upload can't write to its data folder, and pairing fails. Run this
+  once, with your own two numbers, and restart the container:
+
+```sh
+docker run --rm --user 0 --volumes-from ps5upload alpine chown -R 1000:1000 /data/.ps5upload
+```
+
+**3. Open the page.** In a browser on the same network: `http://<the NAS's address>:19113/`. Add
+your PS5 under **Connection** and press **Send helper**.
+
+**4. Update.** In the folder with the compose file, run `docker compose pull && docker compose up -d`,
+or let your NAS's Docker app pull the newest image and create the container again. The volume
+keeps your settings. Then press **Send helper** again, so the PS5 gets the new helper too.
+
+**There is no password.** Whoever can open the page can install, delete and read files on your
+PS5. Keep it on your home network: no port forwarding on the router, and no public address through
+the NAS maker's remote access.
+
+**Q: 如何在 NAS（飞牛 fnOS、群晖、威联通、Unraid、极空间、绿联）上运行 PS5Upload？**
+用 Docker 和一个 compose 文件。只要 NAS 能运行 Docker 容器（64 位 Intel、AMD 或 ARM 处理器），一般都可以。
+
+**1. compose 文件。** 在 NAS 上新建一个文件夹，在里面创建 `compose.yaml`：
+
+```yaml
+services:
+  ps5upload:
+    image: ghcr.io/phantomptr/ps5upload-engine-webui:latest
+    container_name: ps5upload
+    restart: unless-stopped
+    network_mode: host
+    # user: "1000:1000"                    # 可选，见第 2 步
+    environment:
+      PS5UPLOAD_ALLOW_IP: "192.168.1.0/24" # 你的家庭网络
+      PS5UPLOAD_BROWSE_ROOTS: "/pkgs"
+    volumes:
+      - ps5upload-data:/data
+      - ./ps5:/pkgs:ro                     # 存放安装包和游戏的文件夹
+
+volumes:
+  ps5upload-data:
+```
+
+把 `192.168.1.0/24` 改成你自己的网段：如果 NAS 的地址是 `192.168.31.5`，就写 `192.168.31.0/24`。
+然后在 NAS 的 Docker 应用里用这个文件创建项目（威联通：**Container Station → Applications → Create**），
+或者通过 SSH 在该文件夹中运行 `docker compose up -d`。
+
+**2. 文件夹权限。** PS5Upload 需要能读取存放安装包的文件夹，并能写入 `/data`，配对用的密钥就保存在那里。
+- 不写 `user:` 时，它以用户 65532 运行。上面的 `ps5upload-data` 卷可以直接使用，但安装包文件夹必须允许所有用户读取。
+- 也可以把 `user:` 设为安装包文件夹的所有者：在该文件夹中运行 `ls -ln` 可以看到这两个数字。请在第一次启动之前决定。
+  如果以后再改，`/data` 仍属于原来的用户：页面会提示 PS5Upload 无法写入数据文件夹，配对也会失败。
+  这时运行一次下面的命令（换成你自己的两个数字），然后重启容器：
+
+```sh
+docker run --rm --user 0 --volumes-from ps5upload alpine chown -R 1000:1000 /data/.ps5upload
+```
+
+**3. 打开页面。** 在同一网络的浏览器中打开 `http://<NAS 的地址>:19113/`。在**连接**页面添加 PS5，然后点击**发送助手**。
+
+**4. 更新。** 在 compose 文件所在的文件夹运行 `docker compose pull && docker compose up -d`，
+或者在 NAS 的 Docker 应用里拉取最新镜像并重新创建容器。设置保存在卷里，不会丢失。
+更新后请再发送一次助手，这样 PS5 上的助手也会更新。
+
+**没有密码。** 能打开这个页面的人，都可以在你的 PS5 上安装、删除和读取文件。请只在家庭网络中使用：
+不要在路由器上做端口转发，也不要通过 NAS 厂商的远程访问功能把它公开到互联网。
+
 **Q: Docker says "Read-only file system" (os error 30) when I make a package or image.**
 The package is written into the Output folder, or next to the source when that is chosen, and
 that folder is mounted into the container read-only. Folder permissions on the host don't change
@@ -989,6 +1101,9 @@ same PS5 instead (that account must have a save of the game; its current save is
 first).
 
 **Q: Restoring saves after a factory reset**
+When you first connect after a reset, the app says **A different PS5 answered at this address**: the
+PS5 has a new key. Press **Forget the old one and pair this one**.
+
 After a reset you sign in as a new user with a new account, so your old backups belong to a user
 the PS5 no longer has. Before restoring, sign in on the PS5, start any PS5 game once and save, then
 close it. Plug in the USB drive with your backups, open **Save Data** and press **Restore from a
@@ -1068,7 +1183,7 @@ The PS5's own page (Minion › Saves) lists the games kept in step for that user
 stands; changes are made in the app.
 
 **Q: How do I make room for a big game?**
-Open Clean up and press Make room, or follow "Plan space" when an install says there isn't enough
+Open Clean Up and press Make room, or follow "Plan space" when an install says there isn't enough
 room. Enter the size and pick the drive. The plan only suggests safe steps: removing leftovers,
 moving games to another PS5 drive, and uninstalling games your Collection on this computer has a
 copy of. It never deletes a game you have no copy of and never moves games to the computer.
@@ -1241,6 +1356,21 @@ nothing is copied to the console first (no package plus installed game taking ro
 computer on and connected until it finishes. The PS5 must be able to reach your computer; if it
 cannot, see "Stream & install fails before the PS5 downloads anything", or use **Upload & install**.
 
+**Q: Can I install a package that is on one PS5 on another PS5?**
+Yes. In **Files**, open the menu of the `.pkg` (right-click, or **⋮** on a phone), choose **Install
+on another console…** and pick the PS5. It starts at once: that PS5 reads the package from the first
+one while it installs, so nothing is copied first and the original stays where it is. A package in
+parts installs from its first part. Things to know:
+
+- The package goes from one PS5 through this computer to the other, so leave both PS5s and this
+  computer on until it is done. The speed depends on both connections; use a cable if you can.
+- The PS5 that installs has to reach this computer, as with **Stream & install**.
+- If the PS5 with the package goes to rest mode or drops off the network, the install waits up to
+  5 minutes for it, then stops and says so. If the package changes meanwhile, the install stops too.
+- To have the file itself on the other PS5, use **Send to another console…** instead.
+
+This hasn't been tried on real PS5s yet.
+
 **Q: Can I manage several PS5s at the same time?**
 Yes. Add each console from **Connection** or the **+** on the console tab strip. Each console has
 its own tab, status dot, upload queue and installs, which run independently and in parallel;
@@ -1250,8 +1380,11 @@ so overlapping work (a temperature read during an install) cannot crash the help
 **Q: Can I pin the screens I use most?**
 Yes. Hover a screen in the sidebar and press the pin, use the pin on its row in **More**, or
 "Pin …" in the command palette (Cmd/Ctrl + K). Pinned screens appear in a **Pinned** group near
-the top, in the order you pinned them; drag them in the sidebar, or use **Edit** in More, to
-reorder. Up to 12. Nothing changes until you pin something.
+the top, in the order you pinned them. To change the order, press **Edit** beside **Pinned** (in the
+sidebar or in More) and use the arrows; dragging them in the sidebar works too, except in the
+Windows app. Up to 12. Nothing changes
+until you pin something. What you don't use can be hidden with the eye beside it, **Play** and
+**Rooms** too; hidden screens stay in **More**.
 
 ---
 
@@ -1595,6 +1728,54 @@ WEBKIT_DISABLE_DMABUF_RENDERER=0 ps5upload-desktop      # .deb / .rpm
 ```
 
 ---
+
+## Build it yourself
+
+**Q: Can I build PS5Upload myself instead of downloading it?**
+Yes, on Windows, macOS and Linux. All of the source is public, and nothing in our downloads is needed to
+build it. The commands for each system are in the README:
+[Build it yourself](https://github.com/phantomptr/ps5upload#build-it-yourself). In short:
+
+1. **Get the source** with `git clone --recurse-submodules https://github.com/phantomptr/ps5upload.git`,
+   then `git checkout v<version>` for a released version. On a fresh Ubuntu or Debian, first run
+   `sudo apt-get update && sudo apt-get install -y git make curl`; on Windows install Git
+   (`winget install Git.Git`) and work in a Git Bash window.
+2. **Install the tools** once: `make install-macos` on a Mac, `make install-ubuntu` on Ubuntu, Debian or
+   WSL2. On Windows, in a PowerShell opened as administrator, run
+   `Set-ExecutionPolicy -Scope Process Bypass -Force` and then `.\scripts\install-windows.ps1`. The
+   scripts are short text files: read them before you run them.
+3. **Open a new terminal window** in the same folder, so that the tools just installed are found, and
+   **tell it where the PS5 SDK is**: `export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"`.
+4. **Build**: `make dist-win`, `make dist-mac` (`make dist-mac-x64` for an Intel Mac) or
+   `make dist-linux`. The finished app is under `client/src-tauri/target/`, in `release/bundle`
+   (on Windows the installer, in `bundle/nsis`).
+
+The first build downloads a few gigabytes and takes a while; later ones are much faster.
+
+**Q: The build stops with an error. What now?**
+
+- **"SDK files not found"**: step 3 is missing in this terminal window, or the SDK is somewhere else.
+- **"rustc is not installed", or `cargo` or `node` isn't found**: open a new terminal window after
+  step 2, then do step 3 again there.
+- **It stops in the PS5 helper on Windows**: we build the helper on Linux and have not tried it on
+  Windows itself. Build it in WSL2 (`make payload` in the same folder), then run `make dist-win` again.
+- **`make` isn't found (Windows)**: run `winget install ezwinports.make`, open a new Git Bash window and
+  try again.
+- **A folder under `third_party` is empty**: run `git submodule update --init --recursive`.
+- **A library is missing (Linux)**: run `make install-ubuntu` again. On another distribution, install the
+  packages it names under your system's names for them.
+- Something else: open an issue with your system and the last 30 lines of the output.
+
+**Q: Is the app I built the same as yours?**
+It is built from the same source, but the files aren't byte for byte the same: ours are packed on GitHub's
+computers, and the Mac app is signed. An app you built can still update itself to our releases; turn that
+off under **Settings → Updates** if you only want your own.
+
+**Q: How do I know that a download was really built from this source?**
+Every release file has a signed record of how it was made. With the
+[GitHub CLI](https://cli.github.com), `gh attestation verify <file> -R phantomptr/ps5upload` shows that it
+was built by this repository's release workflow and not changed since. The workflow is public too:
+[publish.yml](https://github.com/phantomptr/ps5upload/blob/main/.github/workflows/publish.yml).
 
 ## Android
 
@@ -2979,9 +3160,31 @@ list before you start.
   others in the same folder.
 - A **password** is asked for when a RAR needs one. Password-protected ZIP and 7z files are not
   supported.
+  - To not type it every time, open **Saved archive passwords** in the same card and add the
+    passwords you use, or tick **Remember this password** when you are asked for one. PS5Upload
+    then tries them by itself, for archives from links, archives you choose and RAR uploads, and
+    asks only when none fits. Up to 50 are kept, sealed, on the computer PS5Upload runs on; they
+    never go to the PS5, and the list shows only how long each one is and its last character.
+    **Remove** takes one out.
+  - An old RAR (RAR 4) whose file names can be read without the password can only tell a wrong
+    password by unpacking a file. PS5Upload checks with a small file of the archive; when it has
+    only large ones, it asks you instead of trying the saved passwords.
 - If the archive is **behind download links**, open "The archive is behind download links" in
-  the same card and paste the link, or one link per part. The files are downloaded to this
-  computer first (`Downloads/ps5upload`), which needs room for all of them.
+  the same card and paste the links, one per line: to an archive, to every part of a split one, or
+  to packages. The files are downloaded to the computer PS5Upload runs on (`Downloads/ps5upload`),
+  which needs room for all of them, then unpacked and installed. You can close the page meanwhile,
+  and the PS5 can be off: PS5Upload waits for it. To pick the packages yourself, untick **Then
+  unpack and install everything**, and press **Choose packages…** when the files are there. The
+  downloaded files stay on the computer; delete them when you are done.
+  - The game is installed before its updates and DLC, whatever the order of the links, and a game
+    that comes in several files (`Game_0.pkg`, `Game_1.pkg`, …, or `Game.pkg`, `Game.pkg.0`, …,
+    or `Game.pkg.001`, `Game.pkg.002`, …) is installed as one package. The same holds for an
+    archive you choose yourself.
+  - **Cancel** keeps what has arrived of an unfinished file, so **Retry** goes on from there;
+    **Clear** removes it.
+  - Archives are unpacked to the drive you chose in **Volumes** (**Store package copies here**)
+    while it is connected, otherwise to the PS5's internal storage. Packages that are only stored
+    in a ZIP or RAR (not compressed) are installed from the archive and need neither.
 
 Every install runs through ps5upload's own on-console installer (port `:9115`). The app sends it
 when it is not already running, alongside the helper, so the connection does not drop. An install
@@ -3438,15 +3641,18 @@ not tried on a real PS5 yet.
 2. Press **Restore to this PS5…**, or **Restore to another PS5…** and pick the PS5.
 3. Pick the user who gets the save, and confirm. The game must be closed on that PS5.
 
-What happens: the PS5 first tries to open the backup. If it can't, it stops there and your saves are
-not touched. Then the save there now is backed up, and the one from the backup becomes that user's.
+What happens: the PS5 first tries to open the backup. If it can't, PS5Upload uses the copy for other
+PS5s that is kept with it, if there is one (see the next question). Without one it stops there and
+your saves are not touched. Then the save there now is backed up, and the one from the backup becomes that user's.
 If a step fails, the save there before is put back. A user with no save of this game gets one, if
 they have saved any PS5 game on that PS5 before.
 
 Good to know:
 
-- **Different firmware:** we don't know if it works. A backup may not open on a PS5 with another
-  firmware, or it opens and the game still doesn't accept the save. If the game says the save is
+- **Different firmware:** we don't know if it works. What we measured is a save made on one PS5
+  opening on another when both ran firmware 13.60. A backup may not open on a PS5 with another
+  firmware; then only its copy for other PS5s is left to try, and that hasn't been tried on a real
+  PS5 either. Or it opens and the game still doesn't accept the save. If the game says the save is
   corrupted, close it and restore the backup made just before (**Restore…**, "Before a shared save"
   or "Before a copy").
 - **The game** must have the same title ID (PPSA number) on both PS5s.
@@ -3456,6 +3662,60 @@ Good to know:
   want to play on they're listed as from a user who isn't on this PS5. **Restore** makes the save the
   user's there as well: the save there now is backed up first, and put back if the backup can't be
   opened.
+
+**Q: Will my save backup still help when the PS5 it is from is reset or gone?**
+
+It may. A backup holds the save the way the PS5 keeps it, sealed, and only a PS5 can open that. What
+we measured: a sealed save made on one PS5 opened on another when both ran firmware 13.60. Between
+two different firmwares nobody has tried. So backups you start yourself (**Back up now**, **Save to
+USB**, and **Backup & Restore**) also keep a copy for other PS5s: the save's own files, in a second
+`.zip` ending in `_decrypted.zip`. It is made on the PS5 the save is on, so it can't be added after
+that PS5 is reset. The copy is new, and putting one into a save has not been tried on a real PS5
+yet.
+
+- **Restoring** uses the sealed backup first. If the PS5 can't open it, the copy is used by itself.
+  It can only go into a save of the same game that the user already has: start the game once as
+  that user, save, close it, then restore. The save there is backed up first and put back if
+  anything fails.
+- **Games that give every save a name of its own** can't take the copy: the user on the other PS5
+  never has a save of the same name for the files to go into. For such a game only the sealed
+  backup is left, on a PS5 that can open it.
+- **No copy is made** of PS4 saves, while the game runs, or if the PS5 can't open the save. The
+  backup is made all the same, and the app says that the copy is missing.
+- **Automatic backups** make one only if you turned on **Also save a decrypted copy of each backup**
+  (with the folder layout **By user**).
+- **With an older helper on the PS5** no copy is made, by a backup you start or an automatic one:
+  that helper writes a save back when it reads one. The app says so. Send the helper again, then
+  back up again.
+- **The copy is not locked to your PS5 or account**, so don't share it. To make none, switch off
+  **Backups you start yourself also keep a copy for other PS5s** in **Save Data › Backup
+  settings**.
+
+**Before you reset the PS5**, open **Backup & Restore › Back up** and press **Check the saves**. It
+lists saves with no backup found outside the PS5, saves whose last backup may be older than the
+save, and saves with no copy for other PS5s. It looks in your backup folders, on the network share,
+on the USB drives you save to, and in the folder you last chose there.
+
+- **The M.2 drive is not counted.** A reset can erase it too, and Sony's advice is to take it out
+  first. Keep a backup on a USB drive or on this computer as well.
+- **A USB drive that isn't plugged in** is named as a place that couldn't be looked at.
+- **Backups anywhere else are not counted**, such as one made with **Back up to a .zip on this
+  computer** into another folder.
+- **Older backups are compared by their time.** A backup made with this version notes what the save
+  was, so the check knows whether the save changed since. For an older backup it compares times
+  and lists the save again when it can't be sure: back it up once more.
+
+**Save files that are in no backup** (names starting with `sdimg_`, copied by hand for example): in
+**Save Data**, press **Restore from a USB backup…**, then **Look on the drive** or **Look on this
+computer…**. The game is shown if a folder is named after its ID (such as `PPSA01234`); otherwise
+you say which game it is. The PS5 opens them first, away from your saves. If it can't, nothing
+changes. If the files say they are from another game than the one you picked, the app names that
+game and changes nothing. Such files have no copy for other PS5s. PS4 saves can't be restored this
+way.
+
+Each backup also notes the game, the firmware of the PS5, the user, the app version, and the save's
+time and size when it was made, in a small text file beside it that ends in `.about.json`. An older
+backup has neither, and works as before.
 
 **Q: Where does an Android save backup go?**
 
@@ -3486,12 +3746,30 @@ transfers, package temp copies older than an hour and old speed-test files, and 
 before deleting anything.
 
 **Q: How do I get space back on the PS5?**
-Open **Clean up** (in the sidebar; also in PS5Upload Minion on the console). It finds what takes
+Open **Clean Up** (in the sidebar; also in PS5Upload Minion on the console). It finds what takes
 space for no reason: updates of games that are gone, leftover `.pkg` files on any drive (your
 package library is skipped), ps5upload's own temp files, download files of removed games and
 leftovers of removed games. Updates of games you still have are listed too, unticked, with a
 warning that the game goes back to its base version. You see sizes and a total first, nothing
 is removed without a confirm, and saves are never touched.
+
+**Q: How much room does each game really take, and can I remove only a part of it?**
+Open **Clean Up** and press **Show games by size**. Every installed game is listed, largest first,
+with the size of each part: the game, its update, its add-ons, the saves of all users, and its
+screenshots and clips. A game that runs from a folder shows **Size not known** until you press
+**Measure size**. "At least" before a size means that the PS5 could not read everything.
+
+Tick the parts that should go; nothing is ticked beforehand. PS5Upload shows what it would remove and
+asks first. Each part then says whether it is gone or why it stayed, with **Try again**. Nothing is
+removed while the game runs or while an upload, install or backup is under way.
+
+**Saves are never deleted by PS5Upload.** Delete them on the PS5, in **Settings › Saved Data and
+Game/App Settings**, and make a backup in **Save Data** first. When you remove a game, its saves stay,
+and its screenshots and clips stay too unless you tick them. Saves and captures of games that aren't
+installed are listed at the end: keep them if you may play the game again.
+
+A part without a tick box says where it can be removed instead: on the game's page, or in the PS5's
+**Settings › Storage**.
 
 ---
 
@@ -3635,6 +3913,40 @@ user on the console. For a game the PS5 keeps no total for,
 it adds up every session the PS5's log still has. Before 13.1.0 only the newest session was
 read, so a game played for days could show a few hours (#1072); send the helper again after
 updating.
+
+**Q: How does the play time card count "my year"?**
+**Activity & Logs › Stats** shows your play time as a card you can save as a picture: all time, or
+one year. All time is the total the PS5 keeps for each game. That total does not say when you
+played, so a year is counted from one of two other things, whichever knows more of that year. The
+two are never added.
+
+* **The PS5's own log of game sessions.** The PS5 notes every finished session: the game, when it
+  ended, how long it was on screen, and which of its users were in it. From 14.0.21 PS5Upload reads
+  that log each time it reads the play time, and keeps the sessions on your computer, so they stay
+  when the PS5 drops them later. How far back the log reaches differs from PS5 to PS5. Send the
+  helper to the PS5 again after updating: an older helper cannot read the log.
+* **The totals, noted from day to day.** Each time PS5Upload reads the play time it notes every
+  game's total for that day. This begins on the day PS5Upload first read your PS5's play time.
+
+If what is known does not reach back to 1 January, the card says since when it counts, for example
+"since Sep 11, 2026". "With gaps" means the PS5 had already dropped some sessions before PS5Upload
+could read them (the app was not opened for a long time, for example), so some play after that day
+may be missing. Nothing is estimated. A session counts for the year in which it ended.
+
+When the sessions name more than one user of the PS5, a list above the card lets you pick **All
+users** or one of them. A session that two users played together counts for both. The saved
+picture never names a user.
+
+The sessions stay in PS5Upload's own data folder on your computer, for three years. Nothing is sent
+anywhere. A bug report only carries numbers about them (how many sessions, games and users, and the
+first and the last day): no game, no user and no list.
+
+A PS5 tells its ID only while **Remote Play** is turned on in its settings. Without the ID
+PS5Upload cannot tell two PS5s apart, so it keeps nothing of that PS5: the card then counts a year
+from what the PS5's log holds at that moment.
+
+Reading the PS5's session log has not been tried on a real PS5 yet. If your year stays empty with
+the current helper, a bug report shows us what your PS5's log looks like.
 
 **Q: What is the Cheats screen?**
 It applies memory patches to a **running** game. A watcher polls every few seconds for a game
@@ -4925,7 +5237,7 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Cheats** for the running game, including **Find cheats** to download them to the console.
 - **System**, with three views. **Fan**: temperatures, fan speed and the fan target.
   **Processes**: what runs now; stop a game or a payload (system processes cannot be stopped).
-  **Clean up**: get space back from updates of removed games, leftover packages, temp files and
+  **Clean Up**: get space back from updates of removed games, leftover packages, temp files and
   leftovers of removed games (the same as the desktop's Clean Up screen).
 - **Settings**: theme, language, full screen, the tips, the USB Ethernet adapter, Thanks &
   Support, and the switches below.
@@ -5195,6 +5507,103 @@ from a share straight to the PS5, or install a package from it, without copying 
 computer first. The Collection can also scan a saved server in place. Its **Servers on the PS5**
 card manages the SMB shares and FTP, FTPS and WebDAV servers PS5Upload Minion uses on the console
 (see "PS5Upload Minion").
+
+**Q: Can I use Google Drive, OneDrive or Baidu Netdisk as a source?**
+Yes, to read from: add the drive under **Shared Folders** and pick files from it as from a NAS.
+PS5Upload never writes, renames or deletes anything there. It uses each service's official interface
+and a key that belongs to you, so you make a small "app" of your own at the service once. It has only
+been tested with stand-ins, not with real accounts yet: tell us if a step looks different.
+
+If a cloud drive doesn't work, make a bug report right after it (**Bug Report › Create report**): it
+says which step failed and what the service answered. What it holds about the drive has no password,
+nothing of your sign-in, and no names of your files, folders or account. Like every report, it can
+name the files you copied.
+
+*Google Drive*
+1. Open <https://console.cloud.google.com/auth/overview/personal> (Personal mode: only for your own
+   Google account, no review, no warning page).
+2. Choose **Desktop app**, accept the terms, **Continue**, and copy the client ID and client secret.
+   The secret is shown only once.
+3. Turn on the **Google Drive API** for that project:
+   <https://console.cloud.google.com/apis/library/drive.googleapis.com>
+4. Enter both in PS5Upload and sign in. If the engine runs on another computer or in Docker, the
+   browser ends on a page that can't be opened: copy that page's address and paste it.
+
+An older kind of project ("External", in testing) works too, but Google ends its sign-in after 7
+days. Google Docs, Sheets and the like have no file to download and aren't shown. For a folder
+somebody shared with you, make a shortcut to it in My Drive.
+
+Signing out of Google Drive, or removing it, also ends the sign-in everywhere else a key of the same
+Google project is used with the same Google account, for example in PS5Upload on another computer or
+NAS: sign in again there.
+
+*OneDrive*
+1. You need a Microsoft Azure account with an active subscription (it can be a free one).
+2. In <https://entra.microsoft.com> open **App registrations**, **New registration**, and choose **Any
+   Entra ID Tenant + Personal Microsoft accounts**.
+3. Under **Authentication** set **Allow public client flows** to **Yes**.
+4. Copy the **Application (client) ID** into PS5Upload, and type the code it shows on Microsoft's
+   page. There is no secret.
+
+Folders that others shared with you and OneNote notebooks aren't shown.
+
+*Baidu Netdisk*
+1. Baidu wants a check of your real name (with an ID number) before you can make an app:
+   <https://pan.baidu.com/union>
+2. Create an app of the type software, for **personal use** (个人使用). It can be used at once, by up to
+   10 people.
+3. Copy its **AppKey** and **SecretKey** into PS5Upload, and the app's name exactly as you typed it.
+4. Scan the QR code, or type the code on Baidu's page, and leave the permission for your drive
+   (网盘) ticked there: without it Baidu refuses every request.
+
+PS5Upload sees only the app's own folder, 我的应用数据/<app name>: move your files there. How fast Baidu
+sends them depends on your membership. Baidu names a limit of 10 requests an hour for apps it has not
+reviewed, and doesn't say whether that includes personal use. So PS5Upload keeps a folder's list for
+10 minutes (refresh it to see new files) and asks for the addresses of 100 files at once. Signing in,
+opening a folder and installing a package from it takes three or four requests, however big the package
+is. When the limit is reached, it says so and doesn't try again by itself.
+
+Your sign-in at Baidu always travels encrypted. The file itself comes from one of Baidu's file
+servers, and Baidu may send it from there unencrypted, as it used to: PS5Upload accepts that from
+Baidu's own servers only, never from another service. Baidu says that signing in again with the same
+app ends the sign-in before: with one key on two computers, the one that signed in last stays
+signed in.
+
+**Signing out** and removing the connection delete the sign-in from PS5Upload. Google is told as well,
+unless another Google Drive connection in this PS5Upload is still signed in with the same key: that
+one would be signed out too. For the others, also remove the app in your account: at Microsoft under
+<https://account.live.com/consent/Manage>, in the Baidu Netdisk app under **设置 › 账号管理 › 授权管理**.
+
+**Q: What about Dropbox, iCloud, Nextcloud and other cloud storage?**
+Dropbox isn't offered yet: it wants one registered app for all of PS5Upload. iCloud Drive has no
+official way to do this. Storage that offers WebDAV works: pick **Nextcloud** or **Other WebDAV server**
+under **Shared Folders › Add a place**.
+
+**Q: How do I use Quark, Aliyun Drive, 115, 123, Xunlei or Baidu without a key of my own?**
+Through OpenList or AList: a small program that signs in to these drives and shows them as a WebDAV
+server. It isn't ours, and your sign-in is kept by it, not by PS5Upload.
+
+1. Install it on a computer or NAS in your network, following its own guide, and add your drive there.
+2. In its user settings, let your user read over WebDAV, and note the user name and password.
+3. In PS5Upload: **Shared Folders › Add a place › OpenList / AList**. Enter the address of that computer
+   (the port 5244 and the folder `/dav` are filled in), the user name and the password, and press
+   **Connect**.
+4. Pick files from it wherever you browse, with the ▾ next to **Browse**.
+
+For large Baidu files PS5Upload uses the name (User-Agent) Baidu asks for by itself. Speed and limits are
+those of your drive and membership. Tested with a stand-in, not with a real account.
+
+**Q: 怎样使用夸克、阿里云盘、115、123云盘、迅雷，或者不申请密钥使用百度网盘？**
+可以通过 OpenList 或 AList：它是一个小程序，登录这些网盘，并把它们显示为 WebDAV 服务器。它不是我们的
+程序，网盘登录信息保存在它那里，不在 PS5Upload 里。
+
+1. 按照它自己的说明，安装在局域网里的电脑或 NAS 上，并在里面添加你的网盘。
+2. 在它的用户设置里允许该用户通过 WebDAV 读取，记下用户名和密码。
+3. 在 PS5Upload 里打开 **共享文件夹**，添加一个来源，选择 **OpenList / AList**。填写那台电脑的地址（端口 5244 和
+   文件夹 `/dav` 已自动填好）、用户名和密码，然后连接。
+4. 之后在任何可以浏览文件的地方，点 **浏览** 旁边的 ▾ 就能选择它。
+
+下载百度网盘的大文件时，PS5Upload 会自动使用百度要求的 User-Agent。速度和限制取决于你的网盘和会员。
 
 **Q: My SFTP or FTP start folder says "No such file", or I can't leave my home folder.**
 Before 9.11, SFTP and FTP servers were browsed from the folder the server signs you in to: `/`
@@ -5671,6 +6080,15 @@ A single `.zip` with diagnostics only (never your games or app data):
   connected, its version), phone controllers and watch parties, Go live, Hush, the cheats engine,
   the USB Ethernet adapter, `ps5upload://` links (counts and states only, never chat, names or
   addresses), and how the last Remote Play start ended.
+- Your controllers (14.0.21), under `controllers` in `report.json`: each controller as this
+  device shows it (its name and model numbers, its buttons and sticks, what vibration it offers)
+  and the other devices connected to it, by model number. It also says how many vibration,
+  trigger-effect and light-bar signals the PS5 sent in your last Remote Play sessions, and where
+  each went. The Android app adds what the device itself says about its controls, vibrators and
+  sound outputs. Never a serial number or a Bluetooth address. With this, one report from a
+  device we don't own, like a PlayStation Portal, shows us how its controls work. Press a button
+  and move a stick on the controller before you make the report: an app only sees a controller
+  after that.
 - `timeline.txt`: what the app and the engine recorded in the time you picked, in order.
 - `logs/`: the app's and the engine's logs; the PS5 helper's log and the console's kernel log
   when a console was connected; crash reports (desktop app).

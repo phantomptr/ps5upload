@@ -5,12 +5,14 @@ import {
   NAV_ITEMS,
   HOME_NAV_ITEM,
   FIXED_NAV_ITEMS,
+  UNSECTIONED_NAV_ITEMS,
   sidebarGroups,
   navItemOffered,
   groupNavItems,
   filterNavItems,
   cleanPinned,
   cleanHidden,
+  storedHidden,
   NAV_MOVED,
   navMoved,
   pinnedNavItems,
@@ -72,7 +74,9 @@ describe("the sidebar's sections", () => {
     expect(paths(groups)).not.toContain(HOME_NAV_ITEM.to);
     expect(paths(groups)).not.toContain("/bug-report");
     expect(paths(groups)).not.toContain("/play");
-    expect(FIXED_NAV_ITEMS.map((i) => i.to)).toEqual(["/home", "/play", "/rooms", "/bug-report", "/thanks"]);
+    expect(UNSECTIONED_NAV_ITEMS.map((i) => i.to)).toEqual(["/home", "/play", "/rooms", "/bug-report", "/thanks"]);
+    // Play and Rooms can be hidden (#1431); these can't.
+    expect(FIXED_NAV_ITEMS.map((i) => i.to)).toEqual(["/home", "/bug-report", "/thanks"]);
   });
 
   it("leaves hidden screens out", () => {
@@ -347,6 +351,17 @@ describe("pinned screens", () => {
     // capping here would drop a pin the user still has.
     expect(cleanPinned(NAV_ITEMS.map((i) => i.to))).toHaveLength(NAV_ITEMS.length);
     expect(MAX_PINNED).toBe(12);
+  });
+
+  it("keeps Play and Rooms among the pins and the hidden (#1431)", () => {
+    expect(cleanPinned(["/files", "/rooms", "/play"])).toEqual(["/files", "/rooms", "/play"]);
+    expect(pinnedNavItems(["/files", "/rooms"], false, false).map((i) => i.to)).toEqual(["/files", "/rooms"]);
+  });
+
+  it("counts a Play or Rooms hidden from this version on, not one saved before it", () => {
+    expect(cleanHidden(["/cheats", "/play", "/rooms"])).toEqual(["/cheats"]);
+    expect(storedHidden(["/cheats", "/play", "/rooms"])).toEqual(["/cheats", "/play#hidden", "/rooms#hidden"]);
+    expect(cleanHidden(storedHidden(["/cheats", "/play", "/rooms"]))).toEqual(["/cheats", "/play", "/rooms"]);
   });
 
   it("resolves pins in pin order, ignoring hidden, but not beta or platform rules", () => {

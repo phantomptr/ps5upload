@@ -18,9 +18,10 @@
  *   (#1001); the same rules hold, and a copy that cannot have that thread goes on without it.
  * - A source that can have several reads in flight at once (read_window: a share whose server
  *   takes large multi-credit reads) has every file longer than one of its blocks read that way
- *   (#1017): a second thread keeps up to COPY_WIN_BLOCKS block-sized reads going, takes their
- *   answers in any order, and this thread writes them front to back. COPY_WIN_BLOCKS blocks are
- *   all the memory it holds. A copy that cannot have the thread or the memory goes on as above. */
+ *   (#1017): a second thread keeps a runtime-size window of block-sized reads going, takes their
+ *   answers in any order, and this thread writes them front to back. The window defaults to
+ *   COPY_WIN_BLOCKS blocks and can be raised to COPY_WIN_MAX blocks, all the memory it holds.
+ *   A copy that cannot have the thread or the memory goes on as above. */
 #ifndef PS5UPLOAD_SMBD_COPY_H
 #define PS5UPLOAD_SMBD_COPY_H
 
@@ -34,7 +35,14 @@
 #define COPY_PIPE_AFTER 4u  /* a file is piped once this many chunks of it are copied */
 #define COPY_READER_STACK (512u * 1024u)
 #define COPY_DIR_ENTRIES_MAX 100000u /* one folder's entries, read before it is copied */
-#define COPY_WIN_BLOCKS 8u  /* a windowed file's ring: reads in flight and blocks waiting to be written */
+#define COPY_WIN_BLOCKS 8u  /* default windowed file's ring: reads in flight and blocks waiting to be written */
+#define COPY_WIN_MAX 16u    /* largest runtime window; each block is at most COPY_CHUNK_MAX (64 MiB total) */
+
+/* 0 selects the default window; a nonzero request is clamped to 1..COPY_WIN_MAX. */
+static inline unsigned copy_window_slots(unsigned requested) {
+    if (!requested) return COPY_WIN_BLOCKS;
+    return requested > COPY_WIN_MAX ? COPY_WIN_MAX : requested;
+}
 
 typedef enum { XK_FILE = 1, XK_DIR = 2, XK_OTHER = 3 } xkind_t;
 
@@ -134,6 +142,9 @@ typedef struct {
     int no_pipe;
     /* Never several reads in flight (read_window): a second thread reads one chunk at a time. */
     int no_window;
+    /* Window ring slots: 0 = COPY_WIN_BLOCKS (8), otherwise clamped to 1..COPY_WIN_MAX (16).
+     * WebDAV downloads set the selected connection count; other copies keep the default. */
+    unsigned window_blocks;
     /* Called first on the reader thread a big file gets (to name it); NULL = nothing. */
     void (*thread_start)(void);
 } copy_opts_t;

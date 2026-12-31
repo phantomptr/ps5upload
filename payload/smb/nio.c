@@ -13,9 +13,12 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bearssl.h"
+#include "dl_roots.h"
+#include "net_scope.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -122,12 +125,63 @@ static const br_x509_class PIN_VTABLE = {
     sizeof(pin_x509), px_start_chain, px_start_cert, px_append, px_end_cert, px_end_chain, px_get_pkey,
 };
 
+/* Public verification and leaf capture in one pass. The minimal engine validates the
+ * chain, name and dates; px only retains the diagnostic view of what was shown. Keeping
+ * both callbacks separate means a redirect never silently turns into trust-on-first-use. */
+typedef struct {
+    const br_x509_class *vtable;
+    br_x509_minimal_context xm;
+    pin_x509 px;
+} public_x509;
+
+static void pub_start_chain(const br_x509_class **ctx, const char *server_name) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.start_chain((const br_x509_class **)(void *)&p->xm, server_name);
+    px_start_chain((const br_x509_class **)&p->px.vtable, server_name);
+}
+
+static void pub_start_cert(const br_x509_class **ctx, uint32_t length) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.start_cert((const br_x509_class **)(void *)&p->xm, length);
+    px_start_cert((const br_x509_class **)&p->px.vtable, length);
+}
+
+static void pub_append(const br_x509_class **ctx, const unsigned char *buf, size_t len) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.append((const br_x509_class **)(void *)&p->xm, buf, len);
+    px_append((const br_x509_class **)&p->px.vtable, buf, len);
+}
+
+static void pub_end_cert(const br_x509_class **ctx) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    br_x509_minimal_vtable.end_cert((const br_x509_class **)(void *)&p->xm);
+    px_end_cert((const br_x509_class **)&p->px.vtable);
+}
+
+static unsigned pub_end_chain(const br_x509_class **ctx) {
+    public_x509 *p = (public_x509 *)(void *)ctx;
+    unsigned rc = br_x509_minimal_vtable.end_chain((const br_x509_class **)(void *)&p->xm);
+    (void)px_end_chain((const br_x509_class **)&p->px.vtable);
+    return rc;
+}
+
+static const br_x509_pkey *pub_get_pkey(const br_x509_class *const *ctx, unsigned *usages) {
+    public_x509 *p = (public_x509 *)(uintptr_t)ctx;
+    return br_x509_minimal_vtable.get_pkey((const br_x509_class *const *)&p->xm, usages);
+}
+
+static const br_x509_class PUBLIC_VTABLE = {
+    sizeof(public_x509), pub_start_chain, pub_start_cert, pub_append, pub_end_cert,
+    pub_end_chain, pub_get_pkey,
+};
+
 /* ---- the connection ---- */
 
 typedef struct {
     br_ssl_client_context sc;
     br_x509_minimal_context xm; /* br_ssl_client_init_full wants one; replaced by the pin engine */
     pin_x509 px;
+    public_x509 public_x509;
     br_sslio_context ioc;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
 } tls_t;
@@ -139,8 +193,14 @@ struct nio {
     int err;      /* the xerr_t that ended the last low-level read or write */
     int eof;      /* the peer closed TCP */
     int resumed;
+    int tls_err;  /* BearSSL engine error for diagnostics (BR_ERR_OK when none) */
+    int home;     /* connected to an address at home (net_scope_home) */
     tls_t *tls;
 };
+
+#ifdef NIO_SELFTEST
+int (*nio_selftest_stand_in)(uint16_t port, net_addr_t *as, int *own);
+#endif
 
 static long long now_ms(void) {
     struct timeval tv;
@@ -242,35 +302,146 @@ static int connect_addr(nio_t *c, const struct sockaddr *sa, socklen_t sl) {
     return soerr == ETIMEDOUT ? XE_TIMEOUT : XE_UNREACHABLE;
 }
 
-int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel) {
-    struct addrinfo hints, *res = NULL, *a;
-    char ps[8];
-    nio_t *c;
-    int rc = XE_UNREACHABLE, tries = 0;
-    *out = NULL;
-    c = calloc(1, sizeof *c);
-    if (!c) return XE_NOMEM;
-    c->fd = -1;
-    c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000;
-    c->cancel = cancel;
-    memset(&hints, 0, sizeof hints);
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICSERV;
-    snprintf(ps, sizeof ps, "%u", (unsigned)port);
-    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) {
-        free(c);
-        return XE_UNREACHABLE;
+/* ---- where a connection may be made to (net_scope.h) ---- */
+
+/* The IP address (and port, host order) in a socket address. 0, or -1 for another family. */
+static int addr_of(const struct sockaddr *sa, socklen_t sl, net_addr_t *out, uint16_t *port) {
+    memset(out, 0, sizeof *out);
+    if (sa->sa_family == AF_INET && sl >= (socklen_t)sizeof(struct sockaddr_in)) {
+        struct sockaddr_in in;
+        memcpy(&in, sa, sizeof in);
+        memcpy(out->a, &in.sin_addr, 4);
+        *port = ntohs(in.sin_port);
+        return 0;
     }
+    if (sa->sa_family == AF_INET6 && sl >= (socklen_t)sizeof(struct sockaddr_in6)) {
+        struct sockaddr_in6 in6;
+        memcpy(&in6, sa, sizeof in6);
+        out->v6 = 1;
+        memcpy(out->a, &in6.sin6_addr, 16);
+        *port = ntohs(in6.sin6_port);
+        return 0;
+    }
+    return -1;
+}
+
+int nio_self(const nio_t *c) {
+    struct sockaddr_storage here, there;
+    socklen_t hl = sizeof here, tl = sizeof there;
+    net_addr_t a, b;
+    uint16_t pa, pb;
+    if (c->fd < 0) return 0;
+    if (getsockname(c->fd, (struct sockaddr *)&here, &hl) != 0) return 0;
+    if (getpeername(c->fd, (struct sockaddr *)&there, &tl) != 0) return 0;
+    if (addr_of((const struct sockaddr *)&here, hl, &a, &pa) != 0) return 0;
+    if (addr_of((const struct sockaddr *)&there, tl, &b, &pb) != 0) return 0;
+    return net_addr_same(&a, &b);
+}
+
+/* Ends a connection that must not be used with a reset, not a FIN: to a program that reads until
+ * the end of its input (the console's ELF loader), a FIN says "that was all of it". */
+static void drop_reset(nio_t *c) {
+    struct linger lg;
+    lg.l_onoff = 1;
+    lg.l_linger = 0;
+    (void)setsockopt(c->fd, SOL_SOCKET, SO_LINGER, &lg, sizeof lg);
+    close(c->fd);
+    c->fd = -1;
+}
+
+/* The kind of address the rule turned away, for the log (nio_turned_t). */
+static unsigned not_kind(net_scope_t sc) {
+    switch (sc) {
+    case NET_SCOPE_LOOPBACK:
+        return NIO_NOT_LOOPBACK;
+    case NET_SCOPE_LINKLOCAL:
+        return NIO_NOT_LINKLOCAL;
+    case NET_SCOPE_UNSPEC:
+        return NIO_NOT_UNSPEC;
+    case NET_SCOPE_MULTICAST:
+        return NIO_NOT_MULTICAST;
+    case NET_SCOPE_PRIVATE:
+        return NIO_NOT_PRIVATE;
+    case NET_SCOPE_PUBLIC:
+        break;
+    }
+    return NIO_NOT_OWN; /* a public address is turned away only as this console's own */
+}
+
+/* Connects `c` to the first address of `res` that answers, trying at most four. An address `reach`
+ * does not allow is never tried, and is not one of the four; *turned (may be NULL) says how many
+ * those were and of which kinds. */
+static int connect_list(nio_t *c, const struct addrinfo *res, nio_reach_t reach, nio_turned_t *turned) {
+    const struct addrinfo *a;
+    int rc = XE_UNREACHABLE, tries = 0, no = 0;
+    unsigned why = 0;
+    int home = reach == NIO_TO_HOME;
     for (a = res; a && tries < 4; a = a->ai_next) {
-        if (a->ai_family != AF_INET && a->ai_family != AF_INET6) continue;
+        net_addr_t to;
+        net_scope_t sc = NET_SCOPE_PUBLIC;
+        uint16_t port = 0;
+        int known, stood = 0, stood_own = 0, own = 0;
+        if ((a->ai_family != AF_INET && a->ai_family != AF_INET6) || !a->ai_addr) continue;
+        known = addr_of(a->ai_addr, a->ai_addrlen, &to, &port) == 0;
+        if (known) {
+#ifdef NIO_SELFTEST
+            if (nio_selftest_stand_in && net_scope_of(&to) == NET_SCOPE_LOOPBACK)
+                stood = nio_selftest_stand_in(port, &to, &stood_own);
+#endif
+            sc = net_scope_of(&to);
+        }
+        /* an address that cannot be read cannot be judged: tried for the saved server only */
+        if (reach != NIO_TO_ANY && (!known || !net_hop_allowed(sc, 0, home))) {
+            no++;
+            why |= known ? not_kind(sc) : NIO_NOT_UNREAD;
+            continue;
+        }
         tries++;
         rc = connect_addr(c, a->ai_addr, a->ai_addrlen);
-        if (rc == 0 || rc == XE_CANCELLED) break;
+        if (rc == 0) {
+            /* Whether a public address is this console's own shows only now: both ends of the
+             * connection have it. Nothing has been sent yet. */
+            if (stood) own = stood_own;
+            else if (known && sc == NET_SCOPE_PUBLIC) own = nio_self(c);
+            if (reach != NIO_TO_ANY && !net_hop_allowed(sc, own, home)) {
+                drop_reset(c);
+                no++;
+                why |= own ? NIO_NOT_OWN : not_kind(sc);
+                rc = XE_UNREACHABLE;
+                continue;
+            }
+            c->home = known && net_scope_home(sc, own);
+            break;
+        }
+        if (rc == XE_CANCELLED) break;
         if (c->fd >= 0) close(c->fd);
         c->fd = -1;
     }
-    freeaddrinfo(res);
+    if (turned) {
+        turned->n = no;
+        turned->why = why;
+    }
+    return rc;
+}
+
+static nio_t *nio_new(int timeout_ms, const volatile int *cancel) {
+    nio_t *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    c->fd = -1;
+    c->timeout_ms = timeout_ms > 0 ? timeout_ms : 10000;
+    c->cancel = cancel;
+    return c;
+}
+
+int nio_connect_addrs(nio_t **out, const struct addrinfo *res, int timeout_ms, const volatile int *cancel,
+                      nio_reach_t reach, nio_turned_t *turned) {
+    nio_t *c;
+    int rc;
+    *out = NULL;
+    if (turned) memset(turned, 0, sizeof *turned);
+    c = nio_new(timeout_ms, cancel);
+    if (!c) return XE_NOMEM;
+    rc = connect_list(c, res, reach, turned);
     if (rc != 0) {
         nio_close(c);
         return rc;
@@ -278,6 +449,30 @@ int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, co
     *out = c;
     return 0;
 }
+
+int nio_connect_to(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel,
+                   nio_reach_t reach, nio_turned_t *turned) {
+    struct addrinfo hints, *res = NULL;
+    char ps[8];
+    int rc;
+    *out = NULL;
+    if (turned) memset(turned, 0, sizeof *turned);
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_NUMERICSERV;
+    snprintf(ps, sizeof ps, "%u", (unsigned)port);
+    if (getaddrinfo(host, ps, &hints, &res) != 0 || !res) return XE_UNREACHABLE;
+    rc = nio_connect_addrs(out, res, timeout_ms, cancel, reach, turned);
+    freeaddrinfo(res);
+    return rc;
+}
+
+int nio_connect(nio_t **out, const char *host, uint16_t port, int timeout_ms, const volatile int *cancel) {
+    return nio_connect_to(out, host, port, timeout_ms, cancel, NIO_TO_ANY, NULL);
+}
+
+int nio_home(const nio_t *c) { return c->home; }
 
 int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs_cert_t *cert) {
     unsigned char seed[32];
@@ -290,6 +485,7 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     if (!t) return XE_NOMEM;
     t->px.der = malloc(LEAF_MAX);
     c->tls = t;
+    c->tls_err = BR_ERR_OK;
     br_ssl_client_init_full(&t->sc, &t->xm, NULL, 0);
     /* TLS 1.2 only (BearSSL has no 1.3). Servers that insist on the reuse of the control
      * connection's session for data connections need 1.2 anyway. */
@@ -317,6 +513,7 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     free(t->px.der);
     t->px.der = NULL;
     if (rc != 0) {
+        c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
         if (t->px.verdict) return t->px.verdict;
         if (c->err == XE_CANCELLED || c->err == XE_TIMEOUT) return c->err;
         return XE_TLS;
@@ -324,6 +521,66 @@ int nio_tls(nio_t *c, const char *sni, const char *pin, const nio_t *resume, rfs
     c->resumed = t->px.certs == 0;
     return 0;
 }
+
+int nio_tls_public(nio_t *c, const char *sni, rfs_cert_t *cert) {
+    unsigned char seed[32];
+    struct in_addr a4;
+    struct in6_addr a6;
+    tls_t *t;
+    int rc;
+    if (cert) memset(cert, 0, sizeof *cert);
+    if (!c || c->tls) return XE_BAD_REQUEST;
+    /* The trust store checks a DNS name. An address cannot be checked by a CA and is
+     * never treated as if the configured host's pin still applied. */
+    if (!sni || !sni[0] || inet_pton(AF_INET, sni, &a4) == 1 || inet_pton(AF_INET6, sni, &a6) == 1)
+        return XE_TLS;
+    t = calloc(1, sizeof *t);
+    if (!t) return XE_NOMEM;
+    t->public_x509.px.der = malloc(LEAF_MAX);
+    if (!t->public_x509.px.der) {
+        free(t);
+        return XE_NOMEM;
+    }
+    c->tls = t;
+    c->tls_err = BR_ERR_OK;
+    /* Start with the same cipher/profile setup as the PowerShell download path, then
+     * replace its X.509 callback with our combined verifier and certificate observer. */
+    br_ssl_client_init_full(&t->sc, &t->public_x509.xm, DL_ROOTS, DL_ROOTS_NUM);
+    t->public_x509.vtable = &PUBLIC_VTABLE;
+    t->public_x509.px.vtable = &PIN_VTABLE;
+    br_ssl_engine_set_x509(&t->sc.eng, &t->public_x509.vtable);
+    br_ssl_engine_set_versions(&t->sc.eng, BR_TLS12, BR_TLS12);
+    {
+        time_t now = time(NULL);
+        br_x509_minimal_set_time(&t->public_x509.xm, (uint32_t)(now / 86400) + 719528u,
+                                 (uint32_t)(now % 86400));
+    }
+    br_ssl_engine_set_buffer(&t->sc.eng, t->iobuf, sizeof t->iobuf, 1);
+    arc4random_buf(seed, sizeof seed);
+    br_ssl_engine_inject_entropy(&t->sc.eng, seed, sizeof seed);
+    memset(seed, 0, sizeof seed);
+    if (!br_ssl_client_reset(&t->sc, sni, 0)) {
+        c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
+        free(t->public_x509.px.der);
+        free(t);
+        c->tls = NULL;
+        return XE_TLS;
+    }
+    br_sslio_init(&t->ioc, &t->sc.eng, low_read, c, low_write, c);
+    c->err = 0;
+    rc = br_sslio_flush(&t->ioc) == 0 ? 0 : -1;
+    if (cert) *cert = t->public_x509.px.seen;
+    c->tls_err = br_ssl_engine_last_error(&t->sc.eng);
+    free(t->public_x509.px.der);
+    t->public_x509.px.der = NULL;
+    if (rc != 0) {
+        if (c->err == XE_CANCELLED || c->err == XE_TIMEOUT) return c->err;
+        return XE_TLS;
+    }
+    return 0;
+}
+
+int nio_tls_error(const nio_t *c) { return c ? c->tls_err : 0; }
 
 long nio_read(nio_t *c, void *buf, size_t len) {
     int n;

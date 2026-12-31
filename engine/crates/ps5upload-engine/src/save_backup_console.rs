@@ -54,7 +54,20 @@ pub(crate) trait Drive {
     fn delete(&self, path: &str) -> Result<(), String>;
     /// Copies the console file `src` into the local folder `dest_dir` (same name).
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String>;
+    /// What the small console file `path` holds (its first [`SMALL_FILE`] bytes).
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let dir = make_temp_dir("read")?;
+        let got = self.download(path, &dir).and_then(|()| {
+            std::fs::read(dir.join(name)).map_err(|e| format!("{}: {e}", dir.display()))
+        });
+        let _ = cleanup_temp_dir(&dir.to_string_lossy());
+        got
+    }
 }
+
+/// Most bytes read of a small file on the console (a backup's `.about.json` is a few hundred).
+pub const SMALL_FILE: u64 = 64 * 1024;
 
 /// The console at `host`, through the engine's own routes.
 pub(crate) struct Live<'a>(pub &'a str);
@@ -116,6 +129,11 @@ impl Drive for Live<'_> {
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String> {
         local::download(self.0, src, dest_dir, "file")
     }
+
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        // One read through the helper, no transfer to set up for a few hundred bytes.
+        ps5upload_core::fs_ops::fs_read(self.0, path, 0, SMALL_FILE).map_err(|e| format!("{e:#}"))
+    }
 }
 
 /// Where a copy to the PS5 drive is, for a Back up now that waits on it (#1039).
@@ -166,10 +184,35 @@ impl Drive for Noting<'_> {
     fn download(&self, src: &str, dest_dir: &Path) -> Result<(), String> {
         self.inner.download(src, dest_dir)
     }
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.inner.read(path)
+    }
 }
 
 /// The internal storage, as a drive the copies may go to.
 pub const INTERNAL: &str = "/data";
+
+/// The PS5's M.2 drive (measured on a real PS5, firmware 13.60: `/mnt/ext1` is the M.2 slot,
+/// `/mnt/ext0` USB extended storage, `/mnt/usb<N>` plain USB drives).
+pub const M2: &str = "/mnt/ext1";
+
+/// Whether `path` is the M.2 drive or on it. A reset of the PS5 can take what is on it with the
+/// internal storage (Sony's own advice is to take an M.2 out first to keep it), so a backup that
+/// is only there is not one that outlives a reset.
+pub fn on_m2(path: &str) -> bool {
+    path == M2
+        || path
+            .strip_prefix(M2)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The drive the console path `path` is on (`/mnt/usb0/savedata` → `/mnt/usb0`); None for a path
+/// that is on no drive under `/mnt`.
+pub fn drive_of(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/mnt/")?;
+    let name = rest.split('/').next().filter(|n| !n.is_empty())?;
+    Some(&path[.."/mnt/".len() + name.len()])
+}
 
 /// A drive path the copies may go to: the internal storage (`/data`), or a top-level M.2
 /// (`/mnt/ext<N>`) or USB (`/mnt/usb<N>`) mount. Never a disk image or anything under another
@@ -278,14 +321,17 @@ pub enum Outcome {
 }
 
 /// Copies the backup `zip` (just made in the backup folder) of `owner`'s save to `drive` on the
-/// console, arranged `how`, then prunes the copies there past `keep`. `drive_ok`: what
+/// console, arranged `how`, then prunes the copies there past `keep`. `kind`: `Decrypted` for the
+/// openable copy of a backup. `drive_ok`: what
 /// `check_drive` answered, asked once per console and pass.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn copy_one(
     c: &dyn Drive,
     drive: &str,
     drive_ok: &Result<(), String>,
     owner: &Owner,
     how: Layout,
+    kind: Kind,
     zip: &Path,
     keep: u32,
 ) -> Outcome {
@@ -307,7 +353,7 @@ pub(crate) fn copy_one(
         Err(e) => return Outcome::Failed(e),
     };
     let list = drive_list(c, &root);
-    let folder = match layout::place(&list, how, Kind::Encrypted, owner) {
+    let folder = match layout::place(&list, how, kind, owner) {
         Ok(rel) => layout::join(&root, &rel),
         Err(e) => return Outcome::Failed(e),
     };
@@ -316,37 +362,75 @@ pub(crate) fn copy_one(
     if let Err(e) = crate::save_backup_server::check_zip(zip) {
         return Outcome::Failed(format!("{file}: {e}"));
     }
-    let want = match blake3_file(zip) {
-        Ok(h) => h,
-        Err(e) => return Outcome::Failed(e),
-    };
-    if let Err(e) = c.mkdir(&folder).and_then(|()| c.upload(zip, &dest)) {
-        let _ = c.delete(&dest);
+    if let Err(e) = send_checked(c, zip, &folder, &dest) {
         return Outcome::Failed(format!("{file}: {e}"));
     }
-    match c.hash(&dest) {
-        Ok(got) if got == want => {}
-        Ok(_) => {
-            let _ = c.delete(&dest);
-            return Outcome::Failed(format!("{file}: the copy on the PS5 does not match"));
-        }
-        Err(e) => {
-            let _ = c.delete(&dest);
-            return Outcome::Failed(format!("{file}: could not check the copy on the PS5: {e}"));
-        }
+    if kind == Kind::Encrypted {
+        put_about(c, crate::save_about::text_of(zip), &dest);
     }
     // Older copies go only once the new one is there and checked, counted in both layouts.
     // Only this PS5's own: a drive moved between consoles holds the other's too.
-    let files = layout::backup_files(&list, title_id);
+    let files = match kind {
+        Kind::Encrypted => layout::backup_files(&list, title_id),
+        Kind::Decrypted => layout::decrypted_files(&list, title_id),
+    };
     let (tag, console) = (backup_tag(file), owner.console.as_deref());
-    for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console) {
+    for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console, file) {
         let path = layout::join(&root, &old.rel());
         if path != dest {
             let _ = c.delete(&path);
+            // Only one that is there: a delete of nothing is an error on the console.
+            if let Some(about) = crate::save_about::file_of(&path)
+                .filter(|a| files.iter().any(|f| layout::join(&root, &f.rel()) == *a))
+            {
+                let _ = c.delete(&about);
+            }
         }
     }
     local::note_shared_left(&root, &files, title_id, user, tag, console);
     Outcome::Copied(dest)
+}
+
+/// Writes what the backup at `backup` on the console is (`text`, `save_about`) in a small file
+/// beside it. One that can't be written is only logged.
+pub(crate) fn put_about(c: &dyn Drive, text: Option<String>, backup: &str) {
+    let (Some(text), Some(at)) = (text, crate::save_about::file_of(backup)) else {
+        return;
+    };
+    let sent = make_temp_dir("about").and_then(|tmp| {
+        let file = tmp.join("about.json");
+        let r = std::fs::write(&file, text)
+            .map_err(|e| e.to_string())
+            .and_then(|()| c.upload(&file, &at));
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+        r
+    });
+    if let Err(e) = sent {
+        crate::log_warn!("save backup: {at} was not written: {e}");
+    }
+}
+
+/// Sends the local file `zip` to `dest` in the console folder `folder` and compares it there; one
+/// that does not match, or can't be checked, is deleted.
+pub(crate) fn send_checked(
+    c: &dyn Drive,
+    zip: &Path,
+    folder: &str,
+    dest: &str,
+) -> Result<(), String> {
+    let want = blake3_file(zip)?;
+    let sent = c
+        .mkdir(folder)
+        .and_then(|()| c.upload(zip, dest))
+        .and_then(|()| match c.hash(dest) {
+            Ok(got) if got == want => Ok(()),
+            Ok(_) => Err("the copy on the PS5 does not match".to_string()),
+            Err(e) => Err(format!("could not check the copy on the PS5: {e}")),
+        });
+    if sent.is_err() {
+        let _ = c.delete(dest);
+    }
+    sent
 }
 
 /// Where `copy_one` puts the backup `file` of `owner`'s save on `drive`, arranged `how` (the run's
@@ -468,6 +552,7 @@ impl Copies {
             &ok,
             owner,
             self.arrange.layout,
+            Kind::Encrypted,
             zip,
             self.keep,
         );
@@ -487,6 +572,34 @@ impl Copies {
             }
         }
         out
+    }
+}
+
+impl Copies {
+    /// Copies the openable copy `zip` of a backup to the console's drive too. Not counted with the
+    /// backups: one that does not get there is only said in the answer.
+    pub fn copy_openable(
+        &mut self,
+        c: &dyn Drive,
+        host: &str,
+        owner: &Owner,
+        zip: &Path,
+    ) -> Result<(), String> {
+        let ok = self.checked_for(c, host);
+        let how = self.arrange.layout;
+        match copy_one(
+            c,
+            &self.drive,
+            &ok,
+            owner,
+            how,
+            Kind::Decrypted,
+            zip,
+            self.keep,
+        ) {
+            Outcome::Copied(_) => Ok(()),
+            Outcome::Skipped(why) | Outcome::Failed(why) => Err(why),
+        }
     }
 }
 
@@ -609,6 +722,40 @@ pub(crate) fn fetch_to(host: &str, title_id: &str, file: &str, dest: &Path) -> R
     fetch(&c, &drive, title_id, file, dest)
 }
 
+/// Copies the openable copy (`save_openable`) of the backup `file` off the chosen drive on `host`
+/// into the local file `dest`; None when there is none, Err when there is one that does not come
+/// over whole (or the drive the backup itself just came from can't be looked at any more).
+pub(crate) fn fetch_openable(
+    host: &str,
+    title_id: &str,
+    file: &str,
+    dest: &Path,
+) -> Result<Option<PathBuf>, String> {
+    let c = Live(host);
+    let drive = drive_holding(&c, &chosen_drives(), title_id, file)?;
+    let root = root_of(&drive)?;
+    let Some(found) = layout::openable_of(&drive_list(&c, &root), title_id, file) else {
+        return Ok(None);
+    };
+    bring(&c, &layout::join(&root, &found.rel()), dest)
+        .map(Some)
+        .inspect_err(|e| {
+            crate::log_warn!("save backup: the openable copy of {file} was not fetched: {e}")
+        })
+}
+
+/// Copies the console file `from` into the local file `dest`, and checks it reads back whole.
+pub(crate) fn bring(c: &dyn Drive, from: &str, dest: &Path) -> Result<PathBuf, String> {
+    let name = from.rsplit('/').next().unwrap_or_default();
+    let dir = make_temp_dir("openable")?;
+    let got = c
+        .download(from, &dir)
+        .and_then(|()| crate::save_backup_server::check_zip(&dir.join(name)))
+        .and_then(|_| std::fs::copy(dir.join(name), dest).map_err(|e| e.to_string()));
+    let _ = cleanup_temp_dir(&dir.to_string_lossy());
+    got.map(|_| dest.to_path_buf())
+}
+
 /// Puts the copy `file` of `title_id` on the chosen drive back into the save folder `save_path`
 /// on `host`, the way a backup in the backup folder is put back (the save there now kept first).
 fn restore(
@@ -624,7 +771,17 @@ fn restore(
     let result = (|| {
         let zip: PathBuf = tmp.join(file);
         fetch(&Live(host), &drive, title_id, file, &zip)?;
-        local::restore_file(host, title_id, &zip, save_path, user_id, None, None)
+        let get = || fetch_openable(host, title_id, file, &tmp.join("openable.zip"));
+        local::restore_file(
+            host,
+            title_id,
+            &zip,
+            save_path,
+            user_id,
+            None,
+            None,
+            Some(&get),
+        )
     })();
     let _ = cleanup_temp_dir(&tmp_s);
     if result.is_ok() {
@@ -748,6 +905,9 @@ pub(crate) mod tests {
         pub(crate) no_hash: bool,
     }
 
+    /// What listing a folder that is not there answers.
+    pub(crate) const NO_SUCH_FOLDER: &str = "fs_list_dir_opendir_errno_2";
+
     pub(crate) fn vol(path: &str, from: &str) -> Volume {
         serde_json::from_value(json!({
             "path": path, "mount_from": from, "fs_type": "ufs",
@@ -789,7 +949,8 @@ pub(crate) mod tests {
                 }
             }
             if out.is_empty() {
-                return Err("no such folder".into());
+                // As the helper says it of a folder that is not there.
+                return Err(NO_SUCH_FOLDER.into());
             }
             Ok(out.into_iter().map(|(n, (d, s))| (n, d, s)).collect())
         }
@@ -927,8 +1088,11 @@ pub(crate) mod tests {
                 size: 1,
             })
             .collect();
+        for n in &names {
+            local::note_made("one-ps5", n);
+        }
         let to_prune = |user, tag, keep| -> Vec<String> {
-            layout::to_prune_unread(&files, T, user, tag, keep, None)
+            layout::to_prune_unread(&files, T, user, tag, keep, None, &names[2])
                 .into_iter()
                 .map(|f| f.name)
                 .collect()
@@ -982,7 +1146,16 @@ pub(crate) mod tests {
             "{ok:?}"
         );
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
-        match copy_one(&fake, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5) {
+        match copy_one(
+            &fake,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        ) {
             Outcome::Skipped(why) => assert!(why.contains("/mnt/ext0"), "{why}"),
             other => panic!("{other:?}"),
         }
@@ -1009,11 +1182,22 @@ pub(crate) mod tests {
             fake.files
                 .borrow_mut()
                 .insert(format!("{folder}/{old}"), b"old".to_vec());
+            local::note_made("h", old);
         }
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
+        local::note_made("h", "PPSA01234_user00000001_2026-11-17_101500.zip");
         let ok = check_drive(&fake, "/mnt/ext0");
         assert!(ok.is_ok());
-        let got = copy_one(&fake, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 2);
+        let got = copy_one(
+            &fake,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            2,
+        );
         let dest = format!("{folder}/PPSA01234_user00000001_2026-11-17_101500.zip");
         assert_eq!(got, Outcome::Copied(dest.clone()));
         assert_eq!(
@@ -1056,10 +1240,12 @@ pub(crate) mod tests {
         let old = format!("{root}/PPSA01234/PPSA01234_user00000001_2026-11-01_000000.zip");
         let older = format!("{root}/PPSA01234/PPSA01234_user00000001_2026-10-01_000000.zip");
         let mine = format!("{root}/PPSA01234/PPSA01234_user00000001_by-hand.zip");
+        let name = "PPSA01234_user00000001_2026-11-17_101500.zip";
         for p in [&old, &older, &mine] {
             fake.files.borrow_mut().insert(p.clone(), b"old".to_vec());
+            local::note_made("h", p.rsplit('/').next().unwrap());
         }
-        let name = "PPSA01234_user00000001_2026-11-17_101500.zip";
+        local::note_made("h", name);
         let (tmp, zip) = backup_zip(name);
         let got = copy_one(
             &fake,
@@ -1067,6 +1253,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByUser,
+            Kind::Encrypted,
             &zip,
             2,
         );
@@ -1110,6 +1297,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByGame,
+            Kind::Encrypted,
             &zip,
             1,
         );
@@ -1131,6 +1319,7 @@ pub(crate) mod tests {
             &Ok(()),
             &alex(),
             Layout::ByGame,
+            Kind::Encrypted,
             &zip,
             1,
         );
@@ -1152,6 +1341,7 @@ pub(crate) mod tests {
                 &Ok(()),
                 &alex(),
                 Layout::ByGame,
+                Kind::Encrypted,
                 &zip,
                 5
             ),
@@ -1174,7 +1364,16 @@ pub(crate) mod tests {
         };
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
         let ok = check_drive(&noting, "/mnt/ext0");
-        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        let got = copy_one(
+            &noting,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        );
         assert!(matches!(got, Outcome::Copied(_)), "{got:?}");
         assert_eq!(*steps.borrow(), [CopyStep::Copying, CopyStep::Checking]);
         steps.borrow_mut().clear();
@@ -1187,10 +1386,89 @@ pub(crate) mod tests {
             note: &note,
         };
         let ok = check_drive(&noting, "/mnt/ext0");
-        let got = copy_one(&noting, "/mnt/ext0", &ok, &alex(), Layout::ByGame, &zip, 5);
+        let got = copy_one(
+            &noting,
+            "/mnt/ext0",
+            &ok,
+            &alex(),
+            Layout::ByGame,
+            Kind::Encrypted,
+            &zip,
+            5,
+        );
         assert!(matches!(got, Outcome::Skipped(_)), "{got:?}");
         assert!(steps.borrow().is_empty());
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// The openable copy goes beside the backups on the drive, is not listed as one, and keeps its
+    /// own number of versions.
+    #[test]
+    fn an_openable_copy_goes_to_the_drive_without_counting_as_a_backup() {
+        let fake = with_m2();
+        let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
+        let copy = tmp.join("PPSA01234_user00000001_2026-11-17_101500_decrypted.zip");
+        std::fs::copy(&zip, &copy).unwrap();
+        let folder = title_folder("/mnt/ext0", T).unwrap();
+        let older =
+            format!("{folder}/Decrypted/PPSA01234_user00000001_2026-10-01_000000_decrypted.zip");
+        fake.files.borrow_mut().insert(older.clone(), b"x".to_vec());
+        local::note_made("h", "PPSA01234_user00000001_2026-10-01_000000.zip");
+        local::note_made("h", "PPSA01234_user00000001_2026-11-17_101500.zip");
+        let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
+        assert!(matches!(
+            copies.copy(&fake, "h", &alex(), &zip),
+            Outcome::Copied(_)
+        ));
+        copies.copy_openable(&fake, "h", &alex(), &copy).unwrap();
+        assert_eq!(*fake.deleted.borrow(), vec![older]);
+        assert_eq!(copies.status.copied, 1);
+        let listed = list_copies(&fake, "/mnt/ext0", T).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].tag, None);
+        assert!(fake.files.borrow().contains_key(&format!(
+            "{folder}/Decrypted/PPSA01234_user00000001_2026-11-17_101500_decrypted.zip"
+        )));
+        // Beside a backup on a USB drive; one that arrives damaged does not stay.
+        let usb = "/mnt/usb0/b/PPSA01234.zip";
+        let at = crate::save_openable::send_beside(&fake, &copy, usb).unwrap();
+        assert_eq!(at, "/mnt/usb0/b/PPSA01234_decrypted.zip");
+        let bad = Fake {
+            corrupt: true,
+            ..with_m2()
+        };
+        assert!(crate::save_openable::send_beside(&bad, &copy, usb).is_err());
+        assert!(bad.files.borrow().is_empty());
+        let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    /// What a backup is lies beside it on the drive too, and goes when the backup is pruned.
+    #[test]
+    fn a_backup_on_the_drive_has_its_about_file_until_it_is_pruned() {
+        let fake = with_m2();
+        let folder = title_folder("/mnt/ext0", T).unwrap();
+        let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
+        for day in ["17", "18"] {
+            let name = format!("PPSA01234_user00000001_2026-11-{day}_101500.zip");
+            local::note_made("h", &name);
+            let (tmp, zip) = backup_zip(&name);
+            let about = crate::save_about::About {
+                user: Some(1),
+                firmware: Some("14.42".into()),
+                ..Default::default()
+            };
+            std::fs::create_dir_all(tmp.join("b").join(T)).unwrap();
+            std::fs::write(tmp.join("b").join(T).join("sdimg_x"), b"x").unwrap();
+            ps5upload_core::save_archive::zip_folder_noted(&tmp.join("b"), T, &zip, &about.note())
+                .unwrap();
+            let got = copies.copy(&fake, "h", &alex(), &zip);
+            assert!(matches!(got, Outcome::Copied(_)), "{got:?}");
+            let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+        }
+        let files = fake.files.borrow();
+        let about = format!("{folder}/PPSA01234_user00000001_2026-11-18_101500.about.json");
+        assert!(String::from_utf8_lossy(&files[&about]).contains("14.42"));
+        assert_eq!(files.len(), 2, "{:?}", files.keys());
     }
 
     #[test]

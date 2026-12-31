@@ -767,6 +767,32 @@ static void test_window_turn_then_engine_install(void) {
 }
 
 /* #1101: a finished job holds nothing even inside the grace a just-noted job gets */
+/* An engine holds the slot for its install and then asks for the installer: its own lease must not
+ * count as "someone installs", or the older daemon is never replaced. Anyone else's does. */
+static void test_installer_for_the_holder(void) {
+    lease_owner_t eng = owner(DEV_A, "k3x9q2l0m1lz8w");
+    lease_req_t slot = req("slot:install", 0);
+    lease_hit_t hit, warn[4];
+    uint64_t id = 0;
+    int nw;
+    setup();
+    CHECK(lease_install_by_other(DEV_A) == 0); /* nobody installs */
+    CHECK(leases_take(&slot, 1, &eng, "Installing Game", 90, 0, &id, &hit, warn, 4, &nw) == 1);
+    CHECK(lease_install_by_other(DEV_A) == 0);
+    CHECK(lease_install_by_other(DEV_B) == 1);
+    CHECK(lease_install_by_other("") == 1 && lease_install_by_other(NULL) == 1);
+    /* the holder's own, and a job of another device beside it (a copy started on the PS5's page) */
+    memset(&g_impl[0], 0, sizeof g_impl[0]);
+    g_impl[0].req = req("slot:install", LEASE_EXCLUSIVE);
+    g_impl[0].owner = owner(DEV_B, "");
+    snprintf(g_impl[0].owner.job, sizeof g_impl[0].owner.job, "job-b");
+    g_nimpl = 1;
+    CHECK(lease_install_by_other(DEV_A) == 1);
+    g_nimpl = 0;
+    CHECK(leases_release(id, &eng) == 1);
+    CHECK(lease_install_by_other(DEV_B) == 0);
+}
+
 static void test_note_live(void) {
     CHECK(leases_note_live(100, 3000, 0, 0) == 1);  /* noted, not in the table yet: held */
     CHECK(leases_note_live(100, 3000, 0, 1) == 0);  /* the table shows it finished: not held */
@@ -836,6 +862,7 @@ int main(void) {
     test_implicit();
     test_own_job();
     test_window_turn_then_engine_install();
+    test_installer_for_the_holder();
     test_waiting();
     test_json();
     test_guard();

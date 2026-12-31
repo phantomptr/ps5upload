@@ -1655,15 +1655,37 @@ int register_appdb_has_title(const char *title_id) {
     return content_db_has_title(title_id);
 }
 
+/* How many entries `dir` holds, "." and ".." apart (counted to 4096 at most); -1 when it cannot
+ * be read. */
+static long dir_entry_count(const char *dir) {
+    DIR *d = opendir(dir);
+    long n = 0;
+    if (!d) return -1;
+    for (struct dirent *e; n < 4096 && (e = readdir(d)) != NULL;) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
 /* Whether `title_id`'s package is on the internal drive or an extended one (any /mnt/ext<n>, as the
- * engine looks: base_package_on_disk). */
-static int package_on_a_drive(const char *title_id) {
+ * engine looks: base_package_on_disk). What this look saw of it (its size, what it takes on the
+ * drive, the entries of its folder) goes into `watch`: unregister_watch_look. Reads only. */
+static int package_on_a_drive(const char *title_id, unregister_watch_t *watch) {
+    char dir[REG_MAX_PATH];
     char path[REG_MAX_PATH];
-    snprintf(path, sizeof(path), "/user/app/%s/app.pkg", title_id);
-    if (path_exists(path)) return 1;
-    for (int i = 0; i < 10; i++) {
-        snprintf(path, sizeof(path), "/mnt/ext%d/user/app/%s/app.pkg", i, title_id);
-        if (path_exists(path)) return 1;
+    for (int i = -1; i < 10; i++) {
+        struct stat st;
+        int n = i < 0 ? snprintf(dir, sizeof(dir), "/user/app/%s", title_id)
+                      : snprintf(dir, sizeof(dir), "/mnt/ext%d/user/app/%s", i, title_id);
+        if (n <= 0 || (size_t)n >= sizeof(dir)) continue;
+        n = snprintf(path, sizeof(path), "%s/app.pkg", dir);
+        if (n <= 0 || (size_t)n >= sizeof(path)) continue;
+        if (stat(path, &st) != 0) continue;
+        unregister_watch_look(watch, st.st_size > 0 ? (uint64_t)st.st_size : 0,
+                              st.st_blocks > 0 ? (uint64_t)st.st_blocks : 0, dir_entry_count(dir));
+        return 1;
     }
     return 0;
 }
@@ -1671,8 +1693,10 @@ static int package_on_a_drive(const char *title_id) {
 /* Whether the PC app's installed list would still show `title_id`, or the home screen still
  * draws it (see unregister_presence_t). `*unverified` is set when app.db could not be read and
  * nothing else showed the title: then it cannot be called gone. With `check_package`, a package
- * left on a drive counts too, and `*package_left` says so. */
-static int title_still_present(const char *title_id, int check_package, int *package_left, int *unverified) {
+ * left on a drive counts too. `*seen` is what this look found, and `watch` what the looks have
+ * seen of the package so far. */
+static int title_still_present(const char *title_id, int check_package, unregister_presence_t *seen,
+                               unregister_watch_t *watch, int *unverified) {
     unregister_presence_t p = {0};
     char path[REG_MAX_PATH];
     *unverified = 0;
@@ -1682,8 +1706,7 @@ static int title_still_present(const char *title_id, int check_package, int *pac
         snprintf(path, sizeof(path), "%s/%s", UNREGISTER_APP_ROOTS[i], title_id);
         if (path_exists(path)) p.app_dir = 1;
     }
-    if (check_package) p.package = package_on_a_drive(title_id);
-    *package_left = p.package;
+    if (check_package) p.package = package_on_a_drive(title_id, watch);
     if (!p.appmeta_dir) {
         /* Read whatever folders are left: the home screen draws app.db alone (#879). */
         content_db_presence_t db;
@@ -1695,6 +1718,7 @@ static int title_still_present(const char *title_id, int check_package, int *pac
                 fprintf(stderr, "[register] %s still in app.db: %s\n", title_id, db.where);
         }
     }
+    *seen = p;
     *unverified = unregister_presence_unverified(&p);
     return unregister_still_present(&p) || *unverified;
 }
@@ -1779,6 +1803,56 @@ folder_rebind_action_t register_rebind_folder_title(const char *title_id, int mo
 int unregister_title(const char *title_id, const char **err_reason_out,
                      unregister_outcome_t *out) {
     return unregister_title_ex(title_id, 0, err_reason_out, out);
+}
+
+/* sceAppInstUtilAppUnInstall in its window (the locks and the ShellCore authid); Sony's code. With
+ * `repeat`, again while Sony reports removing something. */
+static int sony_uninstall(const char *title_id, int repeat) {
+    pid_t mypid = getpid();
+    pthread_mutex_lock(&sony_api_lock);
+    /* 2.x kernel-RW-unify fix: the authid swap was previously done OUTSIDE
+     * sony_api_lock (save+swap before the lock, restore after the unlock),
+     * so it raced bgft.c's under-lock swaps and shellui/ptrace sensor-read
+     * swaps on the shared global kernel-RW window + process-global authid —
+     * a kernel-panic / stuck-authid hazard. Move the whole swap window
+     * inside sony_api_lock and hold kernel_rw_lock across it (innermost,
+     * taken after sony_api_lock) so it is mutually exclusive with every
+     * other kernel-RW swap. */
+    pthread_mutex_lock(&kernel_rw_lock);
+    uint64_t saved = kernel_get_ucred_authid(mypid);
+    if (saved != 0) {
+        (void)kernel_set_ucred_authid(mypid, PS5_SHELLCORE_AUTHID);
+    }
+    int unrc = g_reg.app_uninstall(title_id, NULL, NULL);
+    /* FW 13.x: a register through sceAppInstUtilAppInstallAll leaves two
+     * install records (measured on a 13.60 Pro: install times 2.2 s
+     * apart), and one uninstall removes one of them — the title leaves
+     * the list but its app.db rows stay behind. Repeat while Sony still
+     * reports removing something; the extra call on a gone title just
+     * fails. Only where AppInstallAll is the register path. */
+    if (unrc == 0 && repeat) {
+        for (int again = 0; again < 2; again++) {
+            usleep(SONY_API_POST_SLEEP_US);
+            if (g_reg.app_uninstall(title_id, NULL, NULL) != 0) break;
+        }
+    }
+    /* Restore the prior authid with retry-and-verify (3 attempts),
+     * matching authid.h's ps5_authid_release(). A single unverified
+     * set could silently fail and leave this pid holding the ShellCore
+     * authid — and a non-ShellCore pid carrying ShellCore authid is the
+     * exact kernel-watchdog hazard documented in main.c. The loop is
+     * inlined here (not calling ps5_authid_release) because the swap
+     * window must stay inside kernel_rw_lock. */
+    if (saved != 0) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            (void)kernel_set_ucred_authid(mypid, saved);
+            if (kernel_get_ucred_authid(mypid) == saved) break;
+        }
+    }
+    pthread_mutex_unlock(&kernel_rw_lock);
+    usleep(SONY_API_POST_SLEEP_US);
+    pthread_mutex_unlock(&sony_api_lock);
+    return unrc;
 }
 
 int unregister_title_ex(const char *title_id, int registration_only, const char **err_reason_out,
@@ -1879,52 +1953,9 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
          * of a Sony-managed install is rejected on FW 9.60+ and the tile
          * lingers. Best-effort restore; failure to restore is non-fatal
          * (the next Sony call re-swaps as needed). */
-        pid_t mypid = getpid();
-        pthread_mutex_lock(&sony_api_lock);
-        /* 2.x kernel-RW-unify fix: the authid swap was previously done OUTSIDE
-         * sony_api_lock (save+swap before the lock, restore after the unlock),
-         * so it raced bgft.c's under-lock swaps and shellui/ptrace sensor-read
-         * swaps on the shared global kernel-RW window + process-global authid —
-         * a kernel-panic / stuck-authid hazard. Move the whole swap window
-         * inside sony_api_lock and hold kernel_rw_lock across it (innermost,
-         * taken after sony_api_lock) so it is mutually exclusive with every
-         * other kernel-RW swap. */
-        pthread_mutex_lock(&kernel_rw_lock);
-        uint64_t saved = kernel_get_ucred_authid(mypid);
-        if (saved != 0) {
-            (void)kernel_set_ucred_authid(mypid, PS5_SHELLCORE_AUTHID);
-        }
-        int unrc = g_reg.app_uninstall(title_id, NULL, NULL);
+        int unrc = sony_uninstall(title_id, !g_reg.app_install_title_dir);
         out->api_called = 1;
         out->sony_rc = (uint32_t)unrc;
-        /* FW 13.x: a register through sceAppInstUtilAppInstallAll leaves two
-         * install records (measured on a 13.60 Pro: install times 2.2 s
-         * apart), and one uninstall removes one of them — the title leaves
-         * the list but its app.db rows stay behind. Repeat while Sony still
-         * reports removing something; the extra call on a gone title just
-         * fails. Only where AppInstallAll is the register path. */
-        if (unrc == 0 && !g_reg.app_install_title_dir) {
-            for (int again = 0; again < 2; again++) {
-                usleep(SONY_API_POST_SLEEP_US);
-                if (g_reg.app_uninstall(title_id, NULL, NULL) != 0) break;
-            }
-        }
-        /* Restore the prior authid with retry-and-verify (3 attempts),
-         * matching authid.h's ps5_authid_release(). A single unverified
-         * set could silently fail and leave this pid holding the ShellCore
-         * authid — and a non-ShellCore pid carrying ShellCore authid is the
-         * exact kernel-watchdog hazard documented in main.c. The loop is
-         * inlined here (not calling ps5_authid_release) because the swap
-         * window must stay inside kernel_rw_lock. */
-        if (saved != 0) {
-            for (int attempt = 0; attempt < 3; attempt++) {
-                (void)kernel_set_ucred_authid(mypid, saved);
-                if (kernel_get_ucred_authid(mypid) == saved) break;
-            }
-        }
-        pthread_mutex_unlock(&kernel_rw_lock);
-        usleep(SONY_API_POST_SLEEP_US);
-        pthread_mutex_unlock(&sony_api_lock);
         if (unrc != 0) {
             /* The title can survive in Settings -> Storage: `out` carries the
              * code so the caller reports a refusal instead of success (#476). */
@@ -1946,20 +1977,50 @@ int unregister_title_ex(const char *title_id, int registration_only, const char 
          * long: unregister_wait_on). No lock is held meanwhile: Sony's and the bind lock were given
          * back above. */
         const int check_package = unregister_checks_package(out);
-        int package_left = 0;
+        /* Registering goes through AppInstallAll on this firmware: the per-title call is not
+         * exported, and this one is. Only there is Sony asked a second time (unregister_ask_again). */
+        const int install_all = !g_reg.app_install_title_dir && g_reg.app_install_all != NULL;
+        unregister_presence_t seen = {0};
+        unregister_watch_t watch = {0};
         struct timespec t0, now;
         clock_gettime(CLOCK_MONOTONIC, &t0);
-        out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
-        for (int looks = 0;; looks++) {
+        out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
+        int looks = 0, asked = 1;
+        long long waited = 0;
+        unregister_ask_t why = UNREGISTER_ASK_NOT_WATCHED;
+        for (;; looks++) {
             clock_gettime(CLOCK_MONOTONIC, &now);
-            long long waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
-            if (!unregister_wait_on(out, package_left, looks, waited)) break;
+            waited = (long long)(now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000;
+            /* the rule's answer at every look, for the log; it is acted on from the sixth */
+            why = unregister_ask_why(out, seen.package, asked, install_all, seen.appdb_known && seen.appdb_row, &watch);
+            if (looks >= UNREGISTER_ASK_AGAIN_LOOKS && why == UNREGISTER_ASK_YES) {
+                asked++;
+                /* before the call, so the log has it whatever the call does */
+                fprintf(stderr, "[register] uninstall %s: its package is still there, asking once more\n", title_id);
+                (void)sony_uninstall(title_id, 0);
+            }
+            if (!unregister_wait_on(out, seen.package, looks, waited)) break;
             usleep(UNREGISTER_SETTLE_STEP_MS * 1000u);
-            out->still_present = title_still_present(title_id, check_package, &package_left, &out->unverified);
+            out->still_present = title_still_present(title_id, check_package, &seen, &watch, &out->unverified);
         }
+        /* One line for a bug report: whether Sony was asked twice and why not, and what was seen.
+         * For a title of ours that Sony was asked about; no other is ever asked twice. */
+        if (out->ours && out->api_called) {
+            char line[400];
+            unregister_ask_line(line, sizeof line, title_id, asked, why, &seen, check_package, looks + 1, waited);
+            fprintf(stderr, "%s\n", line);
+        }
+        /* ... and for a ShadowMount+ title: what is reported of it, its package included. */
+        if (out->smp)
+            fprintf(stderr, "[register] uninstall %s: a ShadowMount+ title, reported %s (package %s, app.db row %s); "
+                            "its mounts and links were left to it\n",
+                    title_id, out->still_present ? "still on the console" : "gone",
+                    seen.package ? "still on a drive" : "not on a drive",
+                    !seen.appdb_known ? "not read" : seen.appdb_row ? "there" : "gone");
         if (out->still_present) {
-            fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X\n", title_id,
-                    package_left ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc);
+            fprintf(stderr, "[register] uninstall %s: %s after rc=0x%08X%s\n", title_id,
+                    seen.package ? "its package is still on a drive" : "still listed", (unsigned)out->sony_rc,
+                    seen.package && watch.going ? " (it was getting smaller: Sony is still removing it)" : "");
         }
     }
     return 0;

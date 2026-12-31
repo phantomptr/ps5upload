@@ -9,16 +9,20 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::hints::hint_for;
+use super::hints::{hint_for, hint_of};
 use super::path;
 use super::pool::{global, Remote};
-use super::store::{default_port, Connection, ConnectionView, Protocol, Secret};
+use super::store::{
+    default_port, normalize_webdav_user_agent, Connection, ConnectionView, Protocol, Secret,
+};
 use super::RemoteError;
 
 #[derive(Deserialize)]
 pub struct ConnectionInput {
     pub name: String,
     pub protocol: Protocol,
+    /// The server's address. A cloud drive has none; every other protocol needs it.
+    #[serde(default)]
     pub host: String,
     #[serde(default)]
     pub port: Option<u16>,
@@ -34,6 +38,10 @@ pub struct ConnectionInput {
     /// WebDAV over HTTPS: accept a self-signed certificate.
     #[serde(default)]
     pub insecure_tls: bool,
+    /// WebDAV only: optional connection-level User-Agent. Missing/blank means the default.
+    /// `None` when omitted also lets an older client update other fields without clearing it.
+    #[serde(default)]
+    pub user_agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +56,9 @@ pub struct ConnectionBody {
     pub key_pem: Option<String>,
     #[serde(default)]
     pub key_passphrase: Option<String>,
+    /// Cloud drives: the secret of the person's own app there.
+    #[serde(default)]
+    pub client_secret: Option<String>,
 }
 
 fn err(code: StatusCode, msg: impl Into<String>) -> Response {
@@ -58,6 +69,9 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Response {
 /// user is a guest/anonymous one and never keeps a secret.
 fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<Response>> {
     let c = body.connection;
+    if let Some(service) = c.protocol.cloud() {
+        return parse_cloud(service, c, body.client_secret);
+    }
     if c.name.trim().is_empty() || c.host.trim().is_empty() {
         return Err(Box::new(err(
             StatusCode::BAD_REQUEST,
@@ -130,6 +144,18 @@ fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<
             .map(|password| Secret::Password { password })
     };
     let insecure_tls = protocol == Protocol::Webdavs && c.insecure_tls;
+    let user_agent = if matches!(protocol, Protocol::Webdav | Protocol::Webdavs) {
+        match c.user_agent.as_deref() {
+            Some(raw) => match normalize_webdav_user_agent(raw) {
+                Ok(value) => value,
+                Err(message) => return Err(Box::new(err(StatusCode::BAD_REQUEST, message))),
+            },
+            None => None,
+        }
+    } else {
+        // Other protocols neither validate nor retain a custom value.
+        None
+    };
     let (share, start_path) = if c.protocol == Protocol::Smb {
         split_share(&share_raw, c.start_path.trim())
     } else {
@@ -153,8 +179,85 @@ fn parse_body(body: ConnectionBody) -> Result<(Connection, Option<Secret>), Box<
             from_root,
             host_key: None,
             insecure_tls,
+            user_agent,
         },
         secret,
+    ))
+}
+
+/// The form of a cloud drive: a name, the client ID (in `user`), Baidu's app name (in `share`).
+fn parse_cloud(
+    service: super::cloud::Service,
+    c: ConnectionInput,
+    client_secret: Option<String>,
+) -> Result<(Connection, Option<Secret>), Box<Response>> {
+    let refuse = |code: &'static str, text: String| {
+        Err(Box::new(remote_err(&RemoteError::Cloud { code, text })))
+    };
+    let name = service.name();
+    if !service.available() {
+        return refuse(
+            "unavailable",
+            format!("{name} is not available in this version of PS5Upload"),
+        );
+    }
+    if c.name.trim().is_empty() {
+        return Err(Box::new(err(
+            StatusCode::BAD_REQUEST,
+            "A name is required.",
+        )));
+    }
+    // Both go into addresses and headers of requests: what a console shows, and nothing else.
+    let plain = |s: &str| s.len() <= 512 && s.bytes().all(|b| b.is_ascii_graphic());
+    let user = c.user.trim().to_string();
+    let user = if service.own_key() {
+        user
+    } else {
+        String::new()
+    };
+    if service.own_key() && (user.is_empty() || !plain(&user)) {
+        return refuse(
+            "key_missing",
+            format!("{name} needs your own client ID, as its console shows it"),
+        );
+    }
+    let secret = client_secret.map(|s| s.trim().to_string());
+    let secret = secret.filter(|s| service.has_client_secret() && !s.is_empty());
+    if secret.as_deref().is_some_and(|s| !plain(s)) {
+        return refuse("bad_key", format!("That is not a client secret of {name}"));
+    }
+    let app = c.share.trim().trim_matches('/').to_string();
+    let share = if service == super::cloud::Service::Baidu {
+        if app.is_empty() || matches!(app.as_str(), "." | "..") || app.contains(['/', '\\', '\0']) {
+            return refuse(
+                "app_folder_missing",
+                "Baidu Pan needs the name of your app: its folder has the same name".into(),
+            );
+        }
+        app
+    } else {
+        String::new()
+    };
+    Ok((
+        Connection {
+            id: String::new(),
+            name: c.name.trim().to_string(),
+            port: default_port(&c.protocol),
+            protocol: c.protocol,
+            host: String::new(),
+            share,
+            user,
+            start_path: c.start_path.trim().to_string(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        },
+        secret.map(|client_secret| Secret::Cloud {
+            client_secret,
+            tokens: None,
+            ended: false,
+        }),
     ))
 }
 
@@ -240,12 +343,28 @@ pub(crate) fn remote_err(e: &RemoteError) -> Response {
     let code = match e {
         RemoteError::UnknownConnection(_) | RemoteError::NotFound(_) => StatusCode::NOT_FOUND,
         RemoteError::BadPath(_) => StatusCode::BAD_REQUEST,
+        RemoteError::Cloud {
+            code: "rate_limited" | "quota",
+            ..
+        } => StatusCode::TOO_MANY_REQUESTS,
+        // What was sent, or when, is wrong; the service was not even asked.
+        RemoteError::Cloud {
+            code:
+                "key_missing" | "wrong_address" | "expired" | "not_signed_in" | "signed_out"
+                | "read_only" | "unavailable" | "app_folder_missing" | "bad_key",
+            ..
+        } => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
     };
     let msg = e.to_string();
     (
         code,
-        Json(json!({ "error": msg, "hint": hint_for(&msg), "host_key": host_key_of(e) })),
+        Json(json!({
+            "error": msg,
+            "code": e.code(),
+            "hint": hint_of(e),
+            "host_key": host_key_of(e),
+        })),
     )
         .into_response()
 }
@@ -257,7 +376,8 @@ pub(crate) fn failure_body(e: &RemoteError) -> serde_json::Value {
     json!({
         "ok": false,
         "error": msg,
-        "hint": hint_for(&msg),
+        "code": e.code(),
+        "hint": hint_of(e),
         "host_key": host_key_of(e),
     })
 }
@@ -265,7 +385,10 @@ pub(crate) fn failure_body(e: &RemoteError) -> serde_json::Value {
 /// The error's text with its plain-language hint after it, for a job's error or a transfer's
 /// refusal, which have one line to say it in.
 pub(crate) fn error_with_hint(e: &RemoteError) -> String {
-    with_hint(e.to_string())
+    match e {
+        RemoteError::Cloud { text, .. } => text.clone(),
+        _ => with_hint(e.to_string()),
+    }
 }
 
 /// [`error_with_hint`] for a server's error that is only its text by now.
@@ -293,7 +416,8 @@ pub(crate) async fn add_connection(r: &Remote, body: ConnectionBody) -> Response
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    match r.store.add(conn, secret.unwrap_or(Secret::None)) {
+    let none = super::store::no_secret(&conn.protocol);
+    match r.store.add(conn, secret.unwrap_or(none)) {
         Ok(v) => Json(login_start(r, v).await).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
@@ -324,12 +448,21 @@ async fn login_start(r: &Remote, v: ConnectionView) -> ConnectionView {
 }
 
 pub(crate) async fn update_connection(r: &Remote, id: &str, body: ConnectionBody) -> Response {
-    let (conn, secret) = match parse_body(body) {
+    // Clients predating this field omit it entirely. Keep a saved custom value in that case;
+    // updated clients always send it for WebDAV (an empty string explicitly restores the default).
+    let user_agent_omitted = body.connection.user_agent.is_none();
+    let (mut conn, secret) = match parse_body(body) {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    if r.store.get(id).is_none() {
+    let Some((existing, _)) = r.store.get(id) else {
         return remote_err(&RemoteError::UnknownConnection(id.to_string()));
+    };
+    if existing.protocol.cloud().is_some() != conn.protocol.cloud().is_some() {
+        return err(StatusCode::BAD_REQUEST, super::store::OTHER_KIND);
+    }
+    if user_agent_omitted && matches!(conn.protocol, Protocol::Webdav | Protocol::Webdavs) {
+        conn.user_agent = existing.user_agent;
     }
     r.pool.invalidate(id);
     let updated = r.store.update(id, conn, secret);
@@ -344,11 +477,97 @@ pub(crate) async fn update_connection(r: &Remote, id: &str, body: ConnectionBody
 
 pub(crate) async fn delete_connection(r: &Remote, id: &str) -> Response {
     r.pool.invalidate(id);
+    let signed_in = cloud_account(r, id)
+        .ok()
+        .and_then(|a| Some((a.signed_in().ok()?, a)));
     let removed = r.store.remove(id);
     r.pool.invalidate(id);
+    if let (Ok(()), Some((tokens, a))) = (&removed, signed_in) {
+        tokio::spawn(super::cloud::sign_in::revoke(a, tokens, "removed"));
+    }
     match removed {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(_) => remote_err(&RemoteError::UnknownConnection(id.to_string())),
+    }
+}
+
+fn cloud_account(r: &Remote, id: &str) -> Result<super::cloud::account::Account, RemoteError> {
+    let (conn, _) = r
+        .store
+        .get(id)
+        .ok_or_else(|| RemoteError::UnknownConnection(id.to_string()))?;
+    super::cloud::account::Account::new(&r.store, &conn)
+}
+
+/// The cloud drives this version offers, and what each needs.
+pub(crate) fn cloud_services() -> Response {
+    let all = super::cloud::Service::ALL.map(super::cloud::Service::view);
+    Json(json!({ "services": all })).into_response()
+}
+
+fn or_error(v: Result<serde_json::Value, RemoteError>) -> Response {
+    match v {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => remote_err(&e),
+    }
+}
+
+/// `done_text` and `failed_text`: what the browser's tab says at the end.
+pub(crate) async fn start_sign_in(
+    r: &Remote,
+    id: &str,
+    done_text: &str,
+    failed_text: &str,
+) -> Response {
+    let tab = super::cloud::sign_in::TabTexts {
+        done: done_text,
+        failed: failed_text,
+    };
+    or_error(match cloud_account(r, id) {
+        Ok(a) => super::cloud::sign_in::start(&a, tab).await,
+        Err(e) => Err(e),
+    })
+}
+
+pub(crate) fn sign_in_status(r: &Remote, id: &str) -> Response {
+    or_error(cloud_account(r, id).map(|a| super::cloud::sign_in::status(&a)))
+}
+
+pub(crate) fn cancel_sign_in(r: &Remote, id: &str) -> Response {
+    or_error(cloud_account(r, id).map(|a| {
+        a.shared.stop_sign_in();
+        json!({ "ok": true })
+    }))
+}
+
+pub(crate) async fn finish_sign_in(r: &Remote, id: &str, pasted: &str) -> Response {
+    or_error(match cloud_account(r, id) {
+        Ok(a) => super::cloud::sign_in::finish(&a, pasted).await,
+        Err(e) => Err(e),
+    })
+}
+
+/// Forgets the sign-in here first; then the service is told, and whatever it says changes nothing.
+pub(crate) async fn sign_out(r: &Remote, id: &str) -> Response {
+    let a = match cloud_account(r, id) {
+        Ok(a) => a,
+        Err(e) => return remote_err(&e),
+    };
+    let tokens = a.signed_in().ok();
+    if let Err(e) = r.store.set_tokens(id, None, None, false) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    r.store.forget_cloud(id);
+    r.pool.invalidate(id);
+    match tokens {
+        Some(t) => {
+            tokio::spawn(super::cloud::sign_in::revoke(a, t, "signed out"));
+        }
+        None => a.say(false, "signed out; there was no sign-in to end"),
+    }
+    match r.store.list().into_iter().find(|v| v.conn.id == id) {
+        Some(v) => Json(v).into_response(),
+        None => remote_err(&RemoteError::UnknownConnection(id.to_string())),
     }
 }
 
@@ -372,13 +591,23 @@ async fn try_connection(r: &Remote, conn: &Connection, secret: &Secret) -> Respo
 }
 
 /// One page of a folder on a saved server.
-pub(crate) async fn list_dir(r: &Remote, remote: &str, cursor: Option<String>) -> Response {
+pub(crate) async fn list_dir(
+    r: &Remote,
+    remote: &str,
+    cursor: Option<String>,
+    refresh: bool,
+) -> Response {
     let result = async {
         let p = path::parse(remote)?;
         r.pool
             .with_fs(&r.store, &p.connection_id, |fs| {
                 let (dir, cursor) = (p.path.clone(), cursor.clone());
-                async move { fs.list(&dir, cursor).await }
+                async move {
+                    if refresh {
+                        fs.forget_listing(&dir).await;
+                    }
+                    fs.list(&dir, cursor).await
+                }
             })
             .await
     }
@@ -449,26 +678,54 @@ pub(crate) async fn test_form(r: &Remote, body: ConnectionBody) -> Response {
         Err(resp) => return *resp,
     };
     let secret = form_secret(r, id.as_deref(), &conn, secret);
+    let conn = with_saved_host_key(r, id.as_deref(), conn);
     try_connection(r, &conn, &secret).await
 }
 
-/// Saved connections (SMB shares, FTP, SFTP, WebDAV) for a bug report: protocol, server and share
-/// names, whether a user and a password are saved. Never the password, user name or paths.
+/// The form of a saved connection is tried with the server key that was accepted for it, while it
+/// still points at that server (the rule of [`form_secret`]). Without it every try of an SFTP
+/// connection being edited asked to accept its key again, and accepting could not end that.
+fn with_saved_host_key(r: &Remote, id: Option<&str>, mut conn: Connection) -> Connection {
+    if conn.host_key.is_none() {
+        conn.host_key = id
+            .and_then(|id| r.store.get(id))
+            .filter(|(saved, _)| {
+                super::store::same_machine(saved, &conn) && saved.port == conn.port
+            })
+            .and_then(|(saved, _)| saved.host_key);
+    }
+    conn
+}
+
+/// Saved connections (SMB shares, FTP, SFTP, WebDAV, cloud drives) for a bug report: protocol,
+/// server and share names, whether a user and a password are saved. Never the password, user name
+/// or paths.
 pub(crate) fn diag_summary() -> serde_json::Value {
     match global() {
-        Ok(r) => json!({
-            "connections": r.store.list().iter().map(|v| json!({
-                "protocol": v.conn.protocol,
-                "host": v.conn.host,
-                "port": v.conn.port,
-                "share": v.conn.share,
-                "has_user": !v.conn.user.is_empty(),
-                "has_secret": v.has_secret,
-                "insecure_tls": v.conn.insecure_tls,
-            })).collect::<Vec<_>>(),
-        }),
+        Ok(r) => diag_of(&r),
         Err(e) => json!({ "error": e.to_string() }),
     }
+}
+
+pub(crate) fn diag_of(r: &Remote) -> serde_json::Value {
+    json!({
+        "connections": r.store.list().iter().map(|v| json!({
+            "protocol": v.conn.protocol,
+            "host": v.conn.host,
+            "port": v.conn.port,
+            // Baidu: the name the person gave their app.
+            "share": if v.cloud.is_some() { "" } else { v.conn.share.as_str() },
+            "has_user": !v.conn.user.is_empty(),
+            "has_secret": v.has_secret,
+            // Never whose it is.
+            "sign_in": v.cloud.as_ref().map(|c| c.sign_in),
+            // A cloud drive: what last failed and when it last answered, kept in memory only.
+            "cloud": v.conn.protocol.cloud().map(|service| {
+                super::cloud::last_state(&r.store, &v.conn.id, service)
+            }),
+            "insecure_tls": v.conn.insecure_tls,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 // ─── axum handlers over the engine's store ──────────────────────────────────
@@ -506,10 +763,53 @@ pub struct ListBody {
     pub path: String,
     #[serde(default)]
     pub cursor: Option<String>,
+    /// Asks a cloud drive anew where a listing is kept for some minutes.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct SignInBody {
+    /// What the browser's tab says at the end, in the person's language.
+    #[serde(default)]
+    pub done_text: String,
+    /// What it says when the sign-in was not completed: refused there, or not taken.
+    #[serde(default)]
+    pub failed_text: String,
+}
+
+#[derive(Deserialize)]
+pub struct PastedBody {
+    pub pasted: String,
+}
+
+pub async fn cloud_services_handler() -> Response {
+    cloud_services()
+}
+pub async fn sign_in_start_handler(
+    Path(id): Path<String>,
+    Json(body): Json<SignInBody>,
+) -> Response {
+    with_remote!(r => start_sign_in(&r, &id, &body.done_text, &body.failed_text).await)
+}
+pub async fn sign_in_status_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => sign_in_status(&r, &id))
+}
+pub async fn sign_in_cancel_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => cancel_sign_in(&r, &id))
+}
+pub async fn sign_in_finish_handler(
+    Path(id): Path<String>,
+    Json(body): Json<PastedBody>,
+) -> Response {
+    with_remote!(r => finish_sign_in(&r, &id, &body.pasted).await)
+}
+pub async fn sign_out_handler(Path(id): Path<String>) -> Response {
+    with_remote!(r => sign_out(&r, &id).await)
 }
 
 pub async fn list_dir_handler(Json(body): Json<ListBody>) -> Response {
-    with_remote!(r => list_dir(&r, &body.path, body.cursor).await)
+    with_remote!(r => list_dir(&r, &body.path, body.cursor, body.refresh).await)
 }
 
 pub async fn shares_saved_handler(Path(id): Path<String>) -> Response {
@@ -670,6 +970,82 @@ mod tests {
         assert_eq!((c.host.as_str(), c.port), ("fe80::1", 5006));
         // Only an address's scheme is no address.
         assert!(parse_body(webdav_form("https://", None, "")).is_err());
+    }
+
+    #[test]
+    fn a_webdav_user_agent_is_optional_and_validated_for_both_schemes() {
+        let parsed = |mut body: ConnectionBody, value: Option<&str>| {
+            body.connection.user_agent = value.map(str::to_string);
+            parse_body(body).map_err(|_| "refused").unwrap().0
+        };
+        for protocol in [Protocol::Webdav, Protocol::Webdavs] {
+            let mut body = webdav_form("nas", None, "/dav");
+            body.connection.protocol = protocol.clone();
+            assert_eq!(parsed(body, None).user_agent, None);
+        }
+        let mut body = webdav_form("nas", None, "/dav");
+        body.connection.user_agent = Some("  LivingRoom/2.0 (PC)  ".into());
+        let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+        assert_eq!(
+            parsed_body.user_agent.as_deref(),
+            Some("LivingRoom/2.0 (PC)")
+        );
+        assert_eq!(parsed_body.webdav_user_agent(), "LivingRoom/2.0 (PC)");
+
+        for blank in ["", "   "] {
+            let body = webdav_form("nas", None, "/dav");
+            assert_eq!(parsed(body, Some(blank)).user_agent, None);
+        }
+        for unsafe_value in [
+            "Agent\rInjected",
+            "Agent\nInjected",
+            "Agent\r\nX-Injected: yes",
+            "Agent\0Injected",
+            "Agent\tInjected",
+            "Agent\u{7f}Injected",
+            "Agent/1.0 家庭",
+        ] {
+            let mut body = webdav_form("nas", None, "/dav");
+            body.connection.user_agent = Some(unsafe_value.into());
+            let response = parse_body(body).expect_err("must be refused");
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{unsafe_value:?}"
+            );
+        }
+        let longest = "A".repeat(super::super::store::MAX_USER_AGENT_LEN);
+        let body = webdav_form("nas", None, "/dav");
+        assert_eq!(
+            parsed(body, Some(&longest)).user_agent,
+            Some(longest.clone())
+        );
+        let mut body = webdav_form("nas", None, "/dav");
+        body.connection.user_agent = Some(format!("{longest}A"));
+        assert!(parse_body(body).is_err());
+
+        // A pasted scheme can turn webdavs into plain webdav while keeping the valid agent.
+        let mut body = webdav_form("http://nas:8080/dav", None, "");
+        body.connection.user_agent = Some("HTTPDav/1.0".into());
+        let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+        assert_eq!(parsed_body.protocol, Protocol::Webdav);
+        assert_eq!(parsed_body.user_agent.as_deref(), Some("HTTPDav/1.0"));
+
+        // Only WebDAV interprets this field. Even unsafe or stale values on other protocols
+        // are ignored, neither validated as a header nor retained.
+        for protocol in [
+            Protocol::Smb,
+            Protocol::Ftp,
+            Protocol::Ftps,
+            Protocol::Sftp,
+            Protocol::Nfs,
+        ] {
+            let mut body = smb_form("nas", "games", "");
+            body.connection.protocol = protocol;
+            body.connection.user_agent = Some("ignored\r\nX-Injected: yes".into());
+            let parsed_body = parse_body(body).map_err(|_| "refused").unwrap().0;
+            assert!(parsed_body.user_agent.is_none());
+        }
     }
 
     #[test]
@@ -850,6 +1226,165 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn webdav_user_agent_is_connection_local_persistent_and_editing_reconnects() {
+        let r = remote_with(MemFs::new(&[("/dav/a", b"x")]), None);
+        let dav = |name: &str, user_agent: Option<&str>| {
+            let mut connection = json!({
+                "name": name, "protocol": "webdavs", "host": "nas.example",
+                "port": 5006, "user": "me", "start_path": "/dav"
+            });
+            if let Some(value) = user_agent {
+                connection["user_agent"] = json!(value);
+            }
+            form(json!({"connection": connection, "password": "hunter2"}))
+        };
+        let added =
+            body(add_connection(&r, dav("Living room", Some("  MyDav/1.0 (PC)  "))).await).await;
+        assert_eq!(added["user_agent"], "MyDav/1.0 (PC)");
+        assert_eq!(added["has_secret"], true);
+        assert!(!added.to_string().contains("hunter2"), "{added}");
+        let id = added["id"].as_str().unwrap().to_string();
+        let listed = body(list_connections(&r).await).await;
+        assert_eq!(listed["connections"][0]["user_agent"], "MyDav/1.0 (PC)");
+        assert!(!listed.to_string().contains("hunter2"), "{listed}");
+        assert_eq!(
+            r.store.get(&id).unwrap().1,
+            Secret::Password {
+                password: "hunter2".into()
+            }
+        );
+
+        let opened = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(Arc::ptr_eq(
+            &opened,
+            &r.pool.fs(&r.store, &id).await.unwrap()
+        ));
+        assert_eq!(r.pool.connects(), 1);
+
+        // The draft Test uses its own value, does not save it or disturb the saved session.
+        let mut draft = dav("Living room", Some("  MyDav/2.0 (draft)  "));
+        draft.id = Some(id.clone());
+        let tested = body(test_form(&r, draft).await).await;
+        assert_eq!(tested["ok"], true, "{tested}");
+        assert_eq!(
+            r.store.get(&id).unwrap().0.user_agent.as_deref(),
+            Some("MyDav/1.0 (PC)")
+        );
+        assert!(Arc::ptr_eq(
+            &opened,
+            &r.pool.fs(&r.store, &id).await.unwrap()
+        ));
+        assert_eq!(r.pool.connects(), 1);
+
+        // Saving a changed value without retyping the password keeps the secret, and the next
+        // checkout creates a new session instead of returning the already-open old one.
+        let mut edit = dav("Living room", Some("  MyDav/2.0  "));
+        edit.password = None;
+        let edited = body(update_connection(&r, &id, edit).await).await;
+        assert_eq!(edited["user_agent"], "MyDav/2.0");
+        assert_eq!(edited["has_secret"], true);
+        assert_eq!(
+            r.store.get(&id).unwrap().1,
+            Secret::Password {
+                password: "hunter2".into()
+            }
+        );
+        let next = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(
+            !Arc::ptr_eq(&opened, &next),
+            "changed UA must not reuse the old session"
+        );
+        assert_eq!(r.pool.connects(), 2);
+
+        // A rejected edit changes nothing and keeps the session usable.
+        let mut invalid = dav("Living room", Some("MyDav/3.0\r\nX-Injected: yes"));
+        invalid.password = None;
+        let refused = update_connection(&r, &id, invalid).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let refused = body(refused).await;
+        assert_eq!(
+            refused["error"],
+            "User-Agent must not contain control characters."
+        );
+        assert!(!refused.to_string().contains("hunter2"), "{refused}");
+        let stored = r.store.get(&id).unwrap();
+        assert_eq!(stored.0.user_agent.as_deref(), Some("MyDav/2.0"));
+        assert_eq!(
+            stored.1,
+            Secret::Password {
+                password: "hunter2".into()
+            }
+        );
+        assert!(Arc::ptr_eq(&next, &r.pool.fs(&r.store, &id).await.unwrap()));
+        assert_eq!(r.pool.connects(), 2);
+
+        // An older client omits the field when saving other edits: keep the saved custom value.
+        let mut legacy = dav("Renamed", None);
+        legacy.password = None;
+        let legacy = body(update_connection(&r, &id, legacy).await).await;
+        assert_eq!(legacy["name"], "Renamed");
+        assert_eq!(legacy["user_agent"], "MyDav/2.0");
+        assert_eq!(legacy["has_secret"], true);
+        let after_legacy = r.pool.fs(&r.store, &id).await.unwrap();
+        assert!(!Arc::ptr_eq(&next, &after_legacy));
+        assert_eq!(r.pool.connects(), 3);
+
+        // Current clients send an explicit empty or whitespace value to restore the default.
+        let mut latest = after_legacy;
+        for (index, blank) in ["", "   "].into_iter().enumerate() {
+            let mut edit = dav("Living room", Some(blank));
+            edit.password = None;
+            let restored = body(update_connection(&r, &id, edit).await).await;
+            assert!(restored.get("user_agent").is_none(), "{restored}");
+            let stored = r.store.get(&id).unwrap();
+            assert!(stored.0.user_agent.is_none());
+            assert_eq!(stored.0.webdav_user_agent(), "ps5upload");
+            assert_eq!(
+                stored.1,
+                Secret::Password {
+                    password: "hunter2".into()
+                }
+            );
+            let reopened = r.pool.fs(&r.store, &id).await.unwrap();
+            assert!(
+                !Arc::ptr_eq(&latest, &reopened),
+                "a reset UA must also replace its session"
+            );
+            latest = reopened;
+            assert_eq!(r.pool.connects(), 4 + index);
+        }
+        assert_eq!(r.pool.connects(), 5);
+
+        // Bad drafts and bad additions are rejected at the boundary and save nothing.
+        let mut bad_draft = dav("Draft", Some("bad\nAgent"));
+        bad_draft.id = Some(id.clone());
+        assert_eq!(
+            test_form(&r, bad_draft).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            add_connection(&r, dav("Bad add", Some("bad\0Agent")))
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(r.store.list().len(), 1);
+
+        // A non-WebDAV form ignores the field even if it contains invalid header bytes.
+        let smb = form(json!({
+            "connection": {"name": "Share", "protocol": "smb", "host": "10.0.0.5",
+                "share": "games", "user_agent": "ignored\r\nX-Injected: yes"},
+            "password": "smb-password"
+        }));
+        let smb = body(add_connection(&r, smb).await).await;
+        assert!(smb.get("user_agent").is_none(), "{smb}");
+        assert!(!smb.to_string().contains("smb-password"), "{smb}");
+        let all = r.store.list();
+        assert_eq!(all.len(), 2);
+        assert!(all[1].conn.user_agent.is_none());
+    }
+
+    #[tokio::test]
     async fn a_guest_connection_holds_no_secret() {
         let r = remote_with(MemFs::new(&[]), None);
         let g = form(
@@ -877,7 +1412,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let out = body(list_dir(&r, &format!("remote://{id}/g"), None).await).await;
+        let out = body(list_dir(&r, &format!("remote://{id}/g"), None, false).await).await;
         let names: Vec<_> = out["entries"]
             .as_array()
             .unwrap()
@@ -886,13 +1421,13 @@ mod tests {
             .collect();
         assert_eq!(names, ["a.pkg", "b.pkg"]);
         assert!(out["next_cursor"].is_null());
-        let gone = list_dir(&r, "remote://nope-0000/g", None).await;
+        let gone = list_dir(&r, "remote://nope-0000/g", None, false).await;
         assert_eq!(gone.status(), StatusCode::NOT_FOUND);
         assert!(body(gone).await["error"]
             .as_str()
             .unwrap()
             .contains("no longer exists"));
-        let bad = list_dir(&r, &format!("remote://{id}/../x"), None).await;
+        let bad = list_dir(&r, &format!("remote://{id}/../x"), None, false).await;
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -906,7 +1441,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let out = body(list_dir(&r, &format!("remote://{id}/"), None).await).await;
+        let out = body(list_dir(&r, &format!("remote://{id}/"), None, false).await).await;
         assert!(out["hint"].as_str().unwrap().contains("Guest account"));
         let tested = body(test_saved(&r, &id).await).await;
         assert!(tested["hint"].as_str().unwrap().contains("Guest account"));
@@ -953,7 +1488,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        let listed = body(list_dir(&r, &format!("remote://{id}/"), None).await).await;
+        let listed = body(list_dir(&r, &format!("remote://{id}/"), None, false).await).await;
         assert_eq!(listed["host_key"], "SHA256:abc");
     }
 
@@ -989,7 +1524,7 @@ mod tests {
             .to_string();
         r.pool.fs(&r.store, &id).await.unwrap();
         mem.fail_next_lists(1); // the NAS rebooted under the pooled session
-        let out = list_dir(&r, &format!("remote://{id}/g"), None).await;
+        let out = list_dir(&r, &format!("remote://{id}/g"), None, false).await;
         assert_eq!(out.status(), StatusCode::OK);
         assert_eq!(r.pool.connects(), 2, "signed in again");
     }

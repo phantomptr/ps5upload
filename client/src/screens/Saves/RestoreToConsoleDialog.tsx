@@ -76,7 +76,7 @@ export function RestoreToConsoleDialog({
         note={tr(
           "save_backup_elsewhere_note",
           undefined,
-          "The PS5 first tries to open the backup. If it can't, nothing is changed. Between two PS5s with different firmware, the game may still not accept the save: we haven't tried that.",
+          "The PS5 first tries to open the backup. If it can't, the backup's copy for other PS5s is used; without one, nothing is changed. Between two PS5s with different firmware, the game may still not accept the save: we haven't tried that.",
         )}
         targets={targets}
         onClose={onClose}

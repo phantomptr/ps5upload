@@ -9,7 +9,7 @@ import {
   type NativeGuard,
 } from "./captureSafety";
 import { DEFAULT_SHORTCUTS, type Shortcut } from "./kbmShortcuts";
-import { _resetCaptureForTest, captureEndReason, captureState, requestCapture } from "./pointerCapture";
+import { _resetCaptureForTest, captureEndReason, captureState, onBrowserUnlock, requestCapture } from "./pointerCapture";
 
 const ev = (code: string, mods: Partial<Record<"ctrlKey" | "altKey" | "shiftKey" | "metaKey", boolean>> = {}, repeat = false) => ({
   code,
@@ -316,5 +316,117 @@ describe("installCaptureSafety", () => {
     await captured();
     doc.exitPointerLock();
     expect(logs).toContain("capture end (browser)");
+  });
+});
+
+// The web view ends the lock by itself (Esc in the Windows app's full screen) and the picture keeps
+// the keyboard and the mouse: nothing is captured, and the cursor is hidden and kept in the picture
+// all the same. So everything above goes on.
+describe("installCaptureSafety while the web view has taken the lock (#1414)", () => {
+  async function taken() {
+    onBrowserUnlock(() => true);
+    const el = await captured();
+    doc.exitPointerLock();
+    expect(captureState()).toMatchObject({ kind: "none", taken: true, engaged: el });
+    expect(el.style.cursor).toBe("none");
+    return el;
+  }
+  const armed = () => native.calls.filter(([, on]) => on).length;
+  const givenBack = (el: { style: { cursor: string } }, reason: string) => {
+    expect(captureState()).toMatchObject({ kind: "none", engaged: null });
+    expect(captureState().taken).toBe(false);
+    expect(el.style.cursor).toBe("");
+    expect(captureEndReason()).toBe(reason);
+    expect(logs).toContain(`capture end (${reason})`);
+    expect(native.calls[native.calls.length - 1]).toEqual([1, false, true]);
+  };
+
+  it("goes on watching and beating, and says so in the log", async () => {
+    await taken();
+    expect(logs).not.toContain("capture end (browser)");
+    expect(logs).toContain("capture: the web view ended the pointer lock; the picture keeps the keyboard and mouse");
+    // The native side still watches the same capture.
+    expect(native.calls.every(([id, on]) => id === 1 && on)).toBe(true);
+    const before = armed();
+    vi.advanceTimersByTime(TICK_MS * 3);
+    expect(armed()).toBe(before + 3);
+    expect(captureState().taken).toBe(true);
+  });
+
+  it("Ctrl+Alt from anywhere in the page gives everything back, and the cursor shows", async () => {
+    const el = await taken();
+    const body = {};
+    doc.activeElement = body;
+    key("keydown", body, ev("ControlLeft", { ctrlKey: true }));
+    key("keydown", body, ev("AltLeft", { ctrlKey: true, altKey: true }));
+    key("keyup", body, ev("AltLeft", { ctrlKey: true }));
+    const last = key("keyup", body, ev("ControlLeft"));
+    expect(last.preventDefault).toHaveBeenCalled();
+    givenBack(el, "release_keys");
+    // Nothing more is watched once given back.
+    vi.advanceTimersByTime(TICK_MS * 5);
+    expect(native.calls[native.calls.length - 1]?.[1]).toBe(false);
+  });
+
+  it("the window losing the focus gives everything back, without a blur event", async () => {
+    const el = await taken();
+    doc.focused = false;
+    vi.advanceTimersByTime(TICK_MS);
+    givenBack(el, "window_lost_focus");
+  });
+
+  it("Esc held 1.5 s outside the picture gives everything back", async () => {
+    const el = await taken();
+    key("keydown", {}, ev("Escape"));
+    vi.advanceTimersByTime(ESC_SAFETY_MS + TICK_MS);
+    givenBack(el, "esc_held");
+  });
+
+  it("the native side's release (Windows: Ctrl+Alt read from the system) gives everything back", async () => {
+    const el = await taken();
+    native.release?.("ctrl_alt");
+    givenBack(el, "native_ctrl_alt");
+  });
+
+  it("the keys on a dialog: given to the picture once, then everything is given back", async () => {
+    const el = await taken();
+    doc.activeElement = {};
+    vi.advanceTimersByTime(TICK_MS);
+    expect(el.focus).toHaveBeenCalledTimes(1);
+    expect(captureState().taken).toBe(true);
+    doc.activeElement = {};
+    vi.advanceTimersByTime(TICK_MS);
+    givenBack(el, "keys_not_on_picture");
+  });
+
+  it("a picture that is gone cannot take the keys: everything is given back at the next look", async () => {
+    const el = await taken();
+    // Removed from the page: focus() does nothing.
+    el.focus = vi.fn();
+    doc.activeElement = {};
+    vi.advanceTimersByTime(TICK_MS);
+    givenBack(el, "keys_not_on_picture");
+  });
+
+  it("Esc is the web view's own while the lock is gone, and the app's again when it is back", async () => {
+    const el = await captured();
+    onBrowserUnlock(() => true);
+    keepEscForPicture(true);
+    expect(native.keepEsc[native.keepEsc.length - 1]).toBe(true);
+    doc.exitPointerLock();
+    expect(captureState().taken).toBe(true);
+    // At once, not with the next beat.
+    expect(native.keepEsc[native.keepEsc.length - 1]).toBe(false);
+    vi.advanceTimersByTime(TICK_MS);
+    expect(native.keepEsc[native.keepEsc.length - 1]).toBe(false);
+    // A key gets the lock back: the same capture goes on.
+    requestCapture(el as unknown as HTMLElement);
+    await Promise.resolve();
+    expect(captureState()).toMatchObject({ kind: "lock" });
+    expect(native.calls[native.calls.length - 1]).toEqual([1, true, true]);
+    expect(native.keepEsc[native.keepEsc.length - 1]).toBe(true);
+    expect(logs).toContain("capture: captured again (pointer lock)");
+    expect(logs.filter((l) => l.startsWith("capture start")).length).toBe(1);
+    expect(logs.some((l) => l.startsWith("capture end"))).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import { useConsoleSetupStore } from "../lib/consoleSetup";
 import { getEngineUrl } from "../state/engine";
 import { consoleAddr } from "../lib/addr";
 import { fetchStart } from "../lib/startRequestTimeout";
+import { dataFolderSentence, type DataFolderProblem } from "../lib/dataFolder";
 
 /** What the pairing dialog needs to know (engine `GET /api/ava1/pairing`). Passkey entry:
  *  the console shows a six-digit code on its own screen and the user types it into the app,
@@ -26,6 +27,8 @@ interface PairingWire {
   state?: string;
   console_name?: string;
   error?: string;
+  /** The engine has no key to pair with: it can't write its data folder. */
+  data_folder?: DataFolderProblem | null;
 }
 
 function toView(w: PairingWire): PairingView {
@@ -46,6 +49,7 @@ function toView(w: PairingWire): PairingView {
 async function readWire(res: Response): Promise<PairingWire> {
   const body = (await res.json().catch(() => ({}))) as PairingWire;
   if (!res.ok) {
+    if (body.data_folder) throw new Error(dataFolderSentence(body.data_folder));
     throw new Error(body.error || `pairing request failed (${res.status})`);
   }
   return body;

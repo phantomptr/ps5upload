@@ -64,7 +64,7 @@ static int count_entries(const char *dir) {
 
 static void missing_file_gives_defaults(void) {
     char p[512];
-    webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
     snprintf(p, sizeof p, "%s/none.json", g_dir);
     CHECK(webui_settings_load(p, &s) == 1);
     CHECK(s.lan == 0 && s.tile == 1 && s.enabled == 1 && s.smb_read_ahead == 1);
@@ -85,14 +85,14 @@ static void garbled_file_gives_defaults(void) {
     size_t i;
     snprintf(p, sizeof p, "%s/bad.json", g_dir);
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
+        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
         put_file(p, bad[i]);
         CHECK(webui_settings_load(p, &s) == 1);
         CHECK(s.lan == 0 && s.tile == 1 && s.enabled == 1 && s.smb_read_ahead == 1);
     }
     /* A valid object missing a key keeps that key's default. */
     {
-        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
+        webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
         put_file(p, "{\"lan\":true}");
         CHECK(webui_settings_load(p, &s) == 0);
         CHECK(s.lan == 1 && s.tile == 1);
@@ -120,7 +120,7 @@ static void garbled_file_gives_defaults(void) {
 /* A file saved before the setting existed (or with it never turned off) reads it as on (#1017:
  * on by default since the window). */
 static int back_default_read_ahead_on(const char *p) {
-    webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
     return webui_settings_load(p, &back) == 0 && back.smb_read_ahead == 1;
 }
 
@@ -131,14 +131,14 @@ static void save_then_load_round_trips(void) {
     for (lan = 0; lan < 2; lan++)
         for (tile = 0; tile < 2; tile++)
             for (enabled = 0; enabled < 2; enabled++) {
-                webui_settings_t in = { lan, tile, enabled, 0, 0, 0, 1, 0 }, out = { 7, 7, 7, 7, 7, 7, 7, 7 };
+                webui_settings_t in = { lan, tile, enabled, 0, 0, 0, 1, 0, 4, 120 }, out = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
                 CHECK(webui_settings_save(p, &in) == 0);
                 CHECK(webui_settings_load(p, &out) == 0);
                 CHECK(out.lan == lan && out.tile == tile && out.enabled == enabled);
             }
     /* The exact file text, and nothing left behind but the file itself. */
     {
-        webui_settings_t d = { 0, 1, 1, 0, 0, 0, 1, 0 };
+        webui_settings_t d = { 0, 1, 1, 0, 0, 0, 1, 0, 4, 120 };
         CHECK(webui_settings_save(p, &d) == 0);
         CHECK(get_file(p, text, sizeof text) != (size_t)-1);
         CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false}") == 0);
@@ -151,7 +151,7 @@ static void save_then_load_round_trips(void) {
         d.start_cheats = 1;
         CHECK(webui_settings_save(p, &d) == 0);
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
             CHECK(webui_settings_load(p, &back) == 0);
             CHECK(back.lan == 0 && back.tile == 1 && back.enabled == 1 && back.start_cheats == 1);
         }
@@ -165,7 +165,7 @@ static void save_then_load_round_trips(void) {
         CHECK(get_file(p, text, sizeof text) != (size_t)-1);
         CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false,\"smb_read_ahead\":false}") == 0);
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
             CHECK(webui_settings_load(p, &back) == 0);
             CHECK(back.smb_read_ahead == 0 && back.lan == 0 && back.tile == 1 && back.enabled == 1);
         }
@@ -177,7 +177,7 @@ static void save_then_load_round_trips(void) {
         CHECK(back_default_read_ahead_on(p));
         put_file(p, "{\"lan\":false,\"smb_read_ahead\":1}");
         {
-            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t back = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
             CHECK(webui_settings_load(p, &back) == 1);
             CHECK(back.smb_read_ahead == 1);
         }
@@ -185,7 +185,7 @@ static void save_then_load_round_trips(void) {
     }
     /* A save that cannot happen leaves no file and says so. */
     {
-        webui_settings_t d = { 1, 0, 1, 0, 0, 0, 0, 0 };
+        webui_settings_t d = { 1, 0, 1, 0, 0, 0, 0, 0, 4, 120 };
         snprintf(sub, sizeof sub, "%s/no-such-dir/webui.json", g_dir);
         CHECK(webui_settings_save(sub, &d) == -1);
     }
@@ -251,7 +251,7 @@ static void startup_plan_follows_enabled_and_tile(void) {
     int lan;
     for (lan = 0; lan < 2; lan++)
         for (i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-            webui_settings_t s = { lan, cases[i].tile, cases[i].enabled, 0, 0, 0, 0, 0 };
+            webui_settings_t s = { lan, cases[i].tile, cases[i].enabled, 0, 0, 0, 0, 0, 4, 120 };
             webui_startup_t p = webui_startup_plan(&s);
             CHECK(p.serve == cases[i].serve);
             CHECK(p.tile_add == cases[i].add);
@@ -880,7 +880,7 @@ static void minion_forget_removes_leftovers(void) {
  * Automatic, never a garbled file that would reset the LAN and tile settings. */
 static void time_zone_setting(void) {
     char p[512], text[256];
-    webui_settings_t d = { 1, 0, 1, 0, 1, -180, 1, 0 }, back = { 7, 7, 7, 7, 7, 7, 7, 7 };
+    webui_settings_t d = { 1, 0, 1, 0, 1, -180, 1, 0, 4, 120 }, back = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
     snprintf(p, sizeof p, "%s/tz.json", g_dir);
     CHECK(webui_settings_save(p, &d) == 0);
     CHECK(get_file(p, text, sizeof text) != (size_t)-1);
@@ -912,7 +912,7 @@ static void time_zone_setting(void) {
         };
         size_t i;
         for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-            webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7 };
+            webui_settings_t s = { 7, 7, 7, 7, 7, 7, 7, 7, 7, 120 };
             put_file(p, bad[i]);
             CHECK(webui_settings_load(p, &s) == 0);
             CHECK(s.lan == 1 && s.tile == 1 && s.tz_set == 0 && s.tz_min == 0);
@@ -928,6 +928,167 @@ static void time_zone_setting(void) {
     unlink(p);
 }
 
+/* The optional WebDAV download concurrency: default 4, only the six values the page offers,
+ * invalid saved/requested values leave every other setting untouched, and only a non-default
+ * valid value is written to disk. */
+static void webdav_concurrency_setting(void) {
+    static const int valid[] = { 4, 6, 8, 12, 14, 16 };
+    static const char *bad[] = { "0", "5", "10", "18", "-4", "\"12\"", "123456789012345" };
+    char p[512], text[512], json[160];
+    webui_settings_t s, back;
+    size_t i;
+
+    snprintf(p, sizeof p, "%s/webdav-conns.json", g_dir);
+    webui_settings_defaults(&s);
+    CHECK(s.webdav_conns == 4);
+    for (i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        CHECK(webui_settings_webdav_conns_ok(valid[i]));
+        CHECK(!webui_settings_webdav_conns_ok(valid[i] + 1));
+    }
+    CHECK(!webui_settings_webdav_conns_ok(-4) && !webui_settings_webdav_conns_ok(0) && !webui_settings_webdav_conns_ok(10));
+
+    /* Missing file and files from older helpers read the default. */
+    CHECK(webui_settings_load(p, &back) == 1 && back.webdav_conns == 4);
+    put_file(p, "{\"lan\":true,\"tile\":false}");
+    CHECK(webui_settings_load(p, &back) == 0 && back.webdav_conns == 4 && back.lan == 1 && back.tile == 0);
+
+    /* Every offered value survives a file round trip. */
+    for (i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        snprintf(json, sizeof json, "{\"lan\":true,\"tile\":false,\"webdav_conns\":%d}", valid[i]);
+        put_file(p, json);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.webdav_conns == valid[i] && back.lan == 1 && back.tile == 0);
+    }
+    /* Corrupt, out-of-range and non-integer values read as 4 and do not reset their neighbours. */
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        snprintf(json, sizeof json, "{\"lan\":true,\"tile\":false,\"webdav_conns\":%s}", bad[i]);
+        put_file(p, json);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.webdav_conns == 4 && back.lan == 1 && back.tile == 0);
+    }
+
+    /* Saving the default leaves the key out, exactly like an older helper's file. */
+    s = back;
+    webui_settings_defaults(&s);
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+    CHECK(strstr(text, "\"webdav_conns\"") == NULL);
+    CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false}") == 0);
+
+    /* Each offered non-default value is written and read back alongside unrelated settings. */
+    for (i = 1; i < sizeof valid / sizeof valid[0]; i++) {
+        webui_settings_defaults(&s);
+        s.lan = 1;
+        s.tile = 0;
+        s.start_cheats = 1;
+        s.smb_read_ahead = 0;
+        s.webdav_conns = valid[i];
+        CHECK(webui_settings_save(p, &s) == 0);
+        CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+        snprintf(json, sizeof json, "\"webdav_conns\":%d", valid[i]);
+        CHECK(strstr(text, json) != NULL);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.webdav_conns == valid[i] && back.lan == 1 && back.tile == 0);
+        CHECK(back.start_cheats == 1 && back.smb_read_ahead == 0);
+    }
+
+    /* An unsupported value is never persisted; a valid 4 is omitted, not written redundantly. */
+    s.webdav_conns = 10;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1 && strstr(text, "\"webdav_conns\"") == NULL);
+    CHECK(webui_settings_load(p, &back) == 0 && back.webdav_conns == 4 && back.lan == 1);
+    s.webdav_conns = 4;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1 && strstr(text, "\"webdav_conns\"") == NULL);
+    unlink(p);
+}
+
+/* The install request wait: default 120 s, only the four values the page offers, invalid saved
+ * values leave every other setting untouched, and only a non-default valid value is written. */
+static void install_wait_setting(void) {
+    static const int valid[] = { 120, 300, 420, 600 };
+    static const char *bad[] = {
+        "0", "60", "121", "240", "480", "720", "-120", "\"300\"", "123456789012345"
+    };
+    char p[512], text[512], json[160];
+    webui_settings_t s, back;
+    size_t i;
+
+    snprintf(p, sizeof p, "%s/install-wait.json", g_dir);
+    webui_settings_defaults(&s);
+    CHECK(s.install_wait_s == 120);
+    for (i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        CHECK(webui_settings_install_wait_ok(valid[i]));
+        CHECK(!webui_settings_install_wait_ok(valid[i] + 1));
+    }
+    CHECK(!webui_settings_install_wait_ok(-120) && !webui_settings_install_wait_ok(0) &&
+          !webui_settings_install_wait_ok(60) && !webui_settings_install_wait_ok(480));
+
+    /* Missing file and files from older helpers read the default. */
+    CHECK(webui_settings_load(p, &back) == 1 && back.install_wait_s == 120);
+    put_file(p, "{\"lan\":true,\"tile\":false}");
+    CHECK(webui_settings_load(p, &back) == 0 && back.install_wait_s == 120 && back.lan == 1 && back.tile == 0);
+
+    /* Every offered value survives a file round trip. */
+    for (i = 0; i < sizeof valid / sizeof valid[0]; i++) {
+        snprintf(json, sizeof json, "{\"lan\":true,\"tile\":false,\"install_wait_s\":%d}", valid[i]);
+        put_file(p, json);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.install_wait_s == valid[i] && back.lan == 1 && back.tile == 0);
+    }
+    /* Corrupt, out-of-range and non-integer values read as 120 and do not reset their neighbours. */
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        snprintf(json, sizeof json, "{\"lan\":true,\"tile\":false,\"install_wait_s\":%s}", bad[i]);
+        put_file(p, json);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.install_wait_s == 120 && back.lan == 1 && back.tile == 0);
+    }
+
+    /* Saving the default leaves the key out, exactly like an older helper's file. */
+    webui_settings_defaults(&s);
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+    CHECK(strstr(text, "\"install_wait_s\"") == NULL);
+    CHECK(strcmp(text, "{\"lan\":false,\"tile\":true,\"enabled\":true,\"start_cheats\":false}") == 0);
+
+    /* Each offered non-default value is written and read back alongside unrelated settings. */
+    for (i = 1; i < sizeof valid / sizeof valid[0]; i++) {
+        webui_settings_defaults(&s);
+        s.lan = 1;
+        s.tile = 0;
+        s.start_cheats = 1;
+        s.smb_read_ahead = 0;
+        s.install_wait_s = valid[i];
+        CHECK(webui_settings_save(p, &s) == 0);
+        CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+        snprintf(json, sizeof json, "\"install_wait_s\":%d", valid[i]);
+        CHECK(strstr(text, json) != NULL);
+        CHECK(webui_settings_load(p, &back) == 0);
+        CHECK(back.install_wait_s == valid[i] && back.lan == 1 && back.tile == 0);
+        CHECK(back.start_cheats == 1 && back.smb_read_ahead == 0);
+    }
+
+    /* An unsupported value is never persisted; a valid 120 is omitted, not written redundantly. */
+    s.install_wait_s = 240;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1 && strstr(text, "\"install_wait_s\"") == NULL);
+    CHECK(webui_settings_load(p, &back) == 0 && back.install_wait_s == 120 && back.lan == 1);
+    s.install_wait_s = 120;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1 && strstr(text, "\"install_wait_s\"") == NULL);
+    /* It composes with WebDAV concurrency and the manually chosen time zone. */
+    s.webdav_conns = 8;
+    s.install_wait_s = 300;
+    s.tz_set = 1;
+    s.tz_min = -180;
+    CHECK(webui_settings_save(p, &s) == 0);
+    CHECK(get_file(p, text, sizeof text) != (size_t)-1);
+    CHECK(strstr(text, "\"webdav_conns\":8,\"install_wait_s\":300,\"tz_min\":-180}") != NULL);
+    CHECK(webui_settings_load(p, &back) == 0);
+    CHECK(back.webdav_conns == 8 && back.install_wait_s == 300 && back.tz_set == 1 && back.tz_min == -180);
+    unlink(p);
+}
+
 int main(void) {
     snprintf(g_dir, sizeof g_dir, "/tmp/ps5upload-webui-settings-XXXXXX");
     if (!mkdtemp(g_dir)) {
@@ -939,6 +1100,8 @@ int main(void) {
     save_then_load_round_trips();
     remote_play_status_preference();
     time_zone_setting();
+    webdav_concurrency_setting();
+    install_wait_setting();
     startup_plan_follows_enabled_and_tile();
     param_json_exact();
     tile_files_written_only_when_different();

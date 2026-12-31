@@ -439,7 +439,13 @@ In plain words, for the people who use it:
   (300,000 PBKDF2 rounds per guess of the other 35 bits). It never gets the code, and nothing it
   keeps lets anyone in: the engine checks that.
 - **What it never sees.** Chat, voice, video, game streams, passwords, saves or files. Those go
-  between the devices in the room, never through the hub (there is no media relay).
+  between the devices in the room, never through the hub (there is no media relay). This holds
+  against an *honest-but-curious* hub. A guest joining from an invite link also pins the engine
+  certificate fingerprint from the link, so an *actively malicious* hub cannot impersonate the
+  engine to them either; a guest joining by room code or from the public list takes the
+  fingerprint through the hub, so those two routes additionally trust the hub not to substitute
+  its own keys. Binding the session to a secret the hub lacks (e.g. a PAKE over the code or
+  password) would close that gap.
 - **What it keeps, and for how long.** Everything is kept in memory only and nothing is written
   to disk or a database. A room's card goes when the room closes, when the host stops renewing
   it (150 s), or after 12 hours at most; a host-less room goes after 120 s and a waiting guest

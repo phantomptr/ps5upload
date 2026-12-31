@@ -1,6 +1,7 @@
 import { saveBackupRunsApi } from "../api/saveBackup";
 import { cancelStaging } from "../lib/browserStaging";
-import { stopArchiveDownload } from "./archiveInstall";
+import { archiveLinksApi } from "../api/archiveLinks";
+import { changeArchiveLists } from "./archiveLinks";
 import { cancelConsoleTaskRow } from "./consoleTasks";
 import { useFpkgConversion } from "./fpkgConversion";
 import { useFsBulkOpStore } from "./fsBulkOp";
@@ -187,8 +188,12 @@ export async function commandTask(task: Task, command: TaskCommand): Promise<boo
       return true;
     }
     if (control.owner === "archive-download") {
-      stopArchiveDownload(control.host);
-      return true;
+      try {
+        await changeArchiveLists(() => archiveLinksApi.cancel(control.listId));
+        return true;
+      } catch (e) {
+        return cancelFailed(e);
+      }
     }
     if (control.owner === "browser-staging") return cancelStaging(control.stagingId);
     if (control.owner === "remote-fetch") {

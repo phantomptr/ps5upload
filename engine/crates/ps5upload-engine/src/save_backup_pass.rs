@@ -40,8 +40,19 @@ pub(crate) trait Console {
     fn read_save(&self, host: &str, entry: &SaveEntry, tmp: &Path) -> Result<(), String>;
     /// Whose save it is, and what its folders are named after.
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner;
-    /// The comment of a backup zip (which PS5 and user it is from).
-    fn note(&self, host: &str, user: u32) -> String;
+    /// What the save `entry` is now (`save_about::Listed`), asked before it is read; None when
+    /// that can't be said.
+    fn listed(&self, _host: &str, _entry: &SaveEntry) -> Option<crate::save_about::Listed> {
+        None
+    }
+    /// The comment of a backup zip of `entry` (which PS5 and user it is from, `save_about`),
+    /// saying what the save was before it was read (`listed`).
+    fn note(
+        &self,
+        host: &str,
+        entry: &SaveEntry,
+        listed: Option<crate::save_about::Listed>,
+    ) -> String;
     /// The console's drives and files, for the PS5 drive copies.
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a>;
     /// What the console folder `path` holds now (`save_folders::signature`); Err when it can't
@@ -71,8 +82,16 @@ impl Console for Live {
     fn owner(&self, host: &str, entry: &SaveEntry, arrange: Arrange) -> Owner {
         local::owner_of(host, entry, arrange)
     }
-    fn note(&self, host: &str, user: u32) -> String {
-        local::backup_note(local::console_identity(host).as_deref(), Some(user))
+    fn listed(&self, host: &str, entry: &SaveEntry) -> Option<crate::save_about::Listed> {
+        crate::save_about::listed_now(host, entry)
+    }
+    fn note(
+        &self,
+        host: &str,
+        entry: &SaveEntry,
+        listed: Option<crate::save_about::Listed>,
+    ) -> String {
+        crate::save_about::of(host, entry).with(listed).note()
     }
     fn drive<'a>(&'a self, host: &'a str) -> Box<dyn Drive + 'a> {
         Box::new(crate::save_backup_console::Live(host))
@@ -92,9 +111,27 @@ impl Console for Live {
     }
 }
 
+/// Whether `e` (lower case) says a disk is full. AVA1 puts "network: " in front of an error on a
+/// file of this computer too: a full disk then read as a PS5 that went away, was waited for, and
+/// the other saves of the run were left with that reason.
+fn disk_full(e: &str) -> bool {
+    [
+        "no space left",
+        "not enough space on the disk",
+        "os error 28)",
+        "os error 112)",
+        "disk quota exceeded",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+}
+
 /// Whether `e` says the console (or the helper on it) is not answering: worth waiting for.
 pub(crate) fn console_gone(e: &str) -> bool {
     let l = e.to_ascii_lowercase();
+    if disk_full(&l) {
+        return false;
+    }
     [
         "isn't answering",
         "not answering",
@@ -525,6 +562,7 @@ impl Dest for LocalDest {
             let _ = std::fs::remove_file(&tmp);
             return Sent::Failed(format!("write {}: {e}", dest.display()));
         }
+        crate::save_about::write_beside(&dest);
         let name = dest
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -677,8 +715,9 @@ pub(crate) struct Ctx<'a, 'b> {
     /// Where each place's record of what it holds is kept.
     pub records: &'a dyn Records,
     /// Called once a place has verified a save, after its record is written: anything more to
-    /// do with it there (a decrypted copy).
-    pub on_verified: &'a mut dyn FnMut(&str, &SaveEntry, Place),
+    /// do with it there (a decrypted copy). Told the console, the save, the place and the backup's
+    /// file name.
+    pub on_verified: &'a mut dyn FnMut(&str, &SaveEntry, Place, &str),
 }
 
 /// The name of a backup of `entry` made now: `<title>_user<8 hex>_<stamp>.zip`.
@@ -822,13 +861,16 @@ impl Ctx<'_, '_> {
                     }),
                     None => {
                         let _ = std::fs::remove_dir_all(tmp.join(&entry.title_id));
+                        // What the save is before it is read, for the backup's note: one written
+                        // to after this is then not what the note says, and shows as changed.
+                        let listed = self.console.listed(host, entry);
                         let flag = Arc::clone(&cancel);
                         let read = local::stoppable(
                             move || flag.load(Ordering::SeqCst),
                             || self.console.read_save(host, entry, tmp),
                         );
                         read.and_then(|()| {
-                            let note = self.console.note(host, entry.user_id as u32);
+                            let note = self.console.note(host, entry, listed);
                             zip_folder_noted(tmp, &entry.title_id, &zip, &note)
                                 .map_err(|e| format!("zip: {e:#}"))
                         })
@@ -860,6 +902,9 @@ impl Ctx<'_, '_> {
             Some((_, rel)) => What::Folder(rel.clone()),
             None => What::Save(self.console.owner(host, entry, self.arrange)),
         };
+        if matches!(&what, What::Save(o) if o.console.is_none()) {
+            local::note_made(host, &name);
+        }
         let scratch = tmp.join("readback.zip");
         let key = done_key(host, &entry.path);
         // What the save is now, once the places that do not go over the console have it: the
@@ -880,7 +925,8 @@ impl Ctx<'_, '_> {
             {
                 let seen = after.as_ref().unwrap_or(entry);
                 self.records.mark(*place, &key, Seen::of(seen));
-                (self.on_verified)(host, entry, *place);
+                let file = zip.file_name().map(|f| f.to_string_lossy().into_owned());
+                (self.on_verified)(host, entry, *place, &file.unwrap_or_default());
                 verified.push(*place);
             }
         }
@@ -1312,7 +1358,7 @@ pub(crate) struct SharePass<'a> {
     /// False when the run should stop (the server folder was changed part way).
     pub keep_going: &'a dyn Fn() -> bool,
     /// After a save is verified on the share (a decrypted copy beside it).
-    pub after_share: &'a dyn Fn(&str, &SaveEntry),
+    pub after_share: &'a dyn Fn(&str, &SaveEntry, &str),
 }
 
 /// How a network-share pass went.
@@ -1610,9 +1656,9 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         if let Some(d) = drive.as_mut() {
             dests.push(d);
         }
-        let mut on_verified = |host: &str, e: &SaveEntry, place: Place| {
+        let mut on_verified = |host: &str, e: &SaveEntry, place: Place, file: &str| {
             if place == Place::Share {
-                (p.after_share)(host, e);
+                (p.after_share)(host, e, file);
             }
         };
         let mut ctx = Ctx {
@@ -1925,8 +1971,29 @@ mod tests {
                 console: self.id.borrow().clone(),
             }
         }
-        fn note(&self, _host: &str, user: u32) -> String {
-            local::backup_note(self.id.borrow().as_deref(), Some(user))
+        fn listed(&self, _host: &str, e: &SaveEntry) -> Option<crate::save_about::Listed> {
+            let touched = self.touched.borrow().get(&e.path).copied().unwrap_or(0);
+            Some(crate::save_about::Listed {
+                mtime: e.mtime + touched,
+                size: e.size,
+                fingerprint: 0,
+            })
+        }
+        fn note(
+            &self,
+            _host: &str,
+            e: &SaveEntry,
+            listed: Option<crate::save_about::Listed>,
+        ) -> String {
+            crate::save_about::About {
+                console: self.id.borrow().clone(),
+                user: Some(e.user_id as u32),
+                title_id: Some(e.title_id.clone()),
+                firmware: Some("13.60".into()),
+                save: listed,
+                ..Default::default()
+            }
+            .note()
         }
         fn drive<'a>(&'a self, _host: &'a str) -> Box<dyn Drive + 'a> {
             Box::new(DriveRef(&self.drive))
@@ -2070,7 +2137,7 @@ mod tests {
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
         let keep_going = || true;
-        let after = |_: &str, _: &SaveEntry| {};
+        let after = |_: &str, _: &SaveEntry, _: &str| {};
         let p = SharePass {
             s,
             console: c,
@@ -2200,6 +2267,22 @@ mod tests {
         }
     }
 
+    /// A full disk is said as what it is, whatever the error is wrapped in.
+    #[test]
+    fn a_full_disk_is_not_a_ps5_that_went_away() {
+        for full in [
+            "network: No space left on device (os error 28)",
+            "connection lost: network: There is not enough space on the disk. (os error 112)",
+            "writing the download on this computer failed: No space left on device (os error 28)",
+        ] {
+            assert!(!console_gone(full), "{full}");
+        }
+        assert!(console_gone(
+            "network: Connection reset by peer (os error 104)"
+        ));
+        assert!(console_gone("connection lost: the link ended"));
+    }
+
     /// A PS5 that does not answer for a moment is waited for; one that stays away stops the run
     /// with what is left (not 59 saves each failed in turn, #895), and is not counted against the
     /// share. Continue then does only what is left.
@@ -2278,7 +2361,7 @@ mod tests {
             let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
             let open = || Ok((Arc::clone(&server), "/b".to_string()));
             let forget = || {};
-            let after = |_: &str, _: &SaveEntry| {};
+            let after = |_: &str, _: &SaveEntry, _: &str| {};
             let p = SharePass {
                 s: &s,
                 console: &c,
@@ -2308,7 +2391,7 @@ mod tests {
                 console: &c,
                 layout: s.layout,
             };
-            let mut on_verified = |_: &str, _: &SaveEntry, _: Place| {};
+            let mut on_verified = |_: &str, _: &SaveEntry, _: Place, _: &str| {};
             let mut ctx = Ctx {
                 console: &c,
                 run: &run,
@@ -2433,9 +2516,9 @@ mod tests {
         );
         assert_eq!(c.reads.get() - reads, 2);
         assert_eq!(out.summary.places[&Place::Share].verified, 2);
-        // The drive, which had them, did not get them again.
+        // The drive, which had them, did not get them again (each with its about file).
         assert_eq!(out.summary.places[&Place::Drive].verified, 66);
-        assert_eq!(*c.drive.uploads.borrow(), 66);
+        assert_eq!(*c.drive.uploads.borrow(), 2 * 66);
         assert_eq!(on_share(&fs).len(), 2);
     }
 
@@ -2454,7 +2537,7 @@ mod tests {
         let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
-        let after = |_: &str, _: &SaveEntry| {
+        let after = |_: &str, _: &SaveEntry, _: &str| {
             if c.reads.get() == 5 {
                 journal.cancel(Which::Share);
             }
@@ -2785,7 +2868,7 @@ mod tests {
         let server: Arc<dyn RemoteFs> = Arc::new(fs.share());
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let records = MemRecords::default();
-        let after = |_: &str, _: &SaveEntry| {};
+        let after = |_: &str, _: &SaveEntry, _: &str| {};
         let p = SharePass {
             s: &s,
             console: &c,
@@ -3062,7 +3145,7 @@ mod tests {
         let open = || Ok((Arc::clone(&server), "/b".to_string()));
         let forget = || {};
         let keep_going = || true;
-        let after = |_: &str, e: &SaveEntry| {
+        let after = |_: &str, e: &SaveEntry, _: &str| {
             if touch_after {
                 c.touch(&e.path);
             }
@@ -3141,5 +3224,33 @@ mod tests {
         let out = pass_touching(&c, &fs, &records, false);
         assert_eq!(out.summary.total, 1);
         assert_eq!(pass_touching(&c, &fs, &records, false).summary.total, 0);
+    }
+
+    /// A backup notes what its save was before it was read (`save_about::Listed`), not what the
+    /// console lists once it is copied. "Is this save backed up as it is now" asks for the same
+    /// time and size (`save_reset_check`): noted after the read, a save written to while it was
+    /// backed up would read as backed up with what the backup does not hold.
+    #[test]
+    fn a_backups_note_says_what_the_save_was_before_it_was_read() {
+        let c = small_console(Some(PS5_ID));
+        let game = c.saves[0].clone();
+        // The save is written to while it is read: the console then lists a later time.
+        c.read_touches.set(true);
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        pass_touching(&c, &fs, &records, false);
+        let about = fs
+            .paths()
+            .into_iter()
+            .find(|p| p.ends_with(".about.json") && p.contains(&game.title_id))
+            .expect("the small file beside the game's backup");
+        let text = String::from_utf8(fs.bytes(&about).unwrap().to_vec()).unwrap();
+        let note = crate::save_about::note_in(&text).unwrap();
+        let before = crate::save_about::Listed {
+            mtime: game.mtime,
+            size: game.size,
+            fingerprint: 0,
+        };
+        assert_eq!(crate::save_about::listed_in(&note), Some(before));
+        assert_ne!(c.listed(HOST, &game), Some(before));
     }
 }

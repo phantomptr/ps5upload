@@ -8,6 +8,7 @@ import { Modal } from "../ui/Modal";
 import { refocusIfLost } from "../ui/restoreFocus";
 import { topModal } from "../nav";
 import { PhoneHandoff } from "../ui/PhoneHandoff";
+import { isWebdavShareProto, userAgentProblem } from "../../lib/userAgent";
 import {
   discoverShares,
   hostKeyAsk,
@@ -45,6 +46,8 @@ export interface ShareFields {
   sshKey: string;
   /** SFTP: forget the saved key. */
   dropKey: boolean;
+  /** WebDAV: User-Agent for this server; blank uses the helper's default. */
+  userAgent: string;
 }
 
 /** The picker's names: protocol names, the same in every language. */
@@ -75,6 +78,7 @@ export function fieldsOf(s: SmbShare | null): ShareFields {
     name: "",
     sshKey: "",
     dropKey: false,
+    userAgent: "",
   };
   if (!s) return empty;
   const proto = protoOf(s);
@@ -90,6 +94,7 @@ export function fieldsOf(s: SmbShare | null): ShareFields {
     server: isHostOnly(proto) ? host : `${schemeOf(proto)}://${host}${base ? `/${base}` : ""}`,
     port: s.port && s.port !== PROTO_PORT[proto] ? String(s.port) : "",
     fromRoot: s.from_root === true,
+    userAgent: isWebdavShareProto(proto) ? (s.user_agent ?? "") : "",
   };
 }
 
@@ -116,6 +121,7 @@ export function fieldsProblem(f: ShareFields, protocols: ShareProto[] | null = n
     return null;
   }
   if (Number.isNaN(portOf(f))) return t("cw_files_net_bad_port");
+  if (isWebdavShareProto(f.proto) && userAgentProblem(f.userAgent)) return t("cw_files_net_err_bad_user_agent");
   if (f.proto === "sftp") {
     if (!f.user.trim()) return t("cw_files_net_sftp_need_user");
     if (f.sshKey.trim() && !/^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(f.sshKey.trim())) return t("cw_files_net_err_key_format");
@@ -149,6 +155,8 @@ export function saveBody(f: ShareFields, share: SmbShare | null, protocols: Shar
     ...(isHostOnly(f.proto) ? { from_root: f.fromRoot } : {}),
     ...(f.proto === "sftp" && f.sshKey.trim() ? { ssh_key: `${f.sshKey.trim()}\n` } : {}),
     ...(f.proto === "sftp" && f.dropKey && !f.sshKey.trim() ? { drop_key: true } : {}),
+    // WebDAV only; always sent for it, "" included (clears the saved one back to the default).
+    ...(isWebdavShareProto(f.proto) ? { user_agent: f.userAgent.trim() } : {}),
   };
 }
 
@@ -327,7 +335,7 @@ export function SshKeyField({
  * Add or edit a network server:its kind (SMB, FTP, FTPS, WebDAV, WebDAV over HTTPS), then the
  * server (a pasted ftp://, ftps://, http(s)://, dav(s):// address picks the kind), and per kind:
  * SMB's share (or "Find shares") and domain; FTP's port and "paths from the server's top folder";
- * WebDAV's port. User and password (empty user = guest), a folder to open at, and a name. Save
+ * WebDAV's port and optional User-Agent. User and password (empty user = guest), a folder to open at, and a name. Save
  * signs in and opens the folder first; it is saved only when that works. A TLS server whose
  * certificate is new or changed asks first (fingerprint, subject, issuer, expiry), and "Trust"
  * saves again with that fingerprint. Editing leaves the password box empty: left empty, the saved
@@ -372,13 +380,22 @@ export function ShareDialog({
   const offered = (p: ShareProto) => (share ? p === protoOf(share) : p === "smb" || (protocols?.includes(p) ?? false));
   const setServer = (v: string) => {
     const typed = parseServer(v).proto;
-    setF((o) => ({ ...o, server: v, proto: typed && offered(typed) ? typed : o.proto }));
+    setF((o) => {
+      const proto = typed && offered(typed) ? typed : o.proto;
+      // A User-Agent belongs to WebDAV only: another kind drops it instead of keeping it for later.
+      return { ...o, server: v, proto, ...(isWebdavShareProto(proto) ? {} : { userAgent: "" }) };
+    });
     setError(null);
     setAsk(null);
   };
   const pick = (p: ShareProto) => {
     if (!offered(p)) return;
-    setF((o) => ({ ...o, proto: p, server: withScheme(o.server, p) }));
+    setF((o) => ({
+      ...o,
+      proto: p,
+      server: withScheme(o.server, p),
+      ...(isWebdavShareProto(p) ? {} : { userAgent: "" }),
+    }));
     setError(null);
     setAsk(null);
   };
@@ -589,6 +606,23 @@ export function ShareDialog({
             </div>
           ) : null}
         </div>
+        {isWebdavShareProto(f.proto) ? (
+          <label className="cw-field">
+            <span className="cw-dim">{t("cw_files_net_user_agent")}</span>
+            <input
+              className="cw-focusable cw-input"
+              type="text"
+              value={f.userAgent}
+              data-field="user_agent"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              placeholder={t("cw_files_net_user_agent_placeholder")}
+              onChange={(e) => set("userAgent")(e.target.value)}
+            />
+            <span className="cw-dim">{t("cw_files_net_user_agent_hint")}</span>
+          </label>
+        ) : null}
         {isClearText(f.proto) ? (
           <p className="cw-field-error" data-clear-text="">
             {t("cw_files_net_clear_text")}

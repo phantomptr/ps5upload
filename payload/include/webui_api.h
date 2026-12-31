@@ -28,6 +28,9 @@
  * read (webui_settings_load returned 0). Call once, before webui_start. */
 void webui_api_settings_init(const webui_settings_t *s, int saved);
 
+/* Seconds the page's install request waits for the installer daemon to answer. */
+int webui_api_install_wait_s(void);
+
 /* One of the page's routes called from inside the helper (the queue runner, webui_queue.h), as
  * the page would call it: the same checks, the same jobs. `body` is the JSON request; the reply's
  * body goes into `reply` (cut to cap - 1, NUL-terminated). The HTTP status, or -1 (no such route,
