@@ -19,6 +19,7 @@ import { formatBytes, formatBytesDecimal } from "./format";
 import { levelsSummary } from "../state/diagSettings";
 import { invoke } from "./invokeLogged";
 import { collectMedia, collectPayloads, collectRpClientSessions, collectSystem } from "./reportExtras";
+import { collectControllers, controllerLines, type ControllersReport } from "./controllersReport";
 import { rpRefusals } from "./rpRefusals";
 
 export type SourceId =
@@ -34,6 +35,7 @@ export type SourceId =
   | "settings"
   | "system"
   | "media"
+  | "controllers"
   | "payloads";
 export const SOURCE_IDS: readonly SourceId[] = [
   "app_journal",
@@ -48,6 +50,7 @@ export const SOURCE_IDS: readonly SourceId[] = [
   "settings",
   "system",
   "media",
+  "controllers",
   "payloads",
 ];
 
@@ -69,10 +72,12 @@ export function keepNewest(text: string, max: number): { text: string; cut: numb
   return { text: text.slice(start), cut: start };
 }
 
-/** report.md's extra environment lines: the OS as the OS says it, the web view, the log levels. */
+/** report.md's extra environment lines: the OS as the OS says it, the web view, the log levels,
+ *  the controllers and what became of the PS5's controller effects. */
 export function envLines(
   levels: ReturnType<typeof levelsSummary>,
   system: Awaited<ReturnType<typeof collectSystem>> | null,
+  controllers: ControllersReport | null = null,
 ): string[] {
   const out: string[] = [];
   if (system?.os_name || system?.os_version)
@@ -86,6 +91,7 @@ export function envLines(
   out.push(
     `Log levels: ${levels.level}${cats ? ` (${cats})` : ""}${levels.raised && levels.until ? `, raised until ${levels.until}` : ""}`,
   );
+  out.push(...controllerLines(controllers));
   return out;
 }
 
@@ -231,6 +237,20 @@ report.json       The same, machine-readable, plus engine and console state, and
                   has the engine's side of the same sessions (stages, refusals, the end).
                   remote_play_refusals: each refused start with its code, whether the helper
                   was up, seconds since the console last did not answer, the console's id.
+                  controllers: each controller as the web view's Gamepad API shows it (name
+                  with its vendor and product ids, layout, axes, buttons, vibration actuator
+                  and its effects), which reader the app uses for it, and the ones seen
+                  earlier in this run; whether the web view has WebHID and WebUSB;
+                  ps5_feedback: per Remote Play session, how many rumble levels, trigger
+                  effects, haptics frames and light-bar colours the PS5 sent and where each
+                  went (a DualSense over HID, the Gamepad API's vibration, nowhere);
+                  desktop_app: the Sony controllers the desktop app's own reader sees (ids,
+                  USB or Bluetooth) and whether effects reach one; android_app: the Android
+                  app's inventory (every input device with its ids, sources, axes and
+                  gamepad keys, vibrators, lights and sensors; the device's vibrator; sound
+                  outputs; USB devices by id; what an app may see of /dev/hidraw, /dev/uhid
+                  and /dev/input; the build's manufacturer, model, device and features).
+                  Never a serial number, a Bluetooth address or an account.
                   engine.features.host: the engine's computer, with its network interfaces
                   by kind and MTU. engine.features.saves: the last restore of a save backup
                   (which way it went, the PS5's firmware and the backup's, how it ended) and
@@ -431,6 +451,8 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
   // Where the app runs, what it can decode, what the console has loaded.
   const system = want("system") ? await run("system", TIMEOUTS.probe, () => collectSystem()) : null;
   const media = want("media") ? await run("media", TIMEOUTS.probe, () => collectMedia()) : null;
+  // The controllers as this device shows them, and what became of the PS5's controller effects.
+  const controllers = want("controllers") ? await run("controllers", TIMEOUTS.probe, () => collectControllers()) : null;
   const payloads =
     want("payloads") && o.consoles[0]
       ? await run("payloads", TIMEOUTS.engine, () => collectPayloads(o.consoles[0]))
@@ -467,6 +489,7 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
     log_levels: levelsSummary(),
     system,
     media,
+    controllers,
     remote_play_client: collectRpClientSessions(),
     // Each refused start: the code, the helper, seconds since the console last did not answer,
     // the saved console's id (#1016).
@@ -478,7 +501,7 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
   };
   entries.unshift(
     { path: "README.txt", text: README },
-    { path: "report.md", text: reportMarkdown(o.form, problemLines, envLines(manifest.log_levels, system)) },
+    { path: "report.md", text: reportMarkdown(o.form, problemLines, envLines(manifest.log_levels, system, controllers)) },
     { path: "report.json", text: JSON.stringify(manifest, null, 2) },
   );
   const missingLines = [

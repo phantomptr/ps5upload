@@ -589,6 +589,77 @@ describe("RemotePlayStream at its end", () => {
     expect(all[all.length - 1]?.pad_feedback).toMatchObject({ light_received: 52, light_sent: 2, light_last: "#010203" });
   });
 
+  // #1435: nobody has the device, so the report has to say what the PS5 sent and what became of it.
+  it("#1435: a report made while the session runs has its controller effects so far", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    const a = await opened({ ...options(), gamepads: () => [] });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [200, 0] }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [0, 0] }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [0, 0, 64] }) });
+    await flush();
+    const running = rpClientSessions();
+    const now = running[running.length - 1];
+    expect(now.ended_at).toBeNull();
+    // No controller here can vibrate and nothing can set a light: it all came and went nowhere.
+    expect(now.pad_feedback).toMatchObject({ dualsense: false, rumble_received: 2, rumble_none: 2, rumble_played: 0, light_received: 1, light_sent: 0 });
+    // Read again later: the counts have moved on, and what was handed out before is a copy.
+    a.ws.onmessage?.({ data: JSON.stringify({ rumble: [10, 10] }) });
+    await flush();
+    expect(rpClientSessions().slice(-1)[0].pad_feedback?.rumble_received).toBe(3);
+    expect(now.pad_feedback?.rumble_received).toBe(2);
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const ended = rpClientSessions().slice(-1)[0];
+    expect(ended.ended_at).not.toBeNull();
+    expect(ended.pad_feedback).toMatchObject({ rumble_received: 3, rumble_none: 3 });
+  });
+
+  it("#1435: haptics a DualSense cannot play are counted as rumble by where they went, apart from the console's rumble", async () => {
+    const { rpClientSessions } = await import("./rpClientSessions");
+    // The app's writer takes the first level and no later one (the pad went away).
+    let open = true;
+    const sink = { triggers: vi.fn(), intensity: vi.fn(), haptics: vi.fn(), rumble: vi.fn(async () => open) };
+    const a = await opened({ ...options(), dualSense: sink, gamepads: () => [], padStats: async () => ({}) });
+    // What lib/dualSense.ts does with haptics frames it cannot play: a rumble level.
+    a.s.vibrate(120, 120);
+    await flush();
+    open = false;
+    a.s.vibrate(90, 90);
+    await flush();
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const fed = rpClientSessions().slice(-1)[0].pad_feedback;
+    expect(fed).toMatchObject({ haptics_rumble_hid: 1, haptics_rumble_none: 1, rumble_received: 0, rumble_hid: 0, rumble_none: 0, rumble_played: 0 });
+    expect(fed?.haptics_rumble_browser).toBeUndefined();
+  });
+
+  it("#1435: the log says once, at the end, what the PS5 sent for the controller and where it went", async () => {
+    const { useLogsStore } = await import("../state/logs");
+    const lines = () =>
+      useLogsStore
+        .getState()
+        .entries.filter((e) => e.source === "remote-play" && e.message.startsWith("controller effects from the PS5: "))
+        .map((e) => e.message);
+    const before = lines().length;
+    const a = await opened({ ...options(), gamepads: () => [] });
+    for (let i = 0; i < 40; i++) a.ws.onmessage?.({ data: JSON.stringify({ rumble: [i, 0] }) });
+    const effect = [0x21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    a.ws.onmessage?.({ data: JSON.stringify({ triggers: { left: effect, right: effect } }) });
+    a.ws.onmessage?.({ data: JSON.stringify({ light: [9, 9, 9] }) });
+    await flush();
+    // Counting only while it plays: nothing is logged per message.
+    expect(lines().length).toBe(before);
+    a.s.stop();
+    a.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Client stopped" }) });
+    await flush();
+    const said = lines().slice(before);
+    expect(said).toEqual([
+      "controller effects from the PS5: DualSense mode off; rumble 40 (to a DualSense 0, through the Gamepad API 0, nowhere 40, not passed on 0); trigger effects 1 (to a DualSense 0, nowhere 1); haptics 0 (to a DualSense 0, nowhere 0); light bar 1 (to a DualSense 0, nowhere 1)",
+    ]);
+  });
+
   it("asks the engine for the chosen bitrate, and for nothing on Auto", async () => {
     const startOf = async (bitrateKbps?: number) => {
       const s = new RemotePlayStream({ ...options(), bitrateKbps });

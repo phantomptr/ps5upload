@@ -73,6 +73,9 @@ What's new in ps5upload, written for humans.
 - **An automation no longer puts the PS5 in rest mode between two items of the queue.** Rest now waits until everything still waiting on PS5Upload's own queue for that PS5 is done. The same goes for Rest from Home Assistant, which is refused while the queue has work. Not tried on a real PS5.
 - **With a proxy set, addresses in NO_PROXY are checked like any other.** PS5Upload doesn't let a link or a WebDAV server send it to this computer or, from the internet, into your home network. That check was left out for every address as soon as a proxy was set, also for the ones reached without it.
 - **Keys in links stay out of the logs.** A signed or premium link was partly written to the logs and to some error messages, key included. Logs now leave out everything after the question mark, and the key of packages PS5Upload serves to the PS5. A transfer from a link names only the server.
+- **A bug report now shows how your controllers appear to the app (#1435, #1358).** It lists each controller and what it can do, and how many vibration, trigger-effect and light-bar signals the PS5 sent in Remote Play and where they went. On Android it also has what the device itself says about its controls and vibrators. It never holds a serial number. This is for devices we don't own: on a PlayStation Portal, play in Remote Play for a moment (press a button and move a stick), then send a report (**More › Bug report**). Tried on an Android emulator. Not tested on a PlayStation Portal, an iPhone or a real PS5 yet.
+- **Android: no more white layer over the whole app when you use a controller (phantomptr/ps4upload#228).** In dark mode, the first D-pad press could put a see-through white layer over every page and the Remote Play picture, and it stayed until you closed the app. Seen and fixed on an Android 13 emulator with a virtual controller. Not tested on a PlayStation Portal.
+
 
 ## 14.0.20
 
