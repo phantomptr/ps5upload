@@ -512,7 +512,10 @@ export const collection = {
       method: "POST",
       body: JSON.stringify({ token, moves }),
     }),
-  organizeRuns: () => call<OrganizeRun[]>("/organize/runs"),
+  organizeRuns: async () => {
+    const runs = await call<OrganizeRun[]>("/organize/runs");
+    return Array.isArray(runs) ? runs : [];
+  },
   organizeRevert: (id: string) =>
     call<{ reverted: OrganizeMove[]; problems: unknown[]; note?: string }>(
       "/organize/revert",
