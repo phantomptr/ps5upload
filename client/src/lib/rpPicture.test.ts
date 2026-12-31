@@ -4,6 +4,7 @@ import {
   DEFAULT_PICTURE,
   PicturePass,
   cropRect,
+  eased,
   isPlaneFormat,
   needsPass,
   PADDED_STRIDE_ALIGN,
@@ -16,6 +17,7 @@ import {
   sharpens,
   upscaleSize,
   upscales,
+  workOf,
   yuvToRgb,
 } from "./rpPicture";
 
@@ -101,6 +103,20 @@ describe("upscaling", () => {
     expect(readPicture({ upscale: false, sharpen: 30 })).toMatchObject({ enhance: "sharpen", sharpen: 30 });
     expect(readPicture({ upscale: "yes", sharpen: 0 }).enhance).toBe("off");
     expect("upscale" in readPicture({ upscale: true })).toBe(false);
+  });
+
+  it("Smart upscales too, and gives way to FSR 1 and then to the picture as it is", () => {
+    const smart = { ...DEFAULT_PICTURE, enhance: "smart" as const, sharpen: 20, deband: true, contrast: 5, crop219: true };
+    expect(readPicture(smart)).toEqual(smart);
+    expect(upscales(smart)).toBe(true);
+    expect(workOf(smart)).toBe(2);
+    expect(workOf({ ...smart, enhance: "fsr" })).toBe(1);
+    expect(workOf({ ...smart, pixelated: true })).toBe(0);
+    expect(eased(smart, 2)).toBe(smart);
+    expect(eased(smart, 1)).toEqual({ ...smart, enhance: "fsr" });
+    // The colours and the crop are not what makes it slow.
+    expect(eased(smart, 0)).toEqual({ ...smart, enhance: "off", deband: false });
+    expect(eased({ ...smart, enhance: "sharpen" }, 0).enhance).toBe("sharpen");
   });
 
   it("sets RCAS from mild (0) to strongest (100)", () => {

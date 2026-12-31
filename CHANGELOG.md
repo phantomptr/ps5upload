@@ -15,6 +15,7 @@ What's new in ps5upload, written for humans.
 
 - **The picture can follow a 120 Hz screen in the Mac and Linux apps.** They drew at most 60 times a second, also on a faster screen, so each picture waited longer than it had to. Not tried on a Mac or on a faster Linux screen yet.
 - **Compare what the picture tools do.** Turn on **Compare** in **Play › Settings › Picture**: left of the line is what the PS5 sent, right of it is your picture. Move the line where you like.
+- **Smart upscaling, up to 4K.** Pick it under **Play › Settings › Picture › Sharpening and upscaling**: a small neural network on your graphics card brings the picture up to your screen's own size. When a picture takes too long it goes to a lighter way by itself and says so once, and a late picture is dropped instead of shown late. Off until you pick it.
 - **Smooth dark backgrounds.** A new switch in the picture tools takes the visible steps out of a night sky or a dark wall. Film grain and text stay. Off until you turn it on.
 
 ### Saves

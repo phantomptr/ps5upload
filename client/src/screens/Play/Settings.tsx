@@ -54,6 +54,7 @@ export function EnhanceSetting() {
         options={[
           { value: "off", label: tr("rp_picture_enhance_off", undefined, "Off") },
           { value: "sharpen", label: tr("rp_picture_enhance_sharpen", undefined, "Sharpen (AMD FidelityFX RCAS)") },
+          { value: "smart", label: tr("rp_picture_enhance_smart", undefined, "Smart upscale to the screen, up to 4K") },
           { value: "fsr", label: tr("rp_picture_enhance_fsr", undefined, "Upscale to the screen (AMD FSR 1)") },
         ]}
       />
@@ -61,7 +62,7 @@ export function EnhanceSetting() {
         {tr(
           "rp_picture_enhance_hint",
           undefined,
-          "Done on the graphics card, on any GPU. Sharpen makes the picture crisper. Upscale also brings it up to your screen's own resolution: best on a big or 4K screen. Off with Sharp pixels.",
+          "Done on the graphics card, on any GPU. Sharpen makes the picture crisper. Upscale also brings it up to your screen's own resolution, up to 4K. Smart does that with a small neural network: sharper lines, more work for the graphics card, and it steps down by itself on a slower device. Off with Sharp pixels.",
         )}
       </p>
     </div>

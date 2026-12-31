@@ -9,7 +9,7 @@
 
 import { isPasscode } from "./passcode";
 import { friendsRecentlyConfirmed } from "./friendsGuard";
-import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, debands, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
+import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, debands, eased, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, workOf, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
 import { gstDecoderFor, gstHardwareFor, linuxCompositingOff, linuxVideoProbe } from "./linuxGraphics";
 import { decoderStarting, linuxSoftwareVideo, noteHardwarePicture, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
@@ -21,6 +21,8 @@ import { getEngineUrl } from "../state/engine";
 import { log } from "../state/logs";
 import { hevcCodecString, spsVisibleRect, visibleFix, type VisibleRect } from "./rpSps";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
+import { Pace, type Work } from "./rpPace";
+import type { Network } from "./rpNetwork";
 import { ClockSync, inputEstimate, LatencyStages, percentile, stagesLogText, type StageSummary } from "./rpLatency";
 import { decoderVerdict, FED_RECENT_MS, MAX_REBUILDS } from "./rpDecoderWatch";
 import type { RpKeyboardMsg, RpKeyboardSend } from "./rpKeyboard";
@@ -961,6 +963,10 @@ export interface StreamStats {
   codec: string;
   /** The stream is the console's HDR one. */
   hdr?: boolean;
+  /** Upscaling, while it is asked for: what draws it now ("off": this device had no time for it,
+   *  null: the picture is shown no larger than it comes), and the ms until the graphics chip has a
+   *  picture done (null until measured). */
+  upscale?: { how: "smart" | "fsr" | "off" | null; ms: number | null } | null;
   lossPct: number;
   rebuilt: number;
   lost: number;
@@ -1141,7 +1147,7 @@ export interface StreamOptions {
    *  engine's default for the resolution. */
   bitrateKbps?: number;
   /** The picture tools' GPU pass turned itself off (no WebGL, or the device lags). */
-  onPictureOff?: (why: "failed" | "slow" | "linux") => void;
+  onPictureOff?: (why: "failed" | "slow" | "linux" | "lighter") => void;
   /** HDR was asked for and did not work here (`started`: the session is in HDR, shown as SDR). */
   onHdrOff?: (why: string, started: boolean) => void;
   /** This device showed no picture from the console's HEVC, so the session ended: the next start
@@ -1791,7 +1797,10 @@ export class RemotePlayStream {
     const ro = new ResizeObserver((entries) => {
       const r = entries[entries.length - 1].contentRect;
       // A minimized window's 0x0 is not the picture's size (the next real size replaces it).
-      if (r.width > 0 && r.height > 0) this.boxCss = { w: r.width, h: r.height };
+      if (r.width <= 0 || r.height <= 0) return;
+      this.boxCss = { w: r.width, h: r.height };
+      // More or fewer points to draw from now on.
+      this.pace?.forget();
     });
     ro.observe(this.cv);
     this.boxWatch = ro;
@@ -1805,9 +1814,100 @@ export class RemotePlayStream {
     return { w: Math.round(b.w * r), h: Math.round(b.h * r) };
   }
 
+  /** How much of the upscaling this device has time for (rpPace.ts); null while there is none. */
+  private pace: Pace | null = null;
+  /** The newest frame that came while the graphics chip still worked on the last one. An older one
+   *  is dropped: a late picture is never shown after a newer one came. */
+  private waiting: VideoFrame | null = null;
+  /** Frames dropped that way, for the log. */
+  private chipDrops = 0;
+  /** Steps down that were said already, each once a session. */
+  private easedSaid = new Set<Work>();
+
+  /** The tools as this device draws them now. */
+  private toolsNow(): PictureTools {
+    if (this.passOff) return DEFAULT_PICTURE;
+    return this.pace ? eased(this.tools, this.pace.work) : this.tools;
+  }
+
+  /** What the upscaling is doing (StreamStats.upscale). */
+  private upscaled: "smart" | "fsr" | "off" | null = null;
+
+  /** Bring Smart's network to the graphics pass (fetched the first time; FSR 1 draws until it is
+   *  there and its shaders are built). */
+  private useNetwork(pass: PicturePass): void {
+    if (!this.pace || this.pace.work < 2) return pass.setNetwork(null);
+    if (this.network) return pass.setNetwork(this.network);
+    if (this.networkAsked) return;
+    this.networkAsked = true;
+    void import("./rpNetwork")
+      .then((m) => m.smartNetwork())
+      .then(
+        (n) => (this.network = n),
+        (e) => {
+          log.warn("remote-play", `picture: the upscaling network could not be loaded (${String(e)}): FSR 1 instead`);
+          this.pace?.cannot(2, performance.now());
+        },
+      );
+  }
+  private network: Network | null = null;
+  private networkAsked = false;
+
+  /** Hold `frame` back while the graphics chip is busy with the last one? Only with upscaling on:
+   *  the plain picture never waits. */
+  private chipBusy(pass: PicturePass, frame: VideoFrame): boolean {
+    this.waiting?.close();
+    const had = this.waiting !== null;
+    this.waiting = null;
+    if (had) {
+      this.chipDrops++;
+      this.pace?.gaveUp();
+    }
+    if (!this.pace?.work || !pass.busy) return false;
+    this.waiting = frame;
+    return true;
+  }
+
+  /** After a picture drawn with upscaling: when the chip is done with it, tell the pace, and draw
+   *  the frame that waited. */
+  private watchChip(pass: PicturePass, from: number): void {
+    const pace = this.pace;
+    if (!pace?.work) return;
+    if (pass.netState === "failed" && pace.work === 2) {
+      log.warn("remote-play", `picture: the upscaling network does not run here (${pass.netError}): FSR 1 instead`);
+      this.diag?.fallback(`upscaling network failed: FSR 1 (${pass.netError})`);
+      pace.cannot(2, performance.now());
+      this.easeOff();
+    }
+    const work: Work = pass.drewNet ? 2 : 1;
+    pass.watch(from, (ms) => {
+      if (this.pace === pace && ms !== null) {
+        const hidden = this.cv.ownerDocument?.visibilityState === "hidden";
+        if (hidden) pace.forget();
+        else if (pace.took(ms, work, performance.now())) this.easeOff();
+      }
+      const next = this.waiting;
+      this.waiting = null;
+      if (next) this.drawFrame(next);
+    });
+  }
+
+  /** The work went down (or back up): say so once, quietly. */
+  private easeOff(): void {
+    const work = this.pace?.work ?? 0;
+    log.info("remote-play", `picture: upscaling is now ${["off", "FSR 1", "the network"][work]} (${this.pace?.middle?.toFixed(1) ?? "?"} ms a picture)`);
+    if (work === workOf(this.tools) || this.easedSaid.has(work)) return;
+    this.easedSaid.add(work);
+    this.diag?.fallback(`upscaling eased to ${["off", "FSR 1"][work]}`);
+    this.o.onPictureOff?.(work === 1 ? "lighter" : "slow");
+  }
+
   /** Set the picture tools; they apply from the next frame. */
   setPicture(p: PictureTools): void {
     this.tools = p;
+    // The same upscaling with another colour: what is known about this device stays.
+    const work = workOf(p);
+    if (work !== (this.pace?.most ?? 0)) this.pace = work ? new Pace(work, 1000 / (this.o.fps ?? 60)) : null;
     this.cv.style.imageRendering = p.pixelated ? "pixelated" : "";
     this.watchBox(upscales(p));
   }
@@ -2205,6 +2305,7 @@ export class RemotePlayStream {
         audioMs: this.audioMs,
         underruns: this.underruns,
         audio: this.currentAudioHealth(),
+        upscale: this.pace && { how: this.upscaled, ms: this.pace.middle },
         rttMs: this.rttMs,
         consoleRttMs: this.consoleRttMs,
         ps5Mbps: this.ps5Mbps,
@@ -2716,6 +2817,9 @@ export class RemotePlayStream {
     this.gaveUp = false;
     this.planesNext?.close();
     this.planesNext = null;
+    this.waiting?.close();
+    this.waiting = null;
+    this.pace?.forget();
     window.clearTimeout(this.newestTimer);
     this.newest.drop();
     this.audioPipe?.reset();
@@ -2736,6 +2840,7 @@ export class RemotePlayStream {
       `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, behindAvoided: this.backlog.avoided, frameFormat: this.frameFormat, stalls: this.stalls })}; ` +
       `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}; ` +
       drawLogText(this.drawCost.summary(), this.drawOnTick ? this.newest.superseded : null) +
+      (this.pace ? `; upscaling ${this.upscaled ?? "not needed"}, ${this.pace.middle?.toFixed(1) ?? "?"} ms a picture until the graphics chip is done, ${this.chipDrops} dropped for a newer one` : "") +
       this.mseLogText()
     );
   }
@@ -3458,12 +3563,15 @@ export class RemotePlayStream {
           return;
         }
         if (this.planes && isPlaneFormat(frame.format)) return this.drawPlanes(frame);
-        const tools = this.passOff ? DEFAULT_PICTURE : this.tools;
+        if (this.chipBusy(d.pass, frame)) return;
+        const tools = this.toolsNow();
         const t0 = performance.now();
+        this.useNetwork(d.pass);
+        let to: { w: number; h: number } | null;
         try {
           const band = cropRect(fw, fh, tools.crop219).h;
           shape = fw / band;
-          const to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
+          to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
           out = d.pass.render(frame, fw, fh, tools, to, this.compareAt);
           this.input = "frame";
         } catch (e) {
@@ -3474,7 +3582,9 @@ export class RemotePlayStream {
           this.glFailed(String(e));
           return this.drawFrame(frame);
         }
+        this.noteUpscale(tools, to, d.pass);
         this.checkSlow(t0, tools);
+        if (to) this.watchChip(d.pass, t0);
       } else {
         // No WebGL: the picture as it is.
         if (needsPass(this.tools)) this.picturePassOff("failed");
@@ -3488,12 +3598,20 @@ export class RemotePlayStream {
     frame.close();
   }
 
+  private noteUpscale(tools: PictureTools, to: unknown, pass: PicturePass): void {
+    this.upscaled = !upscales(this.tools) ? null : !upscales(tools) ? "off" : !to ? null : tools.enhance === "smart" && pass.drewNet ? "smart" : "fsr";
+  }
+
   /** A device that cannot keep up gets the plain picture back, then the 2D canvas. */
   private checkSlow(t0: number, tools: PictureTools): void {
     this.slowFrames = performance.now() - t0 > 12 ? this.slowFrames + 1 : 0;
     if (this.slowFrames > 30) {
       this.slowFrames = 0;
-      if (needsPass(tools)) this.picturePassOff("slow");
+      const pace = this.pace;
+      if (pace?.work) {
+        pace.cannot(pace.work, performance.now());
+        this.easeOff();
+      } else if (needsPass(tools)) this.picturePassOff("slow");
       else this.glFailed("too slow on this device");
     }
   }
@@ -3503,6 +3621,8 @@ export class RemotePlayStream {
   private drawPlanes(frame: VideoFrame): void {
     const reader = this.planes;
     if (!reader) return this.drawFrame(frame);
+    // The graphics chip still works on the last picture: this one waits, unless a newer comes.
+    if (this.drawer?.kind === "gl" && this.chipBusy(this.drawer.pass, frame)) return;
     if (this.planesBusy) {
       this.planesNext?.close();
       this.planesNext = frame;
@@ -3559,8 +3679,10 @@ export class RemotePlayStream {
           return;
         }
         this.planesShort = 0;
-        const tools = this.passOff ? DEFAULT_PICTURE : this.tools;
+        const tools = this.toolsNow();
         const band = cropRect(fw, fh, tools.crop219).h;
+        this.useNetwork(d.pass);
+        const drawFrom = performance.now();
         const to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
         let out: { w: number; h: number };
         try {
@@ -3573,9 +3695,11 @@ export class RemotePlayStream {
           return;
         }
         this.input = `${planes.format.toLowerCase()}-planes${reader.mode === "visible" ? "" : `-${reader.mode}`}`;
+        this.noteUpscale(tools, to, d.pass);
         this.checkSlow(t0, tools);
         this.drawn(fw, fh, out, fw / band);
         frame.close();
+        if (to) this.watchChip(d.pass, drawFrom);
       })
       .catch((e) => {
         // The copy failed: frames go to WebGL as frames from now on.

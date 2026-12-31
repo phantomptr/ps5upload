@@ -8,9 +8,12 @@
 // (ffx_fsr1.h, MIT, Advanced Micro Devices; LICENSES/FidelityFX-FSR-MIT.txt), ported to GLSL ES
 // 3.0. It is plain shader code, so it runs the same on any GPU with WebGL 2.
 
-/** Sharpening and upscaling: none, sharpen at the picture's own size (RCAS), or FSR 1 (EASU up
- *  to the picture's size on screen, then RCAS). */
-export type Enhance = "off" | "sharpen" | "fsr";
+import type { Network } from "./rpNetwork";
+import type { Work } from "./rpPace";
+
+/** Sharpening and upscaling: none, sharpen at the picture's own size (RCAS), FSR 1 (EASU up to the
+ *  picture's size on screen, then RCAS), or a small neural network up to that size, then RCAS. */
+export type Enhance = "off" | "sharpen" | "fsr" | "smart";
 
 export interface PictureTools {
   enhance: Enhance;
@@ -46,7 +49,7 @@ export function needsPass(p: PictureTools): boolean {
   );
 }
 
-/** Sharpen or FSR is on (sharp pixels wants the pixels as they are). */
+/** Sharpening or upscaling is on (sharp pixels wants the pixels as they are). */
 export function sharpens(p: PictureTools): boolean {
   return p.enhance !== "off" && !p.pixelated;
 }
@@ -58,7 +61,20 @@ export function debands(p: PictureTools): boolean {
 
 /** Upscaling is asked for and can apply. */
 export function upscales(p: PictureTools): boolean {
-  return p.enhance === "fsr" && !p.pixelated;
+  return (p.enhance === "fsr" || p.enhance === "smart") && !p.pixelated;
+}
+
+/** The most work these tools ask of the graphics chip (rpPace.ts). */
+export function workOf(p: PictureTools): Work {
+  if (!upscales(p)) return 0;
+  return p.enhance === "smart" ? 2 : 1;
+}
+
+/** The tools as they are drawn when the device only has time for `work`: the network gives way to
+ *  FSR 1, then both to the picture as it is. Colours and the crop always stay. */
+export function eased(p: PictureTools, work: Work): PictureTools {
+  if (work >= workOf(p)) return p;
+  return work === 1 ? { ...p, enhance: "fsr" } : { ...p, enhance: "off", deband: false };
 }
 
 /** RCAS's sharpness in stops for a 0–100 strength: 0 is FSR's mild 2 stops, 100 its strongest. */
@@ -98,7 +114,7 @@ export function cropRect(w: number, h: number, crop219: boolean): { y: number; h
   return { y: Math.round((h - band) / 2), h: band };
 }
 
-const ENHANCE: ReadonlyArray<Enhance> = ["off", "sharpen", "fsr"];
+const ENHANCE: ReadonlyArray<Enhance> = ["off", "sharpen", "fsr", "smart"];
 
 /** A stored setting, checked (anything odd is the default). Settings saved before Sharpening
  *  and upscaling was one choice keep their look: the Upscale switch is FSR, a sharpen amount
@@ -450,10 +466,14 @@ const FS_NV12 = fsColour(YUV_DECL, "yuvM * (vec3(texture(t, uv).r, texture(t1, u
 /** I420: Y, U and V each in a plane. */
 const FS_I420 = fsColour(YUV_DECL, "yuvM * (vec3(texture(t, uv).r, texture(t1, uv).r, texture(t2, uv).r) - yuvOff)");
 
-/** A full-screen triangle strip in pixel space (no flip: these passes read and write GL space). */
+/** A full-screen triangle strip in pixel space. The textures between the passes have the picture's
+ *  top row first (a network was made with pictures that way up); only what is drawn onto the
+ *  canvas, whose rows count from the bottom, turns them. */
 const VS_PX = `#version 300 es
 in vec2 p;
+out vec2 uv; // for the network's passes
 void main() {
+  uv = p * 0.5 + 0.5;
   gl_Position = vec4(p, 0.0, 1.0);
 }`;
 
@@ -588,6 +608,7 @@ float most(vec3 c) { return max(c.r, max(c.g, c.b)); }
 float chance(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 void main() {
   ivec2 q = ivec2(gl_FragCoord.xy);
+  if (onCanvas > 0.5) q.y = maxp.y - q.y;
   vec3 c = at(q);
   // How much differs close by: grain, text, any drawing.
   vec3 lo = c, hi = c;
@@ -635,7 +656,8 @@ vec3 at(ivec2 q) { return texelFetch(t, clamp(q, ivec2(0), maxp), 0).rgb; }
 float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
 
 void main() {
-  ivec2 q = ivec2(gl_FragCoord.xy);
+  // Onto the canvas: its rows count from the bottom.
+  ivec2 q = ivec2(int(gl_FragCoord.x), maxp.y - int(gl_FragCoord.y));
   //   b
   // d e f
   //   h
@@ -658,14 +680,29 @@ void main() {
   o = vec4(fine > 0.5 ? dither(c) : c, 1.0);
 }`;
 
+/** Smaller by less than half: what a network made too large, to the screen's size. */
+const FS_DOWN = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform sampler2D t;
+uniform vec2 size; // of the output
+void main() {
+  vec2 q = gl_FragCoord.xy, a = vec2(0.25), b = vec2(0.25, -0.25);
+  vec3 c = texture(t, (q + a) / size).rgb + texture(t, (q - a) / size).rgb + texture(t, (q + b) / size).rgb + texture(t, (q - b) / size).rgb;
+  o = vec4(c * 0.25, 1.0);
+}`;
+
 function isPlanes(f: TexImageSource | Planes): f is Planes {
   return (f as Planes).data instanceof Uint8Array && Array.isArray((f as Planes).layout);
 }
 
+/** What a texture between the passes holds: 256 shades, 1024 (the same memory), or the numbers of a
+ *  network, below 0 and above 1 too. */
+type Shades = "8" | "10" | "float";
+
 /** A texture to render into and read back from, at a size. */
 interface Target {
-  /** 1024 shades in place of 256 (the same memory). */
-  fine: boolean;
+  shades: Shades;
   tex: WebGLTexture;
   fb: WebGLFramebuffer;
   w: number;
@@ -741,28 +778,29 @@ export class PicturePass {
   }
 
   /** The texture `name`, sized `w`×`h`, bound for drawing into. */
-  private drawInto(name: string, w: number, h: number, fine = false): Target {
+  private drawInto(name: string, w: number, h: number, shades: Shades = "8"): Target {
     const gl = this.gl;
     let t = this.targets.get(name);
     if (!t) {
       const tex = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      t = { tex, fb: gl.createFramebuffer()!, w: 0, h: 0, fine };
+      t = { tex, fb: gl.createFramebuffer()!, w: 0, h: 0, shades };
       this.targets.set(name, t);
     }
-    if (t.w !== w || t.h !== h || t.fine !== fine) {
+    if (t.w !== w || t.h !== h || t.shades !== shades) {
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      if (fine) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, w, h, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
+      if (shades === "float") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      else if (shades === "10") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, w, h, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
       else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
       t.w = w;
       t.h = h;
-      t.fine = fine;
+      t.shades = shades;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
     gl.viewport(0, 0, w, h);
@@ -880,12 +918,14 @@ export class PicturePass {
     else this.drawToCanvas(w, crop.h);
     const u = this.input(frame);
     const src = srcRect(frame, h, crop);
-    gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
+    // Into a texture: the top row first.
+    if (from) gl.uniform4f(u.src, src[0], src[1] + src[3], src[2], -src[3]);
+    else gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
     this.colours(u, deband ? null : p);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     if (from && deband) {
-      const to = sharp ? this.drawInto("deband", w, crop.h, true) : null;
+      const to = sharp ? this.drawInto("deband", w, crop.h, "10") : null;
       if (!to) this.drawToCanvas(w, crop.h);
       const at = this.use("deband", FS_DEBAND, from);
       gl.uniform3f(at("tone"), p.brightness / 100, 1 + p.contrast / 100, 1 + p.saturation / 50);
@@ -893,11 +933,18 @@ export class PicturePass {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       from = to;
     }
-    if (from && up) {
+    if (from && up && p.enhance === "smart") from = this.enlarge(from, out);
+    if (from && up && (from.w < out.w || from.h < out.h)) {
       // EASU: to the screen's size.
-      const to = this.drawInto("easu", out.w, out.h, from.fine);
+      const to = this.drawInto("easu", out.w, out.h, from.shades);
       const at = this.use("easu", FS_EASU, from);
-      gl.uniform2f(at("scale"), w / out.w, crop.h / out.h);
+      gl.uniform2f(at("scale"), from.w / out.w, from.h / out.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    } else if (from && up && (from.w > out.w || from.h > out.h)) {
+      const to = this.drawInto("down", out.w, out.h, from.shades);
+      const at = this.use("down", FS_DOWN, from);
+      gl.uniform2f(at("size"), out.w, out.h);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       from = to;
     }
@@ -906,11 +953,206 @@ export class PicturePass {
       this.drawToCanvas(out.w, out.h);
       const at = this.use("rcas", FS_RCAS, from);
       gl.uniform1f(at("sharp"), Math.pow(2, -rcasStops(p.sharpen)));
-      gl.uniform1f(at("fine"), from.fine ? 1 : 0);
+      gl.uniform1f(at("fine"), from.shades === "8" ? 0 : 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     if (compare !== null) this.asItCame(frame, src, out, compare);
     return out;
+  }
+
+  private net: {
+    of: Network;
+    /** Its programs, in the order of its passes; built a little at a time (netReady). */
+    progs: Array<{ prog: WebGLProgram; fs: WebGLShader; at: Array<WebGLUniformLocation | null> }>;
+    state: "building" | "ready" | "failed";
+  } | null = null;
+
+  /** The network Smart draws with, or null to give back what it took. */
+  setNetwork(net: Network | null): void {
+    if ((this.net?.of ?? null) === net) return;
+    if (this.net && !this.lost) {
+      for (const p of this.net.progs) this.gl.deleteProgram(p.prog);
+      for (const [name, t] of this.targets) {
+        if (!name.startsWith("net:")) continue;
+        this.gl.deleteTexture(t.tex);
+        this.gl.deleteFramebuffer(t.fb);
+        this.targets.delete(name);
+      }
+      for (const fb of this.groups.values()) this.gl.deleteFramebuffer(fb.fb);
+      this.groups.clear();
+    }
+    this.net = net && { of: net, progs: [], state: "building" };
+    this.parallel = this.gl.getExtension("KHR_parallel_shader_compile") as { COMPLETION_STATUS_KHR: number } | null;
+  }
+  private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
+  /** Framebuffers of passes that write several textures at once. */
+  private groups = new Map<string, { fb: WebGLFramebuffer; w: number; h: number }>();
+
+  /** Whether the network can draw; "building" while its shaders are made, which happens beside the
+   *  pictures: nothing waits for it. */
+  get netState(): "none" | "building" | "ready" | "failed" {
+    return this.net?.state ?? "none";
+  }
+
+  /** A step of building the network's programs. Never waits where the browser builds them out of
+   *  the way; elsewhere one program for each picture. */
+  private netReady(): boolean {
+    const net = this.net;
+    if (!net) return false;
+    if (net.state !== "building") return net.state === "ready";
+    const gl = this.gl;
+    try {
+      if (net.progs.length === 0 && !gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float"))
+        throw new Error("no float textures to draw into");
+      const passes = net.of.passes;
+      const add = this.parallel ? passes.length : 1;
+      for (let n = 0; n < add && net.progs.length < passes.length; n++) {
+        const shader = (type: number, src: string) => {
+          const s = gl.createShader(type)!;
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          return s;
+        };
+        const prog = gl.createProgram()!;
+        const fs = shader(gl.FRAGMENT_SHADER, passes[net.progs.length].fs);
+        gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS_PX));
+        gl.attachShader(prog, fs);
+        gl.bindAttribLocation(prog, 0, "p");
+        gl.linkProgram(prog);
+        net.progs.push({ prog, fs, at: [] });
+        if (!this.parallel) gl.getProgramParameter(prog, gl.LINK_STATUS); // built now, not all at the end
+      }
+      if (net.progs.length < passes.length) return false;
+      const { parallel } = this;
+      if (parallel && !net.progs.every((p) => gl.getProgramParameter(p.prog, parallel.COMPLETION_STATUS_KHR))) return false;
+      net.progs.forEach((p, i) => {
+        if (!gl.getProgramParameter(p.prog, gl.LINK_STATUS))
+          throw new Error(`pass ${i}: ${gl.getShaderInfoLog(p.fs) || gl.getProgramInfoLog(p.prog) || "does not link"}`);
+        gl.deleteShader(p.fs);
+        p.at = passes[i].reads.map((n) => gl.getUniformLocation(p.prog, `${n}_raw`));
+      });
+      net.state = "ready";
+    } catch (e) {
+      if (this.lost) return false;
+      net.state = "failed";
+      this.netError = String(e);
+    }
+    return net.state === "ready";
+  }
+  /** Why the network cannot be used here. */
+  netError = "";
+
+  /** The picture made larger by the network, twice as large each time, until the screen's size is
+   *  reached or nearly so. As it is while the network is not ready. */
+  private enlarge(from: Target, out: { w: number; h: number }): Target {
+    this.drewNet = false;
+    const longest = (this.longest ||= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number);
+    for (let turn = 0; turn < 2 && Math.max(out.w / from.w, out.h / from.h) > 1.15; turn++) {
+      if (Math.max(from.w, from.h) * 2 > longest || !this.netReady()) break;
+      from = this.double(from, turn);
+      this.drewNet = true;
+    }
+    return from;
+  }
+  private longest = 0;
+  /** The last picture was made larger by the network. */
+  drewNet = false;
+
+  private double(main: Target, turn: number): Target {
+    const gl = this.gl;
+    const { of, progs } = this.net!;
+    const made = new Map<string, Target>([["MAIN", main]]);
+    of.passes.forEach((pass, i) => {
+      const w = main.w * pass.by;
+      const h = main.h * pass.by;
+      const last = pass.writes[0] === "MAIN";
+      const to =
+        pass.writes.length === 1
+          ? [this.drawInto(`net:${turn}:${pass.writes[0]}`, w, h, last ? "10" : "float")]
+          : this.drawIntoAll(pass.writes.map((n) => `net:${turn}:${n}`), w, h);
+      gl.useProgram(progs[i].prog);
+      pass.reads.forEach((n, unit) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, made.get(n)!.tex);
+        gl.uniform1i(progs[i].at[unit], unit);
+      });
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      pass.writes.forEach((n, k) => made.set(n, to[k]));
+    });
+    gl.activeTexture(gl.TEXTURE0);
+    return made.get("MAIN")!;
+  }
+
+  /** Several textures of a network, bound for drawing into all at once. */
+  private drawIntoAll(names: string[], w: number, h: number): Target[] {
+    const gl = this.gl;
+    const all = names.map((n) => this.drawInto(n, w, h, "float"));
+    const key = names.join();
+    let g = this.groups.get(key);
+    if (!g) this.groups.set(key, (g = { fb: gl.createFramebuffer()!, w: 0, h: 0 }));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, g.fb);
+    if (g.w !== w || g.h !== h) {
+      all.forEach((t, k) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t.tex, 0));
+      gl.drawBuffers(all.map((_, k) => gl.COLOR_ATTACHMENT0 + k));
+      g.w = w;
+      g.h = h;
+    }
+    gl.viewport(0, 0, w, h);
+    return all;
+  }
+
+  /** The graphics chip's work for the last picture, while it is not done. */
+  private running: { sync: WebGLSync; from: number; seen: number; then: (ms: number | null) => void } | null = null;
+
+  /** Whether the chip still works on the last picture that was watched. */
+  get busy(): boolean {
+    return !!this.running && !this.done();
+  }
+
+  /** Watch the picture just drawn (its drawing began at `from`). `then` gets the milliseconds from
+   *  there to the chip having it done; null when that cannot be told (this page was held up, so the
+   *  end was seen late). */
+  watch(from: number, then: (ms: number | null) => void): void {
+    const gl = this.gl;
+    if (this.running) this.finish(null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) return then(null);
+    gl.flush();
+    this.running = { sync, from, seen: performance.now(), then };
+    const look = () => {
+      if (this.running?.sync !== sync || this.done()) return;
+      // Never waits for ever on a chip that does not answer.
+      if (performance.now() - from > 1000) return this.finish(1000);
+      setTimeout(look, 1);
+    };
+    setTimeout(look, 0);
+  }
+
+  private done(): boolean {
+    const run = this.running;
+    if (!run) return true;
+    const gl = this.gl;
+    if (gl.isContextLost()) {
+      this.finish(null);
+      return true;
+    }
+    const state = gl.clientWaitSync(run.sync, 0, 0);
+    const now = performance.now();
+    if (state === gl.TIMEOUT_EXPIRED) {
+      run.seen = now;
+      return false;
+    }
+    this.finish(now - run.seen > 8 ? null : now - run.from);
+    return true;
+  }
+
+  private finish(ms: number | null): void {
+    const run = this.running;
+    this.running = null;
+    if (!run) return;
+    this.gl.deleteSync(run.sync);
+    // Not from inside a draw that only asked whether the chip is busy.
+    queueMicrotask(() => run.then(ms));
   }
 
   /** The colour pass's program in use, with `frame` as its input (uploaded, unless `again`). */
@@ -987,6 +1229,9 @@ export class PicturePass {
     gl.deleteTexture(this.tex);
     for (const t of this.planeTex) gl.deleteTexture(t.tex);
     for (const y of Object.values(this.yuv)) if (y) gl.deleteProgram(y.prog);
+    this.running = null;
+    for (const p of this.net?.progs ?? []) gl.deleteProgram(p.prog);
+    for (const g of this.groups.values()) gl.deleteFramebuffer(g.fb);
     for (const t of this.targets.values()) {
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fb);
