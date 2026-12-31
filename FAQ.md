@@ -5493,7 +5493,7 @@ computer first. The Collection can also scan a saved server in place. Its **Serv
 card manages the SMB shares and FTP, FTPS and WebDAV servers PS5Upload Minion uses on the console
 (see "PS5Upload Minion").
 
-**Q: Can I use Google Drive, OneDrive or Baidu Pan as a source?**
+**Q: Can I use Google Drive, OneDrive or Baidu Netdisk as a source?**
 Yes, to read from: add the drive under **Shared Folders** and pick files from it as from a NAS.
 PS5Upload never writes, renames or deletes anything there. It uses each service's official interface
 and a key that belongs to you, so you make a small "app" of your own at the service once. It has only
@@ -5532,7 +5532,7 @@ NAS: sign in again there.
 
 Folders that others shared with you and OneNote notebooks aren't shown.
 
-*Baidu Pan*
+*Baidu Netdisk*
 1. Baidu wants a check of your real name (with an ID number) before you can make an app:
    <https://pan.baidu.com/union>
 2. Create an app of the type software, for **personal use** (个人使用). It can be used at once, by up to
@@ -5557,7 +5557,7 @@ signed in.
 **Signing out** and removing the connection delete the sign-in from PS5Upload. Google is told as well,
 unless another Google Drive connection in this PS5Upload is still signed in with the same key: that
 one would be signed out too. For the others, also remove the app in your account: at Microsoft under
-<https://account.live.com/consent/Manage>, in the Baidu Pan app under **设置 › 账号管理 › 授权管理**.
+<https://account.live.com/consent/Manage>, in the Baidu Netdisk app under **设置 › 账号管理 › 授权管理**.
 
 **Q: What about Dropbox, iCloud, Nextcloud and other cloud storage?**
 Dropbox isn't offered yet: it wants one registered app for all of PS5Upload. iCloud Drive has no
