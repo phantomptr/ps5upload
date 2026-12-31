@@ -69,6 +69,7 @@ What's new in ps5upload, written for humans.
 - **Versions to keep never removes another PS5's save backups.** Two PS5s with Remote Play switched off that back up into the same folder, network share or drive were counted together, so one could push the other's backups out. Now only backups PS5Upload noted making for that same PS5 are removed. Older ones from such a PS5 stay until you delete them yourself. Not tried on a real PS5.
 - **Settings backups survive a computer clock that ran ahead.** Backups made with a wrong date in the future counted as the newest for good, and pushed out every backup made after the clock was right again.
 - **An automation no longer puts the PS5 in rest mode between two items of the queue.** Rest now waits until everything still waiting on PS5Upload's own queue for that PS5 is done. The same goes for Rest from Home Assistant, which is refused while the queue has work. Not tried on a real PS5.
+- **With a proxy set, addresses in NO_PROXY are checked like any other.** PS5Upload doesn't let a link or a WebDAV server send it to this computer or, from the internet, into your home network. That check was left out for every address as soon as a proxy was set, also for the ones reached without it.
 
 ## 14.0.20
 
