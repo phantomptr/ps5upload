@@ -46,7 +46,9 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 os.chdir(ROOT)
 
 # (handler, function, array) -> reason. Keep empty unless a finding is a false positive.
-ALLOW = {}
+ALLOW = {
+    ("handle_system_control", "write_locked", "buf"): "ava1_ends.c: a static buffer (under g_mu), not on the stack",
+}
 LIMIT = 16 * 1024
 REPORT_MIN = 2048
 
