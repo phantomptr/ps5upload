@@ -27,8 +27,11 @@ mod linux_gpu;
 mod linux_va;
 // Linux: a dead web process reloads the page instead of leaving a white window (#996).
 mod linux_webview;
+// The Mac and Linux web views' 60 pictures a second limit, off (Remote Play).
 #[cfg(target_os = "linux")]
 mod quit_signals;
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+mod screen_rate;
 
 mod commands;
 // Every panic to a file and the app log; a failure to start to a message box (#672).
@@ -296,6 +299,18 @@ pub fn run() {
             }
             #[cfg(mobile)]
             pip_window::build_main(app.handle())?;
+
+            // Mac and Linux: the page may draw as often as the screen shows (screen_rate.rs).
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                use tauri::Manager;
+                if let Some(w) = app.get_webview_window("main") {
+                    let app = app.handle().clone();
+                    screen_rate::lift(&w, move |msg| {
+                        commands::diag_log::append_now(&app, "info", "app", msg);
+                    });
+                }
+            }
 
             // Linux: a web process that dies reloads the page, with the reason in the log,
             // instead of leaving the window white (#996).
