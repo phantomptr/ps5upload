@@ -104,7 +104,10 @@ export interface ControllersReport {
 
 const NONE_YET = "A browser lists a controller only after one of its buttons is pressed while the app is in front.";
 
-const MAC = /\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b/gi;
+/** Not `\b`: an address after an underscore ("battery_a0:…") has no word boundary before it. Not a
+ *  lookbehind either: an older Safari or macOS web view cannot parse one, and loads none of this. */
+const MAC = /(^|[^0-9a-f])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![0-9a-f])/gi;
+const withoutMacs = (s: string): string => s.replace(MAC, "$1<mac>");
 /** Names of fields that identify a device or a person: never kept, whoever sent them. */
 const IDENTIFYING = /serial|uniq|descriptor|android_?id|imei|account|mac_?addr|bt_?addr|^address$/i;
 
@@ -112,13 +115,13 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 
 /** A name as it may be kept: an address in it removed, and not endless. */
 function safeText(s: unknown): string {
-  return String(s ?? "").replace(MAC, "<mac>").slice(0, MAX_ID);
+  return withoutMacs(String(s ?? "")).slice(0, MAX_ID);
 }
 
 /** `v` without any field that names a device's own number or address, and with addresses taken
  *  out of its texts: the app's own answers pass through here too. Exported for tests. */
 export function withoutIdentifiers(v: unknown, depth = 0): unknown {
-  if (typeof v === "string") return v.replace(MAC, "<mac>");
+  if (typeof v === "string") return withoutMacs(v);
   if (!v || typeof v !== "object" || depth > 12) return v;
   if (Array.isArray(v)) return v.map((x) => withoutIdentifiers(x, depth + 1));
   const out: Record<string, unknown> = {};
@@ -255,9 +258,13 @@ let watching = false;
 export function watchControllers(): void {
   if (watching || typeof window === "undefined") return;
   watching = true;
-  const note = () => noteControllers();
-  window.addEventListener("gamepadconnected", note);
-  window.addEventListener("gamepaddisconnected", note);
+  window.addEventListener("gamepadconnected", () => noteControllers());
+  window.addEventListener("gamepaddisconnected", (e) => {
+    // Listed until now, whenever it was noted last.
+    const gone = (e as GamepadEvent).gamepad;
+    if (gone) for (const k of kept.values()) if (k.facts.index === gone.index && k.facts.id === safeText(gone.id)) k.at = Date.now();
+    noteControllers();
+  });
 }
 
 /** Where the PS5's controller effects went in each kept session, oldest first. `desktopApp`: the

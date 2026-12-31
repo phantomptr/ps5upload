@@ -148,18 +148,36 @@ describe("collectControllers", () => {
   });
 
   it("notes controllers as they connect, with no report being made", async () => {
-    const listeners = new Map<string, () => void>();
-    vi.stubGlobal("window", { addEventListener: (t: string, f: () => void) => listeners.set(t, f), dispatchEvent: () => true });
+    const listeners = new Map<string, (e?: unknown) => void>();
+    vi.stubGlobal("window", { addEventListener: (t: string, f: (e?: unknown) => void) => listeners.set(t, f), dispatchEvent: () => true });
     vi.stubGlobal("navigator", nav([pad()]));
     watchControllers();
     watchControllers();
     expect([...listeners.keys()].sort()).toEqual(["gamepadconnected", "gamepaddisconnected"]);
-    listeners.get("gamepadconnected")?.();
+    listeners.get("gamepadconnected")?.({ gamepad: pad() });
     vi.stubGlobal("navigator", nav([]));
-    listeners.get("gamepaddisconnected")?.();
+    listeners.get("gamepaddisconnected")?.({ gamepad: pad() });
     const c = await collectControllers(probes(nav([])));
     expect(c.seen).toBe("earlier");
     expect(c.pads[0].id).toContain("DualSense");
+  });
+
+  it("counts from when a controller went away, not from when it came", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const listeners = new Map<string, (e?: unknown) => void>();
+      vi.stubGlobal("window", { addEventListener: (t: string, f: (e?: unknown) => void) => listeners.set(t, f), dispatchEvent: () => true });
+      vi.stubGlobal("navigator", nav([pad()]));
+      watchControllers();
+      listeners.get("gamepadconnected")?.({ gamepad: pad() });
+      vi.setSystemTime(1_600_000);
+      vi.stubGlobal("navigator", nav([]));
+      listeners.get("gamepaddisconnected")?.({ gamepad: pad() });
+      const c = await collectControllers(probes(nav([]), { now: () => 1_605_000 }));
+      expect(c.pads[0]).toMatchObject({ now: false, last_seen_s: 5 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("never throws when the Gamepad API does, and says what it said", async () => {
@@ -482,8 +500,9 @@ describe("withoutIdentifiers", () => {
         address_family: "usb",
         list: [{ descriptor: "x", ok: 1 }],
         text: `phys ${ADDRESS}`,
+        led: `battery_${ADDRESS} ${ADDRESS}`,
       }),
-    ).toEqual({ vendor_id: "054c", product_id: "0ce6", address_family: "usb", list: [{ ok: 1 }], text: "phys <mac>" });
+    ).toEqual({ vendor_id: "054c", product_id: "0ce6", address_family: "usb", list: [{ ok: 1 }], text: "phys <mac>", led: "battery_<mac> <mac>" });
     expect(withoutIdentifiers(null)).toBeNull();
     expect(withoutIdentifiers(5)).toBe(5);
   });

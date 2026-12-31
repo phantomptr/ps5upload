@@ -3336,7 +3336,9 @@ object ControllerInventory {
     JSONObject().put("error", why(e))
   }
 
-  private fun text(s: CharSequence?): Any = s?.toString()?.take(MOST_TEXT) ?: JSONObject.NULL
+  /** A name as the system has it, without a hardware address some devices put in theirs. */
+  private fun text(s: CharSequence?): Any =
+    s?.toString()?.let { HARDWARE_ID.replace(it, "<mac>").take(MOST_TEXT) } ?: JSONObject.NULL
 
   /** A number JSON can hold (neither NaN nor infinite), in its shortest form. */
   private fun num(f: Float): Any = if (f.isNaN() || f.isInfinite()) JSONObject.NULL else f.toString().toDouble()
@@ -3833,7 +3835,8 @@ object ControllerInventory {
     return o
   }
 
-  private val HARDWARE_ID = Regex("(?i)\\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\\b")
+  // Not \b: an address after an underscore ("battery_a0:…") has no word boundary before it.
+  private val HARDWARE_ID = Regex("(?i)(?<![0-9a-f])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![0-9a-f])")
   private val OWN_ID = Regex("(?i)\\b(Uniq|HID_UNIQ)=(.+)")
   private val NAME = Regex("(?i)\\b(Name|HID_NAME)=(.+)")
   // "I: Bus=0005 Vendor=054c …" in /proc/bus/input/devices, "HID_ID=0005:0000054C:…" in a uevent.

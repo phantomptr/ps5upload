@@ -244,6 +244,11 @@ test("a bug report can ask the app what controllers the device has, and the app 
     assert.ok(inv.includes('.put("product_name", if (wireless) JSONObject.NULL else text(d.productName))'));
     assert.ok(inv.includes('OWN_ID.replace(line, "\\$1=<removed>")'));
     assert.ok(inv.includes('.replace("KEY=", "KEYBITS=")'), "a key list the report's own cleaning would take for a secret");
+    // An address some device puts in its own name goes too, also after an underscore.
+    assert.ok(inv.includes('HARDWARE_ID.replace(it, "<mac>").take(MOST_TEXT)'));
+    const mac = /HARDWARE_ID = Regex\("\(\?i\)(.+)"\)/.exec(inv);
+    assert.equal("battery_a0:b1:c2:d3:e4:f5".replace(new RegExp(mac[1], "i"), "<mac>"), "battery_<mac>");
+    assert.equal(new RegExp(mac[1], "i").test("0005:054C:0CE6.0001:rgb:indicator"), false);
     // Nothing in the manifest for it: only what any app may read.
     const manifest = readFileSync(join(root, "client/src-tauri/gen/android/app/src/main/AndroidManifest.xml"), "utf8");
     for (const p of ["BLUETOOTH", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "READ_PHONE_STATE", "GET_ACCOUNTS", "QUERY_ALL_PACKAGES", "BODY_SENSORS", "HIGH_SAMPLING_RATE_SENSORS", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]) {
