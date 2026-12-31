@@ -444,10 +444,21 @@ static int gap_quiet(void) {
     return pp_gap_holds(re, me, (int64_t)(now - none));
 }
 
+/* Never waits: whoever has the lock is a poll or a power request, and those decide it themselves. */
 void power_phase_look(void) {
     if (atomic_load(&g_no_writes) || !gap_quiet()) return;
-    pthread_mutex_lock(&g_mu);
-    if (gap_quiet()) hold_writes_locked(); /* the poll may have run while this waited */
+    if (pthread_mutex_trylock(&g_mu) != 0) return;
+    if (gap_quiet()) hold_writes_locked(); /* a poll may have run in between */
+    pthread_mutex_unlock(&g_mu);
+}
+
+void power_phase_connection_lost(void) {
+    int err = 0;
+    const char *step = "";
+    power_phase_look();
+    if (atomic_load(&g_no_writes) || net_probe(&err, &step) == 0 || !pp_errno_means_down(err)) return;
+    if (pthread_mutex_trylock(&g_mu) != 0) return;
+    hold_writes_locked();
     pthread_mutex_unlock(&g_mu);
 }
 

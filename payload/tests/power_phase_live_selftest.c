@@ -9,16 +9,28 @@
 #include "ava1_ends.h"
 #include "rest_log.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
 pthread_mutex_t sony_api_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t kernel_rw_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* The probe's socket: fails the way every socket call does while the PS5 goes to rest, when asked to. */
+static int g_socket_err;
+int socket(int domain, int type, int proto) {
+    if (g_socket_err) {
+        errno = g_socket_err;
+        return -1;
+    }
+    return (int)syscall(SYS_socket, domain, type, proto);
+}
 
 static int g_paused, g_pause_calls;
 int tailnet_node_set_paused(int paused) {
@@ -120,7 +132,7 @@ static void busy(const char *what) {
 
 static void drive_check(void) {
     int out = dup(STDOUT_FILENO), err = dup(STDERR_FILENO), fd;
-    int r[24], k = 0;
+    int r[32], k = 0;
     disk_t was;
     fflush(stdout);
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -161,6 +173,29 @@ static void drive_check(void) {
     was = disk();
     busy("in use again");
     r[k++] = !untouched(&was) && strstr(slurp(LOG_PATH), "in use again\n") != NULL;
+
+    /* A connection ends, and the next poll is seconds away. The network is there: an ordinary end. */
+    was = disk();
+    power_phase_connection_lost();
+    busy("somebody left");
+    r[k++] = !untouched(&was);
+    /* Out of descriptors is not a rest either. */
+    was = disk();
+    g_socket_err = EMFILE;
+    power_phase_connection_lost();
+    busy("somebody left again");
+    r[k++] = !untouched(&was);
+    /* A rest from the PS5's own menu: this is the first thing the helper sees of it. */
+    was = disk();
+    g_socket_err = PP_ERRNO_SONY_REST;
+    power_phase_connection_lost();
+    busy("the rest cut it");
+    r[k++] = untouched(&was) && power_phase_current() == PP_NORMAL;
+    r[k++] = power_phase_poll(5, 5) == PP_GOING_DOWN && untouched(&was);
+    g_socket_err = 0;
+    power_phase_assume_wake(0);
+    slurp(LOG_PATH);
+    r[k++] = before("somebody left again", "the rest cut it");
 
     /* A rest nothing announced: the phase says NORMAL and the poll is seconds away. */
     power_phase_note_clocks(g_real, g_mono);
@@ -217,6 +252,9 @@ static void drive_check(void) {
         "awake before any poll: nothing", "through the settle time: nothing",
         "settled: every line is there, in order, with none lost", "power.log has its lines too, and only those",
         "so has the list of ended connections; the device list may be saved", "and lines go straight to the drive again",
+        "a connection that ends with the network there: written", "or with no descriptor free",
+        "one cut by a rest: held before any poll", "and the poll that says so writes nothing",
+        "its line comes out once settled",
         "an ordinary second between two polls: not a wake", "a rest nobody announced: a look at the clocks holds the writes",
         "the poll that says so writes nothing either", "its lines come out once settled",
         "no rest after all: nothing stays held", "our standby request is on the drive before the console is asked",

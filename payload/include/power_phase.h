@@ -357,6 +357,10 @@ void power_phase_assume_wake(int on);
  * written to the drive from now on, and the poll decides the rest (#1454). For a rest that came with no
  * sign first; after one that did, the hold has lasted all through it. Cheap; any thread. */
 void power_phase_look(void);
+/* A connection just ended by itself. Going to rest from the PS5's own menu, that is the first sign, up
+ * to a poll before the probe's: when the probe fails too, nothing is written from now on, and the next
+ * poll decides whether it was a rest. Never waits for a lock; any thread. */
+void power_phase_connection_lost(void);
 /* The process is about to exit (or no wake watchdog runs): the lines kept in memory are written, and
  * nothing is held from here on. A file write, so on an exit after its watchdog is armed. */
 void power_phase_exiting(void);
