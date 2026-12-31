@@ -119,6 +119,7 @@ import { ShortcutsOverlay } from "../components/ShortcutsOverlay";
 import { LocalPathPicker } from "../components/LocalPathPicker";
 import { Toaster } from "../components/Toaster";
 import { WakePasscodeHost } from "../components/WakePasscodeHost";
+import { SendTextHost } from "../components/SendTextHost";
 import { RemotePlayHost } from "./RemotePlayHost";
 import { SelfPlayWatch } from "../screens/Play/SelfPlayLine";
 import { SignInNeededHost } from "../components/SignInNeededHost";
@@ -2090,6 +2091,7 @@ export default function AppShell() {
       <HelperUpdatePromptHost />
       <SignInNeededHost />
       <WakePasscodeHost />
+      <SendTextHost />
       <RemotePlayHost />
       <SelfPlayWatch />
       <PairingDialog />

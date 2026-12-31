@@ -218,6 +218,7 @@ mod unpack_packs;
 mod usbnet_api;
 pub(crate) mod usbnet_engine;
 mod vinput_api;
+mod vinput_text;
 mod wake_login_api;
 mod web_pages;
 mod webui;
@@ -15850,6 +15851,13 @@ fn build_app_and_mcp(
             get(vinput_api::http_get).put(vinput_api::http_put),
         )
         .route("/api/ps5/vinput/report", post(vinput_api::http_report))
+        .route(
+            "/api/ps5/vinput/text",
+            get(vinput_text::status)
+                .post(vinput_text::start)
+                .delete(vinput_text::stop),
+        )
+        .route("/api/ps5/vinput/text/setup", get(vinput_text::setup))
         .route("/rp-player", get(rp_stream_api::player))
         .route("/app-icon/{name}", get(app_icon::file))
         .route("/pad", get(pad_link::page))
@@ -17018,6 +17026,8 @@ mod loopback_guard_tests {
             "/api/ps5/rp/mic",
             "/api/ps5/vinput",
             "/api/ps5/vinput/report",
+            "/api/ps5/vinput/text",
+            "/api/ps5/vinput/text/setup",
             "/api/consoles",
             "/api/consoles/document",
             "/api/settings",

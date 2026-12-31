@@ -20,6 +20,7 @@ import {
   rememberMinion,
   setMinionOffForNew,
 } from "../../state/minionMemory";
+import { openSendText } from "../../state/sendText";
 import { ps5PagesOffered, usePs5Pages } from "../../state/ps5Pages";
 import { useRosterStore } from "../../state/roster";
 import { consoleOnTailnet, useTailnet } from "../../state/useTailnet";
@@ -272,6 +273,16 @@ export function MinionView({
                 onClick={() => onApply({ tile: false })}
               >
                 {tr("minion_tile_hide", undefined, "Hide Minion")}
+              </Button>
+            </div>
+          )}
+          {on && host && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="min-w-0 flex-1 basis-48">
+                {tr("send_text_minion", undefined, "An address or a path to enter in Minion on the TV? Type or paste it here instead.")}
+              </p>
+              <Button size="sm" variant="secondary" onClick={() => openSendText(host)} data-testid="minion-send-text">
+                {tr("send_text_short", undefined, "Send text")}
               </Button>
             </div>
           )}
