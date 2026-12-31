@@ -408,9 +408,46 @@ enum End {
     Now,
 }
 
+/// How often a room looks for a network again on a computer that had none.
+const NO_NETWORK_AGAIN: Duration = Duration::from_secs(5);
+
+/// What `get` gives, asked again until it gives something: a computer that is offline when a room
+/// starts comes online later. `none` hears of each time without. None when the room is not wanted
+/// any more (`wanted`, or `stop`'s sender is gone).
+pub(super) async fn when_there<T, F: std::future::Future<Output = Option<T>>>(
+    mut get: impl FnMut() -> F,
+    wanted: impl Fn() -> bool,
+    none: impl Fn(),
+    stop: &mut watch::Receiver<()>,
+) -> Option<T> {
+    loop {
+        if let Some(t) = get().await {
+            return Some(t);
+        }
+        none();
+        let again = tokio::time::sleep(NO_NETWORK_AGAIN);
+        tokio::pin!(again);
+        loop {
+            tokio::select! {
+                _ = &mut again => break,
+                r = stop.changed() => if r.is_err() { return None },
+            }
+        }
+        if !wanted() {
+            return None;
+        }
+    }
+}
+
 async fn run(shared: Arc<Shared>, wanted: Wanted, mut stop: watch::Receiver<()>) {
-    let Some(net) = super::rtc::net().await else {
-        shared.set("error", Some("no network for internet guests".into()));
+    let none = || {
+        shared.set(
+            "reconnecting",
+            Some("no network for internet guests".into()),
+        )
+    };
+    let Some(net) = when_there(super::rtc::net, &wanted, none, &mut stop).await else {
+        shared.set("closed", None);
         return;
     };
     let kind = shared.kind;
@@ -683,5 +720,34 @@ mod backoff_tests {
         assert_eq!(room, ps5upload_hub::hub::room_for_secret(&secret));
         assert!(ps5upload_hub::hub::is_bound_room(&room));
         assert_ne!(new_keys().unwrap(), (room, secret));
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+
+    /// A room started offline gave up for good: its code never worked, also when the network was
+    /// back (found by Emutron).
+    #[tokio::test(start_paused = true)]
+    async fn a_room_started_without_a_network_waits_for_one() {
+        let (asked, told) = (AtomicU32::new(0), AtomicU32::new(0));
+        let get = || {
+            let n = asked.fetch_add(1, SeqCst);
+            async move { (n >= 2).then_some(n) }
+        };
+        let none = || {
+            told.fetch_add(1, SeqCst);
+        };
+        let (_open, mut stop) = watch::channel(());
+        assert_eq!(when_there(get, || true, none, &mut stop).await, Some(2));
+        assert_eq!(told.load(SeqCst), 2);
+        // Closed, or not wanted any more, meanwhile.
+        let never = || async { None::<()> };
+        assert_eq!(when_there(never, || false, || {}, &mut stop).await, None);
+        let (gone, mut stop) = watch::channel(());
+        drop(gone);
+        assert_eq!(when_there(never, || true, || {}, &mut stop).await, None);
     }
 }

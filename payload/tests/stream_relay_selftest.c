@@ -413,6 +413,16 @@ static void status_of(const started_t *st, char *out, size_t cap) {
     call(body, out, cap);
 }
 
+/* The relay counts a piece once it is sent, so the reader can have the last byte a moment before
+   the count has it. */
+static void status_when_covered(const started_t *st, uint64_t size, char *out, size_t cap) {
+    for (int i = 0; i < 200; i++) {
+        status_of(st, out, cap);
+        if (jnum(out, "installer", "covered") >= size) return;
+        usleep(10 * 1000);
+    }
+}
+
 static void stop_relay(const started_t *st, char *out, size_t cap) {
     char body[128];
     snprintf(body, sizeof body, "{\"op\":\"relay_stop\",\"id\":\"%s\"}", st->id);
@@ -543,7 +553,7 @@ static void test_ranges(void) {
         close(fd);
         CHECK(strstr(resp, "200 OK") && strstr(resp, "CRCDATA-0123") && g_origin_crc == 1, "crc passed through: %s", resp);
     }
-    status_of(&st, out, sizeof out);
+    status_when_covered(&st, size, out, sizeof out);
     CHECK(jnum(out, "installer", "covered") == size, "coverage is the whole package: %s", out);
     CHECK(jnum(out, "fallback", "bytes") == 0, "no fallback while the lanes are up");
     CHECK(jnum(out, "lanes", "ever") == 2, "two lanes");
@@ -801,7 +811,7 @@ static void test_lane_drop_fallback(void) {
     CHECK(code == 200 && got == size && bad == 0, "the whole package although the lane dropped: %d %" PRIu64 " bad %" PRIu64,
           code, got, bad);
     pthread_join(t, NULL);
-    status_of(&st, out, sizeof out);
+    status_when_covered(&st, size, out, sizeof out);
     CHECK(jnum(out, "lanes", "drops") == 1, "the drop is counted: %s", out);
     CHECK(jnum(out, "fallback", "starts") == 1 && jnum(out, "fallback", "bytes") > 0, "fell back: %s", out);
     CHECK(g_origin_relay_hdr > hdr0, "fallback fetches say they are the relay's");

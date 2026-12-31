@@ -435,6 +435,9 @@ fn why_not(st: &St) -> Option<&'static str> {
     if !crate::join_net::hub_url_ok(&s.hub_url) || crate::join_net::fingerprint().is_none() {
         return Some("no_hub");
     }
+    if crate::join_net::rtc::no_network() {
+        return Some("offline");
+    }
     // No room yet (or one that closed by itself when nothing needed it): the next code starts
     // one, so nothing stands in its way.
     let room = st.room.as_ref().filter(|r| !r.ended())?;
@@ -887,6 +890,9 @@ pub async fn make_code(
     if let Some(r) = guard(&peer, &headers) {
         return r;
     }
+    // Whether this computer has a network at all is part of the answer (`why`: "offline"): the code
+    // works once it has one.
+    let _ = crate::join_net::rtc::net().await;
     match new_code_for(&b.addr) {
         Ok(()) => Json(view(Some(&b.addr))).into_response(),
         Err(e @ ("internet_off" | "no_hub" | "not_paired")) => bad(StatusCode::CONFLICT, e),

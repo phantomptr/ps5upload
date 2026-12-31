@@ -20052,7 +20052,7 @@
             "type": "array"
           },
           "mode": {
-            "description": "\"fast\" = size and mtime (default), \"safe\" = content.",
+            "description": "\"fast\" = size and mtime (default), \"safe\" = content. `dir-diff-preview` is always \"fast\".",
             "type": [
               "string",
               "null"
