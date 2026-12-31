@@ -858,6 +858,33 @@ fn is_constant_poll(method: &axum::http::Method, path: &str) -> bool {
         || (method == axum::http::Method::GET && path == "/api/archive-links")
 }
 
+/// The largest body [`take_small_body`] takes in. Every ordinary call of the app is far below.
+const SMALL_BODY: usize = 64 * 1024;
+
+/// Takes a small body in before the route runs. A route that has no use for a body never reads one:
+/// the connection is then closed with the body still waiting, the system answers with a reset, and
+/// what was not yet delivered of a long answer is lost (`POST /api/collection/organize/plan` with
+/// `{}`, 3 of 84 cut off). A larger body, or one of unknown length, is left to its route.
+async fn take_small_body(req: Request, next: Next) -> axum::response::Response {
+    let small = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+        .is_some_and(|n| (1..=SMALL_BODY).contains(&n));
+    if !small {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    match axum::body::to_bytes(body, SMALL_BODY).await {
+        Ok(b) => {
+            next.run(Request::from_parts(parts, axum::body::Body::from(b)))
+                .await
+        }
+        // The client went away in the middle of it.
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    }
+}
+
 /// Log every (allowed) request: method, path, status, duration. Recorded at
 /// `debug` so it always lands in engine.log (rotated, crash-survivable) for a
 /// complete "what was the engine doing when it hung" trace, but only reaches
@@ -16467,6 +16494,7 @@ fn build_app_and_mcp(
         // paths is well under 30 MiB encoded JSON) and small enough
         // that a runaway request can't blow up RAM on a 4 GB box.
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(middleware::from_fn(take_small_body))
         // Request trace — inside the loopback guard (so we don't log rejected
         // LAN probes), wrapping the handlers so it times the full request.
         .layer(middleware::from_fn(log_requests))
