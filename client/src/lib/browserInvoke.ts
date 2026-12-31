@@ -1219,6 +1219,7 @@ export async function browserInvoke<T>(
       return postJson<T>("/api/pkg/console-probe", {
         host: args["host"],
         path: args["path"],
+        parts: args["parts"] ?? false,
       });
 
     // Download-then-install: the engine pulls the package to ITS disk, which

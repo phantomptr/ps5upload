@@ -7055,7 +7055,9 @@ export type InstallSource =
   | { console_path: string }
   | { host_file: string }
   | { remote: { connection: string; path: string } }
-  | { url: string };
+  | { url: string }
+  /** A package on another PS5 (#1439): the engine reads it there and serves it to `ps5_addr`. */
+  | { other_console: { console: string; path: string } };
 
 export interface InstallRequestBody {
   ps5_addr: string;

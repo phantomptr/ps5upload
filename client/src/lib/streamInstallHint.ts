@@ -1,4 +1,4 @@
-import { isRemotePath } from "./remotePath";
+import { isOnThisComputer } from "./remotePath";
 import { isStreamUnreachableError } from "./networkFix";
 
 /** The bits of a queue item this needs (kept narrow so tests need no whole QueueItem). */
@@ -48,7 +48,7 @@ export function streamInstallFailHelp(item: StreamFailFacts): {
     item.sourceKind === "install" &&
     item.install?.via === "stream" &&
     !!item.install.source &&
-    !isRemotePath(item.install.source);
+    isOnThisComputer(item.install.source);
   const hint = localStream && !item.streamUnreachable && !isStreamUnreachableError(item.error);
   return {
     retryViaUpload: localStream,

@@ -23,6 +23,26 @@ export function remotePath(connectionId: string, path: string): string {
   return inner ? `${SCHEME}${connectionId}/${inner}` : `${SCHEME}${connectionId}`;
 }
 
+const CONSOLE_SCHEME = "ps5://";
+
+/** A file on a PS5, named with that PS5 (`ps5://<host>/<path>`): an install on another one reads it
+ *  there (#1439). The path is as it is on the PS5, not percent-encoded. */
+export function consoleFilePath(host: string, path: string): string {
+  return `${CONSOLE_SCHEME}${host}${path}`;
+}
+
+export function parseConsoleFilePath(p: string | null | undefined): { console: string; path: string } | null {
+  if (!p?.startsWith(CONSOLE_SCHEME)) return null;
+  const rest = p.slice(CONSOLE_SCHEME.length);
+  const slash = rest.indexOf("/");
+  return slash > 0 ? { console: rest.slice(0, slash), path: rest.slice(slash) } : null;
+}
+
+/** `p` is a file on this computer: not on a saved server, not on a PS5. */
+export function isOnThisComputer(p: string): boolean {
+  return !isRemotePath(p) && !p.startsWith(CONSOLE_SCHEME);
+}
+
 function decodePercent(p: string): string {
   try {
     return decodeURIComponent(p);

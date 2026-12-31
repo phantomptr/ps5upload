@@ -15,6 +15,7 @@ import { extractedNext } from "../../lib/extractNext";
 import { InstallNameDialog } from "../InstallPackage/InstallNameDialog";
 import type { PkgRename } from "../../api/pkgName";
 import { SendToConsoleDialog } from "./SendToConsoleDialog";
+import { InstallOnConsoleDialog, offersInstallElsewhere } from "./InstallOnConsoleDialog";
 import { BulkInstallDialog } from "./BulkInstallDialog";
 import {
   hasInstallable,
@@ -198,7 +199,7 @@ import { beginTask, trackTask } from "../../state/trackTask";
 import { useActivityHistoryStore } from "../../state/activityHistory";
 import { audit } from "../../state/auditLog";
 import { pushNotification } from "../../state/notifications";
-import { usePkgLibrary } from "../../state/pkgLibrary";
+import { pkgLibraryStore, usePkgLibrary } from "../../state/pkgLibrary";
 import { isRemovableMount } from "../../lib/mountPaths";
 import { useRecentPathsStore } from "../../state/recentPaths";
 import { RecentPathsDropdown } from "./RecentPathsDropdown";
@@ -328,7 +329,7 @@ import { backUpTarget, filesBackStep, folderTitle, revealAboveKeyboard } from ".
 import { FilesColumn, PhoneFolderRow, PhoneSelectionActions, PhoneSelectionRow, PhoneStagedBar } from "./PhoneBars";
 import { driveLabel, namedDriveOf } from "../../lib/driveNames";
 import { jobLiveFromSnapshot } from "../../lib/jobLive";
-import { isRemotePath } from "../../lib/remotePath";
+import { consoleFilePath, isRemotePath } from "../../lib/remotePath";
 import { savingHereText } from "../../lib/savingHere";
 
 function parent(p: string): string {
@@ -2214,6 +2215,38 @@ export default function FileSystemScreen() {
       })),
     );
   };
+  // "Install on another console…" (#1439): the package waiting for the PS5 that installs it.
+  const [installElsewhere, setInstallElsewhere] = useState<{ name: string; path: string; size: number } | null>(null);
+  /** The menu item for `entry`, beside Send to another console…; none for what can't be installed. */
+  const installElsewhereItem = (entry: DirEntry | undefined): RowMenuItem[] =>
+    entry && offersInstallElsewhere(entry, entries ?? [], otherConsoles)
+      ? [
+          {
+            icon: PackagePlus,
+            label: tr("fs_install_on_action", undefined, "Install on another console…"),
+            run: () =>
+              setInstallElsewhere({
+                name: entry.name,
+                path: joinPath(path, entry.name),
+                size: splitPkgBytes(entry.name, entry.size, entries ?? []),
+              }),
+          },
+        ]
+      : [];
+  const confirmInstallElsewhere = (target: string) => {
+    const pkg = installElsewhere;
+    setInstallElsewhere(null);
+    if (!pkg) return;
+    setSelected(new Set());
+    // Its row in the target's queue says how it goes and ends, and stops it.
+    void pkgLibraryStore(target)
+      .getState()
+      .installStream(consoleFilePath(hostOf(host), pkg.path), target, { displayName: pkg.name, sizeBytes: pkg.size });
+    const name = profileNameForAddr(target, useRosterStore.getState().profiles) || target;
+    pushNotification("info", tr("fs_send_queued", { n: 1, name }, `1 queued for ${name}`), {
+      link: queueLinkFor(target, host),
+    });
+  };
   const confirmSend = (target: string, _destDir: string, dests: string[]) => {
     const items = sendItems ?? [];
     setSendItems(null);
@@ -3897,6 +3930,7 @@ export default function FileSystemScreen() {
             },
           ]
         : []),
+      ...(selectedEntries.length === 1 ? installElsewhereItem(selectedEntries[0]) : []),
       {
         icon: KeyRound,
         label: tr("fs_chmod_777", undefined, "Set permissions (777)"),
@@ -4021,6 +4055,15 @@ export default function FileSystemScreen() {
           onConfirm={confirmSend}
         />
       )}
+      {installElsewhere && (
+        <InstallOnConsoleDialog
+          fromHost={hostOf(host)}
+          name={installElsewhere.name}
+          size={installElsewhere.size}
+          onCancel={() => setInstallElsewhere(null)}
+          onConfirm={confirmInstallElsewhere}
+        />
+      )}
       {moveItems && (
         <MoveToDialog
           open
@@ -4099,6 +4142,7 @@ export default function FileSystemScreen() {
                   },
                 ]
               : []),
+            ...installElsewhereItem(menuEntry),
             {
               icon: Scissors,
               label: tr("fs_cut", "Cut"),
@@ -4234,6 +4278,7 @@ export default function FileSystemScreen() {
                   },
                 ]
               : []),
+            ...installElsewhereItem(actionsMenuEntry),
             {
               icon: Link2,
               label: tr("fs_menu_copy_path", undefined, "Copy path"),

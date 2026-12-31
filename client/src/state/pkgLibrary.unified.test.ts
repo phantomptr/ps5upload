@@ -281,6 +281,16 @@ describe("statusToOutcome — maps the unified verdict to the UI outcome", () =>
     expect(o.errMessage).not.toContain("declined");
   });
 
+  it("a package's own PS5 that went away is waited for, then named as the reason (#1439)", () => {
+    expect(
+      sampleFromStatus(status({ phase: "deliver", route: "stream", verdict: null, waiting: "source_console" })).note,
+    ).toMatch(/^The PS5 the package is on isn't answering/);
+    const failed = (reason: string) =>
+      statusToOutcome(status({ phase: "failed", verdict: "failed", reason, hint: "engine words" })).errMessage;
+    expect(failed("source_console_away")).toMatch(/didn't answer, so the install stopped/);
+    expect(failed("source_console_changed")).toMatch(/changed during the install/);
+  });
+
   it("a stalled delivery uses the app's own words", () => {
     const o = statusToOutcome(
       status({ phase: "failed", verdict: "failed", reason: "stalled", hint: "the console stopped fetching" }),

@@ -1,5 +1,5 @@
 import { installPathFallbackOptionsFor } from "./consoleSettings";
-import { displayPath, isRemotePath } from "../lib/remotePath";
+import { displayPath, isRemotePath, parseConsoleFilePath } from "../lib/remotePath";
 import { useConnectionsStore } from "./connections";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
 import { askInstall, type InstallAsk } from "./installAsk";
@@ -217,6 +217,16 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
   origin_changed: [
     "pkg.reason.origin_changed",
     "The file at this link changed during the install, so what the PS5 has so far can't be finished with it. Start the install again.",
+    true,
+  ],
+  source_console_away: [
+    "pkg.reason.source_console_away",
+    "The PS5 the package is on didn't answer, so the install stopped. Wake it, check that its helper is running, and start the install again. The package is still there.",
+    true,
+  ],
+  source_console_changed: [
+    "pkg.reason.source_console_changed",
+    "The package on the other PS5 changed during the install, so what this PS5 has so far can't be finished with it. Start the install again.",
     true,
   ],
   link_expired: [
@@ -3952,6 +3962,8 @@ const makePkgLibraryStore = () =>
       const localPcPath = typeof source === "string" ? source : null;
       // A package on a saved server: the engine reads it (header included) by its remote path.
       const serverPath = localPcPath && isRemotePath(localPcPath) ? localPcPath : null;
+      // One on another PS5: the engine reads it there.
+      const otherConsole = parseConsoleFilePath(localPcPath);
       const sourceName = remoteUrl
         ? basenameOf(new URL(remoteUrl).pathname) || "package"
         : basenameOf((localPcPath ?? "").replace(/\\/g, "/")) || "package";
@@ -3970,7 +3982,9 @@ const makePkgLibraryStore = () =>
           ? { remote: true }
           : serverPath
               ? { remotePath: displayPath(serverPath, (id) => useConnectionsStore.getState().nameOf(id)) }
-              : { localPcPath },
+              : otherConsole
+                ? { otherConsole: true }
+                : { localPcPath },
         status: "queued",
         control: queueInstallControl(host),
       });
@@ -4048,6 +4062,21 @@ const makePkgLibraryStore = () =>
           // probe here — a second read of the share would only add latency.
           head = {};
           totalBytes = 0;
+        } else if (otherConsole) {
+          // For the name and the room check. When it can't be read, the install says why.
+          head = {};
+          totalBytes = 0;
+          try {
+            const probe = (await invoke("pkg_console_probe", {
+              host: otherConsole.console,
+              path: otherConsole.path,
+              parts: true,
+            })) as typeof head & { total_size?: number };
+            head = probe;
+            totalBytes = probe.total_size ?? 0;
+          } catch (e) {
+            log.info("install", `the package on the other PS5 was not read ahead: ${pkgError(e)}`);
+          }
         } else if (remoteUrl) {
           try {
             const probe = (await invoke("pkg_remote_probe", {
@@ -4162,7 +4191,9 @@ const makePkgLibraryStore = () =>
                   },
                 };
               })()
-            : { host_file: localPcPath as string };
+            : otherConsole
+              ? { other_console: otherConsole }
+              : { host_file: localPcPath as string };
 
         const rateSamples: RateSample[] = [{ ts: Date.now(), bytes: 0 }];
         let lastDetail = "";

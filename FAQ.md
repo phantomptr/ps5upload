@@ -1356,6 +1356,21 @@ nothing is copied to the console first (no package plus installed game taking ro
 computer on and connected until it finishes. The PS5 must be able to reach your computer; if it
 cannot, see "Stream & install fails before the PS5 downloads anything", or use **Upload & install**.
 
+**Q: Can I install a package that is on one PS5 on another PS5?**
+Yes. In **Files**, open the menu of the `.pkg` (right-click, or **⋮** on a phone), choose **Install
+on another console…** and pick the PS5. It starts at once: that PS5 reads the package from the first
+one while it installs, so nothing is copied first and the original stays where it is. A package in
+parts installs from its first part. Things to know:
+
+- The package goes from one PS5 through this computer to the other, so leave both PS5s and this
+  computer on until it is done. The speed depends on both connections; use a cable if you can.
+- The PS5 that installs has to reach this computer, as with **Stream & install**.
+- If the PS5 with the package goes to rest mode or drops off the network, the install waits up to
+  5 minutes for it, then stops and says so. If the package changes meanwhile, the install stops too.
+- To have the file itself on the other PS5, use **Send to another console…** instead.
+
+This hasn't been tried on real PS5s yet.
+
 **Q: Can I manage several PS5s at the same time?**
 Yes. Add each console from **Connection** or the **+** on the console tab strip. Each console has
 its own tab, status dot, upload queue and installs, which run independently and in parallel;

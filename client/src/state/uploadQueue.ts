@@ -77,7 +77,7 @@ import { labelEngineJob } from "../lib/bgWork";
 import { withConsolePrefix } from "./roster";
 import { hostOf, mgmtAddr } from "../lib/addr";
 import { log } from "./logs";
-import { isRemotePath } from "../lib/remotePath";
+import { isOnThisComputer, isRemotePath } from "../lib/remotePath";
 import { partialUploadPath } from "../lib/partialUpload";
 import { resumableTxId } from "../lib/resumeGuard";
 import { startTransferDirRecover } from "../api/unfinished";
@@ -1041,7 +1041,7 @@ export function unreachableStreamIds(items: readonly QueueItem[], host: string):
         !!it.streamUnreachable &&
         hostOf(it.addr) === hostOf(host) &&
         it.install?.via === "stream" &&
-        !isRemotePath(it.install.source),
+        isOnThisComputer(it.install.source),
     )
     .map((it) => it.id);
 }
@@ -2700,7 +2700,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
                 e instanceof InstallItemError &&
                 e.result.stagedFallbackRecommended &&
                 next.install?.via === "stream" &&
-                !isRemotePath(next.install.source)
+                isOnThisComputer(next.install.source)
                   ? { fallbackToUpload: true }
                   : {}),
                 ...(isInstall && e instanceof InstallItemError && e.result.streamUnreachable
@@ -3219,7 +3219,7 @@ export const useUploadQueueStore = create<QueueState>((rawSet, get) => {
         !it ||
         it.status !== "failed" ||
         it.install?.via !== "stream" ||
-        isRemotePath(it.install.source)
+        !isOnThisComputer(it.install.source)
       ) {
         return {
           ok: false,
