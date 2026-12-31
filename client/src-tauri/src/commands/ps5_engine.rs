@@ -3348,11 +3348,15 @@ pub async fn rar_packages(req: RarInspectReq) -> Result<JsonValue, String> {
 
 /// Identify a package already on the console (R6, #370). Proxies `/api/pkg/console-probe`.
 #[tauri::command]
-pub async fn pkg_console_probe(host: String, path: String) -> Result<JsonValue, String> {
+pub async fn pkg_console_probe(
+    host: String,
+    path: String,
+    parts: Option<bool>,
+) -> Result<JsonValue, String> {
     let endpoint = format!("{}/api/pkg/console-probe", engine::url());
     post_json_long(
         &endpoint,
-        &serde_json::json!({ "host": host, "path": path }),
+        &serde_json::json!({ "host": host, "path": path, "parts": parts.unwrap_or(false) }),
     )
     .await
 }

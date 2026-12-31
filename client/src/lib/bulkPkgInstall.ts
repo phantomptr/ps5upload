@@ -91,6 +91,12 @@ export function withoutReadParts<T extends { name: string }>(
   };
 }
 
+/** Whether `name` in a folder of one PS5 can be installed on another from there: a package, or the
+ *  first of its parts. Not a set counted from `Game.pkg.001`. */
+export function installableElsewhere(name: string, entries: readonly ListedEntry[]): boolean {
+  return isInstallPackagePath(name) && hasInstallable([name], entries);
+}
+
 /** Whether a selection holds at least one package to install. */
 export function hasInstallable(
   selected: readonly string[],

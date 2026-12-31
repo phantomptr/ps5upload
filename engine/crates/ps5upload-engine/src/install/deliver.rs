@@ -11,8 +11,18 @@ use serde::{Deserialize, Serialize};
 pub enum Source {
     ConsolePath(String),
     HostFile(String),
-    Remote { connection: String, path: String },
+    Remote {
+        connection: String,
+        path: String,
+    },
     Url(String),
+    /// A package on another PS5 (#1439): `console` is that PS5, `path` the package there (its
+    /// first part, when it is in parts). This engine reads it and serves it to the console.
+    OtherConsole {
+        #[serde(alias = "addr", alias = "host")]
+        console: String,
+        path: String,
+    },
 }
 
 impl Source {
@@ -23,6 +33,7 @@ impl Source {
             Source::HostFile(_) => "host_file",
             Source::Remote { .. } => "remote",
             Source::Url(_) => "url",
+            Source::OtherConsole { .. } => "other_console",
         }
     }
 }
@@ -77,6 +88,13 @@ mod tests {
             decide_delivery(&Source::Url("http://h/x.pkg".into())),
             Delivery::Stream
         );
+        assert_eq!(
+            decide_delivery(&Source::OtherConsole {
+                console: "10.0.0.2".into(),
+                path: "/data/x.pkg".into()
+            }),
+            Delivery::Stream
+        );
     }
 
     #[test]
@@ -107,6 +125,12 @@ mod tests {
         let r: Source =
             serde_json::from_str(r#"{"remote":{"connection":"nas","path":"g/x.pkg"}}"#).unwrap();
         assert!(matches!(r, Source::Remote { .. }));
+        let o: Source = serde_json::from_str(
+            r#"{"other_console":{"console":"10.0.0.2","path":"/data/x.pkg"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(&o, Source::OtherConsole { console, .. } if console == "10.0.0.2"));
+        assert_eq!(o.kind(), "other_console");
         assert!(serde_json::from_str::<Source>(r#"{}"#).is_err());
     }
 }

@@ -231,6 +231,31 @@ describe("link install modes", () => {
     expect(JSON.stringify(task.payload)).not.toContain("10.0.0.9");
   });
 
+  // #1439: the package lies on another PS5; the engine reads it there, with all its parts.
+  it("installs a package from another PS5 as that PS5's file, never as one of this computer", async () => {
+    mockedInvoke.mockImplementation(async (cmd: unknown) =>
+      cmd === "pkg_console_probe"
+        ? { total_size: 30, content_id: "UP0000-CUSA01439_00-X", title: "Some Game", package_type: "PS4GD" }
+        : {},
+    );
+    const other = { console: "10.0.0.7", path: "/mnt/usb0/a b%20[1]_0.pkg" };
+    const r = await pkgLibraryStore(HOST).getState().installStream(`ps5://${other.console}${other.path}`, HOST);
+    expect(r.ok).toBe(true);
+    expect(mockedInvoke.mock.calls).toContainEqual(["pkg_console_probe", { host: other.console, path: other.path, parts: true }]);
+    expect(sourcesPosted()).toEqual([{ other_console: other }]);
+    const req = vi.mocked(pkgInstall).mock.calls[0][0] as InstallRequestBody;
+    expect(req).toMatchObject({ content_id: "UP0000-CUSA01439_00-X", category: "PS4GD" });
+  });
+
+  it("leaves it to the install to say why another PS5's package can't be read", async () => {
+    mockedInvoke.mockImplementation(async (cmd: unknown) => {
+      if (cmd === "pkg_console_probe") throw new Error("the PS5 with the package doesn't answer");
+      return {};
+    });
+    await pkgLibraryStore("10.0.0.6").getState().installStream("ps5://10.0.0.7/data/a.pkg", "10.0.0.6");
+    expect(sourcesPosted()).toEqual([{ other_console: { console: "10.0.0.7", path: "/data/a.pkg" } }]);
+  });
+
   /* Stream mode posts a {url} source and lets the engine choose stream
    * delivery — it never hands a console_path or reaches a client daemon. */
   it("stream mode posts a url source", async () => {

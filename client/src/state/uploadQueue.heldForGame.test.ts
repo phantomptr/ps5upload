@@ -108,6 +108,7 @@ describe("Send all by upload instead", () => {
         // Failed for another reason, on a saved server, or on another console: left alone.
         failedGame({ id: "refused", contentId: "UP0000-PPSA08888_00-X" }),
         failedGame({ id: "nas", streamUnreachable: true, install: { via: "stream", source: "remote://nas/a.pkg" } }),
+        failedGame({ id: "ps5", streamUnreachable: true, install: { via: "stream", source: "ps5://10.0.0.7/data/a.pkg" } }),
         failedGame({ id: "fat", addr: "192.168.1.20", streamUnreachable: true }),
       ],
       retryInstallViaUpload: via,

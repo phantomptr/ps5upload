@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 struct Job {
     id: u64,
     paths: Option<Vec<String>>,
+    /// It only reads files there, for work on another console: other work there goes on beside it.
+    reads_only: bool,
 }
 
 /// Jobs running per console and the consoles whose helper is being stopped or removed, under
@@ -109,13 +111,14 @@ pub(crate) fn is_busy_on(addr: &str, mount: &str) -> bool {
 /// Marks a console busy until dropped (a panic unwinding the job drops it too).
 pub(crate) struct BusyGuard(String, u64);
 
-fn add_job(c: &mut Consoles, k: &str, paths: Option<Vec<String>>) -> u64 {
+fn add_job(c: &mut Consoles, k: &str, paths: Option<Vec<String>>, reads_only: bool) -> u64 {
     c.next += 1;
     let id = c.next;
-    c.busy
-        .entry(k.to_string())
-        .or_default()
-        .push(Job { id, paths });
+    c.busy.entry(k.to_string()).or_default().push(Job {
+        id,
+        paths,
+        reads_only,
+    });
     id
 }
 
@@ -124,7 +127,7 @@ fn add_job(c: &mut Consoles, k: &str, paths: Option<Vec<String>>) -> u64 {
 #[cfg(test)]
 pub(crate) fn enter(addr: &str) -> BusyGuard {
     let k = key(addr);
-    let id = add_job(&mut consoles(), &k, None);
+    let id = add_job(&mut consoles(), &k, None, false);
     BusyGuard(k, id)
 }
 
@@ -132,23 +135,39 @@ pub(crate) fn enter(addr: &str) -> BusyGuard {
 /// stopped or removed (checked and counted under one lock). Taken before a handler's first await,
 /// so nothing slips in between a stop's check and the job's start.
 pub(crate) fn try_enter(addr: &str) -> Option<BusyGuard> {
-    enter_with(addr, None)
+    enter_with(addr, None, false)
 }
 
 /// [`try_enter`] for a job that knows every path it reads or writes on the console, so that a
 /// drive it does not use can be ejected meanwhile ([`is_busy_on`]).
 pub(crate) fn try_enter_at(addr: &str, paths: &[&str]) -> Option<BusyGuard> {
-    enter_with(addr, Some(paths.iter().map(|p| p.to_string()).collect()))
+    enter_with(
+        addr,
+        Some(paths.iter().map(|p| p.to_string()).collect()),
+        false,
+    )
 }
 
-fn enter_with(addr: &str, paths: Option<Vec<String>>) -> Option<BusyGuard> {
+/// [`try_enter_at`] for a job that only reads `paths` there, for hours perhaps, while its real
+/// work is on another console (an install from this one, #1439). It keeps the helper from being
+/// stopped and the drive from being ejected, and does not hold the console's queue
+/// ([`holds_queue`]).
+pub(crate) fn try_enter_reading(addr: &str, paths: &[&str]) -> Option<BusyGuard> {
+    enter_with(
+        addr,
+        Some(paths.iter().map(|p| p.to_string()).collect()),
+        true,
+    )
+}
+
+fn enter_with(addr: &str, paths: Option<Vec<String>>, reads_only: bool) -> Option<BusyGuard> {
     let k = key(addr);
     let id = {
         let mut c = consoles();
         if c.stopping.contains(&k) {
             return None;
         }
-        add_job(&mut c, &k, paths)
+        add_job(&mut c, &k, paths, reads_only)
     };
     Some(BusyGuard(k, id))
 }
@@ -181,6 +200,17 @@ pub(crate) fn is_busy(addr: &str) -> bool {
     let k = key(addr);
     let c = consoles();
     c.busy.contains_key(&k) || c.stopping.contains(&k)
+}
+
+/// [`is_busy`] for the console's queue: jobs that only read there ([`try_enter_reading`]) don't
+/// count.
+pub(crate) fn holds_queue(addr: &str) -> bool {
+    let k = key(addr);
+    let c = consoles();
+    c.stopping.contains(&k)
+        || c.busy
+            .get(&k)
+            .is_some_and(|jobs| jobs.iter().any(|j| !j.reads_only))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -500,6 +530,19 @@ mod tests {
             status: 1,
             cause: cause.into(),
         })
+    }
+
+    #[test]
+    fn a_job_that_only_reads_does_not_hold_the_queue() {
+        let ps5 = "192.0.2.79";
+        let reading = try_enter_reading(ps5, &["/mnt/usb0/a.pkg"]).unwrap();
+        assert!(is_busy(ps5) && is_busy_on(ps5, "/mnt/usb0") && !holds_queue(ps5));
+        let upload = try_enter(ps5).unwrap();
+        assert!(holds_queue(ps5));
+        drop(upload);
+        assert!(!holds_queue(ps5));
+        drop(reading);
+        assert!(!is_busy(ps5));
     }
 
     #[test]

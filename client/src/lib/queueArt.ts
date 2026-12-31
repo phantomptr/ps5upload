@@ -11,7 +11,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { gameInspect, gameInspectImageUrl } from "../api/gameInspect";
 import type { QueueItem } from "../state/uploadQueue";
-import { isRemotePath, parseRemotePath } from "./remotePath";
+import { isRemotePath, parseConsoleFilePath, parseRemotePath } from "./remotePath";
 
 /** What a source said about itself. Any field can be missing (a folder that is not a game, a
  *  package without an icon). */
@@ -204,7 +204,7 @@ export function queueArtSourcePath(
 ): string | null {
   if (item.sourceKind === "install") {
     const req = item.install;
-    return req?.via === "stream" && typeof req.source === "string" && req.source
+    return req?.via === "stream" && typeof req.source === "string" && req.source && !parseConsoleFilePath(req.source)
       ? req.source
       : null;
   }

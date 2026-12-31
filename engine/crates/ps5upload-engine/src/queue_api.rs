@@ -409,6 +409,19 @@ fn renamed_sources(v: &mut Value, from: &str, addr: &str) {
     }
 }
 
+/// An install whose package lies on the console `from` (`source.other_console`) reads it at its
+/// new address, whichever console installs it.
+fn read_from_moved(request: &mut Value, from: &str, addr: &str) {
+    if let Some(console) = request.pointer_mut("/source/other_console/console") {
+        let there = console
+            .as_str()
+            .is_some_and(|c| crate::install::console_id(c).eq_ignore_ascii_case(from));
+        if there {
+            *console = json!(crate::install::console_id(addr));
+        }
+    }
+}
+
 /// A name for an item that was not given one: the last part of where it goes or comes from.
 fn default_label(kind: ItemKind, body: &Value) -> String {
     let field = |name: &str| body.get(name).and_then(Value::as_str);
@@ -582,6 +595,9 @@ impl Book {
         }
         let (mut moved, mut packages) = (Vec::new(), Vec::new());
         for item in &mut self.items {
+            if !matches!(item.status, Status::Running | Status::Done) {
+                read_from_moved(&mut item.request, from, addr);
+            }
             if item.console != from || matches!(item.status, Status::Running | Status::Done) {
                 continue;
             }
@@ -924,7 +940,8 @@ impl QueueState {
 
     /// The packages on the console at `addr` that an install item still has to read: its
     /// `source.console_path` (the first part, for a package in parts), while the item waits
-    /// (queued or paused) or runs. Console clean-up leaves them alone: nothing on the console
+    /// (queued or paused) or runs. So are those an install on another console reads from this one
+    /// (`source.other_console`). Console clean-up leaves them alone: nothing on the console
     /// knows this queue.
     pub(crate) fn console_packages_wanted(&self, addr: &str) -> Vec<String> {
         let console = crate::helper_stop::console_key(addr);
@@ -932,10 +949,20 @@ impl QueueState {
             .items
             .iter()
             .filter(|item| item.kind.installs() && !item.status.finished())
-            .filter(|item| crate::helper_stop::console_key(&item.console) == console)
-            .filter_map(|item| match item.kind {
-                ItemKind::InstallParts => item.request.get("path")?.as_str(),
-                _ => item.request.get("source")?.get("console_path")?.as_str(),
+            .filter_map(|item| {
+                let here = |addr: &str| crate::helper_stop::console_key(addr) == console;
+                let source = item.request.get("source");
+                if let Some(other) = source.and_then(|s| s.get("other_console")) {
+                    let there = other.get("console")?.as_str().is_some_and(here);
+                    return other.get("path")?.as_str().filter(|_| there);
+                }
+                if !here(&item.console) {
+                    return None;
+                }
+                match item.kind {
+                    ItemKind::InstallParts => item.request.get("path")?.as_str(),
+                    _ => source?.get("console_path")?.as_str(),
+                }
             })
             .map(str::to_string)
             .chain(
@@ -968,6 +995,8 @@ impl QueueState {
                 Value::Array(a) => a.iter().for_each(|v| sources(v, named, out)),
                 Value::Object(o) => o
                     .iter()
+                    // A package on another PS5: its path is not one here.
+                    .filter(|(k, _)| k.as_str() != "other_console")
                     .for_each(|(k, v)| sources(v, NAMES.contains(&k.as_str()), out)),
                 _ => {}
             }
@@ -1140,7 +1169,7 @@ impl QueueState {
     }
 
     fn console_is_in_use(&self, console: &str) -> bool {
-        crate::helper_stop::is_busy(console)
+        crate::helper_stop::holds_queue(console)
             // A restore's automatic finish runs without the install slot; the install would be
             // refused as busy meanwhile.
             || crate::title_restore_api::console_busy(console)
@@ -2447,6 +2476,8 @@ mod tests {
             it
         };
         let on_console = |p: &str| json!({"ps5_addr": "10.0.0.2", "source": {"console_path": p}});
+        let from_other =
+            |c: &str, p: &str| json!({"source": {"other_console": {"console": c, "path": p}}});
         queue.book().items = vec![
             item("10.0.0.2", Status::Queued, on_console("/data/pkg/a.pkg")),
             item("10.0.0.2", Status::Paused, on_console("/data/pkg/b.pkg")),
@@ -2467,11 +2498,36 @@ mod tests {
                 Status::Queued,
                 json!({"ps5_addr": "10.0.0.2", "source": {"host_file": "/Users/me/x.pkg"}}),
             ),
+            // One on .3 that reads its package from .2 (#1439), and one here that reads from .3.
+            item(
+                "10.0.0.3",
+                Status::Queued,
+                from_other("10.0.0.2", "/data/o.pkg"),
+            ),
+            item(
+                "10.0.0.2",
+                Status::Queued,
+                from_other("10.0.0.3", "/data/p.pkg"),
+            ),
         ];
         assert_eq!(
             queue.console_packages_wanted("10.0.0.2:9120"),
-            vec!["/data/pkg/a.pkg", "/data/pkg/b.pkg", "/data/pkg/c.pkg"]
+            vec![
+                "/data/pkg/a.pkg",
+                "/data/pkg/b.pkg",
+                "/data/pkg/c.pkg",
+                "/data/o.pkg"
+            ]
         );
+        assert!(queue
+            .console_packages_wanted("10.0.0.3")
+            .contains(&"/data/p.pkg".to_string()));
+        // It is a file of a PS5, not one of this computer's.
+        assert!(!queue.wants_source(&["/data/o.pkg".to_string()]));
+        // The PS5 the package is on got another address.
+        queue.book().follow("10.0.0.2", "10.0.0.7", "10.0.0.7");
+        let wanted = queue.console_packages_wanted("10.0.0.7");
+        assert!(wanted.contains(&"/data/o.pkg".to_string()), "{wanted:?}");
         assert!(queue.console_packages_wanted("10.0.0.9").is_empty());
     }
 
