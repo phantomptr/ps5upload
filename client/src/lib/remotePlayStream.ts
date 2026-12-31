@@ -2006,8 +2006,14 @@ export class RemotePlayStream {
     // One after the other, for a while: a chip with little to do sleeps, needs a quarter of a second to
     // wake up, and looks three times as slow until then. (Ten pictures at five times the limit are no
     // sleepy chip, nor is one in all that time.)
-    const long = performance.now() - this.triedAt >= TRY_MS;
-    const hopeless = (long || this.tried.length >= 10) && Math.min(...this.tried, Infinity) > pace.every * 2;
+    const since = performance.now() - this.triedAt;
+    const long = since >= TRY_MS;
+    if (!this.tried.length && since >= TRY_MS * 5) {
+      // The page was held up all the time, nothing could be timed: no result.
+      this.warmed = true;
+      return;
+    }
+    const hopeless = this.tried.length > 0 && (long || this.tried.length >= 10) && Math.min(...this.tried) > pace.every * 2;
     if (!hopeless && (this.tried.length < TRY_EACH || !long)) return this.trials < TRIALS ? this.warmUp() : undefined;
     // For the same reason not the middle one but a quick one. Too hopeful is put right while playing.
     const middle = [...this.tried].sort((a, b) => a - b)[this.tried.length >> 3];

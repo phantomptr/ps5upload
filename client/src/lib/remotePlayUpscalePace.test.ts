@@ -61,7 +61,7 @@ function stream(enhance: "smart" | "fsr" | "off", extra: { auto?: boolean } = {}
       return to ?? { w, h };
     },
   };
-  const inner = s as unknown as { drawer: unknown; boxCss: unknown; drawFrame(f: unknown): void };
+  const inner = s as unknown as { drawer: unknown; boxCss: unknown; pace: { work: number }; warmed: boolean; triedAt: number; tryNext(pace: unknown, work: number, ms: number | null): void; drawFrame(f: unknown): void };
   inner.drawer = { kind: "gl", pass };
   inner.boxCss = { w: 1920, h: 1080 };
   const closed: number[] = [];
@@ -71,7 +71,7 @@ function stream(enhance: "smart" | "fsr" | "off", extra: { auto?: boolean } = {}
     done = null;
     d?.(ms);
   };
-  return { frame, finish, drawn, closed, said };
+  return { frame, finish, drawn, closed, said, inner };
 }
 
 describe("upscaling never lets pictures queue up", () => {
@@ -117,6 +117,18 @@ describe("upscaling never lets pictures queue up", () => {
     next.frame(1);
     expect(next.drawn[0].enhance).toBe("fsr");
     expect(next.said).toEqual([]);
+  });
+
+  it("a trial in which nothing could be timed ends without a result", () => {
+    const { inner } = stream("smart");
+    inner.triedAt = performance.now() - 700; // the page was held up all that time
+    inner.tryNext(inner.pace, 3, null);
+    expect(inner.warmed).toBe(false); // a little longer
+    inner.triedAt = performance.now() - 5000;
+    inner.tryNext(inner.pace, 3, null);
+    expect(inner.warmed).toBe(true);
+    expect(inner.pace.work).toBe(3); // found while playing
+    expect(store.size).toBe(0);
   });
 
   it("what nobody chose does not upscale before the chip was timed", () => {
