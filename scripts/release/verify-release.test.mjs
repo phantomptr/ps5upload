@@ -42,13 +42,13 @@ const MANIFEST = "{}\n";
 const signature = (text) => sign(null, Buffer.from(text), privateKey).toString("base64");
 
 /** Runs the script on `assets` ([{name, size, digest}]) and `subjects` (null: no attestation). */
-function run(assets, subjects, args = [], sig = signature(MANIFEST)) {
+function run(assets, subjects, args = [], sig = signature(MANIFEST), release = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "verify-release-"));
   try {
     fs.writeFileSync(path.join(dir, "gh"), FAKE_GH, { mode: 0o755 });
     fs.writeFileSync(
       path.join(dir, "release.json"),
-      JSON.stringify({ isPrerelease: true, isDraft: false, url: "https://example.invalid", assets }),
+      JSON.stringify({ isPrerelease: false, isDraft: true, ...release, url: "https://example.invalid", assets }),
     );
     fs.writeFileSync(path.join(dir, "latest.json"), MANIFEST);
     fs.writeFileSync(path.join(dir, "latest.json.sig"), sig);
@@ -78,21 +78,21 @@ function complete() {
 }
 const attest = (assets) => assets.map((a) => ({ name: a.name, digest: { sha256: a.digest.slice(7) } }));
 
-test("a complete release whose files are the attested ones passes and can be promoted", () => {
+test("a complete release whose files are the attested ones passes in the draft and can be published", () => {
   const assets = complete();
-  const r = run(assets, attest(assets), ["--promote"]);
+  const r = run(assets, attest(assets), ["--publish"]);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, new RegExp(`${assets.length} assets have the SHA-256 that publish.yml attested`));
   assert.match(r.calls, /attestation verify \S+\/latest\.json --repo o\/r --signer-workflow o\/r\/\.github\/workflows\/publish\.yml/);
-  assert.match(r.calls, /release edit v999\.0\.0 --prerelease=false --latest/);
+  assert.match(r.calls, /release edit v999\.0\.0 --draft=false --latest/);
 });
 
-test("a file replaced after the build fails, by name, and is not promoted", () => {
+test("a file replaced after the build fails, by name, and is not published", () => {
   const assets = complete();
   const subjects = attest(assets);
   const changed = assets.find((a) => a.name.endsWith("win-x64-setup.exe"));
   changed.digest = `sha256:${sha(0xbad)}`;
-  const r = run(assets, subjects, ["--promote"]);
+  const r = run(assets, subjects, ["--publish"]);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, new RegExp(`FAIL  not the file publish\\.yml attested .*${changed.name}`));
   assert.doesNotMatch(r.calls, /release edit/);
@@ -118,18 +118,18 @@ test("an extra file nobody attested fails, and so does one without a SHA-256", (
   assert.match(r.out, /FAIL {2}GitHub gives no SHA-256 for: /);
 });
 
-test("a release without latest.json.sig, or with a wrong one, is not promoted", () => {
+test("a release without latest.json.sig, or with a wrong one, is not published", () => {
   const assets = complete();
   assert.ok(assets.some((a) => a.name === "latest.json.sig"));
   assert.match(run(assets, attest(assets)).out, /ok {4}latest\.json: signature good/);
 
   const unsigned = assets.filter((a) => a.name !== "latest.json.sig");
-  const without = run(unsigned, attest(unsigned), ["--promote"]);
+  const without = run(unsigned, attest(unsigned), ["--publish"]);
   assert.equal(without.code, 1, without.out);
   assert.match(without.out, /FAIL {2}missing: latest\.json\.sig/);
   assert.doesNotMatch(without.calls, /release edit/);
 
-  const wrong = run(assets, attest(assets), ["--promote"], signature("another release"));
+  const wrong = run(assets, attest(assets), ["--publish"], signature("another release"));
   assert.equal(wrong.code, 1, wrong.out);
   assert.match(wrong.out, /FAIL {2}latest\.json\.sig does not check out/);
   assert.doesNotMatch(wrong.calls, /release edit/);
@@ -139,4 +139,27 @@ test("no attestation that verifies is a failure, not a pass", () => {
   const r = run(complete(), null);
   assert.equal(r.code, 1);
   assert.match(r.out, /FAIL {2}no build attestation/);
+});
+
+test("a check alone publishes nothing, and a pre-release is never right", () => {
+  const assets = complete();
+  const only = run(assets, attest(assets));
+  assert.equal(only.code, 0, only.out);
+  assert.match(only.out, /is a draft: nobody else sees it yet/);
+  assert.doesNotMatch(only.calls, /release edit/);
+  const pre = run(assets, attest(assets), ["--publish"], undefined, { isPrerelease: true, isDraft: false });
+  assert.equal(pre.code, 1, pre.out);
+  assert.doesNotMatch(pre.calls, /release edit/);
+});
+
+test("the release is a draft until fast-release.sh has checked it", () => {
+  const read = (p) => fs.readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+  const publish = read(".github/workflows/publish.yml");
+  assert.match(publish, /draft: \$\{\{ steps\.latest\.outputs\.draft \}\}\n\s+prerelease: false/);
+  assert.match(publish, /FULL_RELEASE: \$\{\{ github\.event\.inputs\.draft == 'false' \}\}/);
+  assert.match(read(".github/workflows/release-tag.yml"), /-f draft="\$DRAFT"/);
+  const fast = read("scripts/release/fast-release.sh");
+  assert.ok(fast.indexOf("-f draft=true") > 0);
+  assert.ok(fast.indexOf('verify-release.sh "v$V" --publish') > fast.indexOf('gh run watch "$PUB" --exit-status'));
+  for (const f of [publish, read(".github/workflows/release-tag.yml"), fast]) assert.doesNotMatch(f, /inputs\.prerelease|-f prerelease/);
 });

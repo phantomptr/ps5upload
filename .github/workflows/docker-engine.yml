@@ -13,13 +13,11 @@ name: docker-engine
 # Dockerfile, its .dockerignore, the smoke script, this workflow or the
 # engine's Cargo manifests. Main's push run catches the rest the next commit.
 #
-# Image tags follow the release policy: every release is cut as a PRE-RELEASE
-# and promoted to a full release by hand on GitHub once it has run on a
-# console. A tag push therefore publishes ONLY `:<version>`; `:latest` and
-# `:<major.minor>` move when the release is promoted (the `release:
-# released` event, which fires when a pre-release becomes a release, not when
-# a pre-release is published), so `docker pull ...:latest` never gets a build
-# nobody has tested — the same contract as the updater's stable channel.
+# Image tags follow the release: it is a draft until every file is there and
+# checked (publish.yml, verify-release.sh --publish). A tag push therefore
+# publishes ONLY `:<version>`; `:latest` and `:<major.minor>` move when the
+# release goes out (the `release: released` event, which a draft never fires),
+# the same contract as the updater's.
 #
 # Both images embed the two PS5 ELF images (ps5upload.elf and the DPI
 # install daemon) so a browser driving a self-hosted engine can bring the
@@ -68,7 +66,7 @@ on:
         description: "Also move :latest and :<major.minor> to this version once its images are pushed"
         type: boolean
         default: false
-  # A pre-release promoted to a release: retag its images as :latest and
+  # The release goes out: retag its images as :latest and
   # :<major.minor> (the `promote` job). Nothing is rebuilt.
   release:
     types: [released]
@@ -525,7 +523,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           # Only the version: :latest and :<major.minor> are moved by `promote`
-          # when the pre-release is promoted (see the header).
+          # when the release goes out (see the header).
           tags: |
             type=raw,value=${{ env.VERSION }}
 
@@ -577,7 +575,7 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           # Only the version: :latest and :<major.minor> are moved by `promote`
-          # when the pre-release is promoted (see the header).
+          # when the release goes out (see the header).
           tags: |
             type=raw,value=${{ env.VERSION }}
 
@@ -594,10 +592,9 @@ jobs:
       - name: Inspect manifest
         run: docker buildx imagetools inspect "${IMAGE}:${VERSION}"
 
-  # ── Promotion: a pre-release became a release → move :latest + :<major.minor> ─
-  # Fires on `release: released` (promoting a pre-release by hand, or an
-  # edit that clears the pre-release flag), never on the pre-release that
-  # create-release publishes; and on a dispatch with promote=true, after that
+  # ── The release is out → move :latest + :<major.minor> ─
+  # Fires on `release: released` (verify-release.sh --publish, or a draft published
+  # by hand), never on the draft that create-release makes; and on a dispatch with promote=true, after that
   # run's own manifests are pushed. Nothing is rebuilt: the multi-arch manifest the
   # tag run pushed as :<version> is re-tagged, for both images. Waits while the
   # tag run is still building, and fails loudly if a manifest never appears.
@@ -625,7 +622,7 @@ jobs:
       # dispatch the images are ready before publish.yml has made the release (publish ends
       # 5 to 25 minutes after this run's builds), and if publish fails there is no release at
       # all: `:latest` then stays where it is. On a `release` event this passes at once.
-      - name: Wait until the release is published and not a pre-release
+      - name: Wait until the release is out
         id: release
         timeout-minutes: 50
         env:
@@ -644,7 +641,7 @@ jobs:
             sleep 30
           done
           if [ "$state" != "prerelease=false draft=false" ]; then
-            echo "::error::$TAG is not a published full release after 45 minutes (${state:-no release}); :latest was not moved. Once the release is out and promoted, re-run this job."
+            echo "::error::$TAG is not a published full release after 45 minutes (${state:-no release}); :latest was not moved. Once it is out, re-run this job."
             exit 1
           fi
           echo "$TAG is a published release."

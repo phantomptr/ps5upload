@@ -78,21 +78,20 @@ const channel = (full, answers) => run("release-channel.sh", ["v14.0.3", full], 
 const TAG = "releases/tags/v14.0.3";
 const missing = (part) => [part, 1, "gh: Not Found (HTTP 404)"];
 
-test("a new release, or one that is a pre-release, is published as a pre-release", () => {
-  for (const a of [missing(TAG), [TAG, 0, '{"prerelease":true}']]) {
-    assert.equal(channel("false", [a]).out, "prerelease=true\nmake_latest=legacy\n");
-  }
+test("a release that is not out yet is collected in a draft", () => {
+  // GitHub answers 404 for a draft too.
+  assert.equal(channel("false", [missing(TAG)]).out, "draft=true\nmake_latest=false\n");
 });
 
-test("a re-run after the promotion keeps the release promoted", () => {
-  const r = channel("false", [[TAG, 0, '{"prerelease":false}'], ["releases/latest", 0, '{"tag_name":"v14.0.3"}']]);
-  assert.equal(r.out, "prerelease=false\nmake_latest=true\n");
+test("a re-run after the release is out keeps it out", () => {
+  const r = channel("false", [[TAG, 0, '{"tag_name":"v14.0.3"}'], ["releases/latest", 0, '{"tag_name":"v14.0.3"}']]);
+  assert.equal(r.out, "draft=false\nmake_latest=true\n");
 });
 
 test("latest never moves back to an older version", () => {
-  assert.equal(channel("true", [["releases/latest", 0, '{"tag_name":"v14.1.0"}']]).out, "prerelease=false\nmake_latest=false\n");
-  assert.equal(channel("true", [["releases/latest", 0, '{"tag_name":"v14.0.2"}']]).out, "prerelease=false\nmake_latest=true\n");
-  assert.equal(channel("true", [missing("releases/latest")]).out, "prerelease=false\nmake_latest=true\n");
+  assert.equal(channel("true", [["releases/latest", 0, '{"tag_name":"v14.1.0"}']]).out, "draft=false\nmake_latest=false\n");
+  assert.equal(channel("true", [["releases/latest", 0, '{"tag_name":"v14.0.2"}']]).out, "draft=false\nmake_latest=true\n");
+  assert.equal(channel("true", [missing("releases/latest")]).out, "draft=false\nmake_latest=true\n");
 });
 
 test("a lookup that fails publishes nothing", () => {

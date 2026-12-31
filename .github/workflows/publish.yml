@@ -40,11 +40,11 @@ on:
       tag:
         description: "Release tag to build & publish (e.g. v2.17.0). The tag must already exist."
         required: true
-      # release-tag.yml passes its own input on. A tag push (no inputs) is the latest at once too.
-      prerelease:
-        description: "Publish as a pre-release. Off (the release policy): the release is the latest at once."
+      # release-tag.yml passes its own input on. A tag push (no inputs) makes a draft too.
+      draft:
+        description: "Collect the files in a draft that nobody else sees (verify-release.sh --publish checks it and makes it the latest). Off: the latest release at once."
         type: boolean
-        default: false
+        default: true
       trial:
         description: "Build every platform from the branch it runs on, and publish nothing (tag: any text, e.g. trial)."
         type: boolean
@@ -108,10 +108,9 @@ jobs:
           fi
           echo "tag $raw_tag matches VERSION $expected"
 
-      # The release step below always says pre-release, and updating an existing release takes
-      # those flags: a re-dispatch would pull a promoted release from the stable update channel
-      # and swap its files under the people already on it.
-      - name: Refuse to rebuild a promoted release
+      # Building over a release that is out would swap its files under the people already on it.
+      # This lookup finds published releases only, never a draft.
+      - name: Refuse to rebuild a published release
         if: github.event.inputs.trial != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,30 +119,22 @@ jobs:
           set -euo pipefail
           # Only "there is no such release" (HTTP 404) lets the build go on. Any other answer
           # (rate limit, 5xx, no network) is not a no: it is asked again, then the job fails,
-          # because guessing "not promoted" is what would overwrite a promoted release.
+          # because guessing "not out" is what would overwrite a published release.
           err="$RUNNER_TEMP/release-lookup.err"
           for attempt in 1 2 3; do
-            if prerelease="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_TAG" --jq .prerelease 2>"$err")"; then
-              if [ "$prerelease" = false ]; then
-                echo "::error::$INPUT_TAG is already promoted. Cut the next version, or first make it a pre-release again: gh release edit $INPUT_TAG --prerelease"
-                exit 1
-              fi
-              if [ "$prerelease" != true ]; then
-                echo "::error::unexpected answer for release $INPUT_TAG: '$prerelease'"
-                exit 1
-              fi
-              echo "$INPUT_TAG exists as a pre-release; rebuilding it."
-              exit 0
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$INPUT_TAG" --jq .tag_name 2>"$err"; then
+              echo "::error::$INPUT_TAG is already out. Cut the next version."
+              exit 1
             fi
             if grep -q 'HTTP 404' "$err"; then
-              echo "No release for $INPUT_TAG yet."
+              echo "$INPUT_TAG is not out yet."
               exit 0
             fi
             echo "release lookup failed (attempt $attempt):" >&2
             cat "$err" >&2
             sleep $((attempt * 10))
           done
-          echo "::error::could not tell whether $INPUT_TAG is already promoted (GitHub API error above); not building over it."
+          echo "::error::could not tell whether $INPUT_TAG is out (GitHub API error above); not building over it."
           exit 1
 
       - name: Sync version from VERSION
@@ -1757,7 +1748,7 @@ jobs:
             --previous "$previous" \
             --out release/altstore.json
           if [ ! -s release/altstore.json ]; then
-            echo "::warning::no altstore.json in this release: do not promote it, source users would lose updates"
+            echo "::warning::no altstore.json in this release: do not publish it, source users would lose updates"
           fi
 
       # The release page opens with which file to download: people took the engine-only
@@ -1801,7 +1792,7 @@ jobs:
         with:
           subject-path: release/*
 
-      # prerelease=false makes this release GitHub's "latest", which the stable updater
+      # draft=false makes this release GitHub's "latest" at once, which the stable updater
       # (releases/latest/download/latest.json), the iPhone source and the site all follow.
       # release-tag.yml only ever asks that for a version newer than every tag, but a hand
       # dispatch for an older tag would move all of them back: that one is published as a full
@@ -1810,7 +1801,7 @@ jobs:
         id: latest
         env:
           GH_TOKEN: ${{ github.token }}
-          FULL_RELEASE: ${{ github.event.inputs.prerelease != 'true' }}
+          FULL_RELEASE: ${{ github.event.inputs.draft == 'false' }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
@@ -1824,11 +1815,11 @@ jobs:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: ${{ steps.tag.outputs.tag }}
           body_path: ${{ runner.temp }}/RELEASE_NOTES.md
-          draft: false
-          # Every release is the latest one at once (since 14.0.23): what has to be tried is tried
-          # before, on a trial build. Only a dispatch that says prerelease=true makes a pre-release,
-          # and an older version never takes "latest" away from a newer one (release-channel.sh).
-          prerelease: ${{ steps.latest.outputs.prerelease }}
+          # A draft until every file is there and checked (since 14.0.23): 14.0.22 was the latest for
+          # about a minute with 4 of its 37 files. There are no pre-releases; what has to be tried is
+          # tried before, on a trial build. A release that is out stays out (release-channel.sh).
+          draft: ${{ steps.latest.outputs.draft }}
+          prerelease: false
           make_latest: ${{ steps.latest.outputs.make_latest }}
           files: release/*
 
@@ -1874,7 +1865,7 @@ jobs:
       - build-android
       - build-ios
     # Also when only a phone build failed or never got a runner (then it says nothing, which counts
-    # as not built): the release is out by then, and the second attempt adds the file it lacks
+    # as not built): the release is a draft by then, and the second attempt adds the file it lacks
     # (create-release runs again after the job it depends on).
     if: >-
       ${{ !cancelled() && github.event.inputs.trial != 'true' && github.run_attempt < 3 && (needs.create-release.result != 'success'

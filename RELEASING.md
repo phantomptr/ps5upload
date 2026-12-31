@@ -15,8 +15,8 @@ make fast-release V=12.6.2      # or scripts/release/fast-release.sh 12.6.2
 It catches the branch up with the last release (§5) if nobody did, runs bare checks on what the
 branch changed (i18n coverage, no old-protocol names or ports (make check-no-ftx2), the embedded guest/pad pages, the C rename audit,
 engine fmt, client typecheck and lint), merges the PR with `--admin` at once, dispatches
-`release-tag` with `prerelease=false force=true`, waits for publish and runs `verify-release.sh`.
-It is the latest release at once. CI still runs on the PR and
+`release-tag` with `force=true`, waits for publish, checks every file in the draft and makes it the
+latest release (`verify-release.sh --publish`). If a check fails, it stays a draft. CI still runs on the PR and
 on `main`; it just doesn't hold the release. Anything touching the helper, installs or transfers
 takes the normal path above.
 
@@ -108,8 +108,8 @@ as they are on `main` (proof in the PR that added it).
 gh workflow run release-tag.yml --ref main -f version=12.1.0
 ```
 
-It becomes the latest release as soon as its files are up: there are no pre-releases. So try
-everything before: the local gates, and a trial build where a real installer is needed
+Its files are collected in a draft that nobody else sees, and it goes out in step 4: there are no
+pre-releases. So try everything before: the local gates, and a trial build where a real installer is needed
 (`gh workflow run publish.yml --ref <branch> -f tag=trial -f trial=true`; it publishes nothing).
 A fault found afterwards means a new patch version.
 
@@ -184,8 +184,12 @@ time, it had 0-20 %. It has no Windows legs, because sccache is off on Windows.
 ## 4. Verify
 
 ```sh
-scripts/release/verify-release.sh v12.1.0      # every asset there, none empty, each the one publish.yml attested
+scripts/release/verify-release.sh v12.1.0            # every asset there, none empty, each the one publish.yml attested
+scripts/release/verify-release.sh v12.1.0 --publish  # the same, then the draft becomes the latest release
 ```
+
+`--publish` also moves the images' `:latest` and starts the website deploy. A file missing or wrong:
+the release stays a draft, and people keep getting the version before.
 
 The Mac `.dmg` must have no licence agreement, because the updater mounts it with nobody there
 to accept one:
@@ -233,13 +237,6 @@ mount) and removed afterwards.
 `fast-release.sh` runs it as its last step when `PS5UPLOAD_SMOKE_HOST=<console ip>` is set
 (`PS5UPLOAD_SMOKE_BEFORE=<command>`: run first, once the version's Docker image is published, e.g.
 to update the engine), and exits 1 when it fails.
-
-Only for one that was published as a pre-release: this makes it the latest, and moves the images'
-`:latest` too:
-
-```sh
-scripts/release/verify-release.sh v12.1.0 --promote
-```
 
 ## 5. After a release: catch `main` up
 
@@ -402,19 +399,19 @@ node scripts/release/sign-manifest.mjs public-key ~/.config/ps5upload/update-sig
 The last line prints the public key: it goes into `PUBLIC_KEYS` as a string, with a line in the
 changelog and the FAQ, in the release that is to use the mirror.
 
-After each promotion:
+After each release:
 
 ```sh
 scripts/release/mirror-sourceforge.sh v14.1.0 --dry-run   # checks everything, sends nothing
 scripts/release/mirror-sourceforge.sh v14.1.0
 ```
 
-It refuses a release that isn't promoted, isn't signed by a key in this checkout's app, or is older
+It refuses a release that isn't out, isn't signed by a key in this checkout's app, or is older
 than the mirror's.
 
 The app checks the same signature on GitHub's own `latest.json`. So without the secret, or with a key
 that is not in `PUBLIC_KEYS`, publish fails before it makes a release, and `verify-release.sh` does
-not promote one without `latest.json.sig`. If the key is lost, installed apps can't update
+not publish one without `latest.json.sig`. If the key is lost, installed apps can't update
 themselves any more, from anywhere: keep a copy of it.
 
 To change the key: put the new public key beside the old one, release, and set the secret to the new

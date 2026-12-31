@@ -2,7 +2,7 @@
 # version bump on top of main's head, tags that commit vX.Y.Z and pushes ONLY the tag.
 #
 #   gh workflow run release-tag.yml --ref main -f version=12.1.0
-#   gh workflow run release-tag.yml --ref main -f version=12.1.0 -f prerelease=false   # latest at once
+#   gh workflow run release-tag.yml --ref main -f version=12.1.0 -f draft=false   # latest at once, unchecked
 #
 # The bump commit (VERSION, the files scripts/update-version.js syncs, and CHANGELOG.md's
 # "## Unreleased" renamed to "## 12.1.0") is reachable from the tag only; it is never pushed to
@@ -41,10 +41,10 @@ on:
         description: "Version to release, X.Y.Z (e.g. 12.1.0). CHANGELOG.md needs its text under '## Unreleased' (or '## X.Y.Z')."
         required: true
         type: string
-      prerelease:
-        description: "Publish as a pre-release. Off (the release policy): it is the latest at once, with latest.json for the stable channel and the :latest images."
+      draft:
+        description: "Collect the files in a draft that nobody else sees, checked before it goes out (verify-release.sh --publish). Off: the latest release at once, unchecked."
         type: boolean
-        default: false
+        default: true
       force:
         description: "Emergency only: tag even though ci has not passed on this commit"
         type: boolean
@@ -229,18 +229,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
-          gh workflow run publish.yml --ref "$TAG" -f tag="$TAG" -f prerelease="$PRERELEASE"
-          if [ "$PRERELEASE" = true ]; then
+          gh workflow run publish.yml --ref "$TAG" -f tag="$TAG" -f draft="$DRAFT"
+          if [ "$DRAFT" = true ]; then
+            # Publishing the draft fires `released`, and docker-engine.yml moves :latest then.
             gh workflow run docker-engine.yml --ref "$TAG" -f tag="$TAG"
           else
             # A release GITHUB_TOKEN creates fires no `release` event, so the images' :latest moves
             # in the same run that builds them.
             gh workflow run docker-engine.yml --ref "$TAG" -f tag="$TAG" -f promote=true
           fi
-          echo "- publish and docker-engine dispatched (pre-release: $PRERELEASE)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- publish and docker-engine dispatched (draft: $DRAFT)" >> "$GITHUB_STEP_SUMMARY"
 
       # The merge this release is cut from started release-cache.yml on main, and it holds two
       # macOS and two Linux runners for ~20 min, with publish's 3 macOS jobs needing the free
