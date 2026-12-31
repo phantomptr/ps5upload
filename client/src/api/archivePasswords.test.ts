@@ -40,6 +40,11 @@ describe("the engine's saved archive passwords, asked for", () => {
     ]);
   });
 
+  it("takes an answer without the list for an engine that keeps none", async () => {
+    answers(200, {});
+    await expect(archivePasswordsApi.list()).rejects.toBeInstanceOf(NoArchivePasswords);
+  });
+
   it("knows an engine from before the list, and says what a newer one refused", async () => {
     answers(404, { error: "no such route: /api/archive-passwords", code: "not_found" });
     await expect(archivePasswordsApi.list()).rejects.toBeInstanceOf(NoArchivePasswords);

@@ -33,7 +33,11 @@ async function ask(path: string, method: "GET" | "POST" | "DELETE", body?: unkno
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const answer = (await res.json().catch(() => null)) as (SavedArchivePasswords & { error?: string; code?: string }) | null;
-  if (res.ok && answer) return answer;
+  if (res.ok && answer) {
+    // An answer without the list is no list: shown, it took the whole Upload & Install screen down.
+    if (!Array.isArray(answer.passwords)) throw new NoArchivePasswords("no list in the answer");
+    return answer;
+  }
   const said = answer?.error || `HTTP ${res.status}`;
   if (res.status === 404 && answer?.code !== "no_such_password") throw new NoArchivePasswords(said);
   throw new Error(said);

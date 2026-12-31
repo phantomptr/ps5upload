@@ -15,3 +15,7 @@ regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
 [[allowlists]]
 description = "Play from another device: the tests' made-up device secret (base64 of 'secret-secret-…') and stream key"
 regexes = ['''c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LXNlY3I''', '''00112233445566778899aabbccddeeff''']
+
+[[allowlists]]
+description = "FNV-1a's published 64-bit start value (payload/smb/davfs.c), and a test's made-up sealed text (base64 of 'sealed-by-a-newer-version')"
+regexes = ['''cbf29ce484222325''', '''c2VhbGVkLWJ5LWEtbmV3ZXItdmVyc2lvbg==''']
