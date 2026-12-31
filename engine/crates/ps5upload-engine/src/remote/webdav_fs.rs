@@ -1828,6 +1828,96 @@ mod tests {
         }
     }
 
+    /// A server that cuts the connection while a backup is being sent: the backup is sent again,
+    /// and is there whole.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_backup_cut_off_part_way_is_sent_again() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (arrived, puts) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut put = 0;
+            while let Ok((mut s, _)) = l.accept() {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut got = Vec::new();
+                let head = loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    if n == 0 {
+                        break 0;
+                    }
+                };
+                if !got.starts_with(b"PUT") {
+                    let b = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/d/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>";
+                    let _ = s.write_all(
+                        format!(
+                            "HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                            b.len()
+                        )
+                        .as_bytes(),
+                    );
+                    continue;
+                }
+                put += 1;
+                if put == 1 {
+                    continue; // most of the body unread: the connection is reset
+                }
+                while got.len() - head < 4 << 20 {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let _ = s.write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = arrived.send((put, got.len() - head));
+            }
+        });
+        let conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port,
+            share: String::new(),
+            user: "u".into(),
+            start_path: "/d".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        };
+        let secret = Secret::Password {
+            password: "p".into(),
+        };
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        let local = crate::remote::store::test_dir().join("again.zip");
+        std::fs::write(&local, vec![5u8; 4 << 20]).unwrap();
+        let progress = super::super::PutProgress {
+            add: Box::new(|_| {}),
+            cancel: Default::default(),
+        };
+        let rt = tokio::runtime::Handle::current();
+        tokio::task::block_in_place(|| {
+            crate::save_backup_pass::with_retries(
+                &[std::time::Duration::ZERO; 3],
+                "again.zip",
+                || {
+                    rt.block_on(fs.put_file("/d/again.zip", &local, &progress))
+                        .map_err(|e| e.to_string())
+                },
+            )
+        })
+        .unwrap();
+        assert_eq!(puts.try_recv(), Ok((2, 4 << 20)));
+    }
+
     #[test]
     fn an_untrusted_certificate_is_told_from_other_failures() {
         assert!(is_certificate_error(

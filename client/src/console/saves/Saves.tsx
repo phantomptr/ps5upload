@@ -55,6 +55,8 @@ interface Task {
 export type SaveAsk =
   | { kind: "restore"; backup: Backup }
   | { kind: "delete"; backup: Backup }
+  /** Back up while the game runs (#1448). */
+  | { kind: "backup" }
   /** Close the running game (asked first, as on Home: it may have unsaved progress, or players in a Play Room). */
   | { kind: "close"; appId: number };
 
@@ -249,22 +251,34 @@ function Sheet({ s, p }: { s: SaveTitle; p: SavesViewProps }) {
               ? t("cw_home_confirm_close_title", { name })
               : p.ask.kind === "restore"
                 ? t("cw_saves_restore_title")
-                : t("cw_saves_delete_title")
+                : p.ask.kind === "backup"
+                  ? t("cw_saves_back_up")
+                  : t("cw_saves_delete_title")
           }
           body={
             p.ask.kind === "close"
               ? t("cw_home_confirm_close_body")
               : p.ask.kind === "restore"
                 ? t("cw_saves_restore_body", { game: name, user: user?.name ?? p.user ?? "", when: when(p.ask.backup) })
-                : t("cw_saves_delete_body", { when: when(p.ask.backup) })
+                : p.ask.kind === "backup"
+                  ? t("cw_saves_running_backup", { name })
+                  : t("cw_saves_delete_body", { when: when(p.ask.backup) })
           }
-          confirmLabel={p.ask.kind === "close" ? t("cw_home_close_game") : p.ask.kind === "restore" ? t("cw_saves_restore") : t("cw_saves_delete")}
-          danger
+          confirmLabel={
+            p.ask.kind === "close"
+              ? t("cw_home_close_game")
+              : p.ask.kind === "restore"
+                ? t("cw_saves_restore")
+                : p.ask.kind === "backup"
+                  ? t("cw_saves_backup_anyway")
+                  : t("cw_saves_delete")
+          }
+          danger={p.ask.kind !== "backup"}
           busy={busy}
           error={p.askError}
           onConfirm={p.onConfirm}
           onCancel={() => p.onAsk(null)}
-          roomNotice={p.ask.kind !== "delete"}
+          roomNotice={p.ask.kind !== "delete" && p.ask.kind !== "backup"}
         />
       ) : null}
     </Modal>
@@ -593,6 +607,20 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
     if (b && live.current) setBackups((m) => new Map(m).set(id, b));
   };
 
+  // The game open on the console now, not as last polled; a console that can't say: none.
+  const runsNow = async (titleId: string) => {
+    const now = await call<{ running?: { title_id?: string } | null }>("/api/status").catch(() => null);
+    return now?.running?.title_id === titleId;
+  };
+
+  const askThenBackUp = async (s: SaveTitle) => {
+    if (st.task || !user) return;
+    if (!(await runsNow(s.titleId))) return doBackUp(s);
+    setAskError(null);
+    setAsk({ kind: "backup" });
+    ctx.refreshStatus();
+  };
+
   const doBackUp = async (s: SaveTitle) => {
     if (st.task || !user) return;
     const u = user;
@@ -628,6 +656,11 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
         setAskError(saveErrorText(e));
       }
       ctx.refreshStatus();
+      return;
+    }
+    if (a.kind === "backup") {
+      setAsk(null);
+      await doBackUp(s);
       return;
     }
     if (a.kind === "delete") {
@@ -721,7 +754,7 @@ export function Saves({ ctx }: { ctx: SectionContext }) {
           void loadSync();
           if (user) void loadUserSaves(user, place);
         }}
-        onBackUp={(s) => void doBackUp(s)}
+        onBackUp={(s) => void askThenBackUp(s)}
         onAsk={(a) => {
           if (st.task) return;
           setAskError(null);

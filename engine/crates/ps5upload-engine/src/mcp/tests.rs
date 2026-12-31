@@ -3099,7 +3099,7 @@ async fn each_post_tool_sends_what_its_route_reads() {
     let asked = route_of(
         &server,
         "saves_backup_now",
-        json!({"console": c, "title_id": "PPSA00001", "user_id": 1, "wait_s": 5}),
+        json!({"console": c, "title_id": "PPSA00001", "user_id": 1, "while_running": "now", "wait_s": 5}),
     )
     .await;
     assert_eq!(asked["path"], "/api/save-backup/now");
