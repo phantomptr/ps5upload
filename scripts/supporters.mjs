@@ -9,6 +9,7 @@
 // date, country or transaction id. Tips under Ko-fi's anonymous names ("Ko-fi Supporter", "Supporter", none) are only
 // counted. Your own test shop orders (from PhantomPtr) are left out.
 
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,9 @@ if (!path) {
   console.error("usage: node scripts/supporters.mjs <Ko-fi Transaction_All.csv>");
   process.exit(2);
 }
+/** Names that are an obscene joke: counted, not printed (sha256 of the lower-case name). */
+const UNPRINTABLE = new Set(["11daa03b4f1d5b2f7005d1c4ca520b79382b9b5bd21826134875620a4995bad9"]);
+const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base" }) || (a < b ? -1 : 1);
 const [header, ...data] = parseCsv(readFileSync(path, "utf8").replace(/^﻿/, ""));
 const col = (name) => {
@@ -76,7 +80,7 @@ for (const r of data) {
   const type = (r[TYPE] ?? "").toLowerCase();
   if (from.toLowerCase() === OWNER || amount <= 0) continue;
   if (!type.includes("tip") && !type.includes("donation") && !type.includes("subscription")) continue;
-  if (ANONYMOUS.has(from.toLowerCase())) {
+  if (ANONYMOUS.has(from.toLowerCase()) || UNPRINTABLE.has(sha256(from.toLowerCase()))) {
     anonymous++;
     continue;
   }
