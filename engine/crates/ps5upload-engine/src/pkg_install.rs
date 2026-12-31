@@ -7822,7 +7822,9 @@ mod stream_serve_tests {
             let s = state
                 .serve_log
                 .summary("sess1060", std::time::Instant::now());
-            if s.contains("PS5 hung up") || std::time::Instant::now() > deadline {
+            // Both: the last short range is counted as ended a moment after its bytes are out.
+            let settled = s.contains("PS5 hung up") && s.contains(" 0 in flight");
+            if settled || std::time::Instant::now() > deadline {
                 break s;
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;

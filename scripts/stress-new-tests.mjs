@@ -171,7 +171,9 @@ export function selftestCommands(cmds, testFile) {
   const preps = [];
   for (const c of cmds) {
     const sub = /^: .*-C (\S+)/.exec(c);
-    if (sub && builds.some((b) => b.includes(` ${sub[1]}/`))) {
+    // Not one that only checks (`frame-check`, the stack frames of the PS5 build): no test is built
+    // from it, and it needs the PS5 SDK, which this runs without.
+    if (sub && !/-check$/.test(c.trim()) && builds.some((b) => b.includes(` ${sub[1]}/`))) {
       preps.push(c.replace(/^: /, "make "));
     }
     // A sub-make of a file the build links (`$(MAKE) --no-print-directory <lib.a>`, e.g. the

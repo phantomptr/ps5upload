@@ -108,6 +108,10 @@ test("the Makefile's commands for one self-test: builds, runs, and what they nee
   assert.deepEqual(relay.runs, ["perl /w/scripts/run-limited.pl 240 /w/payload/build/selftests/ps5upload-stream-relay-selftest"]);
   assert.deepEqual(relay.preps, ["mkdir -p /w/payload/build/selftests/ps5upload-cdb"]);
 
+  // A sub-make that only checks needs the PS5 SDK, and nothing is built from it.
+  const checked = logicalCommands(`: --no-print-directory -C payload/smb frame-check\n${DRY}`);
+  assert.deepEqual(selftestCommands(checked, "payload/tests/ftpfs_selftest.c").preps, selftestCommands(cmds, "payload/tests/ftpfs_selftest.c").preps);
+
   const node = selftestCommands(cmds, "payload/tests/tailnet_node_selftest.c");
   assert.deepEqual(node.preps, ["make -j10 -s -C tailnet SAN=1 lib", "mkdir -p /w/payload/build/selftests/ps5upload-cdb"]);
 
