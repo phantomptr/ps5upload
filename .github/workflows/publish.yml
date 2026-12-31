@@ -40,11 +40,11 @@ on:
       tag:
         description: "Release tag to build & publish (e.g. v2.17.0). The tag must already exist."
         required: true
-      # release-tag.yml passes its own input on. A tag push (no inputs) is always a pre-release.
+      # release-tag.yml passes its own input on. A tag push (no inputs) is the latest at once too.
       prerelease:
-        description: "Publish as a pre-release (promote by hand after a console test). Off: the release is the latest at once."
+        description: "Publish as a pre-release. Off (the release policy): the release is the latest at once."
         type: boolean
-        default: true
+        default: false
       trial:
         description: "Build every platform from the branch it runs on, and publish nothing (tag: any text, e.g. trial)."
         type: boolean
@@ -1810,7 +1810,7 @@ jobs:
         id: latest
         env:
           GH_TOKEN: ${{ github.token }}
-          FULL_RELEASE: ${{ github.event.inputs.prerelease == 'false' }}
+          FULL_RELEASE: ${{ github.event.inputs.prerelease != 'true' }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
@@ -1825,13 +1825,9 @@ jobs:
           name: ${{ steps.tag.outputs.tag }}
           body_path: ${{ runner.temp }}/RELEASE_NOTES.md
           draft: false
-          # Every release ships as a PRE-RELEASE and is promoted by hand on
-          # GitHub once it has been checked on real hardware. The old rule
-          # (prerelease only when the tag had a "-") meant a plain vX.Y.Z tag
-          # went straight to "Latest" the moment CI finished, with nobody
-          # having run it on a console. Only a dispatch that says
-          # prerelease=false (release-tag.yml, when asked) publishes it as the latest. A re-run after the
-          # promotion keeps it promoted (release-channel.sh).
+          # Every release is the latest one at once (since 14.0.23): what has to be tried is tried
+          # before, on a trial build. Only a dispatch that says prerelease=true makes a pre-release,
+          # and an older version never takes "latest" away from a newer one (release-channel.sh).
           prerelease: ${{ steps.latest.outputs.prerelease }}
           make_latest: ${{ steps.latest.outputs.make_latest }}
           files: release/*

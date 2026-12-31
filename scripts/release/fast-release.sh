@@ -21,7 +21,7 @@
 #      With --gate: through scripts/release/merge-when-green.sh instead, which waits for the PR
 #      gate, re-runs an infrastructure failure once, and merges ONLY on a pass (about 20 minutes
 #      more; nothing is merged or tagged if the gate fails).
-#   5. Dispatches release-tag with prerelease=true and force=true (tags without CI on main; with
+#   5. Dispatches release-tag with prerelease=false (it is the latest release at once) and force=true (tags without CI on main; with
 #      --gate, force=false: the gate that just passed vouches for the commit), waits for the tag,
 #      then for publish, then runs verify-release.sh.
 #   6. Optional: with PS5UPLOAD_SMOKE_HOST=<console ip>, scripts/release/console-smoke.sh on that
@@ -250,14 +250,14 @@ else
 fi
 echo "PR #$PR merged"
 
-step "5. Tag v$V (pre-release) and publish"
+step "5. Tag v$V and publish it as the latest release"
 # This dispatch's own run, never the newest run that happens to be listed: a run not registered
 # yet left the previous release's (finished, green) run as the newest, and "tagged" was printed
 # for a tag that a failing release-tag never made. Run ids only grow, so a run newer than the
 # newest before the dispatch is this one; gh also prints the new run's URL when GitHub gives it.
 BEFORE="$(gh run list --workflow release-tag.yml --limit 1 --json databaseId --jq '.[0].databaseId // 0')"
 [[ "$BEFORE" =~ ^[0-9]+$ ]] || fail "could not read the release-tag runs"
-DISPATCH="$(gh workflow run release-tag.yml --ref main -f version="$V" -f prerelease=true -f force="$FORCE" 2>&1)" \
+DISPATCH="$(gh workflow run release-tag.yml --ref main -f version="$V" -f prerelease=false -f force="$FORCE" 2>&1)" \
   || fail "could not dispatch release-tag: $DISPATCH"
 TAG_RUN="$(grep -oE '/actions/runs/[0-9]+' <<<"$DISPATCH" | head -n 1 | sed 's#.*/##' || true)"
 for _ in $(seq 1 30); do
@@ -307,13 +307,11 @@ if [ -n "${PS5UPLOAD_SMOKE_HOST:-}" ]; then
 fi
 git switch -q main && git pull -q --ff-only || true
 echo
-echo "v$V is out as a pre-release: https://github.com/phantomptr/ps5upload/releases/tag/v$V"
+echo "v$V is out: https://github.com/phantomptr/ps5upload/releases/tag/v$V"
 if [ -n "$SMOKE" ]; then
-  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST: FAILED ($SMOKE). Do not promote it until that is understood." >&2
+  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST: FAILED ($SMOKE). It is the latest release: fix it and cut the next version." >&2
   exit 1
 fi
 if [ -n "${PS5UPLOAD_SMOKE_HOST:-}" ]; then
-  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST passed. Promote it: scripts/release/verify-release.sh v$V --promote"
-else
-  echo "Promote it after a console test (scripts/release/console-smoke.sh <ip> $V): scripts/release/verify-release.sh v$V --promote"
+  echo "Console smoke on $PS5UPLOAD_SMOKE_HOST passed."
 fi

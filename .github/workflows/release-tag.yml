@@ -42,9 +42,9 @@ on:
         required: true
         type: string
       prerelease:
-        description: "Publish as a pre-release, promoted by hand after a console test (the release policy). Off: the release, latest.json for the stable channel and the :latest images move at once."
+        description: "Publish as a pre-release. Off (the release policy): it is the latest at once, with latest.json for the stable channel and the :latest images."
         type: boolean
-        default: true
+        default: false
       force:
         description: "Emergency only: tag even though ci has not passed on this commit"
         type: boolean

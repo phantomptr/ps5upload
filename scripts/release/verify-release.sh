@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #
-# Check a published GitHub release before promoting it.
+# Check a published GitHub release, and promote one that was published as a pre-release.
 #
 #   scripts/release/verify-release.sh vX.Y.Z            # check only
 #   scripts/release/verify-release.sh vX.Y.Z --promote  # check, then mark it the latest release
 #
-# Checks that the release exists, is still a pre-release (publish.yml always creates one),
-# and carries every asset publish.yml uploads, none of them empty. The expected names are
+# Checks that the release exists and carries every asset publish.yml uploads, none of them empty. The expected names are
 # read from publish.yml itself (the "Every expected asset is present" list, the optional
 # phone builds it copies, the manifests it writes with --out, and the LICENSE it copies in), so
 # this cannot drift from the workflow, and the two counts on the last line agree on a complete
@@ -22,7 +21,6 @@
 # --promote runs `gh release edit vX.Y.Z --prerelease=false --latest` once every check
 # passes, and refuses a version older than the current latest release. That also fires docker-engine.yml's `promote` job (:latest and :<major.minor>), and it
 # redeploys the website (its release snapshot and iPhone source list promoted releases only).
-# Promote only after the release has been tried on real hardware.
 
 set -euo pipefail
 
@@ -122,8 +120,8 @@ warn=0
 if [[ "$(jq -r .isDraft <<<"$json")" == true ]]; then
   echo "FAIL  $tag is a draft"; fail=1
 fi
-if [[ "$(jq -r .isPrerelease <<<"$json")" != true ]]; then
-  echo "note  $tag is not a pre-release (already promoted?)"
+if [[ "$(jq -r .isPrerelease <<<"$json")" == true ]]; then
+  echo "note  $tag is a pre-release: --promote makes it the latest"
 fi
 
 # name<TAB>size for every asset on the release.

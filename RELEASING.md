@@ -15,8 +15,8 @@ make fast-release V=12.6.2      # or scripts/release/fast-release.sh 12.6.2
 It catches the branch up with the last release (§5) if nobody did, runs bare checks on what the
 branch changed (i18n coverage, no old-protocol names or ports (make check-no-ftx2), the embedded guest/pad pages, the C rename audit,
 engine fmt, client typecheck and lint), merges the PR with `--admin` at once, dispatches
-`release-tag` with `prerelease=true force=true`, waits for publish and runs `verify-release.sh`.
-It is always a pre-release; promote it after a console test as usual. CI still runs on the PR and
+`release-tag` with `prerelease=false force=true`, waits for publish and runs `verify-release.sh`.
+It is the latest release at once. CI still runs on the PR and
 on `main`; it just doesn't hold the release. Anything touching the helper, installs or transfers
 takes the normal path above.
 
@@ -108,8 +108,10 @@ as they are on `main` (proof in the PR that added it).
 gh workflow run release-tag.yml --ref main -f version=12.1.0
 ```
 
-Add `-f prerelease=false` only when this release should become the latest right away. By
-default it is a pre-release, and you promote it by hand after testing it on a console.
+It becomes the latest release as soon as its files are up: there are no pre-releases. So try
+everything before: the local gates, and a trial build where a real installer is needed
+(`gh workflow run publish.yml --ref <branch> -f tag=trial -f trial=true`; it publishes nothing).
+A fault found afterwards means a new patch version.
 
 `release-tag`:
 
@@ -232,7 +234,8 @@ mount) and removed afterwards.
 (`PS5UPLOAD_SMOKE_BEFORE=<command>`: run first, once the version's Docker image is published, e.g.
 to update the engine), and exits 1 when it fails.
 
-After testing it on a console, promote it. This also moves the images' `:latest`:
+Only for one that was published as a pre-release: this makes it the latest, and moves the images'
+`:latest` too:
 
 ```sh
 scripts/release/verify-release.sh v12.1.0 --promote
@@ -428,7 +431,7 @@ They protect the signing keys only after this, once, by an admin (Settings > Env
 2. Put the secrets in `release`: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
    `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, the `AZURE_*` six, `MACOS_SIGNING_P12_BASE64`,
    `MACOS_SIGNING_P12_PASSWORD` and `UPDATE_SIGNING_KEY`.
-3. Publish a pre-release and check that it is signed. Then delete the repository secrets of the same
+3. Publish a release and check that it is signed. Then delete the repository secrets of the same
    names: until then any workflow on any branch can still read them.
 
 Trial builds are then unsigned.
