@@ -24,6 +24,7 @@ What's new in ps5upload, written for humans.
 ### Smaller fixes
 
 - **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
+- **Play Rooms: somebody you block on this computer is listed once,** not twice.
 - **The names on the Thanks page are in alphabetical order.**
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
 - **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
