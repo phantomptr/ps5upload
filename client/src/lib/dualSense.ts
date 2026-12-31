@@ -13,14 +13,14 @@
 // pad the app holds open. A stream started without DualSense mode does the same (`PadRumble`),
 // so a DualSense found only after the start still vibrates; its triggers and haptics need a new
 // start. The console's light-bar colour goes to the pad over HID in every desktop stream
-// (`PadLight`, #1013). Browsers and the phone apps never start DualSense mode: nothing changes
-// for them.
+// (`PadLight`, #1013). Browsers never start DualSense mode. The Android app does only with a
+// DualSense on a USB cable and its own setting on (lib/padUsb.ts, #1435).
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { invoke } from "./invokeLogged";
-import { isMobile } from "./platform";
+import { isAndroid, isMobile } from "./platform";
 import { isTauriEnv, safeUnlisten } from "./tauriEnv";
 
 export interface DualSenseInfo {
@@ -35,6 +35,12 @@ export interface DualSenseInfo {
 /** Only the desktop app reads a DualSense natively. */
 export function dualSenseCapable(): boolean {
   return isTauriEnv() && !isMobile();
+}
+
+/** An app with a DualSense reader of its own: the desktop's, or the Android app's for one on a USB
+ *  cable (lib/padUsb.ts), which runs only when Settings lets it. */
+function readerHere(): boolean {
+  return isTauriEnv() && (!isMobile() || isAndroid());
 }
 
 /** Why a look for a DualSense found none it can use, for the log. */
@@ -94,7 +100,7 @@ export async function findDualSenseAtStart(
 
 /** Call `seen` when the app's reader opens a DualSense (each time it does); returns the stop. */
 export async function onDualSenseSeen(seen: () => void): Promise<() => void> {
-  if (!dualSenseCapable()) return () => {};
+  if (!readerHere()) return () => {};
   try {
     const un = await listen("pad-dualsense-seen", () => seen());
     return () => safeUnlisten(un);
@@ -126,9 +132,9 @@ export interface NativePadStats {
   light_write_errors: number;
 }
 
-/** The readers' counts for the stream now playing or just ended; null outside the desktop app. */
+/** The readers' counts for the stream now playing or just ended; null where the app has none. */
 export async function nativePadStats(): Promise<NativePadStats | null> {
-  if (!dualSenseCapable()) return null;
+  if (!readerHere()) return null;
   try {
     return (await rawInvoke<NativePadStats>("pad_dualsense_stats")) ?? null;
   } catch {

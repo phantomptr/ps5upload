@@ -4176,6 +4176,22 @@ Controls › DualSense effects**; it applies from the next start. Games then set
 resistance as on the PS5, and the gyro and accelerometer reach the console. Haptics play on a
 controller plugged in with a USB cable; over Bluetooth they become rumble. On a Mac, set the
 controller to 4 channels in Audio MIDI Setup for haptics. The touchpad works too, finger and click.
+On Android it works with the controller on a USB cable: see the next question.
+
+**Q: Android: how do I get a DualSense's adaptive triggers in Play?**
+Plug the DualSense or DualSense Edge into the phone or tablet with a USB cable that carries data, and
+turn on **Play › Settings › Controls › DualSense on a USB cable**. Android asks whether PS5Upload may
+use the controller; it may add that the app could record sound with it, because a DualSense has a
+microphone. PS5Upload does not use its microphone or speaker. From the next start, games set the
+triggers and the light bar, vibration goes to the controller, and its touchpad and motion work too.
+This is experimental: it has not been tried with a real controller yet. Over Bluetooth nothing
+changes, and Android gives apps no way to the triggers there.
+
+While a stream plays and PS5Upload is in front, the app has the controller for itself. Android gets it
+back when the stream ends, when you turn the setting off, and when you leave the app. If the app ever
+closes by itself during a stream, the controller may stop working for all of Android: open PS5Upload
+again, or unplug the controller and plug it back in. A **Bug Report**
+says what happened with the controller.
 
 **Q: Can Play show HDR?**
 Yes, as an experiment: **Play › Settings › Picture › Video format › HDR**. It is offered only where

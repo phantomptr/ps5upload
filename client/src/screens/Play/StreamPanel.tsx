@@ -73,7 +73,8 @@ import {
   type SessionQuality,
 } from "../../state/remotePlay";
 import { ScreenTouchpad } from "./ScreenTouchpad";
-import { SAFE_MIDDLE, TouchControls, useTouchFirst, type TouchLayout } from "./TouchControls";
+import { SAFE_MIDDLE, TouchControls, type TouchLayout } from "./TouchControls";
+import { useTouchFirstHere } from "./touchFirst";
 import {
   canDocFullscreen,
   COARSE_QUERY,
@@ -130,7 +131,7 @@ import { kbmBlockReason, kbmButtonView, type KbmMode } from "../../lib/kbmInput"
 import { shortcutLabel } from "../../lib/kbmShortcuts";
 import { keysFor } from "../../lib/remotePlayStream";
 import { homeMayBeTaken, platformName, PS_GLYPH } from "../../lib/psButton";
-import { gamepadsOf } from "../../lib/nativePad";
+import { gamepadsHere } from "../../lib/padUsb";
 import { keyLabel } from "./KeyRemap";
 import { PsButton } from "./PsButton";
 
@@ -144,7 +145,7 @@ function useHomeTip(playing: boolean): [boolean, () => void] {
   useEffect(() => {
     if (!playing || safeGetItem(HOME_TIP_KEY) === "1") return;
     const check = () => {
-      const pads = typeof navigator === "undefined" ? [] : gamepadsOf(navigator);
+      const pads = typeof navigator === "undefined" ? [] : gamepadsHere(navigator);
       const plat = platformName();
       if (pads.some((g) => !!g?.connected && homeMayBeTaken(g.id, plat))) setShow(true);
     };
@@ -610,7 +611,7 @@ export function StreamPanel({
   const stage = useRef<HTMLDivElement>(null);
   const canvasHost = useRef<HTMLDivElement>(null);
   const hideTimer = useRef(0);
-  const touchFirst = useTouchFirst(prefs.touchControls);
+  const touchFirst = useTouchFirstHere(prefs.touchControls);
   // The console selected in the app is the one this page is about.
   useEffect(() => {
     if (activeId) setProfileId(activeId);

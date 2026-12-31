@@ -770,6 +770,10 @@ pub fn run() {
             commands::pad_dualsense_stats,
             // A bug report: what the app's own controller path sees.
             commands::pad_controllers_report,
+            // A DualSense on a USB cable in the Android app.
+            commands::pad_usb::pad_usb_ask,
+            commands::pad_usb::pad_usb_set,
+            commands::pad_usb::pad_usb_state,
             commands::pad_haptics_set,
             commands::pad_haptics_push,
             // Linux: controllers read natively (WebKitGTK without libmanette sees none).

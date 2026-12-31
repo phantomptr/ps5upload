@@ -23,7 +23,7 @@ import { useTr } from "../../state/lang";
 import { soundToggle, useRemotePlayStore } from "../../state/remotePlay";
 import { CaptureRow } from "./CaptureControls";
 import { GoLiveBarIcon } from "./GoLivePanel";
-import { useTouchFirst } from "./TouchControls";
+import { useTouchFirstHere } from "./touchFirst";
 import { PsButton } from "./PsButton";
 import { shareScreenText } from "./ShareScreen";
 
@@ -344,7 +344,7 @@ function TouchControllerTile() {
   const tr = useTr();
   const mode = useRemotePlayStore((s) => s.prefs.touchControls);
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
-  const shown = useTouchFirst(mode);
+  const shown = useTouchFirstHere(mode);
   return (
     <Tile
       label={

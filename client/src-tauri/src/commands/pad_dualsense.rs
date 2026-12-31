@@ -614,22 +614,36 @@ pub fn take_ds4_reset(transport: Transport) -> Option<Vec<u8>> {
 /// writes it as it stops); None when there is nothing to undo.
 pub fn take_reset(transport: Transport) -> Option<Vec<u8>> {
     let mut e = effects();
-    let (engaged, rumbling, lit, players) = (e.engaged, e.rumble_on, e.light_on, e.player_on);
-    *e = NO_EFFECTS;
-    if !engaged && !rumbling && !lit && !players {
+    let was = std::mem::replace(&mut *e, NO_EFFECTS);
+    let_go_report(&was, transport)
+}
+
+/// The pad goes back to the system for a while (the Android app left the foreground,
+/// pad_usb.rs): the report that lets it go, as [`take_reset`], but the effects are kept and
+/// written again when the app has the pad back.
+pub fn take_pause(transport: Transport) -> Option<Vec<u8>> {
+    let mut e = effects();
+    let report = let_go_report(&e, transport);
+    write_again(&mut e);
+    report
+}
+
+/// What undoes the effects a pad was left with; None when there is nothing to undo.
+fn let_go_report(e: &Effects, transport: Transport) -> Option<Vec<u8>> {
+    if !e.engaged && !e.rumble_on && !e.light_on && !e.player_on {
         return None;
     }
     let mut st = [0u8; STATE_LEN];
-    if engaged {
+    if e.engaged {
         put_triggers(&mut st, TRIGGER_OFF, TRIGGER_OFF, 0);
     }
-    if rumbling {
+    if e.rumble_on {
         put_rumble(&mut st, 0, 0);
     }
-    if lit {
+    if e.light_on {
         put_light_release(&mut st);
     }
-    if players {
+    if e.player_on {
         put_player(&mut st, 0);
     }
     Some(wrap(transport, &st))
@@ -648,6 +662,15 @@ pub fn device_lost() -> bool {
     PAD_LOST.fetch_add(1, Ordering::Relaxed);
     set_output_ok(false);
     let mut e = effects();
+    write_again(&mut e);
+    if e.engaged {
+        TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
+    }
+    e.engaged
+}
+
+/// The pad was away and comes back as if new: what the console last asked for is due again.
+fn write_again(e: &mut Effects) {
     // A pad that comes back has its motors stopped; the next level the console sends plays.
     e.rumble = (0, 0);
     e.rumble_dirty = false;
@@ -661,9 +684,7 @@ pub fn device_lost() -> bool {
     e.player_dirty = e.player.is_some();
     if e.engaged {
         e.dirty = true;
-        TRIGGERS_REWRITTEN.fetch_add(1, Ordering::Relaxed);
     }
-    e.engaged
 }
 
 fn set_triggers(left: TriggerEffect, right: TriggerEffect) {
@@ -830,7 +851,7 @@ pub async fn pad_dualsense_info() -> DualSenseInfo {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -895,7 +916,7 @@ mod tests {
     }
 
     /// The effects are one process-wide state: tests that use it run one at a time.
-    static STATE: Mutex<()> = Mutex::new(());
+    pub(crate) static STATE: Mutex<()> = Mutex::new(());
 
     fn set(effect: (TriggerEffect, TriggerEffect)) {
         let v = |e: TriggerEffect| {
@@ -953,6 +974,22 @@ mod tests {
         forget();
         assert!(take_report(Transport::Usb).is_none());
         assert!(take_reset(Transport::Usb).is_none());
+    }
+
+    #[test]
+    fn a_pad_given_back_for_a_while_is_let_go_and_gets_its_effect_again() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        assert!(take_pause(Transport::Usb).is_none(), "nothing to undo");
+        let (l, r) = sample();
+        set((l, r));
+        let first = take_report(Transport::Usb).expect("written");
+        let off = take_pause(Transport::Usb).expect("let go");
+        assert_eq!((off[11], off[22]), (0x05, 0x05));
+        let again = take_report(Transport::Usb).expect("written again");
+        assert_eq!(again, first);
+        assert!(take_reset(Transport::Usb).is_some());
+        assert!(take_pause(Transport::Usb).is_none(), "the stream ended");
     }
 
     #[test]
