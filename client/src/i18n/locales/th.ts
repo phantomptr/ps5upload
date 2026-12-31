@@ -6294,6 +6294,7 @@ saves_auto_title: "การสำรองข้อมูลอัตโนม�
 saves_auto_run_now: "สำรองตอนนี้",
 saves_auto_last_at: "รอบล่าสุด ({when}): สำรอง {ok} รายการ ล้มเหลว {failed}",
 saves_last_check_none: "ตรวจล่าสุด: {when} ไม่มีการเปลี่ยนแปลงใหม่",
+saves_last_check_waits: "ตรวจล่าสุด: {when} เซฟของเกมจะถูกสำรองหลังจากคุณปิดเกมบน PS5 หากต้องการสำรองเซฟทั้งหมดตอนนี้ ให้กด “{button}”",
 save_backup_restore_title: "กู้คืนข้อมูลสำรองจาก {when} ไหม?",
 save_backup_restore_body: "ปิดเกมก่อน เซฟบน PS5 จะถูกสำรองไว้ แล้วแทนที่ด้วยข้อมูลสำรองนี้",
 save_backup_restore: "กู้คืน",

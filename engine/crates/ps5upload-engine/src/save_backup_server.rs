@@ -499,14 +499,29 @@ fn persist(g: &Shared) {
     }
 }
 
-/// The consoles a pass covers: the chosen ones, or every console the app knows.
+/// The consoles a pass covers: the chosen ones, or every console the app knows. Not only those the
+/// backups to this computer cover: with none chosen there, no console was looked at, and the
+/// backup ended at once as if nothing had changed (#1437).
 fn hosts_of(s: &ServerSettings) -> Vec<String> {
     if s.hosts.is_empty() {
-        local::settings().hosts
+        every_host(crate::consoles_api::saved_hosts(), local::settings().hosts)
     } else {
         s.hosts.clone()
     }
 }
+
+/// `listed`, and those of `backed_up_here` that are not in it.
+fn every_host(mut listed: Vec<String>, backed_up_here: Vec<String>) -> Vec<String> {
+    for h in backed_up_here {
+        if !listed.contains(&h) {
+            listed.push(h);
+        }
+    }
+    listed
+}
+
+/// What "Back up now" answers when there is no console to look at.
+const NO_CONSOLE: &str = "no PS5 to back up: add your PS5 in PS5Upload first";
 
 // ── the server ──────────────────────────────────────────────────────────
 
@@ -1536,12 +1551,15 @@ fn run_with(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String>
     if trigger != "manual" && last.is_none() {
         return Err("there is no earlier backup to continue".into());
     }
+    let hosts: Vec<(String, Option<String>)> =
+        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
+    if hosts.is_empty() && trigger == "manual" {
+        return Err(NO_CONSOLE.into());
+    }
     let Some(_running) = begin() else {
         return Ok(());
     };
     let run = journal.begin(Which::Share, trigger)?;
-    let hosts: Vec<(String, Option<String>)> =
-        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
     let work = match (&last, trigger) {
         (Some(l), "continue" | "retry") => Work::Carry(l, ids),
         _ => Work::Hosts(&hosts, false),
@@ -1894,6 +1912,10 @@ pub async fn post_run() -> Response {
             "choose a server folder for the backups first",
         );
     }
+    let none = tokio::task::spawn_blocking(|| hosts_of(&settings()).is_empty()).await;
+    if none.unwrap_or(false) {
+        return json_error(StatusCode::BAD_REQUEST, NO_CONSOLE);
+    }
     tokio::task::spawn_blocking(|| {
         if let Err(e) = run_now() {
             crate::log_warn!("save backup to server: {e}");
@@ -1990,6 +2012,23 @@ mod tests {
             mtime,
             kind: "ps5".into(),
         }
+    }
+
+    #[test]
+    fn every_console_the_app_knows_is_covered_when_none_is_chosen() {
+        let v = |h: &[&str]| h.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        // Nothing chosen for the backups to this computer (#1437).
+        assert_eq!(every_host(v(&["10.0.0.5"]), v(&[])), v(&["10.0.0.5"]));
+        // Some chosen there: the others are covered as well, and nobody twice.
+        assert_eq!(
+            every_host(v(&["10.0.0.5", "10.0.0.6"]), v(&["10.0.0.6", "10.0.0.7"])),
+            v(&["10.0.0.5", "10.0.0.6", "10.0.0.7"])
+        );
+        let chosen = ServerSettings {
+            hosts: v(&["10.0.0.9"]),
+            ..ServerSettings::default()
+        };
+        assert_eq!(hosts_of(&chosen), v(&["10.0.0.9"]));
     }
 
     #[test]
