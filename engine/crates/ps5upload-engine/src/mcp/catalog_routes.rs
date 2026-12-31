@@ -664,6 +664,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/backup/restore"),
     ("POST", "/api/ps5/backup/snapshot"),
     ("POST", "/api/ps5/cheats/delete"),
+    ("POST", "/api/ps5/cheats/delete-file"),
     ("POST", "/api/ps5/cheats/engine-set"),
     ("GET", "/api/ps5/cheats/get"),
     ("POST", "/api/ps5/cheats/import"),

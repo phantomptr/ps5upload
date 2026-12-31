@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 
 - **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
 - **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+- **Remove one cheat file and keep the others (#1453).** Cheats now stand under the file they came from, in the app and in Minion, each with its own **Remove**. The switches of your other files stay as they are. If cheats of that file are on in the running game, switch them off first. Send the helper again after updating. Not tried on a real PS5.
 - **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
 ### Saves
@@ -22,6 +23,7 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **Minion's Cheats page fits a phone (#1451).** One cheat a row with its whole name, and the buttons under the game's name instead of over it. The running game on Minion's Home had the same trouble and is fixed too. In the app's Cheats, long button texts no longer run past a small screen's edge.
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
 - **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
 - **The web page starts even when your network changes while it loads,** for example from Wi-Fi to mobile data. It stayed on "cannot start in this web view". If the connection is really gone, the page says that now.

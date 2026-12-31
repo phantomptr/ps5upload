@@ -463,6 +463,7 @@ pub fn run() {
             commands::cheats_get,
             commands::cheats_toggle,
             commands::cheats_delete,
+            commands::cheats_delete_file,
             commands::cheats_reload,
             commands::cheats_status,
             commands::cheats_engine_set,

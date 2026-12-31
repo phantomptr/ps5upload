@@ -2146,6 +2146,29 @@
         ],
         "type": "object"
       },
+      "CheatFile": {
+        "description": "One of the cheat files a title's cheats come from (#1453).",
+        "properties": {
+          "cheats": {
+            "description": "How many of the title's cheats are in this file: the files' cheats follow each other in\n`mods`, in this order. 0 for a file that could not be read.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ours": {
+            "description": "It is in PS5Upload's own folder, so [`cheats_delete_file`] may remove it. Another tool's\nfiles are only read.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "cheats",
+          "ours"
+        ],
+        "type": "object"
+      },
       "CheatImportReq": {
         "properties": {
           "addr": {
@@ -2402,6 +2425,54 @@
         },
         "type": "object"
       },
+      "CheatsDeleteFileReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "file": {
+            "description": "The file's name, from `files` of `/api/ps5/cheats/get`.",
+            "type": "string"
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "file"
+        ],
+        "type": "object"
+      },
+      "CheatsDeleteFileResponse": {
+        "properties": {
+          "err": {
+            "description": "Why nothing was removed: `cheats_on` (its cheats are on in the running game), `not_ours`\n(another tool's file), `no_such_file`, `bad_request` or `io_error`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "switches_cleared": {
+            "description": "The file is gone, but the other files' switches could not be saved and are off now.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "CheatsDeleteQuery": {
         "properties": {
           "addr": {
@@ -2479,6 +2550,16 @@
           "error": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "files": {
+            "description": "The files the cheats come from. Absent from helpers that can't remove one file.",
+            "items": {
+              "$ref": "#/components/schemas/CheatFile"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -45998,6 +46079,66 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/cheats/delete-file": {
+      "post": {
+        "description": "POST /api/ps5/cheats/delete-file `{addr, title_id, file}`: remove one of a title's cheat files and\nkeep the others with their switches. `ok` is false with `err` when nothing was removed (`cheats_on`:\nswitch its cheats off first, or close the game). A route of its own: an engine without it answers\n404, where `cheats/delete` would have ignored the field and removed every file.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheatsDeleteFileReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheatsDeleteFileResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Remove one of a title's cheat files",
+        "tags": [
+          "cheats"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
         }
       }
     },

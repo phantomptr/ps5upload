@@ -463,6 +463,9 @@
 /* a package file's name, #1230 (webui_pkg.c) */
 #define MGMT_FRAME_PKG_NAME 408u
 #define MGMT_FRAME_PKG_NAME_ACK 409u
+/* remove one of a game's cheat files, #1453 (cheats.c) */
+#define MGMT_FRAME_CHEATS_DELETE_FILE 410u
+#define MGMT_FRAME_CHEATS_DELETE_FILE_ACK 411u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -6383,6 +6386,26 @@ static int handle_cheats_delete(runtime_state_t *state, const char *body) {
     cheat_inc_cmd_count(state);
     const char *resp = (rc == 0) ? "{\"ok\":true}" : "{\"ok\":false}";
     return mgmt_reply(MGMT_FRAME_CHEATS_DELETE_ACK, resp, strlen(resp));
+}
+
+/* One file (#1453), a call of its own: a helper without it refuses, where CHEATS_DELETE with one more
+ * field would have removed them all. */
+static int handle_cheats_delete_file(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)body_len;
+    if (!state) return -1;
+    char title_id[CHEATS_TITLE_ID_LEN] = {0};
+    char file[256] = {0};
+    if (body) {
+        extract_json_string_field(body, "title_id", title_id, sizeof(title_id));
+        extract_json_string_field(body, "file", file, sizeof(file));
+    }
+    int cleared = 0;
+    const char *why = cheats_delete_file(title_id, file, &cleared);
+    cheat_inc_cmd_count(state);
+    char resp[96];
+    int n = why ? snprintf(resp, sizeof(resp), "{\"ok\":false,\"err\":\"%s\"}", why)
+                : snprintf(resp, sizeof(resp), "{\"ok\":true%s}", cleared ? ",\"switches_cleared\":true" : "");
+    return mgmt_reply(MGMT_FRAME_CHEATS_DELETE_FILE_ACK, resp, (uint64_t)n);
 }
 
 static int handle_cheats_reload(runtime_state_t *state) {

@@ -1383,6 +1383,14 @@ pub struct CheatsDeleteReq {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CheatsDeleteFileReq {
+    #[serde(default)]
+    pub addr: Option<String>,
+    pub title_id: String,
+    pub file: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CheatsEngineSetReq {
     #[serde(default)]
     pub addr: Option<String>,
@@ -1433,6 +1441,17 @@ pub async fn cheats_delete(req: CheatsDeleteReq) -> Result<JsonValue, String> {
     post_json(
         &url,
         &serde_json::json!({ "addr": req.addr, "title_id": req.title_id }),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn cheats_delete_file(req: CheatsDeleteFileReq) -> Result<JsonValue, String> {
+    let base = engine::url();
+    let url = format!("{base}/api/ps5/cheats/delete-file");
+    post_json(
+        &url,
+        &serde_json::json!({ "addr": req.addr, "title_id": req.title_id, "file": req.file }),
     )
     .await
 }

@@ -15,6 +15,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import {
   cheatsGet,
   cheatsDelete,
+  cheatsDeleteFile,
   cheatsReposDownload,
   cheatsToggle,
   type AppInfoDetails,
@@ -22,6 +23,7 @@ import {
   type CheatRepoEntry,
 } from "../../api/ps5";
 import { hostOf } from "../../lib/addr";
+import { groupCheats, type CheatFileInfo, type CheatGroup } from "../../lib/cheatFiles";
 import { formatBytes } from "../../lib/format";
 import { humanizePs5Error } from "../../lib/humanizeError";
 import { hasVersionMatch, rankCheatFiles, sameVersion, type CheatGame } from "../../lib/cheatGames";
@@ -75,6 +77,9 @@ export function CheatGameDetail({
   const { confirm, dialog } = useConfirm();
   const [mods, setMods] = useState<CheatMod[]>([]);
   const [modsLoading, setModsLoading] = useState(false);
+  /** Absent: the helper can't remove one file. */
+  const [cheatFiles, setCheatFiles] = useState<CheatFileInfo[] | undefined>();
+  const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<ReadonlySet<number>>(new Set());
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -88,12 +93,14 @@ export function CheatGameDetail({
   const loadMods = useCallback(async () => {
     if (!game.downloaded) {
       setMods([]);
+      setCheatFiles(undefined);
       return;
     }
     setModsLoading(true);
     try {
       const r = await cheatsGet(game.titleId, addr);
       setMods(r.mods ?? []);
+      setCheatFiles(r.files);
       setError(r.error ?? null);
     } catch (e) {
       setError(humanizePs5Error(String(e)));
@@ -216,6 +223,58 @@ export function CheatGameDetail({
       await onChanged();
     } catch (err) {
       setError(humanizePs5Error(String(err)));
+    }
+  }
+
+  /** One file (#1453). The PS5 refuses while its cheats are on in the running game. */
+  async function removeFile(g: CheatGroup<CheatMod>) {
+    if (!g.file) return;
+    const { name } = g.file;
+    const areOn = tr("cw_cheats_err_file_on", { name }, "Cheats of {name} are on. Switch them off first, or close the game.");
+    if (game.running && g.mods.some((m) => m.on && m.type !== "button")) {
+      setError(areOn);
+      return;
+    }
+    const ok = await confirm({
+      title: tr("cw_files_smb_remove_title", { name }, "Remove {name}?"),
+      message: tr(
+        "cw_cheats_file_remove_body",
+        undefined,
+        "This deletes the cheat file from the PS5. The cheats from your other files stay as they are.",
+      ),
+      confirmLabel: tr("cheats_remove", undefined, "Remove"),
+      destructive: true,
+    });
+    if (!ok) return;
+    setRemoving(name);
+    setError(null);
+    try {
+      const r = await cheatsDeleteFile(game.titleId, name, addr);
+      if (r.ok) {
+        // It can be downloaded again.
+        setFetched((prev) => new Set([...prev].filter((f) => f !== name)));
+        await onChanged();
+      } else {
+        setError(
+          r.err === "cheats_on"
+            ? areOn
+            : tr("cw_cheats_err_file_remove", { name, code: r.err || "?" }, "Could not remove {name} ({code})."),
+        );
+      }
+    } catch (err) {
+      setError(humanizePs5Error(String(err)));
+    }
+    // A switch names its cheat by position, and the positions moved: nothing can be switched until
+    // the list is read again.
+    try {
+      const r = await cheatsGet(game.titleId, addr);
+      setMods(r.mods ?? []);
+      setCheatFiles(r.files);
+    } catch {
+      setMods([]);
+      setCheatFiles(undefined);
+    } finally {
+      setRemoving(null);
     }
   }
 
@@ -350,38 +409,64 @@ export function CheatGameDetail({
             <div className="flex justify-center py-6">
               <Spinner size={20} />
             </div>
-          ) : mods.length === 0 ? (
+          ) : mods.length === 0 && !cheatFiles?.length ? (
             <p className="text-sm text-[var(--color-muted)]">
               {tr("cheats_no_mods_hint", undefined, "This title has no cheat file or it is empty")}
             </p>
           ) : (
-            <ul className="grid gap-1">
-              {mods.map((m) => (
-                <li
-                  key={m.index}
-                  className={`flex items-center gap-2 rounded-[var(--radius-field)] px-3 py-2 ${
-                    m.on ? "bg-[var(--color-accent-soft)]" : "hover:bg-[var(--color-surface-2)]"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <Toggle
-                      checked={m.on}
-                      disabled={toggling.has(m.index) || !game.running || lockedOff(m)}
-                      onChange={() => void toggle(m)}
-                      label={m.name || tr("cheats_unnamed_mod", { index: m.index }, "Cheat #{index}")}
-                      hint={m.desc || undefined}
-                    />
-                    {game.running && <CheatAppliedLine mod={m} className="mt-0.5" />}
-                  </div>
-                  {(m.other_version || m.version_locked) && (
-                    <span className="shrink-0 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
-                      {tr("cheats_other_version", undefined, "Other game version")}
-                    </span>
+            <div className="grid gap-3">
+              {groupCheats(mods, cheatFiles).map((g) => (
+                // Which file they are from, with its own Remove when it is one of ours.
+                <div key={g.file?.name ?? ""} data-cheat-file={g.file?.name}>
+                  {g.file && (
+                    <div className="mb-1 flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] pb-1">
+                      <span className="min-w-0 flex-1 basis-40 text-xs text-[var(--color-muted)] [overflow-wrap:anywhere]">
+                        <bdi>{g.file.name}</bdi>
+                      </span>
+                      {g.file.ours && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leftIcon={removing === g.file.name ? <Spinner size={13} tone="inherit" /> : <Trash2 size={13} />}
+                          onClick={() => void removeFile(g)}
+                          disabled={removing !== null || toggling.size > 0}
+                          aria-label={`${tr("cheats_remove", undefined, "Remove")}: ${g.file.name}`}
+                        >
+                          {tr("cheats_remove", undefined, "Remove")}
+                        </Button>
+                      )}
+                    </div>
                   )}
-                  {toggling.has(m.index) && <Spinner size={14} />}
-                </li>
+                  <ul className="grid gap-1">
+                    {g.mods.map((m) => (
+                      <li
+                        key={m.index}
+                        className={`flex items-center gap-2 rounded-[var(--radius-field)] px-3 py-2 ${
+                          m.on ? "bg-[var(--color-accent-soft)]" : "hover:bg-[var(--color-surface-2)]"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <Toggle
+                            checked={m.on}
+                            disabled={toggling.has(m.index) || removing !== null || !game.running || lockedOff(m)}
+                            onChange={() => void toggle(m)}
+                            label={m.name || tr("cheats_unnamed_mod", { index: m.index }, "Cheat #{index}")}
+                            hint={m.desc || undefined}
+                          />
+                          {game.running && <CheatAppliedLine mod={m} className="mt-0.5" />}
+                        </div>
+                        {(m.other_version || m.version_locked) && (
+                          <span className="shrink-0 rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">
+                            {tr("cheats_other_version", undefined, "Other game version")}
+                          </span>
+                        )}
+                        {toggling.has(m.index) && <Spinner size={14} />}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
         </section>
       )}

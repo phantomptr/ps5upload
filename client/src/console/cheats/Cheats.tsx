@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Gamepad2, Power, RefreshCw, Search } from "lucide-react";
+import { Gamepad2, Power, RefreshCw, Search, Trash2 } from "lucide-react";
+import { groupCheats } from "../../lib/cheatFiles";
 import { buttonWorks } from "../help/hints";
 import { useAppCover, useAppName } from "../home/Home";
 import { DEFAULT_INPUT_MAP, onNavAction } from "../nav";
 import { t } from "../strings";
+import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { pollWhileSignedIn } from "../ui/tokenPoll";
 import { createFinder, FINDER_CLOSED, savedText, type Finder, type FinderState } from "./finder";
 import { FindCheats } from "./FindCheats";
@@ -33,6 +35,8 @@ export interface CheatsViewProps {
   onCode?: (allow: boolean) => void;
   /** Find cheats online for the running game (absent: no Find button). */
   onFind?: () => void;
+  /** Remove one of the game's cheat files (absent: no such buttons). */
+  onRemoveFile?: (name: string) => void;
   /** A finished download, one line (shown until the section changes). */
   notice?: string | null;
   /** □ was measured on a console: the card may offer it next to ✕. */
@@ -247,18 +251,42 @@ export function CheatsView(p: CheatsViewProps) {
     case "list":
       body = (
         <>
-          <ul className="cw-cheats">
-            {phase.list.mods.map((m) => (
-              <CheatRow
-                key={m.index}
-                mod={m}
-                busy={s.busy === m.index}
-                disabled={s.busy !== null}
-                applied={engineOn && !held}
-                onToggle={p.onToggle}
-              />
-            ))}
-          </ul>
+          {groupCheats(phase.list.mods, phase.list.files).map(({ file, mods }) => (
+            <div key={file?.name ?? ""} className="cw-cheats-group" data-cheat-file={file?.name}>
+              {file ? (
+                <div className="cw-cheats-file">
+                  <span className="cw-dim cw-mono">{file.name}</span>
+                  {file.ours && p.onRemoveFile ? (
+                    <button
+                      type="button"
+                      className="cw-focusable cw-button"
+                      data-action="cheats-file-remove"
+                      aria-label={`${t("cw_files_smb_remove")}: ${file.name}`}
+                      aria-disabled={s.busy !== null || undefined}
+                      onClick={() => {
+                        if (s.busy === null) p.onRemoveFile?.(file.name);
+                      }}
+                    >
+                      <Trash2 aria-hidden />
+                      <span>{t("cw_files_smb_remove")}</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              <ul className="cw-cheats">
+                {mods.map((m) => (
+                  <CheatRow
+                    key={m.index}
+                    mod={m}
+                    busy={s.busy === m.index}
+                    disabled={s.busy !== null}
+                    applied={engineOn && !held}
+                    onToggle={p.onToggle}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))}
           {phase.list.truncated ? <p className="cw-dim cw-cheats-note">{t("cw_cheats_truncated")}</p> : null}
         </>
       );
@@ -279,13 +307,13 @@ export function CheatsView(p: CheatsViewProps) {
             <div className="cw-dim">{t("cw_home_now_running")}</div>
             <div className="cw-game-title">{p.name ?? title}</div>
             {p.name ? <div className="cw-dim cw-mono">{title}</div> : null}
-            <div className="cw-dim cw-cheats-how">
-              {held
-                ? t("cw_cheats_held")
-                : s.status && !engineOn
-                  ? t("cw_cheats_engine_off_state")
-                  : t(p.squareWorks ? "cw_cheats_how" : "cw_cheats_how_cross")}
-            </div>
+            {held || (s.status && !engineOn) ? (
+              <div className="cw-dim cw-cheats-how">{t(held ? "cw_cheats_held" : "cw_cheats_engine_off_state")}</div>
+            ) : (
+              <div className="cw-dim cw-cheats-how cw-cheats-pad-hint">
+                {t(p.squareWorks ? "cw_cheats_how" : "cw_cheats_how_cross")}
+              </div>
+            )}
           </div>
           <div className="cw-cheats-game-buttons">
             {engine}
@@ -335,6 +363,8 @@ export function Cheats() {
   const root = useRef<HTMLDivElement>(null);
   const [finderState, setFinderState] = useState<FinderState>(FINDER_CLOSED);
   const finder = useRef<Finder | null>(null);
+  /** The cheat file asked about, and why it could not be removed. */
+  const [removing, setRemoving] = useState<{ title: string; name: string; busy?: boolean; error?: string | null } | null>(null);
   const [notice, setNotice] = useState<{ title: string; text: string } | null>(null);
 
   // The finder: a stored file is read at once (the game's cheats again) and closes the finder that
@@ -414,6 +444,13 @@ export function Cheats() {
   }, [status, finderState]);
   const loadedCover = useAppCover(titleId);
   const name = useAppName(titleId);
+  const removeFile = async () => {
+    if (!removing || removing.busy) return;
+    const asked = removing;
+    setRemoving({ ...asked, busy: true, error: null });
+    const error = (await ctl.current?.removeFile(asked.name)) ?? null;
+    setRemoving(error ? { ...asked, error } : null);
+  };
   const [coverFailed, setCoverFailed] = useState<string | null>(null);
   const cover = loadedCover && coverFailed !== loadedCover ? loadedCover : null;
 
@@ -436,9 +473,22 @@ export function Cheats() {
               }
             : undefined
         }
+        onRemoveFile={titleId ? (file) => setRemoving({ title: titleId, name: file }) : undefined}
         notice={notice && notice.title === titleId ? notice.text : null}
         squareWorks={buttonWorks(DEFAULT_INPUT_MAP, "square")}
       />
+      {removing && removing.title === titleId ? (
+        <ConfirmDialog
+          title={t("cw_files_smb_remove_title", { name: removing.name })}
+          body={t("cw_cheats_file_remove_body")}
+          confirmLabel={t("cw_files_smb_remove")}
+          danger
+          busy={removing.busy}
+          error={removing.error}
+          onConfirm={() => void removeFile()}
+          onCancel={() => setRemoving(null)}
+        />
+      ) : null}
       <FindCheats
         state={finderState}
         onDownload={(e) => void finder.current?.download(e)}

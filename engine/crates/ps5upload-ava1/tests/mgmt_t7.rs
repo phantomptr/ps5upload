@@ -673,3 +673,46 @@ fn no_core_module_of_this_group_dials_a_console_directly() {
 // Test scratch paths removed when the test process exits (engine/test-support/test_tmp.rs).
 #[path = "../../../test-support/test_tmp.rs"]
 mod test_tmp;
+
+// ---- one cheat file (#1453) ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_one_cheat_file_names_it_and_passes_on_why_not() {
+    let (h, seen) = scripted(vec![(
+        gen::METHOD_CHEATS_DELETE_FILE,
+        Reply::Text(r#"{"ok":true}"#),
+    )]);
+    let (t, c) = console("cheat-file", h).await;
+    let r = run(&t, &c, |a| {
+        cheats::cheats_delete_file(a, "CUSA00001", "CUSA00001_01.00.json")
+    })
+    .await
+    .unwrap();
+    assert!(r.ok && r.err.is_none() && !r.switches_cleared);
+    assert_eq!(
+        json(&last(&seen, gen::METHOD_CHEATS_DELETE_FILE)),
+        serde_json::json!({ "title_id": "CUSA00001", "file": "CUSA00001_01.00.json" })
+    );
+}
+
+/// An older helper has no such method. It must refuse, and must never be sent the method that
+/// removes all of the title's files instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_helper_removes_nothing_when_asked_for_one_cheat_file() {
+    let (h, seen) = scripted(vec![(
+        gen::METHOD_CHEATS_DELETE,
+        Reply::Text(r#"{"ok":true}"#),
+    )]);
+    let (t, c) = console("cheat-file-old", h).await;
+    let e = run(&t, &c, |a| {
+        cheats::cheats_delete_file(a, "CUSA00001", "CUSA00001_01.00.json")
+    })
+    .await
+    .unwrap_err();
+    assert!(e.to_string().contains("older version"), "{e:#}");
+    let seen = seen.lock().unwrap();
+    assert!(seen
+        .iter()
+        .any(|(m, _)| *m == gen::METHOD_CHEATS_DELETE_FILE));
+    assert!(!seen.iter().any(|(m, _)| *m == gen::METHOD_CHEATS_DELETE));
+}

@@ -974,6 +974,43 @@ int webui_cheats_status_to_json(const char *json, size_t n, char *out, size_t ca
 #define CHEATS_TAIL_ROOM 24u
 #define CHEATS_NO_FILES "no cheat files found" /* cheats.c cheats_list_mods: an empty list */
 
+/* The cheat files the reply names (#1453), added to the finished list in `out` as "files". Left out
+ * when the reply has none (an older helper) or they do not fit: the page then offers no removal. */
+static void cheats_files_to_json(const char *json, size_t n, char *out, size_t cap) {
+    const char *e = json + n, *q = top_value(json, n, "files");
+    size_t at = strlen(out);
+    char name[512], num[48];
+    int count = 0;
+    jw_t w;
+    if (!q || *q != '[' || at < 1 || cap - at < 32) return;
+    at--; /* over the closing '}' */
+    memset(&w, 0, sizeof w);
+    w.out = out + at;
+    w.cap = cap - at - 2; /* the "]}" */
+    put(&w, ",\"files\":[", 10);
+    for (q = ws(q + 1, e); q < e && *q != ']'; q = ws(q, e)) {
+        const char *el = q, *end = skip_val(q, e);
+        uint64_t cheats;
+        int ours = 0;
+        size_t l;
+        if (!end) break;
+        l = (size_t)(end - el);
+        if (*el == '{' && webui_json_str(el, l, "name", name, sizeof name) == 1 && name[0] &&
+            webui_json_u64(el, l, "cheats", &cheats) == 1 && webui_json_bool(el, l, "ours", &ours) == 1) {
+            int nl = snprintf(num, sizeof num, "\",\"cheats\":%llu,\"ours\":%s}", (unsigned long long)cheats,
+                              ours ? "true" : "false");
+            if (count++) put(&w, ",", 1);
+            put(&w, "{\"name\":\"", 9);
+            esc(&w, name, strlen(name));
+            put(&w, num, (size_t)nl);
+        }
+        q = ws(end, e);
+        if (q < e && *q == ',') q++;
+    }
+    if (w.full) memcpy(out + at, "}", 2); /* as it was */
+    else memcpy(out + at + w.wrote, "]}", 3);
+}
+
 int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap, char *err, size_t err_cap) {
     const char *e = json + n, *p, *q;
     char msg[160], name[512], desc[512], type[32], st[16], why[160], made[32], have[32];
@@ -1082,6 +1119,7 @@ int webui_cheats_mods_to_json(const char *json, size_t n, char *out, size_t cap,
         if (q < e && *q == ',') q++;
     }
     snprintf(out + pos, cap - pos, "],\"truncated\":%s}", truncated ? "true" : "false");
+    cheats_files_to_json(json, n, out, cap);
     return written;
 }
 

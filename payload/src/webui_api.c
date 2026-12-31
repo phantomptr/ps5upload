@@ -3456,6 +3456,34 @@ static void r_cheats_toggle(const char *b, size_t n, uint8_t *out, int fd) {
     }
 }
 
+/* {title_id, file}: remove one of the game's cheat files (CHEATS_DELETE_FILE, #1453). `file` is a name
+ * from /api/cheats/list's "files". A refusal is {"error":"no_such_file"|"not_ours"|"cheats_on"|
+ * "io_error"} and nothing is changed. */
+static void r_cheats_delete_file(const char *b, size_t n, uint8_t *out, int fd) {
+    char title[32], file[256], fe[256 * 6 + 1], req[sizeof fe + 64], code[32];
+    const uint8_t *t;
+    size_t ol, tl;
+    int st, k;
+    if (need_title(fd, b, n, title, sizeof title) != 0) return;
+    if (webui_json_str(b, n, "file", file, sizeof file) != 1 || !file[0]) {
+        send_bad(fd, "bad_file");
+        return;
+    }
+    webui_json_escape(fe, sizeof fe, file, strlen(file)); /* six bytes for one at most: it fits */
+    k = snprintf(req, sizeof req, "{\"title_id\":\"%s\",\"file\":\"%s\"}", title, fe);
+    st = call_text(AVA1_METHOD_CHEATS_DELETE_FILE, req, (size_t)k, out, &ol, &t, &tl);
+    if (st == AVA1_STATUS_OK) {
+        send_json(fd, 200, "{\"ok\":true}", 11);
+        return;
+    }
+    if (!ol || webui_json_str((const char *)out, ol, "err", code, sizeof code) != 1) {
+        send_status_error(fd, st, out, ol);
+        return;
+    }
+    send_error(fd, strcmp(code, "cheats_on") == 0 ? 409 : strcmp(code, "no_such_file") == 0 ? 404 : strcmp(code, "not_ours") == 0 ? 403 : 500,
+               code, strlen(code));
+}
+
 /* {enabled}: CHEATS_ENGINE_SET, as the PC app sends it: the helper's cheat engine on or off, which it
  * remembers across restarts (#550). On, it applies the running game's switched-on cheats within a few
  * seconds. {"ok":true,"enabled":bool}. Or {code_cheats}: allow cheats that change program code (#1389),
@@ -4428,6 +4456,7 @@ static const struct {
     { "/api/cheats/status", r_cheats_status },
     { "/api/cheats/list", r_cheats_list },
     { "/api/cheats/toggle", r_cheats_toggle },
+    { "/api/cheats/delete_file", r_cheats_delete_file },
     { "/api/cheats/engine", r_cheats_engine },
     { "/api/cheats/version", r_cheats_version },
     { "/api/index/start", r_index_start },

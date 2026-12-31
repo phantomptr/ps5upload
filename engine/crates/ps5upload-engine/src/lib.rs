@@ -11210,6 +11210,15 @@ struct CheatsDeleteQuery {
 }
 
 #[derive(Deserialize)]
+struct CheatsDeleteFileReq {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    title_id: String,
+    /// The file's name, from `files` of `/api/ps5/cheats/get`.
+    file: String,
+}
+
+#[derive(Deserialize)]
 struct CheatsToggleReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
@@ -11304,6 +11313,26 @@ async fn cheats_delete_handler(
     .and_then(|r| r);
     match r {
         Ok(ok) => (StatusCode::OK, Json(serde_json::json!({ "ok": ok }))).into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/ps5/cheats/delete-file `{addr, title_id, file}`: remove one of a title's cheat files and
+/// keep the others with their switches. `ok` is false with `err` when nothing was removed (`cheats_on`:
+/// switch its cheats off first, or close the game). A route of its own: an engine without it answers
+/// 404, where `cheats/delete` would have ignored the field and removed every file.
+async fn cheats_delete_file_handler(Json(q): Json<CheatsDeleteFileReq>) -> impl IntoResponse {
+    let Some(addr) = required_console_addr(q.addr) else {
+        return missing_console_addr();
+    };
+    let r = tokio::task::spawn_blocking(move || {
+        ps5upload_core::cheats::cheats_delete_file(&addr, &q.title_id, &q.file)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
+    match r {
+        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -16057,6 +16086,10 @@ fn build_app_and_mcp(
         .route("/api/ps5/cheats/get", get(cheats_get_handler))
         .route("/api/ps5/cheats/toggle", post(cheats_toggle_handler))
         .route("/api/ps5/cheats/delete", post(cheats_delete_handler))
+        .route(
+            "/api/ps5/cheats/delete-file",
+            post(cheats_delete_file_handler),
+        )
         .route("/api/ps5/cheats/reload", post(cheats_reload_handler))
         .route("/api/ps5/cheats/status", get(cheats_status_handler))
         .route(

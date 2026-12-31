@@ -823,6 +823,9 @@
   "POST /api/ps5/cheats/delete": {
    "summary": "Delete a title's cheats"
   },
+  "POST /api/ps5/cheats/delete-file": {
+   "summary": "Remove one of a title's cheat files"
+  },
   "POST /api/ps5/cheats/engine-set": {
    "summary": "Turn the cheat engine on or off, or allow cheats that change program code"
   },

@@ -4,6 +4,7 @@
 // allowlisting, and host-local calls (folder inspection, ELF loader
 // TCP send) stay in-process.
 
+import type { CheatFileInfo } from "../lib/cheatFiles";
 import type { LeaseHit } from "../lib/consoleLeases";
 import { trStatic } from "../lib/trStatic";
 import { BLOCKED_HERE, blockedHereText, connectionBlockedText } from "../lib/connectionBlocked";
@@ -6732,6 +6733,8 @@ export interface CheatMod {
 
 export interface CheatsGetResponse {
   mods: CheatMod[];
+  /** Absent from a helper that can't remove one file. */
+  files?: CheatFileInfo[];
   error?: string;
 }
 
@@ -6799,6 +6802,18 @@ export async function cheatsDelete(
     req: { addr: addr ?? null, title_id: titleId },
   });
   return assertOk(resp, "Remove cheats");
+}
+
+/** Remove one cheat file, by its name in `CheatsGetResponse.files`. `err` says why nothing was
+ *  removed ("cheats_on": its cheats are on in the running game). */
+export async function cheatsDeleteFile(
+  titleId: string,
+  file: string,
+  addr?: string,
+): Promise<{ ok: boolean; err?: string }> {
+  return invoke("cheats_delete_file", {
+    req: { addr: addr ?? null, title_id: titleId, file },
+  });
 }
 
 export async function cheatsReload(addr?: string): Promise<{ ok: boolean }> {
