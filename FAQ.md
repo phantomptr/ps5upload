@@ -6072,7 +6072,8 @@ A single `.zip` with diagnostics only (never your games or app data):
   each went. The Android app adds what the device itself says about its controls, vibrators and
   sound outputs. Never a serial number or a Bluetooth address. With this, one report from a
   device we don't own, like a PlayStation Portal, shows us how its controls work. Press a button
-  on the controller before you make the report: an app only sees a controller after that.
+  and move a stick on the controller before you make the report: an app only sees a controller
+  after that.
 - `timeline.txt`: what the app and the engine recorded in the time you picked, in order.
 - `logs/`: the app's and the engine's logs; the PS5 helper's log and the console's kernel log
   when a console was connected; crash reports (desktop app).

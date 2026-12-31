@@ -304,7 +304,7 @@ describe("the controllers section", () => {
   it("says none was seen yet when no controller was touched", async () => {
     const { report, md, readme } = files(await buildReport(opts({ sources: new Set<SourceId>(["controllers"]) })));
     expect(report.controllers).toMatchObject({ seen: "none seen yet", pads: [], more: 0, ps5_feedback: [], desktop_app: null, android_app: null });
-    expect(report.controllers.note).toContain("after one of its buttons is pressed");
+    expect(report.controllers.note).toContain("after a button is pressed or, on Android, a stick is moved");
     expect(md).toContain("- Controllers: none seen yet");
     expect(md).toContain("- Controller access in this web view: Gamepad API");
     // The zip says what the section is.

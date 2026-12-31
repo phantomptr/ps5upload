@@ -117,7 +117,7 @@ describe("collectControllers", () => {
       const c = await collectControllers(probes(nav(list)));
       expect(c.seen).toBe("none seen yet");
       expect(c.pads).toEqual([]);
-      expect(c.note).toContain("after one of its buttons is pressed");
+      expect(c.note).toContain("after a button is pressed or, on Android, a stick is moved");
       expect(controllerLines(c)[0]).toContain("none seen yet");
     }
     // No Gamepad API at all, and no navigator at all.

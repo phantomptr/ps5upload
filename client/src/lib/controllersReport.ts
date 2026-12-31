@@ -13,7 +13,7 @@
  *  - in the Android app, its own inventory of input devices, vibrators, sound outputs and USB
  *    devices (lib/androidControllers.ts).
  *
- * A browser lists a controller only after one of its buttons was pressed, so the ones seen during
+ * A browser lists a controller only after it was used (a button, on Android a stick), so the ones seen during
  * this run of the app are remembered (a few facts each, in memory only) for a report made after
  * playing. Nothing is collected for anything but a report the person makes.
  *
@@ -102,7 +102,8 @@ export interface ControllersReport {
   android_app: AndroidInventory | null;
 }
 
-const NONE_YET = "A browser lists a controller only after one of its buttons is pressed while the app is in front.";
+// Measured on Android (WebView 134, a virtual DualSense): its buttons alone did not list it, a stick did.
+const NONE_YET = "A browser lists a controller only after a button is pressed or, on Android, a stick is moved while the app is in front.";
 
 /** Not `\b`: an address after an underscore ("battery_a0:…") has no word boundary before it. Not a
  *  lookbehind either: an older Safari or macOS web view cannot parse one, and loads none of this. */
