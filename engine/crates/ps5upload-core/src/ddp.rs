@@ -182,7 +182,14 @@ pub fn probe_at(addr: SocketAddr, timeout: Duration) -> Result<DdpStatus> {
     let pkt = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{DDP_VERSION}\n\0");
     let sockets = send_every_way(pkt.as_bytes(), addr, true, &mut Vec::new());
     if sockets.is_empty() {
-        return Err(anyhow!("could not send SRCH to {addr} on any network"));
+        let what = format!("could not send SRCH to {addr} on any network");
+        // The system's own reason stays in the chain: a VPN or a firewall that refuses it is not
+        // a console that says nothing (#1450).
+        let again = UdpSocket::bind("0.0.0.0:0").and_then(|s| s.send_to(pkt.as_bytes(), addr));
+        return Err(match again {
+            Err(e) => anyhow::Error::new(e).context(what),
+            Ok(_) => anyhow!(what),
+        });
     }
     ask_again(
         sockets,

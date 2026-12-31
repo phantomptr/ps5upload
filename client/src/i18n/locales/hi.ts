@@ -1995,6 +1995,7 @@ err_network_drop:
   "आपके PS5 ने जवाब देना बंद कर दिया। हो सकता है यह क्रैश हो गया हो या रेस्ट मोड में चला गया हो। payload फिर लोड करें (Connection → Send payload) और दोबारा कोशिश करें।",
 err_connect_mgmt:
   "आपके PS5 की management सेवा तक नहीं पहुँचा जा सका। सुनिश्चित करें कि payload लोड है (Connection → Send payload)।",
+err_connection_blocked_here: "इस कंप्यूटर ने PS5 से कनेक्शन रोक दिया। ज़्यादातर इसका कारण VPN या फ़ायरवॉल होता है: VPN बंद करें या उसमें लोकल नेटवर्क ट्रैफ़िक की अनुमति दें, फिर दोबारा कोशिश करें।",
 err_connect_transfer:
   "फ़ाइल ट्रांसफ़र के लिए आपके PS5 तक नहीं पहुँचा जा सका। सुनिश्चित करें कि payload लोड है (Connection → Send payload)।",
 err_manifest_invalid:

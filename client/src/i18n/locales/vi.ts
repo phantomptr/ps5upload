@@ -1996,6 +1996,7 @@ err_network_drop:
   "PS5 của bạn đã ngừng phản hồi. Có thể máy bị treo hoặc vào chế độ nghỉ. Hãy tải lại payload (Connection → Send payload) rồi thử lại.",
 err_connect_mgmt:
   "Không thể kết nối tới dịch vụ quản lý của PS5. Hãy đảm bảo payload đã được nạp (Connection → Send payload).",
+err_connection_blocked_here: "Máy tính này đã chặn kết nối tới PS5. Thường là do VPN hoặc tường lửa: hãy tắt VPN hoặc cho phép lưu lượng mạng cục bộ trong VPN, rồi thử lại.",
 err_connect_transfer:
   "Không thể kết nối tới PS5 để truyền tệp. Hãy đảm bảo payload đã được nạp (Connection → Send payload).",
 err_manifest_invalid:

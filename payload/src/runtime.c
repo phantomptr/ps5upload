@@ -8203,8 +8203,14 @@ static int handle_appinfo_query(runtime_state_t *state, const char *body,
             rc = mgmt_reply(MGMT_FRAME_APPINFO_QUERY_ACK, err, strlen(err));
         } else {
             size_t written = 0;
-            if (content_db_appinfo_json(title_id, keys[0] ? keys : NULL, resp,
-                                        cap, &written) != 0 || written == 0) {
+            char records[4] = {0};
+            /* "records":"1": what both databases hold of the title, for a bug report (#1368). A
+             * helper before it answers the key rows, without "records". */
+            (void)parse_json_string_field_local(body, body_len, "records", records, sizeof(records));
+            int got = strcmp(records, "1") == 0
+                          ? content_db_title_records_json(title_id, resp, cap, &written)
+                          : content_db_appinfo_json(title_id, keys[0] ? keys : NULL, resp, cap, &written);
+            if (got != 0 || written == 0) {
                 const char *err =
                     "{\"ok\":false,\"error\":\"appinfo.db unreadable\"}";
                 rc = mgmt_reply(MGMT_FRAME_APPINFO_QUERY_ACK, err, strlen(err));

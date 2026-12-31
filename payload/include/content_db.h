@@ -86,6 +86,20 @@ typedef struct {
 int content_db_title_presence(const char *title_id, content_db_presence_t *out);
 
 /*
+ * What app.db and appinfo.db record of one title, for a bug report (#1368): in every table with a
+ * titleId column, how many rows have none (NULL or blank), and those rows and the title's own.
+ *   {"ok":true,"title_id":"..","records":[{"db":"app.db","source":"sqlite","tables":[{"table":"..",
+ *    "rows":N,"blank":N,"match":N,"list":[{"rowid":1,"titleId":null,..}]}]},
+ *    {"db":"appinfo.db","error":"missing"}],"truncated":false}
+ * Reads only, and leaves nothing beside the databases (no journal, no -wal, no -shm). Tables with
+ * neither a blank row nor one of the title are left out. Of a row only the ids and state-like
+ * columns are given, a text only when it is a plain word: no names, paths or accounts, and the
+ * user in a table's name is a number of its own (`tbl_info_<user1>`).
+ * Returns 0, or -1 for a bad id or a buffer too small for an answer.
+ */
+int content_db_title_records_json(const char *title_id, char *buf, size_t cap, size_t *written);
+
+/*
  * Whether any app.db titleId table has a row for `title_id`
  * (content_db_title_presence's `any`). Returns 1 / 0, or -1 when app.db could
  * not be read (or has no such table).

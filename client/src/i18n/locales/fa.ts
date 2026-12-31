@@ -3063,6 +3063,7 @@ err_network_drop:
   "PS5 شما از پاسخ دادن ایستاد. ممکن است کرش کرده یا به حالت استراحت رفته باشد. payload را دوباره بارگذاری کنید (Connection ← Send payload) و دوباره تلاش کنید.",
 err_connect_mgmt:
   "نمی‌توان به سرویس مدیریت PS5 شما رسید. مطمئن شوید payload بارگذاری شده (Connection ← Send payload).",
+err_connection_blocked_here: "این رایانه اتصال به PS5 را مسدود کرد. بیشتر وقت‌ها علت آن VPN یا دیوار آتش است: VPN را خاموش کنید یا در آن ترافیک شبکهٔ محلی را مجاز کنید و دوباره امتحان کنید.",
 err_connect_transfer:
   "نمی‌توان برای انتقال فایل به PS5 شما رسید. مطمئن شوید payload بارگذاری شده (Connection ← Send payload).",
 err_manifest_invalid:

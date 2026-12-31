@@ -3283,6 +3283,7 @@ err_network_drop:
   "Your PS5 stopped responding. It may have crashed or entered rest mode. Reload the payload (Connection → Send payload) and try again.",
 err_connect_mgmt:
   "Can't reach your PS5's management service. Make sure the payload is loaded (Connection → Send payload).",
+err_connection_blocked_here: "This computer blocked the connection to the PS5. Most often a VPN or a firewall does that: turn the VPN off, or allow local network traffic in it, then try again.",
 err_connect_transfer:
   "Can't reach your PS5 for file transfer. Make sure the payload is loaded (Connection → Send payload).",
 err_manifest_invalid:

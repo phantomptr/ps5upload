@@ -2001,6 +2001,7 @@ err_network_drop:
   "PS5 Anda berhenti merespons. Mungkin crash atau memasuki mode istirahat. Muat ulang payload (Connection → Send payload) lalu coba lagi.",
 err_connect_mgmt:
   "Tidak dapat menjangkau layanan manajemen PS5 Anda. Pastikan payload sudah dimuat (Connection → Send payload).",
+err_connection_blocked_here: "Komputer ini memblokir koneksi ke PS5. Paling sering penyebabnya VPN atau firewall: matikan VPN atau izinkan lalu lintas jaringan lokal di dalamnya, lalu coba lagi.",
 err_connect_transfer:
   "Tidak dapat menjangkau PS5 Anda untuk transfer file. Pastikan payload sudah dimuat (Connection → Send payload).",
 err_manifest_invalid:

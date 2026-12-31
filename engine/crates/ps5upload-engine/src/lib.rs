@@ -207,6 +207,7 @@ mod tailnet_guest;
 pub(crate) mod tailnet_system;
 mod telemetry;
 mod title_meta_api;
+mod title_records_api;
 mod title_restore_api;
 mod tls_provider;
 mod together_guard;
@@ -4081,6 +4082,7 @@ async fn ps5_app_unregister(
         }
     }
     let title_for_log = title_id.clone();
+    let addr_for_note = addr.clone();
     // Sony's uninstall removes the title's own folder (#974).
     if looks_like_title_id(&title_id) {
         folder_sizes::changed(&addr, &[format!("/user/app/{title_id}")]);
@@ -4184,6 +4186,20 @@ async fn ps5_app_unregister(
                     started.elapsed().as_millis()
                 );
             }
+            let failed = if outcome.refusal_stands() {
+                Some("refused")
+            } else if outcome.unverified {
+                Some("unverified")
+            } else if outcome.still_present == Some(true) {
+                Some("still_present")
+            } else {
+                None
+            };
+            title_records_api::note(
+                &addr_for_note,
+                &title_for_log,
+                failed.map(|f| (Some(outcome.sony_uninstall_rc), f.to_string())),
+            );
             let mut body = serde_json::json!({
                 "ok": true,
                 "sony_uninstall_refused": outcome.refusal_stands(),
@@ -4206,6 +4222,11 @@ async fn ps5_app_unregister(
                 "files",
                 "app_unregister failed: {title_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
+            );
+            title_records_api::note(
+                &addr_for_note,
+                &title_for_log,
+                Some((None, format!("{e:#}"))),
             );
             json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
         }
@@ -15648,6 +15669,10 @@ fn build_app_and_mcp(
             get(cache_artwork_stats).delete(cache_artwork_clear),
         )
         .route("/api/ps5/appinfo", get(ps5_appinfo_query))
+        .route(
+            "/api/ps5/title-records",
+            get(title_records_api::title_records),
+        )
         .route(
             "/api/ps5/apps/hidden",
             get(ps5_hidden_icons).post(ps5_set_icon_hidden),
