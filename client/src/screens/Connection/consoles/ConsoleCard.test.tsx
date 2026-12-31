@@ -58,6 +58,7 @@ function card(runtime: Partial<HostRuntime>, patch: Partial<ConsoleCardViewProps
     onInvite: noop,
     onRename: noop,
     onNotes: noop,
+    onSendText: noop,
     onRemove: noop,
     onSaveHome: noop,
     onTsSwitch: noop,
@@ -98,6 +99,7 @@ describe("Consoles › a console's card", () => {
     expect(html).toContain("Resend helper");
     expect(html).toContain('data-testid="stop-slot"');
     expect(html).toContain("Settings for this PS5");
+    expect(html).toContain("Send text");
     expect(html).not.toContain('data-testid="checklist-slot"');
     // Wake is for a console that is asleep or away, not one that answers.
     expect(html).not.toContain('data-testid="consoles-wake"');

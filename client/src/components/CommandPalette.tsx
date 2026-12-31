@@ -30,6 +30,7 @@ import {
 } from "../layout/navItems";
 import { useNavSidebarStore } from "../state/navSidebar";
 import { isIOS, isMacOrLinuxDesktop } from "../lib/platform";
+import { openSendText } from "../state/sendText";
 
 /**
  * Command palette — Cmd/Ctrl+K. Lists navigation targets and a small
@@ -284,6 +285,21 @@ function useCommands(
             },
           ]
         : []),
+      // Text for the field that is open on the selected PS5 (#1446).
+      ...(host
+        ? [
+            {
+              id: "ps5:send-text",
+              label: tr("send_text_title", undefined, "Send text to the PS5"),
+              keywords: ["paste", "type", "keyboard", "clipboard", "url", "path", "address"],
+              group: "Play" as const,
+              run: () => {
+                close();
+                openSendText(host);
+              },
+            },
+          ]
+        : []),
       {
         id: "theme:toggle",
         label: tr("cmdpalette_toggle_theme", undefined, "Toggle theme"),
@@ -395,7 +411,7 @@ function useCommands(
         }),
       ),
     ];
-  }, [navigate, toggleTheme, close, tr, games, pinned, togglePinned, playable, commitAddress]);
+  }, [navigate, toggleTheme, close, tr, games, pinned, togglePinned, playable, commitAddress, host]);
 }
 
 /** The event a button sends to open the palette (it is otherwise opened by

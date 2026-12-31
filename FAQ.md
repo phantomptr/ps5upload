@@ -2336,6 +2336,24 @@ sign-in screen. The box shows on the device that started it; phones used as cont
 watchers only see that the PS5 is waiting. The passcode goes straight to the console and is never
 saved or logged. Waking the PS5 for an upload never asks: uploads work at the sign-in screen.
 
+**Q: How do I paste an address or a path from my phone or computer into a field on the PS5?**
+Open the text field on the TV, so that the cursor is in it. In the app, press **Send text** on the
+PS5's card under **Consoles**, on **Play**, or find it in the search. Type or paste your line and press
+**Send**. It is typed on the PS5 as on a USB keyboard, so it can take a minute for a very long line.
+**Stop** ends it.
+
+- **Keyboard type.** The PS5 decides which character a key gives. Pick the type your PS5 is set to
+  under **Settings › Accessories › Keyboard**. The app reads that setting when it can and suggests it.
+  Check the first line on the TV. If `@` or `/` came out as something else, pick another type.
+- **What can't be typed.** Only plain letters, digits and symbols: no accents, emoji or Chinese and
+  Japanese characters. A few symbols are missing on some keyboard types (`^` and `` ` `` on a German
+  one, for example). The app names them and sends nothing until you take them out.
+- **While you play** with **Play** on this PS5, type there instead: open the field, and a box for your
+  text comes up over the picture. That also works when the PS5's firmware has no virtual keyboard.
+- **Your text isn't saved**, and it is in no log or bug report.
+
+This is new in 14.0.22 and hasn't been tried on a real PS5 yet.
+
 **Q: Do I still have to "Register" a game after uploading it?**
 Not anymore. When you upload a game folder, **"Add to PS5 home screen
 when done"** is on by default — the game is registered automatically the

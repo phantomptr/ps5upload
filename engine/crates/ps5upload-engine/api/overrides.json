@@ -539,6 +539,12 @@
   "GET /api/ps5/vinput/caps": {
    "summary": "What virtual keyboard and mouse the helper offers"
   },
+  "GET /api/ps5/vinput/text": {
+   "summary": "How far typing a line on the PS5 is"
+  },
+  "GET /api/ps5/vinput/text/setup": {
+   "summary": "Whether a line can be typed on the PS5, and with which keyboard types"
+  },
   "GET /api/queue/{id}": {
    "summary": "One item of the queue"
   },
@@ -1129,6 +1135,9 @@
   },
   "POST /api/ps5/vinput/report": {
    "summary": "Send raw virtual input reports"
+  },
+  "POST /api/ps5/vinput/text": {
+   "summary": "Type a line into the text field open on the PS5"
   },
   "POST /api/queue": {
    "x-ps5upload": {

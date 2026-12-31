@@ -19656,6 +19656,34 @@
         ],
         "type": "object"
       },
+      "TextRequest": {
+        "properties": {
+          "enter": {
+            "description": "Press Enter after the text.",
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string",
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          },
+          "layout": {
+            "description": "The keyboard type set on the PS5: us, uk, de, fr, es, it or ja.",
+            "type": "string"
+          },
+          "text": {
+            "description": "One line of ASCII, at most 500 characters.",
+            "type": "string"
+          },
+          "wait": {
+            "description": "Answer when the typing has ended instead of when it starts.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "TimeSyncReq": {
         "properties": {
           "addr": {
@@ -62135,6 +62163,391 @@
             "required": false
           },
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/vinput/text": {
+      "delete": {
+        "description": "`DELETE /api/ps5/vinput/text?host=`: stops the typing after the key it is on, with every key let\ngo. What is typed already stays in the field.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "host": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stops the typing after the key it is on, with every key let go",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "description": "`GET /api/ps5/vinput/text?host=`: how the typing stands (`state`: idle, starting, typing, done,\nstopped, failed), how many characters are typed, and why it failed. Never the text.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "err": {
+                      "type": "null"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "typed": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "How far typing a line on the PS5 is",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "description": "`POST /api/ps5/vinput/text`: types a line on the PS5, into whatever text field is open there.\nFollow it with `GET`, stop it with `DELETE`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Type a line into the text field open on the PS5",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "body",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/vinput/text/setup": {
+      "get": {
+        "description": "`GET /api/ps5/vinput/text/setup?host=`: whether a line can be typed on this PS5 now (`err` says\nwhy not), the longest one, the keyboard layouts with the characters each can't type, and the\nlayout the PS5's own keyboard setting names (`ps5_layout`; null when it names none of these or\ncan't be read). Read only.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "err": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "layouts": {
+                      "items": {},
+                      "type": "array"
+                    },
+                    "max_chars": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "ps5_keyboard_type": {
+                      "type": "string"
+                    },
+                    "ps5_layout": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether a line can be typed on the PS5, and with which keyboard types",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
         }
       }
     },

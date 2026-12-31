@@ -173,6 +173,18 @@ is the whole state at that moment, 16 bytes: mouse buttons (1 left, 2 right, 4 m
 modifier byte, mouse motion x and y (each a little-endian i16), wheel, horizontal wheel, then up to
 8 HID usage IDs held. Send an all-zero report to let go. Without `PUT` first: `409 not_on`.
 
+### `POST /api/ps5/vinput/text`: type a line on the console
+
+`{"host", "text": "...", "layout": "us", "enter": false, "wait": false}` types a line of ASCII (at most
+500 characters) into the text field that is open on the TV, with no stream. `layout` is the keyboard
+type set on the PS5 (`us`, `uk`, `de`, `fr`, `es`, `it`, `ja`); with another one, symbols come out
+differently. `GET /api/ps5/vinput/text/setup?host=` lists the layouts with the characters each can't
+type, says which one the PS5 names (`ps5_layout`) and why it can't be done now (`err`). Follow it with
+`GET /api/ps5/vinput/text?host=` (`state`, `typed`, `total`, `err`), or send `"wait": true` to be
+answered at the end; `DELETE` stops it, and every key is let go. Refused before the first key:
+`cant_type` with the `places` of the characters, `too_long`, `text_busy`, `rp_session_owns_input`,
+`in_use_here`, `in_use_elsewhere`. The text is never logged, and no answer repeats it.
+
 There is no error for a request that isn't local here: `session` is simply left out when the request
 does not use a localhost name, or comes from another machine. If `host` is set and `session` is
 missing, address the engine as `127.0.0.1`.

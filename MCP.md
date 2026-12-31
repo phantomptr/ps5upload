@@ -306,6 +306,7 @@ clients let you allow tools one by one, so keep these on "ask".
 | `cleanup_apply`, `health_fix` | Delete what a scan found, and apply repairs |
 | `rp_stop` | End the Remote Play session someone may be playing |
 | `console_pad` | Press buttons on the console, which can do anything a controller can (delete a game, change a setting) |
+| `console_type_text` | Types a line wherever the cursor is on the TV (a message, a search, a purchase form) |
 | `rp_input`, `rp_sequence`, `rp_keyboard` | Press buttons and type on a Remote Play stream, which can do anything a controller or keyboard can |
 | `together_kick`, `together_close` | Send friends out of the game |
 | `together_owner_access` | Let a friend play as your own PS5 profile (your saves and trophies): Player 1 on the stream's controller, or your profile for a guest player. `together_settings` refuses both |
