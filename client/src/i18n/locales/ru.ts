@@ -2702,6 +2702,7 @@ saves_usb_restore_no_users: "Эта PS5 пока не показывает по�
 saves_usb_restore_list_failed: "Не удалось прочитать диск: {error}",
 saves_usb_restore_loading: "Поиск копий на диске…",
 saves_usb_restore_none: "В {path} копий не найдено.",
+saves_usb_cut_short: "Создание этой копии прервалось, и сохранения в ней нет. Выберите другую.",
 saves_usb_restore_to: "Восстановить для…",
 saves_usb_restore_show_all: "Показать все игры",
   "saves_loose_hint": "Есть файлы сохранений (sdimg_…), которых нет в этом списке, например скопированные вручную?",

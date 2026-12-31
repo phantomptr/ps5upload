@@ -2748,6 +2748,7 @@ saves_usb_restore_no_users: "لا يعرض جهاز PS5 هذا أي مستخدم
 saves_usb_restore_list_failed: "تعذّرت قراءة القرص: {error}",
 saves_usb_restore_loading: "جارٍ البحث عن نسخ احتياطية على القرص…",
 saves_usb_restore_none: "لم يُعثر على نسخ احتياطية في {path}.",
+saves_usb_cut_short: "توقفت هذه النسخة الاحتياطية قبل أن تكتمل ولا يوجد فيها حفظ. اختر نسخة أخرى.",
 saves_usb_restore_to: "استعادة إلى…",
 saves_usb_restore_show_all: "عرض كل الألعاب",
   "saves_loose_hint": "هل لديك ملفات حفظ (‎sdimg_…‎) ليست في هذه القائمة، منسوخة يدويًا مثلًا؟",

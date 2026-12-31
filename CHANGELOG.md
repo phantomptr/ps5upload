@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 ### Saves
 
+- **Restore from a USB backup says when a backup was cut short.** Pick one with no save in it and it is marked, instead of failing halfway through the restore.
 - **Minion shows each game's title ID in Saves,** under its name, also for games that have backups.
 
 ### Smaller fixes

@@ -2763,6 +2763,7 @@ saves_usb_restore_no_users: "Cette PS5 n'indique encore aucun utilisateur. Conne
 saves_usb_restore_list_failed: "Impossible de lire le disque : {error}",
 saves_usb_restore_loading: "Recherche de copies sur le disque…",
 saves_usb_restore_none: "Aucune copie trouvée dans {path}.",
+saves_usb_cut_short: "Cette copie a été interrompue avant la fin et ne contient aucune sauvegarde. Choisissez-en une autre.",
 saves_usb_restore_to: "Restaurer pour…",
 saves_usb_restore_show_all: "Afficher tous les jeux",
   "saves_loose_hint": "Vous avez des fichiers de sauvegarde (sdimg_…) absents de cette liste, copiés à la main par exemple ?",

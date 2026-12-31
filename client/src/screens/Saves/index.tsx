@@ -78,6 +78,7 @@ import {
   defaultUserFilter,
   filterSaves,
   latestUsbBackup,
+  holdsBackupZip,
   listUsbBackups,
   newSavePath,
   saveOwners,
@@ -1046,7 +1047,7 @@ export default function SavesScreen() {
       async (rel) => (await list(rel)).filter((e) => e.kind === "dir").map((e) => e.name),
       entry.user_id,
       onlyUser,
-      async (rel) => (await list(rel)).some((e) => e.name === `${entry.title_id}.zip` && e.kind !== "dir" && e.size > 0),
+      async (rel) => holdsBackupZip(await list(rel), entry.title_id),
     );
   }
 
@@ -1181,6 +1182,14 @@ export default function SavesScreen() {
     },
     [host],
   );
+
+  /** Whether `b` holds a save. Asked of the one that was picked: the list of folders does not say,
+   *  and asking for every backup on the drive would take a request each. */
+  async function usbBackupIsWhole(b: UsbBackup): Promise<boolean> {
+    if (!host?.trim()) return true;
+    const folder = `${getSavePath()}/${b.titleId}/${b.rel}`;
+    return holdsBackupZip(await fsListDir(consoleAddr(host.trim()), folder), b.titleId);
+  }
 
   /**
    * Restore from a USB backup: puts `b` into `t`'s save of the game, or makes it their save when
@@ -1715,6 +1724,7 @@ export default function SavesScreen() {
               saves={allSaves ?? []}
               gameName={(id) => saveGameName(id, names) ?? id}
               load={loadUsbBackups}
+              isWhole={usbBackupIsWhole}
               restore={restoreUsbBackup}
               gameIds={(installedTitles ?? []).map((t) => t.titleId)}
               findLoose={findLooseSaves}

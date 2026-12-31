@@ -2702,6 +2702,7 @@ saves_usb_restore_no_users: "這台 PS5 還沒有列出任何使用者。請在 
 saves_usb_restore_list_failed: "無法讀取磁碟：{error}",
 saves_usb_restore_loading: "正在尋找磁碟上的備份…",
 saves_usb_restore_none: "在 {path} 沒有找到備份。",
+saves_usb_cut_short: "此備份中途中斷，裡面沒有存檔。請選擇其他備份。",
 saves_usb_restore_to: "還原給…",
 saves_usb_restore_show_all: "顯示所有遊戲",
   "saves_loose_hint": "有不在此清單中的存檔檔案（sdimg_…）嗎？例如手動複製的檔案。",

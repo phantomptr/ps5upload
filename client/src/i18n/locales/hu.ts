@@ -1870,6 +1870,7 @@ saves_usb_restore_no_users: "Ez a PS5 még nem mutat felhasználót. Jelentkezz 
 saves_usb_restore_list_failed: "A meghajtó nem olvasható: {error}",
 saves_usb_restore_loading: "Biztonsági másolatok keresése a meghajtón…",
 saves_usb_restore_none: "Nincs biztonsági másolat itt: {path}.",
+saves_usb_cut_short: "Ez a biztonsági másolat félbeszakadt, és nincs benne mentés. Válassz másikat.",
 saves_usb_restore_to: "Visszaállítás ide…",
 saves_usb_restore_show_all: "Minden játék mutatása",
   "saves_loose_hint": "Vannak mentésfájljaid (sdimg_…), amelyek nincsenek a listában, például kézzel másoltak?",

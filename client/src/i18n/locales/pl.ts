@@ -1779,6 +1779,7 @@ saves_usb_restore_no_users: "Ta PS5 nie pokazuje jeszcze żadnych użytkowników
 saves_usb_restore_list_failed: "Nie udało się odczytać dysku: {error}",
 saves_usb_restore_loading: "Szukanie kopii na dysku…",
 saves_usb_restore_none: "Nie znaleziono kopii w {path}.",
+saves_usb_cut_short: "Ta kopia została przerwana przed końcem i nie ma w niej zapisu. Wybierz inną.",
 saves_usb_restore_to: "Przywróć dla…",
 saves_usb_restore_show_all: "Pokaż wszystkie gry",
   "saves_loose_hint": "Masz pliki zapisu (sdimg_…), których nie ma na tej liście, na przykład skopiowane ręcznie?",
