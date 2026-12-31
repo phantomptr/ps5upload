@@ -242,8 +242,8 @@ async fn run(
     notify: Arc<Notify>,
     mut stop: watch::Receiver<()>,
 ) {
-    let Some(net) = super::rtc::net().await else {
-        crate::join::room_api::set_listed(Listed::Not("hub".into()));
+    let none = || crate::join::room_api::set_listed(Listed::Not("hub".into()));
+    let Some(net) = super::hub::when_there(super::rtc::net, || true, none, &mut stop).await else {
         return;
     };
     let room = OpenRoom::new(&net.cmd, id.clone(), Kind::Join);

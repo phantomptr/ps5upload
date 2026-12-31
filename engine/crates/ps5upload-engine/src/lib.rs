@@ -2769,7 +2769,7 @@ struct TransferDirReconcileReq {
     tx_id: Option<String>,
     dest_root: String,
     src_dir: String,
-    /// "fast" = size and mtime (default), "safe" = content.
+    /// "fast" = size and mtime (default), "safe" = content. `dir-diff-preview` is always "fast".
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]

@@ -13,12 +13,14 @@ What's new in ps5upload, written for humans.
 
 ### Saves
 
+- **A backup to a WebDAV server goes on when the server drops the connection.** It ended as "the backup stopped on an internal error". No save was lost, but you had to press Continue yourself.
 - **Restore from a USB backup says when a backup was cut short.** Pick one with no save in it and it is marked, instead of failing halfway through the restore.
 - **Minion shows each game's title ID in Saves,** under its name, also for games that have backups.
 
 ### Smaller fixes
 
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
+- **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
