@@ -119,6 +119,7 @@ static void on_log(const char *msg) { fprintf(stderr, "%s\n", msg); }
 static void on_end(const ava1_end_t *e) {
     char line[AVA1_ENDS_LINE];
     (void)ava1_end_format(e, line, sizeof line);
+    power_phase_look(); /* after a wake the old connections end first of all: not to the drive (#1454) */
     fprintf(stderr, "[ava1] connection ended: %s\n", line);
     if (e->lane != 0 && e->reason == AVA1_END_SESSION_ENDED) return;
     ava1_ends_add(line);

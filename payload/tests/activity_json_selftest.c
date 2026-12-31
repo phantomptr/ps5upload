@@ -34,6 +34,8 @@
 #define ACTIVITY_KINFO_STOPPED(ki) ((void)(ki), 0)
 #include "../src/activity.c"
 
+int power_phase_quiet(void) { return 0; }
+
 /* content_db.c refuses to edit a running title and asks this. No PS5
  * processes on the host, so nothing is ever running. */
 int proc_find_pid_by_title_id(const char *title_id) {
@@ -123,14 +125,15 @@ static void make_sl2_db(const char *path) {
 /* The watcher rewrites and syncs the file only when there is something new in it. */
 static void test_save_due(void) {
     printf("saves only what changed\n");
-    assert(!activity_save_due(0, 0, 100000)); /* idle: never */
-    assert(!activity_save_due(1, 0, 30));     /* a change: within the minute */
-    assert(activity_save_due(1, 0, 61));
-    assert(!activity_save_due(0, 1, 61));     /* a running game's time: every few minutes */
-    assert(!activity_save_due(0, 1, 180));
-    assert(activity_save_due(0, 1, 181));
-    assert(activity_save_due(0, 1, -5));      /* the clock moved back */
-    assert(!activity_save_due(0, 0, -5));
+    assert(!activity_save_due(0, 0, 100000, 0)); /* idle: never */
+    assert(!activity_save_due(1, 0, 30, 0));     /* a change: within the minute */
+    assert(activity_save_due(1, 0, 61, 0));
+    assert(!activity_save_due(0, 1, 61, 0));     /* a running game's time: every few minutes */
+    assert(!activity_save_due(0, 1, 180, 0));
+    assert(activity_save_due(0, 1, 181, 0));
+    assert(activity_save_due(0, 1, -5, 0));      /* the clock moved back */
+    assert(!activity_save_due(0, 0, -5, 0));
+    assert(!activity_save_due(1, 1, 100000, 1)); /* the console goes to rest or wakes: nothing (#1454) */
     /* What marks it. */
     g_dirty = 0;
     record_launch("CUSA09999");

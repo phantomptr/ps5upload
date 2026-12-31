@@ -1,6 +1,8 @@
 /* The live power phase (power_phase.h): our standby request, a loopback socket probe and the wake
  * watchdog's clock readings decide it; this file pauses the tailnet node to match, keeps stderr.log
- * bounded, and writes one line per transition with both clocks and what the helper holds, each
+ * bounded, and writes one line per transition with both clocks and what the helper holds. While the
+ * phase is not NORMAL nothing is written to the drive (#1454, hold_writes_locked): the lines are kept in
+ * memory, with their own times, and written once the console has settled. Outside that, each line is
  * flushed to disk so it survives the console going down. */
 #include "power_phase.h"
 
@@ -18,10 +20,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "ava1_ends.h"
 #include "config.h"
 #include "console_events.h"
 #include "hw_info.h"
 #include "kernel_rw_lock.h"
+#include "mesh.h"
+#include "rest_log.h"
 #include "sony_api_lock.h"
 #include "sys_time.h"
 #include "tailnet_node.h"
@@ -41,12 +46,13 @@ static const char *g_fail_logged_step;
 static int64_t g_fail_logged_s;
 static uint32_t g_fail_count;
 
-/* stderr.log beyond this is rotated at runtime (startup rotates at 512 KiB). Larger while the
- * console is in a transition, so the lines that matter are not split across files. */
+/* stderr.log beyond this is rotated at runtime (startup rotates at 512 KiB), never while the console
+ * is in a transition. */
 #define LOG_ROTATE_BYTES (8L * 1024 * 1024)
-#define LOG_ROTATE_QUIET_BYTES (32L * 1024 * 1024)
 /* Every transition line, also on its own (pp_log). */
+#ifndef POWER_LOG_PATH
 #define POWER_LOG_PATH PS5UPLOAD2_RUNTIME_ROOT "/power.log"
+#endif
 #define POWER_LOG_MAX (256L * 1024)
 
 static int64_t mono_s(void) {
@@ -79,6 +85,26 @@ static void write_retry(int fd, const char *buf, size_t len) {
     }
 }
 
+/* 1 while the helper writes nothing to the drive by itself. Changed under g_mu. */
+static atomic_int g_no_writes;
+static int g_exiting;            /* under g_mu: no more holding, the process is leaving */
+static int64_t g_no_writes_s;    /* under g_mu: monotonic second it began */
+/* power.log's lines of that time, under g_mu (every line written then is). */
+static char g_power_text[16 * 1024];
+static rest_buf_t g_power_held = {g_power_text, sizeof g_power_text, 0, 0, 0};
+
+/* The transitions alone, also in their own small file: stderr.log keeps one .old generation, so
+ * two helper starts after a crash can rotate the evidence away. Bounded (POWER_LOG_MAX, one .old). */
+static void power_log_write(const char *text, size_t len) {
+    struct stat st;
+    if (stat(POWER_LOG_PATH, &st) == 0 && st.st_size > POWER_LOG_MAX) (void)rename(POWER_LOG_PATH, POWER_LOG_PATH ".old");
+    int fd = open(POWER_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd < 0) return;
+    write_retry(fd, text, len);
+    (void)fsync(fd);
+    close(fd);
+}
+
 static void pp_log(int durable, const char *fmt, ...) {
     char line[640];
     struct tm tm;
@@ -94,28 +120,71 @@ static void pp_log(int durable, const char *fmt, ...) {
     size_t len = (size_t)n + (size_t)m;
     if (len > sizeof line - 2) len = sizeof line - 2;
     line[len++] = '\n';
-    write_retry(STDERR_FILENO, line, len);
+    int held = atomic_load(&g_no_writes);
+    if (!rest_log_add(line, len)) write_retry(STDERR_FILENO, line, len);
     if (!durable) return;
-    (void)fsync(STDERR_FILENO);
-    /* The transitions alone, also in their own small file: stderr.log keeps one .old generation, so
-     * two helper starts after a crash can rotate the evidence away. Bounded (POWER_LOG_MAX, one .old). */
-    struct stat st;
-    if (stat(POWER_LOG_PATH, &st) == 0 && st.st_size > POWER_LOG_MAX) (void)rename(POWER_LOG_PATH, POWER_LOG_PATH ".old");
-    int fd = open(POWER_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd < 0) return;
+    if (!held) (void)fsync(STDERR_FILENO);
     /* "[power] <time> pid=<n> <rest>" in ONE write: three writes once left a line without its time. */
     char out[sizeof line + 24];
     size_t head = (size_t)n <= len ? (size_t)n : len;
     int on = snprintf(out, sizeof out, "%.*spid=%d %.*s", (int)head, line, (int)getpid(), (int)(len - head), line + head);
-    if (on > 0) write_retry(fd, out, (size_t)on < sizeof out ? (size_t)on : sizeof out - 1);
-    (void)fsync(fd);
-    close(fd);
+    if (on <= 0) return;
+    if ((size_t)on >= sizeof out) on = (int)sizeof out - 1;
+    if (held) rest_buf_add(&g_power_held, out, (size_t)on);
+    else power_log_write(out, (size_t)on);
+}
+
+/* Around a rest the internal drive refuses writes, and a console with the helper loaded sometimes did
+ * not come back from one (#1454; that these writes were the cause is likely, not proven). So from the
+ * first sign of a rest until the console has settled the helper writes nothing by itself: the log goes
+ * to memory (rest_log.h), and so do the record of ended connections and the device list, which every
+ * reconnecting app would write. Threads with state of their own ask power_phase_quiet(). What a person
+ * asked for (a transfer, a changed setting) is written as always. Caller holds g_mu. */
+static void hold_writes_locked(void) {
+    if (atomic_load(&g_no_writes) || g_exiting) return;
+    g_no_writes_s = mono_s();
+    atomic_store(&g_no_writes, 1);
+    rest_log_hold();
+    ava1_ends_hold(1);
+    mesh_hold_saves(1);
+}
+
+static void release_writes_locked(void) {
+    unsigned lost = 0;
+    int burst = 0;
+    if (!atomic_load(&g_no_writes)) return;
+    size_t n = rest_log_release(&lost, &burst);
+    atomic_store(&g_no_writes, 0);
+    if (g_power_held.len) power_log_write(g_power_held.p, g_power_held.len);
+    lost += g_power_held.lost;
+    g_power_held.len = 0;
+    g_power_held.lost = 0;
+    g_power_held.full = 0;
+    ava1_ends_hold(0);
+    mesh_hold_saves(0);
+    pp_log(0, "the %llu bytes of log above were kept in memory for %llds and are written now; %u lines did not fit%s",
+           (unsigned long long)n, (long long)(mono_s() - g_no_writes_s), lost,
+           burst ? ", and more were lost in a burst" : "");
+}
+
+/* The drive follows the phase. Caller holds g_mu. */
+static void apply_writes_locked(void) {
+    if (g_pp.phase == PP_NORMAL) release_writes_locked();
+    else hold_writes_locked();
+    rest_log_drain();
+}
+
+void power_phase_exiting(void) {
+    pthread_mutex_lock(&g_mu);
+    g_exiting = 1;
+    release_writes_locked();
+    pthread_mutex_unlock(&g_mu);
 }
 
 /* What the helper holds right now, for the transition lines. Never blocks. */
 static void snapshot(char *out, size_t cap) {
     struct stat st;
-    long log_kib = fstat(STDERR_FILENO, &st) == 0 ? (long)(st.st_size / 1024) : -1;
+    long log_kib = fstat(rest_log_fd(), &st) == 0 ? (long)(st.st_size / 1024) : -1;
     snprintf(out, cap, "tailnet=%s fan_pin=%d sony_api_lock=%s kernel_rw_lock=%s log_kib=%ld downs=%u wakes=%u",
              tailnet_node_brief(), hw_fan_pinned_threshold(), lock_state(&sony_api_lock), lock_state(&kernel_rw_lock),
              log_kib, (unsigned)g_pp.downs, (unsigned)g_pp.wakes);
@@ -156,12 +225,13 @@ static int net_probe(int *err, const char **step) {
 }
 
 /* Keep stderr.log bounded while the helper runs: rename it to .old and reopen (same directory, so
- * the rename never crosses a device). Only when fd 2 really is that file. */
-static void log_size_guard(int quiet) {
+ * the rename never crosses a device). Only when fd 2 really is that file. Caller holds g_mu. */
+static void log_size_guard(void) {
     struct stat st, cur;
     const char *path = PS5UPLOAD2_RUNTIME_ROOT "/stderr.log";
+    if (atomic_load(&g_no_writes)) return;
     if (fstat(STDERR_FILENO, &st) != 0 || !S_ISREG(st.st_mode)) return;
-    if (st.st_size < (quiet ? LOG_ROTATE_QUIET_BYTES : LOG_ROTATE_BYTES)) return;
+    if (st.st_size < LOG_ROTATE_BYTES) return;
     if (stat(path, &cur) != 0 || cur.st_ino != st.st_ino || cur.st_dev != st.st_dev) return;
     if (rename(path, PS5UPLOAD2_RUNTIME_ROOT "/stderr.log.old") != 0) return;
     int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -169,6 +239,7 @@ static void log_size_guard(int quiet) {
     dup2(fd, STDOUT_FILENO);
     dup2(fd, STDERR_FILENO);
     if (fd != STDOUT_FILENO && fd != STDERR_FILENO) close(fd);
+    (void)rest_log_init(); /* the file to hold and write back is the new one */
     pp_log(0, "stderr.log reached %lld KiB: the earlier part is stderr.log.old", (long long)(st.st_size / 1024));
 }
 
@@ -207,21 +278,27 @@ void power_phase_note_standby(void) {
     pp_on_standby(&g_pp, mono_s());
     atomic_store(&g_phase, g_pp.phase);
     apply_tailnet_locked();
+    /* Written and flushed now: the system has not been told yet, and a console that never comes back
+     * leaves this line behind. From here on nothing goes to the drive. */
     log_transition_locked("standby requested by this helper", 0, 0);
+    apply_writes_locked();
     pthread_mutex_unlock(&g_mu);
 }
 
 void power_phase_note_off(void) {
     atomic_store(&g_asked_s, (long long)mono_s() + 1);
     pthread_mutex_lock(&g_mu);
+    /* Memory does not survive a power-off: whatever is held goes out first, then this line. */
+    release_writes_locked();
     pp_on_power_request(&g_pp, PP_WHY_OFF, mono_s());
     atomic_store(&g_phase, g_pp.phase);
     apply_tailnet_locked();
     log_transition_locked("restart or power-off requested by this helper", 0, 0);
+    apply_writes_locked();
     pthread_mutex_unlock(&g_mu);
 }
 
-/* Every PP_ALIVE_S of monotonic time. Not under g_mu: snapshot() never blocks, pp_log has its own write. */
+/* Every PP_ALIVE_S of monotonic time. Caller holds g_mu. */
 #define PP_ALIVE_S 300
 static int64_t g_alive_last_s;
 
@@ -233,6 +310,7 @@ static void alive_line(int64_t now) {
     pp_log(1, "still running: mono=%llds | %s", (long long)now, snap);
 }
 
+static int gap_quiet(void);
 static int64_t g_wall_owes_s; /* under g_mu: how far the wall clock was behind at the last wake (pp_wall_catches_up) */
 
 int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
@@ -268,6 +346,7 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     }
     int changed = pp_on_probe(&g_pp, ok, err, now) | tn_changed;
     atomic_store(&g_phase, g_pp.phase);
+    apply_writes_locked();
     /* Pause first: a slow fsync below must not delay taking the tailnet's sockets down. */
     apply_tailnet_locked();
     if (tn_down)
@@ -320,9 +399,12 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
     /* #1298: a regular "still running" line, with the time, in power.log too (fsync'd, survives a
      * restart of the PS5). A helper that stops mid-upload then shows when it last ran, and which
      * locks it held. Only while the console is up: rest and wake have their own lines. */
-    if (phase == PP_NORMAL) alive_line(now);
-
-    log_size_guard(phase != PP_NORMAL);
+    pthread_mutex_lock(&g_mu); /* a rest asked for meanwhile, or one that began inside this poll: neither */
+    if (phase == PP_NORMAL && !atomic_load(&g_no_writes) && !gap_quiet()) {
+        alive_line(now);
+        log_size_guard();
+    }
+    pthread_mutex_unlock(&g_mu);
     return phase;
 }
 
@@ -343,6 +425,7 @@ void power_phase_assume_wake(int on) {
     if (on) pp_assume_wake(&g_pp, mono_s());
     else pp_init(&g_pp);
     atomic_store(&g_phase, g_pp.phase);
+    apply_writes_locked();
     log_transition_locked(on ? "started beside a helper that is alive but deaf: taken for a wake from rest"
                              : "settle time dropped: no wake watchdog", 0, 0);
     pthread_mutex_unlock(&g_mu);
@@ -359,6 +442,13 @@ static int gap_quiet(void) {
     long long now = (long long)mono.tv_sec, none = 0;
     if (atomic_compare_exchange_strong(&g_gap_seen_s, &none, now)) none = now;
     return pp_gap_holds(re, me, (int64_t)(now - none));
+}
+
+void power_phase_look(void) {
+    if (atomic_load(&g_no_writes) || !gap_quiet()) return;
+    pthread_mutex_lock(&g_mu);
+    if (gap_quiet()) hold_writes_locked(); /* the poll may have run while this waited */
+    pthread_mutex_unlock(&g_mu);
 }
 
 int power_phase_quiet(void) { return atomic_load(&g_phase) != PP_NORMAL || gap_quiet(); }

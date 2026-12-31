@@ -46,6 +46,7 @@
 #include "app_info.h"
 
 #include "play_pick.h"
+#include "power_phase.h"
 #include "proc_identity.h"
 typedef struct {
     char     title_id[TITLE_ID_LEN];
@@ -178,10 +179,12 @@ static void load_state(void) {
 
 /* Whether the watcher should save now: a change a restart must find within a minute, a running
  * game's time every few minutes (a crash loses at most that much play), and nothing else. The
- * shutdown flush saves whatever is left. A clock moved back counts as due. */
+ * shutdown flush saves whatever is left. A clock moved back counts as due. Nothing is due while the
+ * console goes to rest or wakes (power_phase_quiet, #1454): it is saved on the first settled poll. */
 #define ACTIVITY_SAVE_CHANGE_SEC 60
 #define ACTIVITY_SAVE_PLAY_SEC 180
-static int activity_save_due(int dirty, int play_dirty, int64_t since_save) {
+static int activity_save_due(int dirty, int play_dirty, int64_t since_save, int quiet) {
+    if (quiet) return 0;
     if (since_save < 0) return dirty || play_dirty;
     return (dirty && since_save > ACTIVITY_SAVE_CHANGE_SEC) ||
            (play_dirty && since_save > ACTIVITY_SAVE_PLAY_SEC);
@@ -471,7 +474,7 @@ static void *watcher_thread(void *arg) {
 
         time_t now = time(NULL);
         pthread_mutex_lock(&g_lock);
-        if (activity_save_due(g_dirty, g_play_dirty, (int64_t)(now - g_last_save))) {
+        if (activity_save_due(g_dirty, g_play_dirty, (int64_t)(now - g_last_save), power_phase_quiet())) {
             save_state();
             g_dirty = 0;
             g_play_dirty = 0;

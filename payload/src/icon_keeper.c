@@ -151,14 +151,15 @@ static void *icon_keeper_thread(void *arg) {
     static const char *ptrs[KEEPER_MAX];
     (void)arg;
     proc_name_set_self("ps5upload-icons");
+    while (power_phase_quiet()) sleep(KEEPER_POLL_S); /* it writes the list (#1454) */
     keeper_seed_once();
     time_t seen = 0;
     for (;;) {
-        time_t m = appdb_mtime();
+        time_t m = power_phase_quiet() ? 0 : appdb_mtime(); /* not even a look then */
         /* Not into the system's app.db while the console goes to rest or settles after a wake
          * (power_phase.h): the system rewrites it then. `seen` stays, so the change is answered
          * on the first settled poll. */
-        if (m != 0 && m != seen && !power_phase_quiet()) {
+        if (m != 0 && m != seen) {
             /* Held across the write: an icon_keeper_note(id, 0) (the tile turned on again, which
              * then shows its icon) waits for it, so a pass that loaded the old list cannot hide
              * the icon again right after it was shown. */
