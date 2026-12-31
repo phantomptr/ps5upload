@@ -1344,6 +1344,17 @@
           "user_id": {
             "minimum": 0,
             "type": "integer"
+          },
+          "while_running": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhileRunning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the save's game is running: `now` (left out: this) copies it at once, `later` backs it\nup once the game is closed, `ask` does nothing and says so."
           }
         },
         "required": [
@@ -18587,6 +18598,17 @@
           },
           "title_id": {
             "type": "string"
+          },
+          "while_running": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhileRunning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the game is running: `now` (left out: this) copies its saves at once, `later` backs\nthem up once it is closed, `ask` does nothing and says so."
           }
         },
         "required": [
@@ -21402,6 +21424,15 @@
           "zone"
         ],
         "type": "object"
+      },
+      "WhileRunning": {
+        "description": "What a backup asked for does when the save's game (or emulator) is running (#1448).",
+        "enum": [
+          "ask",
+          "later",
+          "now"
+        ],
+        "type": "string"
       },
       "WhoBody": {
         "properties": {
@@ -65664,7 +65695,7 @@
     },
     "/api/save-backup/latest": {
       "get": {
-        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,\nuser_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save\nData's \"Backed up …\" line), and what each open Back up now still does (`now_busy`).",
+        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,\nuser_id, step, drive}], waiting: [{addr, title_id, user_id}]}`: the newest backup of each game\nand user in the backup folder (Save Data's \"Backed up …\" line), what each open Back up now still\ndoes (`now_busy`), and the saves that are backed up once their game is closed.",
         "responses": {
           "200": {
             "content": {
@@ -65675,7 +65706,11 @@
                       "items": {},
                       "type": "array"
                     },
-                    "latest": {}
+                    "latest": {},
+                    "waiting": {
+                      "items": {},
+                      "type": "array"
+                    }
                   },
                   "type": "object"
                 }
@@ -65998,7 +66033,7 @@
     },
     "/api/save-backup/now": {
       "post": {
-        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.\n`{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or\nthe save needs none.",
+        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id, while_running?}`: one user's save of a\ngame, now. `{ok, file, openable: {made, why?}, backed_up, running, queued}`; `openable` is null\nwhen those copies are switched off, or the save needs none. `running` is the save's game when it\nwas running. Only with `while_running` `later` or `ask` is no backup made then: `backed_up` is\nfalse, `file` is empty, and `queued` says whether it is made once the game is closed.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -66015,11 +66050,14 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "backed_up": {},
                     "file": {},
                     "ok": {
                       "type": "boolean"
                     },
-                    "openable": {}
+                    "openable": {},
+                    "queued": {},
+                    "running": {}
                   },
                   "type": "object"
                 }
@@ -67138,7 +67176,7 @@
     },
     "/api/save-backup/snapshot": {
       "post": {
-        "description": "`POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.",
+        "description": "`POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.\n`backed_up`, `running` and `queued` as `POST /api/save-backup/now` answers them.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -67155,10 +67193,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "backed_up": {},
                     "files": {},
                     "ok": {
                       "type": "boolean"
-                    }
+                    },
+                    "queued": {},
+                    "running": {}
                   },
                   "type": "object"
                 }

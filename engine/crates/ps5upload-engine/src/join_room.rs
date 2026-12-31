@@ -786,6 +786,16 @@ pub(crate) fn blocked_always_list() -> Vec<Block> {
     with_blocked(|v| v.clone())
 }
 
+/// The room's blocks and this computer's as one list: somebody blocked on this computer is in both,
+/// and is shown once, as the one that stays.
+pub(crate) fn blocks_shown(room: &[Block], always: &[Block]) -> Vec<Block> {
+    room.iter()
+        .filter(|b| b.tag_sha256.is_none() || always.iter().all(|a| a.tag_sha256 != b.tag_sha256))
+        .chain(always)
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 pub(crate) fn test_clear_blocks() {
     *BLOCKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
@@ -2726,6 +2736,32 @@ mod tests {
         assert!(b.matches(&w(None, None, Some("cid1"))));
         assert!(!b.matches(&w(Some("h2"), Some("203.0.113.6"), Some("cid2"))));
         assert!(tag_is(&b, "abcd"));
+    }
+
+    #[test]
+    fn somebody_blocked_on_this_computer_is_shown_once() {
+        let b = |h: Option<&str>, name: &str, always| Block {
+            tag_sha256: h.map(str::to_string),
+            tag: None,
+            addr: None,
+            cid: None,
+            name: name.into(),
+            at_unix: 0,
+            always,
+        };
+        // A block "always" goes into both lists. Two people without a tag stay two.
+        let room = [
+            b(Some("h1"), "Lee", true),
+            b(None, "Kim", false),
+            b(None, "Ana", false),
+            b(Some("h2"), "Sam", false),
+        ];
+        let kept = [b(Some("h1"), "Lee", true), b(Some("h3"), "Max", true)];
+        let names: Vec<_> = blocks_shown(&room, &kept)
+            .into_iter()
+            .map(|b| b.name)
+            .collect();
+        assert_eq!(names, ["Kim", "Ana", "Sam", "Lee", "Max"]);
     }
 
     #[test]

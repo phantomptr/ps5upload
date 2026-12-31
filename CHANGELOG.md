@@ -10,6 +10,8 @@ What's new in ps5upload, written for humans.
 
 - **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
 - **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+- **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
+- **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
 ### Play
 
@@ -21,14 +23,20 @@ What's new in ps5upload, written for humans.
 
 ### Saves
 
+- **"Back up now" asks first when that game is running (For #1448).** The game may be saving at that moment. Let PS5Upload back up the save when the game is closed, or copy it right away. When you back up every save, the other games go now, the running game's save follows after it is closed, and the result says so. In Minion you can close the game first or back up anyway. Automatic backups already left a running game alone. Not tried on a real PS5.
 - **A backup to a WebDAV server goes on when the server drops the connection.** It ended as "the backup stopped on an internal error". No save was lost, but you had to press Continue yourself.
+- **"Back up now" of one save to a network share tries again when the connection drops,** as backups of every save already did: up to three times, on every kind of server. A refused password or a full disk is said at once instead of being tried again.
 - **Restore from a USB backup says when a backup was cut short.** Pick one with no save in it and it is marked, instead of failing halfway through the restore.
 - **Minion shows each game's title ID in Saves,** under its name, also for games that have backups.
 
 ### Smaller fixes
 
+- **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
+- **Play Rooms: somebody you block on this computer is listed once,** not twice.
+- **The names on the Thanks page are in alphabetical order.**
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
 - **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
+- **The web page starts even when your network changes while it loads,** for example from Wi-Fi to mobile data. It stayed on "cannot start in this web view". If the connection is really gone, the page says that now.
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
@@ -36,6 +44,7 @@ What's new in ps5upload, written for humans.
 
 ### For scripts and AI agents
 
+- **Backing up a save says when its game is running (For #1448).** `POST /api/save-backup/now` still copies at once, and its answer now names the game in `running`. Send `"while_running": "later"` to have the backup made after the game is closed (`queued`, with `backed_up` false until then), or `"ask"` to only be told. The MCP tool `saves_backup_now` sends `later` unless told otherwise.
 - **Changing one collection setting through the API no longer empties the list of folders.** What you leave out stays as it is. The same for the payloads that Payload Manager keeps and those it loads at boot.
 
 ## 14.0.21

@@ -5,7 +5,7 @@ import { t } from "../strings";
 import { Thanks } from "./Thanks";
 
 describe("Thanks & Support on the console", () => {
-  it("lists every supporter from the one list, most first, and counts the anonymous", () => {
+  it("lists every supporter from the one list, in its order, and counts the anonymous", () => {
     const html = renderToStaticMarkup(<Thanks />);
     const list = supporters as { names: string[]; anonymous: number };
     expect(list.names.length).toBeGreaterThan(0);

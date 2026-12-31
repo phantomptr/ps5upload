@@ -8,7 +8,7 @@ import { encodeQr, qrPath } from "../ui/qr";
 
 /**
  * Thanks & Support on the console (the integration design (e)): the same names as PS5Upload's
- * Thanks page (client/src/data/supporters.json, names only, most first, anonymous gifts only
+ * Thanks page (client/src/data/supporters.json, names only, A to Z, anonymous gifts only
  * counted) and the same ways to support (supportLinks.ts, donate.ts). Everything is in the page
  * when it is built, so it works with no network; the codes are drawn here (ui/qr.ts) for a phone
  * to scan: the TV's browser never leaves Minion to open a link.

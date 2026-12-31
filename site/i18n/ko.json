@@ -569,6 +569,7 @@
   "thanks.copy": "복사",
   "thanks.count_anonymous": "+익명 {n}명",
   "thanks.count_named": "후원자 {n}명",
+  "thanks.family": "후원은 앱 하나가 아니라 PhantomPtr의 모든 프로젝트에 도움이 됩니다. 그래서 모든 프로젝트가 같은 분들께 감사를 전합니다.",
   "thanks.crypto_sub": "제 하드웨어 지갑으로 바로",
   "thanks.crypto_title": "암호화폐",
   "thanks.intro": "PS5Upload는 무료이고, 아래 분들 덕분에 계속 좋아지고 있습니다. 커피 한 잔이 테스트 장비와 밤샘, 다음 릴리스를 만듭니다. 모두 감사합니다.",

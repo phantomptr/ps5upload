@@ -313,6 +313,13 @@ describe("Saves section", () => {
     expect(h).toMatch(/data-action="save-restore" disabled/);
   });
 
+  it("asks before it backs up a running game's save (#1448), and not in red", () => {
+    const h = html({ open: "PPSA04609", ask: { kind: "backup" } });
+    expect(h).toContain(t("cw_saves_running_backup", { name: "Hogwarts Legacy" }));
+    expect(h).toContain(t("cw_saves_backup_anyway"));
+    expect(h).not.toContain(t("cw_saves_delete_title"));
+  });
+
   it("asks before closing the running game, with the Play Room warning, like Home does", () => {
     const h = html({ open: "PPSA04609", running: { titleId: "PPSA04609", appId: 7 }, ask: { kind: "close", appId: 7 } });
     expect(h).toContain(t("cw_home_confirm_close_title", { name: "Hogwarts Legacy" }));

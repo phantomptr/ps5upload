@@ -48,8 +48,10 @@ use crate::commands::pad_touchpad::{
     SensorClock, TouchEvent,
 };
 
-/// The PlayStation Portal's built-in controller, on a USB bus inside it. Its reports are taken to
-/// be a DualSense's; nobody has checked, so it has a switch of its own.
+/// The PlayStation Portal's built-in controller, on a USB bus inside it. People with a Portal read
+/// a DualSense's own number (0x0ce6) from it on firmware 7.3.0 and Android 15 (#1435), and `PadUsb`
+/// takes that too; this one is kept for a Portal that names itself so. Not tried by us, so it has
+/// a switch of its own.
 pub const PORTAL_PID: u16 = 0x0e45;
 
 /// The controller's place in the page's list (the app's forwarded controllers count from 0).

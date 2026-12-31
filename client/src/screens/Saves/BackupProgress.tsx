@@ -29,6 +29,7 @@ import { useTr } from "../../state/lang";
 import { saveBackupChanged } from "../../state/saveBackupRuns";
 import { useSaveGameName } from "./gameNames";
 import { userHex } from "./saveUsers";
+import { RunWaits } from "./whileRunning";
 
 type Tr = ReturnType<typeof useTr>;
 type Owners = ReadonlyArray<{ id: number; name: string | null }>;
@@ -205,46 +206,50 @@ export function BackupRunBar({
   if (!runs.supported) return null;
   const note = running ? null : stoppedNote(runs.view);
   const hasRun = !!runs.view?.run;
+  const waiting = running ? undefined : runs.view?.run?.waiting;
   return (
-    <div
-      className="mt-2 flex flex-wrap items-center gap-2 text-xs"
-      data-testid={testId}
-    >
-      {note && (
-        <p
-          className="min-w-0 flex-1 basis-[14rem] text-[var(--color-warn)]"
-          data-testid={`${testId}-stopped`}
-        >
-          {stoppedText(note, tr)}
-        </p>
-      )}
-      {note?.canContinue && (
-        <Button
-          variant="secondary"
-          size="sm"
-          leftIcon={<Play size={12} />}
-          onClick={() => void runs.again().then(() => onStarted?.())}
-          data-testid={`${testId}-continue`}
-        >
-          {tr("backup_progress_continue", undefined, "Continue backup")}
-        </Button>
-      )}
-      {(hasRun || running) && (
-        <Button
-          variant="ghost"
-          size="sm"
-          leftIcon={<Activity size={12} />}
-          onClick={onOpen}
-          data-testid={`${testId}-open`}
-          aria-label={
-            tr("backup_progress_open", undefined, "Backup progress") +
-            ` (${which})`
-          }
-        >
-          {tr("backup_progress_open", undefined, "Backup progress")}
-        </Button>
-      )}
-    </div>
+    <>
+      <RunWaits waiting={waiting} />
+      <div
+        className="mt-2 flex flex-wrap items-center gap-2 text-xs"
+        data-testid={testId}
+      >
+        {note && (
+          <p
+            className="min-w-0 flex-1 basis-[14rem] text-[var(--color-warn)]"
+            data-testid={`${testId}-stopped`}
+          >
+            {stoppedText(note, tr)}
+          </p>
+        )}
+        {note?.canContinue && (
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<Play size={12} />}
+            onClick={() => void runs.again().then(() => onStarted?.())}
+            data-testid={`${testId}-continue`}
+          >
+            {tr("backup_progress_continue", undefined, "Continue backup")}
+          </Button>
+        )}
+        {(hasRun || running) && (
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<Activity size={12} />}
+            onClick={onOpen}
+            data-testid={`${testId}-open`}
+            aria-label={
+              tr("backup_progress_open", undefined, "Backup progress") +
+              ` (${which})`
+            }
+          >
+            {tr("backup_progress_open", undefined, "Backup progress")}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -536,6 +541,7 @@ export function BackupProgressModal({
                 )}
               </p>
             ))}
+            <RunWaits waiting={run.waiting} />
             <div className="mt-3">
               <SegmentedControl
                 value={filter}
