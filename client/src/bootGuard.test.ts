@@ -123,6 +123,27 @@ describe("boot guard (#352)", () => {
     expect(h.notice()).toBeUndefined();
   });
 
+  it("says that the page did not arrive, and loads it again on request, when it comes from a server", () => {
+    const words = (n?: Node_): string => (n ? n.text + n.children.map(words).join(" ") : "");
+    const gone = { reason: new TypeError("Failed to fetch dynamically imported module: http://nas/assets/app.js") };
+    let reloads = 0;
+    const at = (protocol: string, hostname: string) => harness({ location: { protocol, hostname, reload: () => reloads++ } });
+    const web = at("http:", "192.168.1.20");
+    web.listeners.unhandledrejection[0](gone);
+    expect(words(web.notice())).toContain("could not be loaded");
+    expect(words(web.notice())).not.toContain("too old");
+    const button = web.notice()!.children.find((c) => c.tagName === "BUTTON") as unknown as { onclick: () => void };
+    button.onclick();
+    expect(reloads).toBe(1);
+    // The app has its files with it: nothing about a connection there.
+    for (const app of [at("tauri:", "localhost"), at("http:", "tauri.localhost")]) {
+      app.listeners.unhandledrejection[0](gone);
+      expect(app.notice()).toBeUndefined();
+      app.timers[0]();
+      expect(words(app.notice())).toContain("too old");
+    }
+  });
+
   it("shows the notice when a script fails to load", () => {
     const h = harness();
     h.listeners.error[0]({ target: { tagName: "SCRIPT" } });
