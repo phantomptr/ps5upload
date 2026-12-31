@@ -956,7 +956,10 @@ mod tests {
         let e = ensure_with(&ip, port, Some(b"elf"), false, Duration::from_secs(20));
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(started.elapsed() < Duration::from_secs(10), "it waited");
-        assert_eq!((e.listening, e.sent, e.reason), (false, false, Some(NOT_ALLOWED)));
+        assert_eq!(
+            (e.listening, e.sent, e.reason),
+            (false, false, Some(NOT_ALLOWED))
+        );
         assert_eq!(e.error.as_deref(), Some(NOT_ALLOWED_TEXT));
         assert!(reqs.lock().unwrap().iter().all(|r| !r.contains("stop")));
     }

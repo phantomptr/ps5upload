@@ -5430,7 +5430,8 @@
           "part_missing",
           "parts_on_console",
           "no_package",
-          "not_a_package"
+          "not_a_package",
+          "device_not_allowed"
         ],
         "type": "string"
       },
@@ -54161,7 +54162,15 @@
                 "schema": {
                   "properties": {
                     "bound": {},
-                    "new_pad": {},
+                    "new_pad": {
+                      "additionalProperties": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "type": "object"
+                    },
                     "ok": {
                       "type": "boolean"
                     },
