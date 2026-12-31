@@ -282,16 +282,22 @@ export function SavesView(p: SavesViewProps) {
   else
     body = (
       <ul className="cw-games cw-libgrid" aria-label={t("cw_saves_title")}>
-        {p.saves.map((s) => (
-          <li key={s.titleId} className="cw-gcard-item">
-            <button type="button" className="cw-focusable cw-gcard cw-libcard" data-save-key={`${p.user}/${s.titleId}`} onClick={() => p.onOpen(s.titleId)}>
-              <Cover titleId={s.titleId} fallback={p.icons.get(s.titleId)} />
-              {p.order.pins.includes(s.titleId) ? <Pin className="cw-saves-pin" role="img" aria-label={t("cw_files_pinned_on")} /> : null}
-              <span className="cw-libcard-name">{p.names.get(s.titleId) || s.titleId}</span>
-              <span className="cw-libcard-meta cw-dim">{backupsText(p.backups.get(s.titleId)) || s.titleId}</span>
-            </button>
-          </li>
-        ))}
+        {p.saves.map((s) => {
+          const name = p.names.get(s.titleId);
+          return (
+            <li key={s.titleId} className="cw-gcard-item">
+              <button type="button" className="cw-focusable cw-gcard cw-libcard" data-save-key={`${p.user}/${s.titleId}`} onClick={() => p.onOpen(s.titleId)}>
+                <Cover titleId={s.titleId} fallback={p.icons.get(s.titleId)} />
+                {p.order.pins.includes(s.titleId) ? <Pin className="cw-saves-pin" role="img" aria-label={t("cw_files_pinned_on")} /> : null}
+                <span className="cw-libcard-name">{name || s.titleId}</span>
+                {/* A game with no name has its ID there already. */}
+                {name ? <span className="cw-libcard-meta cw-dim">{s.titleId}</span> : null}
+                {/* Its line is there before the backups are read, so the cards don't jump. */}
+                <span className="cw-libcard-meta cw-dim">{backupsText(p.backups.get(s.titleId)) || "\u00a0"}</span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
     );
   return (

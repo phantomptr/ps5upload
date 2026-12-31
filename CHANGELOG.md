@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Saves
+
+- **Minion shows each game's title ID in Saves,** under its name, also for games that have backups.
+
 ### Smaller fixes
 
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
