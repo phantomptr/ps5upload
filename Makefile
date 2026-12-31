@@ -1888,9 +1888,17 @@ test-payload: payload check-elfldr
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-power-phase-selftest
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -pthread -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-power-phase-live-selftest \
-		$(PAYLOAD_DIR)/tests/power_phase_live_selftest.c $(PAYLOAD_DIR)/src/power_phase.c
+		-DPOWER_LOG_PATH='"$(SELFTEST_DIR)/ps5upload-power-phase-live.log"' \
+		$(PAYLOAD_DIR)/tests/power_phase_live_selftest.c $(PAYLOAD_DIR)/src/power_phase.c \
+		$(PAYLOAD_DIR)/src/rest_log.c $(PAYLOAD_DIR)/src/ava1_ends.c
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-power-phase-live-selftest
-	@echo "✓ going to rest and the minute after a wake: no fan or kernel work, tailnet without sockets until the network is back"
+	@echo "✓ going to rest and the minute after a wake: no fan or kernel work, tailnet without sockets until the network is back; nothing written to the drive by the helper itself (#1454)"
+	@echo "Running rest log self-test (host build, ASan + UBSan, #1454)..."
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -pthread \
+		-I$(PAYLOAD_DIR)/include -o $(SELFTEST_DIR)/ps5upload-rest-log-selftest \
+		$(PAYLOAD_DIR)/tests/rest_log_selftest.c $(PAYLOAD_DIR)/src/rest_log.c
+	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-rest-log-selftest
+	@echo "✓ around a rest the log goes to memory: the file gets nothing, no writer waits, and every line is there afterwards, in order"
 	@echo "Running USB Ethernet adapter self-tests (host build, ASan + UBSan)..."
 	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-usbnet-selftest $(PAYLOAD_DIR)/tests/usbnet_selftest.c $(PAYLOAD_DIR)/src/usbnet_util.c \

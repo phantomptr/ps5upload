@@ -21,7 +21,8 @@
  *
  * What it is for: anything that is not needed to answer the user and that touches hardware or the
  * kernel (the fan re-apply, the wake watchdog's ucred look and re-elevation) waits while the phase
- * is not NORMAL, and the tailnet node stays paused (no sockets) while the network is not usable.
+ * is not NORMAL, and the tailnet node stays paused (no sockets) while the network is not usable. The
+ * helper's own writes to the internal drive wait too, its log first of all (rest_log.h, #1454).
  * Nothing here ever does a kernel or hardware call by itself.
  *
  * Why no system suspend notification: the SDK's stubs export sceSystemServiceEnableSuspendNotification
@@ -352,8 +353,20 @@ void power_phase_note_clocks(int64_t real_s, int64_t mono_s);
 /* on = 1, once at start-up: hold background work for the settle minute (pp_assume_wake). on = 0: take
  * that back, when no wake watchdog runs to end it. */
 void power_phase_assume_wake(int on);
-/* 1 while fan and kernel work should wait: any phase but NORMAL, or the clocks since the last poll
- * say the console rested and that poll has not run yet (pp_gap_holds). Never waits, any thread. */
+/* A look at the clocks alone, between two polls: when they say the console rested, nothing more is
+ * written to the drive from now on, and the poll decides the rest (#1454). For a rest that came with no
+ * sign first; after one that did, the hold has lasted all through it. Cheap; any thread. */
+void power_phase_look(void);
+/* A connection just ended by itself. Going to rest from the PS5's own menu, that is the first sign, up
+ * to a poll before the probe's: when the probe fails too, nothing is written from now on, and the next
+ * poll decides whether it was a rest. Never waits for a lock; any thread. */
+void power_phase_connection_lost(void);
+/* The process is about to exit (or no wake watchdog runs): the lines kept in memory are written, and
+ * nothing is held from here on. A file write, so on an exit after its watchdog is armed. */
+void power_phase_exiting(void);
+/* 1 while fan and kernel work, and writes to the drive nobody asked for (#1454), should wait: any phase
+ * but NORMAL, or the clocks since the last poll say the console rested and that poll has not run yet
+ * (pp_gap_holds). Never waits, any thread. */
 int power_phase_quiet(void);
 /* Current phase (PP_*), lock-free. */
 int power_phase_current(void);

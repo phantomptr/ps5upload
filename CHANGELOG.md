@@ -40,6 +40,7 @@ What's new in ps5upload, written for humans.
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
+- **The helper no longer writes to the PS5's drive by itself while the console goes to rest or wakes (For #1454).** One person measured that the PS5 sometimes did not wake with the helper loaded. We haven't proven that these writes were the cause. Not tried on a real PS5.
 - **A bug report about a game that can't be removed (#1368) now says what the PS5 has on record of it.** Not tried on a real PS5.
 
 ### For scripts and AI agents
