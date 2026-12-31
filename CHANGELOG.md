@@ -24,7 +24,7 @@ What's new in ps5upload, written for humans.
 
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
 - **A code for playing on another device works once your computer is online again.** Made without a network it never worked, and the app didn't say why. The same for Play Rooms.
-- **The web page starts even when your network changes while it loads,** for example from Wi-Fi to mobile data. It stayed on "cannot start in this web view".
+- **The web page starts even when your network changes while it loads,** for example from Wi-Fi to mobile data. It stayed on "cannot start in this web view". If the connection is really gone, the page says that now.
 - **Resuming a link download costs less.** It fetched up to 64 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
