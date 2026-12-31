@@ -1980,16 +1980,20 @@ fn wont_open(e: &str) -> bool {
     e.contains("save_mount_failed") || e.contains("save_key_unseal_failed")
 }
 
-/// `why`, and what `e` says besides the helper's own answer (`payload rejected …: {…}`), which is
-/// for the log: what became of the saves there.
-fn with_rest(why: String, e: &str) -> String {
-    let rest = match e.split_once("payload rejected ") {
+/// `e` without the helper's own answer in it (`: payload rejected …: {…}`), which is for the log.
+fn for_person(e: &str) -> String {
+    match e.split_once("payload rejected ") {
         Some((before, answer)) => {
             let after = answer.rfind('}').map_or("", |end| &answer[end + 1..]);
-            format!("{before}{after}")
+            format!("{}{after}", before.trim_end_matches([' ', ':']))
         }
         None => e.to_string(),
-    };
+    }
+}
+
+/// `why`, and what `e` says besides the helper's own answer: what became of the saves there.
+fn with_rest(why: String, e: &str) -> String {
+    let rest = for_person(e);
     let rest = rest.trim_matches(|c: char| c.is_whitespace() || ":;,.(".contains(c));
     if rest.is_empty() {
         format!("{why}.")
@@ -2204,7 +2208,7 @@ fn try_backup(
                 // Only the PS5 refusing the image is "this PS5 can't open it".
                 if wont_open(&e) {
                     why = TryEnd::WontOpen;
-                    format!("{} ({})", b.firmwares.cannot_open(), part_label(i))
+                    format!("{} ({}: {e})", b.firmwares.cannot_open(), part_label(i))
                 } else {
                     format!("the backup could not be read on this PS5: {e}")
                 }
@@ -2249,7 +2253,10 @@ fn try_backup(
         ),
     }
     tried.map_err(|e: String| TryFailed {
-        msg: format!("{e}. The saves on this PS5 were not touched."),
+        msg: format!(
+            "{}. The saves on this PS5 were not touched.",
+            for_person(&e)
+        ),
         why,
     })
 }
@@ -5119,6 +5126,10 @@ mod tests {
                 &format!("{raw}. The saves on this PS5 were not touched.")
             ),
             "this PS5 can't open the backup. The saves on this PS5 were not touched."
+        );
+        assert_eq!(
+            for_person(&format!("this PS5 can't open the backup (sdimg_a: {raw})")),
+            "this PS5 can't open the backup (sdimg_a)"
         );
         assert_eq!(
             with_rest(why(), "save_mount_failed"),
