@@ -4468,8 +4468,9 @@ with As it comes. What you had set before stays as it was. While you play, turn 
 of the line is what the PS5 sent. In HDR the picture stays as it comes.
 
 The PS5 sends at most 1080p at 60 pictures a second. In fast games more data helps the picture more than
-any of this: see **Bitrate** in the same place. Use a network cable for the PS5 and the computer, and go
-back to **Auto** if it stutters.
+any of this: **Bitrate**, in the same place, goes from Auto (15 Mbps) up to 100. Use a network cable for the
+PS5 and the computer, and go back to **Auto** if it stutters. A PS5 Pro accepted 30 and 50; 75 and 100 are
+not tried on a real PS5 yet. If the PS5 refuses, the stream starts again at Auto by itself.
 
 **Q: Can I sharpen the Play picture or crop an ultrawide game?**
 Play › Settings › **Picture** › **Set it up yourself**: how the picture is enlarged and sharpened,

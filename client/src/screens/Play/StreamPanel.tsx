@@ -241,7 +241,8 @@ export function streamErrorHelp(tr: Tr, e: StreamError, linux = isLinuxDesktop()
 export function statsLineValues(stats: StreamStats) {
   return {
     fps: stats.fps,
-    mbps: stats.mbps.toFixed(1),
+    // What arrives, beside what the PS5's encoder aims for at most: a still picture needs far less.
+    mbps: stats.ps5Mbps ? `${stats.mbps.toFixed(1)} / ${stats.ps5Mbps.toFixed(1)}` : stats.mbps.toFixed(1),
     ms: stats.decodeMs === null ? "?" : stats.decodeMs.toFixed(1),
     codec: stats.codec.startsWith("hev") || stats.codec.startsWith("hvc") ? (stats.hdr ? "HEVC HDR" : "HEVC") : "H.264",
     loss: stats.lossPct.toFixed(2),

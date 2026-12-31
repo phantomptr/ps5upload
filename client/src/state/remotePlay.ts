@@ -228,19 +228,27 @@ function dropOldPortalPad(): void {
 }
 
 /** The bitrates Settings › Picture offers (kbit/s; 0 = Auto), highest first. The engine takes
- *  2000..=50000 (rp_stream_api.rs MAX_BITRATE_KBPS). */
-export const RP_BITRATES: readonly number[] = [0, 50000, 40000, 30000, 20000, 15000, 12000, 10000, 8000, 6000, 4500, 3000];
+ *  2000..=100000 (rp_stream_api.rs MAX_BITRATE_KBPS). A PS5 Pro (13.60) took 30000 and 50000; 75000 and
+ *  100000 were not tried on one yet. */
+export const RP_BITRATES: readonly number[] = [0, 100000, 75000, 50000, 40000, 30000, 20000, 15000, 12000, 10000, 8000, 6000, 4500, 3000];
 
 /** The most Auto asks for (1080p); above it a session is one the PS5 may never have been asked
  *  for by its own app. */
 export const AUTO_MAX_KBPS = 15000;
 
-/** A session asked above Auto ended before its first picture with an error that can be the PS5
- *  not taking that bitrate (the video side would not start, or the console just ended it): worth
- *  one more try at Auto. Errors that say what else went wrong (busy, asleep, keys, …) are not. */
-export function refusedAtBitrate(code: string, askedKbps: number, played: boolean): boolean {
+/** The highest bitrate a real PS5 is known to have taken. */
+const PROVEN_KBPS = 50000;
+/** A stream above that which ends so soon after its first picture ended because of it, most likely:
+ *  an encoder that is asked for too much starts, then stops. */
+const STOPPED_SOON_MS = 15_000;
+
+/** A session asked above Auto ended before its first picture (`playedMs` null), or above what is
+ *  proven soon after it, with an error that can be the PS5 not taking that bitrate (the video side
+ *  would not start, or the console just ended it): worth one more try at Auto. Errors that say what
+ *  else went wrong (busy, asleep, keys, …) are not. */
+export function refusedAtBitrate(code: string, askedKbps: number, playedMs: number | null): boolean {
   return (
-    !played &&
+    (playedMs === null || (askedKbps > PROVEN_KBPS && playedMs < STOPPED_SOON_MS)) &&
     askedKbps > AUTO_MAX_KBPS &&
     ["video_refused", "console_ended", "lost", "other"].includes(code)
   );
@@ -588,7 +596,9 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     const pictureHere = opts?.attach ? undefined : (quality?.pictureHere ?? prefs.pictureHere);
     // A page joining a running session asks for nothing: the session has its bitrate.
     const askedKbps = opts?.attach ? 0 : (quality?.bitrateKbps ?? prefs.bitrateKbps) || 0;
-    let played = false;
+    // When the first picture came.
+    let playedAt: number | null = null;
+    let fellBack = false;
     // A DualSense that shows up after a start without DualSense mode: the console was told the
     // controller is a plain one when the session began and cannot be told otherwise now. Its
     // rumble goes to it from now on (`padRumble`); the player is told, once, that its trigger
@@ -695,7 +705,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
         : undefined,
       onPhase: (p) => {
         if (get().stream !== stream) return;
-        if (p === "playing") played = true;
+        if (p === "playing") playedAt ??= Date.now();
         set({ phase: p });
         if (p === "ended") {
           seenEnded = true;
@@ -710,9 +720,11 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       onStats: (st) => get().stream === stream && set({ stats: st }),
       onError: (e) => {
         if (get().stream !== stream) return;
-        if (refusedAtBitrate(e.code, askedKbps, played)) {
+        // Someone who took this PS5 user on a controller ended it: that says nothing about the rate.
+        const taken = playedAt !== null && (!!e.guestPicked || !!e.sameUser);
+        if (!fellBack && !taken && refusedAtBitrate(e.code, askedKbps, playedAt === null ? null : Date.now() - playedAt)) {
           // Once: the next try is at Auto, which never comes back here.
-          played = true;
+          fellBack = true;
           if (get().prefs.bitrateKbps === askedKbps) get().setPrefs({ bitrateKbps: 0 });
           pushNotification(
             "warning",

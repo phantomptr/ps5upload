@@ -322,6 +322,7 @@ function mbpsLabel(mbps: number): string {
 function BitrateNote({ chosenKbps }: { chosenKbps: number }) {
   const tr = useTr();
   const ps5Mbps = useRemotePlayStore((s) => (s.stream ? (s.stats?.ps5Mbps ?? null) : null));
+  const now = useRemotePlayStore((s) => s.stats?.mbps ?? 0);
   return (
     <>
       {chosenKbps > AUTO_MAX_KBPS && (
@@ -329,13 +330,13 @@ function BitrateNote({ chosenKbps }: { chosenKbps: number }) {
           {tr(
             "rp_bitrate_high_hint",
             undefined,
-            "Higher needs a fast, wired network. The PS5 may send less than you pick.",
+            "More data makes fast games clearer. Best with a network cable. Go back to Auto if it stutters.",
           )}
         </Hint>
       )}
       {ps5Mbps != null && ps5Mbps > 0 && (
         <p className="text-xs text-[var(--color-muted)]" data-testid="rp-bitrate-now">
-          {tr("rp_bitrate_now", { mbps: mbpsLabel(ps5Mbps) }, "The PS5 is sending ~{mbps} Mbps.")}
+          {tr("rp_bitrate_now", { mbps: mbpsLabel(ps5Mbps), now: mbpsLabel(now) }, "The PS5 aims for up to {mbps} Mbps. {now} Mbps arrive right now.")}
         </p>
       )}
     </>
