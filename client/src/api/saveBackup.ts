@@ -104,8 +104,9 @@ export interface ConsoleCopyStatus {
  *  once the game is closed, `now` a copy while the save sits still. */
 export type WhileRunning = "ask" | "later" | "now";
 
-/** Of the answer to a backup asked for: with `running` (a title), no backup was made, and `queued`
- *  says it is once that is closed. An engine before 14.0.22 says neither and makes it at once. */
+/** Of the answer to a backup asked for: `running` is the save's game when it was running. After
+ *  `ask` and `later` no backup was made then, and `queued` says it is once that is closed. An
+ *  engine before 14.0.22 says neither and makes the backup at once. */
 export interface RunningAnswer {
   running?: string | null;
   queued?: boolean;

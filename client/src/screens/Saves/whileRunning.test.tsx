@@ -13,7 +13,7 @@ function engine(running: string | null) {
   const send = async (w: WhileRunning): Promise<RunningAnswer & { file: string }> => {
     asked.push(w);
     if (running && w !== "now") return { file: "", running, queued: w === "later" };
-    return { file: "a.zip", running: null, queued: false };
+    return { file: "a.zip", running, queued: false };
   };
   return { asked, send };
 }
@@ -38,6 +38,8 @@ describe("Back up now of a save whose game is running (#1448)", () => {
       });
       expect(e.asked).toEqual(["ask", picked]);
       expect(done?.file).toBe(file);
+      // Only this says "waits" to the person; anything else is a backup that was made.
+      expect(done?.queued).toBe(picked === "later");
     }
   });
 

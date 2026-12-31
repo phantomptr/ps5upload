@@ -144,7 +144,7 @@ function SwitchSaveRow({ host, save }: { host: string; save: SwitchSave }) {
         (while_running) => saveBackupApi.snapshot({ addr: hostOf(host), title_id: save.title_id, while_running }),
       );
       if (!done) return;
-      if (done.running) {
+      if (done.queued) {
         pushNotification("info", save.title_id, { body: waitsText(tr) });
         return;
       }

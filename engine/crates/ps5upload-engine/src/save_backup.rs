@@ -2284,13 +2284,18 @@ pub fn snapshot(host: &str, title_id: &str, while_running: WhileRunning) -> Resu
     if saves.is_empty() {
         return Err(format!("{title_id} has no save on this PS5 yet."));
     }
+    let apps: Vec<&str> = saves
+        .iter()
+        .flat_map(|e| crate::emulator_saves::titles_of(crate::emulator_saves::app_of(e)))
+        .collect();
+    // A snapshot asks nothing of a PS5 that can't say what runs: it is safe either way.
+    let writer = match running_of(host, &apps) {
+        Err(e) if while_running != WhileRunning::Now => return Err(e),
+        r => r.ok().flatten(),
+    };
+    let running = writer.map(str::to_string);
     if while_running != WhileRunning::Now {
-        let mut apps: Vec<&str> = saves
-            .iter()
-            .flat_map(|e| crate::emulator_saves::titles_of(crate::emulator_saves::app_of(e)))
-            .collect();
-        apps.dedup();
-        if let Some(app) = running_of(host, &apps)? {
+        if let Some(app) = writer {
             let entries: Vec<&SaveEntry> = saves.iter().collect();
             let queue = &crate::save_backup_later::add;
             if let Some(left) = left_for_later(host, &entries, app, while_running, queue)? {
@@ -2316,7 +2321,11 @@ pub fn snapshot(host: &str, title_id: &str, while_running: WhileRunning) -> Resu
         "save backup: snapshot of {title_id} on {host} ({} file(s))",
         made.len()
     );
-    Ok(Now::Made(made, None))
+    Ok(Now::Made {
+        files: made,
+        openable: None,
+        running,
+    })
 }
 
 /// Where a backup the person asks for goes.
@@ -2462,31 +2471,57 @@ pub enum WhileRunning {
 
 /// How a backup asked for went.
 pub enum Now {
-    Made(Vec<PathBuf>, Option<Openable>),
-    /// Not made: `app` is running. `queued`: it is made once that is closed.
-    Running {
-        app: String,
-        queued: bool,
+    /// `running`: the title that ran while it was copied.
+    Made {
+        files: Vec<PathBuf>,
+        openable: Option<Openable>,
+        running: Option<String>,
     },
+    /// Not made: `app` is running. `queued`: it is made once that is closed.
+    Running { app: String, queued: bool },
+}
+
+/// [`Now`] as the routes answer it.
+struct Told {
+    /// The backups' file names; none when no backup was made.
+    files: Vec<String>,
+    openable: Option<Openable>,
+    /// The title that runs and may be writing the save.
+    running: Option<String>,
+    /// No backup yet: it is made once `running` is closed.
+    queued: bool,
 }
 
 impl Now {
-    /// For the answer: the backups' file names, the openable copy, the title that runs, and whether
-    /// the backup is made once that is closed.
-    fn told(self) -> (Vec<String>, Option<Openable>, Option<String>, bool) {
+    fn told(self) -> Told {
         match self {
-            Now::Made(files, openable) => {
+            Now::Made {
+                files,
+                openable,
+                running,
+            } => {
                 let name = |p: &PathBuf| Some(p.file_name()?.to_str()?.to_string());
-                (
-                    files.iter().filter_map(name).collect(),
+                Told {
+                    files: files.iter().filter_map(name).collect(),
                     openable,
-                    None,
-                    false,
-                )
+                    running,
+                    queued: false,
+                }
             }
-            Now::Running { app, queued } => (Vec::new(), None, Some(app), queued),
+            Now::Running { app, queued } => Told {
+                files: Vec::new(),
+                openable: None,
+                running: Some(app),
+                queued,
+            },
         }
     }
+}
+
+/// What a caller that does not say `while_running` gets: a copy at once, as before it could be
+/// said. An older app takes any success for a backup that is there.
+fn asked_choice(said: Option<WhileRunning>) -> WhileRunning {
+    said.unwrap_or(WhileRunning::Now)
 }
 
 /// `app` runs and may be writing `entries`: what the person chose. `None`: copy them now.
@@ -2583,7 +2618,11 @@ pub fn back_up_now(
     if !snap {
         crate::save_backup_later::done(host, title_id, user_id);
     }
-    Ok(Now::Made(vec![made], openable))
+    Ok(Now::Made {
+        files: vec![made],
+        openable,
+        running: writer.map(str::to_string),
+    })
 }
 
 #[derive(Deserialize)]
@@ -2592,32 +2631,33 @@ pub struct BackUpNowBody {
     pub addr: String,
     pub title_id: String,
     pub user_id: u32,
-    /// When the save's game is running: `later` (left out: this) backs it up once the game is
-    /// closed, `now` copies it at once, `ask` does nothing and says so.
+    /// When the save's game is running: `now` (left out: this) copies it at once, `later` backs it
+    /// up once the game is closed, `ask` does nothing and says so.
     pub while_running: Option<WhileRunning>,
 }
 
 /// `POST /api/save-backup/now` `{addr, title_id, user_id, while_running?}`: one user's save of a
-/// game, now. `{ok, file, openable: {made, why?}, running, queued}`; `openable` is null when those
-/// copies are switched off, or the save needs none. With the save's game running and
-/// `while_running` not `now`, no backup is made yet: `running` is that title, `file` is empty, and
-/// `queued` says whether it is made once the game is closed.
+/// game, now. `{ok, file, openable: {made, why?}, backed_up, running, queued}`; `openable` is null
+/// when those copies are switched off, or the save needs none. `running` is the save's game when it
+/// was running. Only with `while_running` `later` or `ask` is no backup made then: `backed_up` is
+/// false, `file` is empty, and `queued` says whether it is made once the game is closed.
 pub async fn post_back_up_now(Json(b): Json<BackUpNowBody>) -> Response {
     let title = b.title_id.trim().to_ascii_uppercase();
     if !plain(&title) {
         return json_error(StatusCode::BAD_REQUEST, "unexpected title id");
     }
     let host = b.addr.trim().to_string();
-    let choice = b.while_running.unwrap_or(WhileRunning::Later);
+    let choice = asked_choice(b.while_running);
     match tokio::task::spawn_blocking(move || back_up_now(&host, &title, b.user_id, choice)).await {
         Ok(Ok(now)) => {
-            let (files, openable, running, queued) = now.told();
+            let t = now.told();
             Json(json!({
                 "ok": true,
-                "file": files.first().map(String::as_str).unwrap_or_default(),
-                "openable": openable,
-                "running": running,
-                "queued": queued,
+                "file": t.files.first().map(String::as_str).unwrap_or_default(),
+                "openable": t.openable,
+                "backed_up": !t.files.is_empty(),
+                "running": t.running,
+                "queued": t.queued,
             }))
             .into_response()
         }
@@ -2775,23 +2815,24 @@ pub struct SnapshotBody {
     pub while_running: Option<WhileRunning>,
 }
 
-/// `POST /api/save-backup/snapshot` — back up a game's save now, while it may be running. `running`
-/// and `queued` as `POST /api/save-backup/now` answers them.
+/// `POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.
+/// `backed_up`, `running` and `queued` as `POST /api/save-backup/now` answers them.
 pub async fn post_snapshot(Json(b): Json<SnapshotBody>) -> Response {
     let title = b.title_id.trim().to_ascii_uppercase();
     if !plain(&title) {
         return json_error(StatusCode::BAD_REQUEST, "unexpected title id");
     }
     let host = b.addr.trim().to_string();
-    let choice = b.while_running.unwrap_or(WhileRunning::Now);
+    let choice = asked_choice(b.while_running);
     match tokio::task::spawn_blocking(move || snapshot(&host, &title, choice)).await {
         Ok(Ok(now)) => {
-            let (files, _, running, queued) = now.told();
+            let t = now.told();
             Json(json!({
                 "ok": true,
-                "files": files,
-                "running": running,
-                "queued": queued,
+                "files": t.files,
+                "backed_up": !t.files.is_empty(),
+                "running": t.running,
+                "queued": t.queued,
             }))
             .into_response()
         }
@@ -4802,8 +4843,10 @@ mod tests {
         let go = |c| {
             let left = left_for_later("10.0.0.5", &[&e], "PPSA00001", c, &queue).unwrap();
             left.map(|n| n.told())
+                .map(|t| (t.files.len(), t.running, t.queued))
         };
-        let running = |queued| Some((vec![], None, Some("PPSA00001".to_string()), queued));
+        // No backup in either answer: `backed_up` is false.
+        let running = |queued| Some((0, Some("PPSA00001".to_string()), queued));
         assert!(go(WhileRunning::Now).is_none());
         assert_eq!(go(WhileRunning::Ask), running(false));
         assert!(queued.borrow().is_empty());
@@ -4813,13 +4856,26 @@ mod tests {
         // A list that can't be kept is an error, never "it is backed up later".
         let full = |_| Err("the disk is full".to_string());
         assert!(left_for_later("a", &[&e], "PPSA00001", WhileRunning::Later, &full).is_err());
-        // What an older script sends still reads, and may say it.
+        // An older app or script says nothing: copied at once, and the answer names the game.
         let body = |v| serde_json::from_value::<BackUpNowBody>(v).unwrap();
         let old = json!({ "addr": "10.0.0.5", "title_id": "PPSA00001", "user_id": 7 });
-        assert_eq!(body(old.clone()).while_running, None);
-        let mut now = old;
-        now["while_running"] = json!("now");
-        assert_eq!(body(now).while_running, Some(WhileRunning::Now));
+        assert_eq!(
+            asked_choice(body(old.clone()).while_running),
+            WhileRunning::Now
+        );
+        let snap: SnapshotBody = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(asked_choice(snap.while_running), WhileRunning::Now);
+        let t = Now::Made {
+            files: vec!["/b/a.zip".into()],
+            openable: None,
+            running: Some("PPSA00001".into()),
+        }
+        .told();
+        assert_eq!(t.files, ["a.zip"]);
+        assert_eq!((t.running.as_deref(), t.queued), (Some("PPSA00001"), false));
+        let mut later = old;
+        later["while_running"] = json!("later");
+        assert_eq!(asked_choice(body(later).while_running), WhileRunning::Later);
     }
 
     #[test]

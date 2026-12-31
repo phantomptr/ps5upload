@@ -274,7 +274,8 @@ fn back_up_saves(console: &str, game: Option<&str>) -> String {
          1. Call saves_list to see what is there and whose it is.\n\
          2. Call saves_backup_now for them. If it says no backup folder is set, ask me to choose \
          one in the app under Saves, and stop.\n\
-         3. Call saves_backups_list and check that each one really has a new backup.\n\
+         3. Call saves_backups_list and check that each one really has a new backup. A \
+         save whose game is running is only queued until I close that game: say so.\n\
          4. Tell me what was backed up, when, and anything that was not, with the reason.\n\n\
          Never call saves_restore: it replaces the save on the console."
     )

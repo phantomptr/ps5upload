@@ -31,7 +31,7 @@ What's new in ps5upload, written for humans.
 
 ### For scripts and AI agents
 
-- **Backing up a save through the API or MCP waits for a running game (For #1448).** `POST /api/save-backup/now` then answers with `running` (the game) and `queued`, an empty `file`, and makes the backup after the game is closed. Send `"while_running": "now"` to copy at once as before, or `"ask"` to only be told.
+- **Backing up a save says when its game is running (For #1448).** `POST /api/save-backup/now` still copies at once, and its answer now names the game in `running`. Send `"while_running": "later"` to have the backup made after the game is closed (`queued`, with `backed_up` false until then), or `"ask"` to only be told. The MCP tool `saves_backup_now` sends `later` unless told otherwise.
 - **Changing one collection setting through the API no longer empties the list of folders.** What you leave out stays as it is. The same for the payloads that Payload Manager keeps and those it loads at boot.
 
 ## 14.0.21

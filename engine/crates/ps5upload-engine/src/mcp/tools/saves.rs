@@ -71,10 +71,12 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "saves_backup_now",
             title: "Back up a save",
             description: "Backs up one user's save of a game now, to the engine's computer. When \
-                          that game is running, no backup is made yet: `running` names it and \
-                          `queued` says the save is backed up once the game is closed. Tell the \
-                          user; `while_running` \"now\" copies it at once, only if they ask. It \
-                          can take a while: past `wait_s` this answers with an op_id for \
+                          that game is running it may be saving, so by default nothing is copied \
+                          yet: `backed_up` is false, `running` names the game and `queued` is \
+                          true. There is then NO backup until the user closes the game and the \
+                          engine has made it: tell them so, never that the save is backed up. \
+                          `while_running` \"now\" copies it at once, only if they ask. It can \
+                          take a while: past `wait_s` this answers with an op_id for \
                           files_op_status.",
             kind: Kind::Write { idempotent: false },
             schema: object(
@@ -98,7 +100,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 method: "POST",
                 path: "/api/save-backup/now",
                 long: true,
-                done: "The save's backup in `file`, or in `running` the game it waits for.",
+                defaults: &[("while_running", "later")],
+                done: "Backed up only if `backed_up` is true. If it is false there is no backup \
+                       yet; with `queued` it is made after the game in `running` is closed.",
             ),
         },
         ToolDef {

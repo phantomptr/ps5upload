@@ -403,7 +403,7 @@ export default function SavesScreen() {
       );
       if (!done) return;
       const game = await gameNameOf(entry.title_id);
-      if (done.running) {
+      if (done.queued) {
         pushNotification("info", game, { body: waitsText(tr) });
         void loadLatest();
         return;

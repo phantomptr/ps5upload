@@ -101,10 +101,10 @@ function mockEngine(running: string | null = null) {
         calls.now.push(req.postDataJSON());
         if (running && req.postDataJSON().while_running !== "now") {
           waits = req.postDataJSON().while_running === "later";
-          return json({ ok: true, file: "", openable: null, running, queued: waits });
+          return json({ ok: true, backed_up: false, file: "", openable: null, running, queued: waits });
         }
         backedUp = true;
-        return json({ ok: true, file: BACKUP });
+        return json({ ok: true, backed_up: true, file: BACKUP, running, queued: false });
       case "/api/save-backup/list":
         return json({
           backups:

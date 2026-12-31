@@ -204,7 +204,7 @@ function Ps2SaveRow({
           }),
       );
       if (!done) return;
-      if (done.running) {
+      if (done.queued) {
         pushNotification("info", save.emulator, { body: waitsText(tr) });
         return;
       }

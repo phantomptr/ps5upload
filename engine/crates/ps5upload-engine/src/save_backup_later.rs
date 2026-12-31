@@ -194,7 +194,7 @@ fn back_up(w: &Waiting) -> Ended {
         return server::run_closed(&w.host, &w.title_id);
     }
     match local::back_up_now(&w.host, &w.title_id, w.user_id, WhileRunning::Ask) {
-        Ok(local::Now::Made(..)) => Ended::Done,
+        Ok(local::Now::Made { .. }) => Ended::Done,
         Ok(local::Now::Running { .. }) => Ended::Wait,
         Err(e) => Ended::Failed(e),
     }
