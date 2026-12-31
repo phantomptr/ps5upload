@@ -10249,6 +10249,7 @@ helper_copies_failed_body: "Még mindig a régi segédprogram: {list}. A PS5 min
   "thanks_count_named": "{n} támogató",
   "thanks_count_anonymous": "+{n} névtelen",
   "thanks_support_title": "Támogasd a PS5Uploadot",
+  "thanks_family": "Egy adomány a PhantomPtr összes projektjét támogatja, nem csak egy alkalmazást. Ezért mindegyik ugyanazoknak az embereknek mond köszönetet.",
   "thanks_wall_title": "A köszönet fala",
   "thanks_listing_note": "A nevek úgy jelennek meg, ahogy a Ko-fin megadtátok, és a lista minden kiadással bővül. Módosítanád vagy törölnéd a neved? Szólj a Discordon.",
   "thanks_kofi_sub": "Kártya vagy PayPal, egyszer vagy havonta",

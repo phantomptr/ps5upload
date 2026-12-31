@@ -10194,6 +10194,7 @@ helper_copies_failed_body: "Nadal stary pomocnik: {list}. PS5 uruchamia go ponow
   "thanks_count_named": "{n} wspierających",
   "thanks_count_anonymous": "+{n} anonimowo",
   "thanks_support_title": "Wesprzyj PS5Upload",
+  "thanks_family": "Darowizna wspiera wszystkie projekty PhantomPtr, a nie tylko jedną aplikację. Dlatego każdy z nich dziękuje tym samym osobom.",
   "thanks_wall_title": "Ściana podziękowań",
   "thanks_listing_note": "Imiona widać tak, jak podaliście je na Ko-fi, a lista rośnie z każdym wydaniem. Chcesz zmienić lub usunąć swoje? Napisz na Discordzie.",
   "thanks_kofi_sub": "Karta lub PayPal, jednorazowo lub co miesiąc",

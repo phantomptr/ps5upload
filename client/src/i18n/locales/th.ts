@@ -9963,6 +9963,7 @@ helper_copies_failed_body: "ยังเป็นตัวช่วยเก่�
   "thanks_count_named": "ผู้สนับสนุน {n} คน",
   "thanks_count_anonymous": "+ไม่ระบุชื่อ {n} คน",
   "thanks_support_title": "สนับสนุน PS5Upload",
+  "thanks_family": "การสนับสนุนหนึ่งครั้งช่วยทุกโปรเจกต์ของ PhantomPtr ไม่ใช่แค่แอปเดียว ทุกโปรเจกต์จึงขอบคุณคนกลุ่มเดียวกัน",
   "thanks_wall_title": "กำแพงแห่งคำขอบคุณ",
   "thanks_listing_note": "ชื่อจะแสดงตามที่คุณใส่ไว้ใน Ko-fi และรายชื่อจะเพิ่มขึ้นทุกรุ่น อยากเปลี่ยนหรือเอาชื่อออก? บอกได้ใน Discord",
   "thanks_kofi_sub": "บัตรหรือ PayPal ครั้งเดียวหรือรายเดือน",

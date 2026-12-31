@@ -9973,6 +9973,7 @@ helper_copies_failed_body: "여전히 이전 헬퍼입니다: {list}. PS5는 재
   "thanks_count_named": "후원자 {n}명",
   "thanks_count_anonymous": "+익명 {n}명",
   "thanks_support_title": "PS5Upload 후원하기",
+  "thanks_family": "후원은 앱 하나가 아니라 PhantomPtr의 모든 프로젝트에 도움이 됩니다. 그래서 모든 프로젝트가 같은 분들께 감사를 전합니다.",
   "thanks_wall_title": "감사의 벽",
   "thanks_listing_note": "이름은 Ko-fi에 적어 주신 그대로 표시되고, 릴리스마다 목록이 늘어납니다. 이름을 바꾸거나 빼고 싶으면 Discord로 알려 주세요.",
   "thanks_kofi_sub": "카드나 PayPal, 한 번 또는 매달",

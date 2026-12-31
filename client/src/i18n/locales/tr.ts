@@ -9964,6 +9964,7 @@ helper_copies_failed_body: "Hâlâ eski yardımcı: {list}. PS5 her yeniden baş
   "thanks_count_named": "{n} destekçi",
   "thanks_count_anonymous": "+{n} isimsiz",
   "thanks_support_title": "PS5Upload'u destekle",
+  "thanks_family": "Bir bağış yalnızca tek bir uygulamayı değil, PhantomPtr'nin tüm projelerini destekler. Bu yüzden hepsi aynı insanlara teşekkür eder.",
   "thanks_wall_title": "Teşekkür duvarı",
   "thanks_listing_note": "İsimler Ko-fi'de verdiğiniz gibi gösterilir ve liste her sürümde büyür. Adınızı değiştirmek ya da kaldırmak mı istiyorsunuz? Discord'da söylemeniz yeterli.",
   "thanks_kofi_sub": "Kart ya da PayPal, bir kez ya da her ay",

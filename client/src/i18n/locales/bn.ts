@@ -9957,6 +9957,7 @@ helper_copies_failed_body: "এখনও পুরোনো হেল্পা�
   "thanks_count_named": "{n} জন সমর্থক",
   "thanks_count_anonymous": "+{n} জন বেনামি",
   "thanks_support_title": "PS5Upload-কে সমর্থন করুন",
+  "thanks_family": "একটি উপহার শুধু একটি অ্যাপ নয়, PhantomPtr-এর সব প্রকল্পকে সহায়তা করে। তাই প্রতিটি প্রকল্প একই মানুষদের ধন্যবাদ জানায়।",
   "thanks_wall_title": "ধন্যবাদের দেয়াল",
   "thanks_listing_note": "Ko-fi-তে আপনি যে নাম দিয়েছেন সেটাই দেখানো হয়, আর প্রতিটি রিলিজে তালিকা বাড়ে। নাম বদলাতে বা সরাতে চান? Discord-এ জানান।",
   "thanks_kofi_sub": "কার্ড বা PayPal, একবার বা মাসিক",

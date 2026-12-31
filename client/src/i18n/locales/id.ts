@@ -9966,6 +9966,7 @@ helper_copies_failed_body: "Masih helper lama: {list}. PS5 menjalankannya lagi s
   "thanks_count_named": "{n} pendukung",
   "thanks_count_anonymous": "+{n} anonim",
   "thanks_support_title": "Dukung PS5Upload",
+  "thanks_family": "Setiap donasi mendukung semua proyek PhantomPtr, bukan hanya satu aplikasi. Karena itu semuanya berterima kasih kepada orang-orang yang sama.",
   "thanks_wall_title": "Dinding terima kasih",
   "thanks_listing_note": "Nama ditampilkan sesuai yang Anda berikan di Ko-fi, dan daftarnya bertambah setiap rilis. Ingin nama Anda diubah atau dihapus? Bilang saja di Discord.",
   "thanks_kofi_sub": "Kartu atau PayPal, sekali atau bulanan",

@@ -569,6 +569,7 @@
   "thanks.copy": "Kopieren",
   "thanks.count_anonymous": "+{n} anonym",
   "thanks.count_named": "{n} Unterstützer",
+  "thanks.family": "Eine Spende unterstützt alle Projekte von PhantomPtr, nicht nur eine App. Deshalb danken sie alle denselben Menschen.",
   "thanks.crypto_sub": "Direkt auf meine Hardware-Wallet",
   "thanks.crypto_title": "Krypto",
   "thanks.intro": "PS5Upload ist kostenlos und wird dank der Menschen unten immer besser. Jeder Kaffee bezahlt Testgeräte, lange Nächte und das nächste Release. Danke euch allen.",

@@ -569,6 +569,7 @@
   "thanks.copy": "Másolás",
   "thanks.count_anonymous": "+{n} névtelen",
   "thanks.count_named": "{n} támogató",
+  "thanks.family": "Egy adomány a PhantomPtr összes projektjét támogatja, nem csak egy alkalmazást. Ezért mindegyik ugyanazoknak az embereknek mond köszönetet.",
   "thanks.crypto_sub": "Egyenesen a hardveres tárcámba",
   "thanks.crypto_title": "Kripto",
   "thanks.intro": "A PS5Upload ingyenes, és az alábbi emberek miatt lesz egyre jobb. Minden kávé tesztgépet, átvirrasztott éjszakákat és a következő kiadást fizeti. Köszönöm mindannyiótoknak.",
