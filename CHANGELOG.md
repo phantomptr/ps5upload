@@ -16,7 +16,16 @@ What's new in ps5upload, written for humans.
 
 ### Play
 
+- **A high bitrate that doesn't work goes back to Auto on every PS5.** Above 50 Mbps, a stream the PS5 stopped in its first seconds starts again at Auto by itself. On a PS5 with only one user that didn't happen.
 - **Vibration stops when the effect stops (#1435).** Where a DualSense's fine vibration is played as plain vibration (over Bluetooth, and on Android and the PlayStation Portal), the controller could go on vibrating until the next effect.
+
+### Minion on a phone
+
+- **The top and bottom bars fit a narrow phone.** The firmware and temperature are no longer cut off, and the names in the bottom bar no longer touch.
+
+### Wake
+
+- **A clear message when Wake & sign in can't get through.** When Remote Play is off on the PS5, the app now says so and where to turn it on, instead of "actively refused it (os error 10061)".
 
 ## 14.0.22
 

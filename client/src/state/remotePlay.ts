@@ -721,7 +721,10 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       onError: (e) => {
         if (get().stream !== stream) return;
         // Someone who took this PS5 user on a controller ended it: that says nothing about the rate.
-        const taken = playedAt !== null && (!!e.guestPicked || !!e.sameUser);
+        // A user who was in front all along is no sign of that: with one user on the PS5 it always is.
+        const taken =
+          playedAt !== null &&
+          (!!e.guestPicked || e.sameUser === "picked" || (e.sameUser === "in_front" && !e.frontFromStart));
         if (!fellBack && !taken && refusedAtBitrate(e.code, askedKbps, playedAt === null ? null : Date.now() - playedAt)) {
           // Once: the next try is at Auto, which never comes back here.
           fellBack = true;

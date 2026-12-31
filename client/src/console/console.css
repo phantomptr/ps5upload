@@ -2782,9 +2782,13 @@ button {
   .cw-chip {
     min-width: 0;
     max-width: 40vw;
-    margin-inline-start: 0.5rem;
+    margin-inline-start: auto;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex-shrink: 0;
+  }
+  .cw-chip-model {
+    display: none;
   }
   /* Cut at their end in Arabic and Persian too ("PS5Upload Mi…", not "…Upload Minion"). */
   .cw-brand,
@@ -2814,7 +2818,8 @@ button {
     flex: 1 1 0;
     min-width: 0;
     margin: 0;
-    padding: 0.3rem 0;
+    /* Room on both sides: "Convert" and "Cheats" ran into each other at 360 px. */
+    padding: 0.3rem 0.12rem;
     font-size: 0.62rem;
     white-space: nowrap;
   }

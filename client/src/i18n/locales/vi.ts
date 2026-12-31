@@ -3474,6 +3474,7 @@ library_mount_tooltip_smp: "Giao ảnh đĩa này cho ShadowMount+, nó sẽ g�
 "cheats_format_unsupported_hint": "Cheat {format} được mã hóa và chưa thể đọc được. Cài đặt sẽ chỉ hiện «không tìm thấy cheat».",
 "power_wake_hint": "Đánh thức máy qua giao thức khám phá của Sony. Máy phải bật Remote Play.",
 "power_wake_sent_body": "Máy không xác nhận việc đánh thức. Nếu vẫn tắt, hãy kiểm tra Cài đặt → Hệ thống → Remote Play → Bật Remote Play.",
+"wake_remote_play_off": "PS5 không nhận kết nối Remote Play nào nên không thể đăng nhập cho bạn. Trên PS5, hãy bật Cài đặt → Hệ thống → Remote Play → Bật Remote Play rồi thử lại.",
 "power_confirm_restart": "Khởi động lại PS5 ngay? Việc này kết thúc jailbreak: chạy lại trên PS5, rồi gửi trình trợ giúp.",
 "power_wake_req_remoteplay": "Bật Remote Play",
 "power_wake_req_remoteplay_path": "Cài đặt › Hệ thống › Remote Play",

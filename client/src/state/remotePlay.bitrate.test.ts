@@ -85,6 +85,23 @@ describe("a session's bitrate", () => {
     expect(startAgain).toHaveBeenCalledTimes(1);
   });
 
+  it("falls back when the PS5 soon stops above 50 Mbps, also with one user who is always in front; not when someone took it", async () => {
+    const ends: [Partial<StreamError>, boolean][] = [
+      [{ sameUser: "in_front", frontFromStart: true }, true],
+      [{}, true],
+      [{ sameUser: "in_front", frontFromStart: false }, false],
+      [{ sameUser: "picked", frontFromStart: true }, false],
+      [{ guestPicked: 2 }, false],
+    ];
+    for (const [more, back] of ends) {
+      const { store, o } = await begin(100000);
+      o.onPhase("playing");
+      o.onError({ code: "console_ended", detail: "taken over", ...more });
+      expect(store.getState().prefs.bitrateKbps, JSON.stringify(more)).toBe(back ? 0 : 100000);
+      expect(store.getState().error === null, JSON.stringify(more)).toBe(back);
+    }
+  });
+
   it("shows the error as it is at Auto or up to 15 Mbps, for other errors, and once the picture came", async () => {
     for (const kbps of [0, 15000]) {
       const { store, o } = await begin(kbps);

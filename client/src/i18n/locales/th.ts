@@ -3478,6 +3478,7 @@ library_mount_tooltip_smp: "ส่งอิมเมจนี้ให้ Shadow
 "cheats_format_unsupported_hint": "สูตรโกงแบบ {format} ถูกเข้ารหัสและยังอ่านไม่ได้ การติดตั้งจะขึ้นว่า «ไม่พบสูตรโกง» เท่านั้น",
 "power_wake_hint": "ปลุกเครื่องผ่านโปรโตคอลค้นหาอุปกรณ์ของ Sony ต้องเปิด Remote Play บนเครื่องก่อน",
 "power_wake_sent_body": "เครื่องจะไม่ยืนยันการปลุก หากยังไม่เปิด ให้ตรวจสอบ การตั้งค่า → ระบบ → Remote Play → เปิดใช้งาน Remote Play",
+"wake_remote_play_off": "PS5 ไม่รับการเชื่อมต่อ Remote Play จึงลงชื่อเข้าใช้ให้คุณไม่ได้ บน PS5 ให้เปิด การตั้งค่า → ระบบ → Remote Play → เปิดใช้งาน Remote Play แล้วลองอีกครั้ง",
 "power_confirm_restart": "รีสตาร์ท PS5 ตอนนี้หรือไม่ การทำเช่นนี้จะสิ้นสุดเจลเบรก ให้เรียกใช้อีกครั้งบน PS5 แล้วส่งตัวช่วย",
 "power_wake_req_remoteplay": "เปิดใช้งาน Remote Play",
 "power_wake_req_remoteplay_path": "การตั้งค่า › ระบบ › Remote Play",

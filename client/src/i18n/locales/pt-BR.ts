@@ -3486,6 +3486,7 @@ library_mount_tooltip_smp: "Entregar esta imagem ao ShadowMount+, que a monta e 
 "cheats_format_unsupported_hint": "Truques {format} são criptografados e ainda não podem ser lidos. Instalar um mostraria apenas «nenhum truque encontrado».",
 "power_wake_hint": "Liga o console pelo protocolo de descoberta da Sony. Requer a Reprodução Remota ativada no console.",
 "power_wake_sent_body": "O console não confirma a ativação. Se continuar desligado, verifique Ajustes → Sistema → Reprodução Remota → Ativar Reprodução Remota.",
+"wake_remote_play_off": "O PS5 não aceitou nenhuma conexão de Reprodução Remota, então não foi possível entrar na sua conta. No PS5, ative Ajustes → Sistema → Reprodução Remota → Ativar Reprodução Remota e tente de novo.",
 "power_confirm_restart": "Reiniciar o PS5 agora? Isso encerra o jailbreak: execute-o de novo no PS5 e depois envie o auxiliar.",
 "power_wake_req_remoteplay": "Ativar Reprodução Remota",
 "power_wake_req_remoteplay_path": "Ajustes › Sistema › Reprodução Remota",

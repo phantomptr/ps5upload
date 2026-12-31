@@ -3495,6 +3495,7 @@ library_mount_tooltip_smp: "Dieses Abbild an ShadowMount+ übergeben, das es ein
 "cheats_format_unsupported_hint": "{format}-Cheats sind verschlüsselt und können noch nicht gelesen werden. Eine Installation würde nur „keine Cheats gefunden“ anzeigen.",
 "power_wake_hint": "Weckt die Konsole über Sonys Discovery-Protokoll. Remote Play muss auf der Konsole aktiviert sein.",
 "power_wake_sent_body": "Die Konsole bestätigt ein Aufwecken nicht. Bleibt sie aus, prüfe Einstellungen → System → Remote Play → Remote Play aktivieren.",
+"wake_remote_play_off": "Die PS5 hat keine Remote-Play-Verbindung angenommen und konnte dich deshalb nicht anmelden. Schalte auf der PS5 Einstellungen → System → Remote Play → Remote Play aktivieren ein und versuche es noch einmal.",
 "power_confirm_restart": "PS5 jetzt neu starten? Das beendet den Jailbreak: Führ ihn auf der PS5 erneut aus und sende dann den Helfer.",
 "power_wake_req_remoteplay": "Remote Play aktivieren",
 "power_wake_req_remoteplay_path": "Einstellungen › System › Remote Play",

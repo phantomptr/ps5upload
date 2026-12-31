@@ -89,6 +89,8 @@ export function wakeErrorText(e: unknown): string {
         "wake_passcode_timeout",
         "The PS5 stopped waiting for the passcode. Press Wake & sign in again.",
       );
+    case "remote_play_off":
+      return trStatic("wake_remote_play_off", "The PS5 took no Remote Play connection, so it couldn't sign you in. On the PS5, turn on Settings → System → Remote Play → Enable Remote Play, then try again.");
   }
   return e instanceof Error ? e.message : String(e);
 }

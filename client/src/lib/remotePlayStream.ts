@@ -1084,6 +1084,9 @@ export interface StreamError {
    *  `picked`: it came to the front right at the end (someone picked it at the PS5); `in_front`:
    *  it already was, so that is only the likely cause (#1041). */
   sameUser?: SameUserEnd;
+  /** With `sameUser`: that user was in front when the stream began too, as on every PS5 with one
+   *  user. `in_front` then says nothing about why it ended. */
+  frontFromStart?: boolean;
 }
 
 /** How the engine explained a takeover by the stream's own PS5 user (#1041). */
@@ -3467,7 +3470,7 @@ export class RemotePlayStream {
             code: "console_ended",
             detail: why,
             ...(guestPicked ? { guestPicked } : {}),
-            ...(sameUser && !guestPicked ? { sameUser } : {}),
+            ...(sameUser && !guestPicked ? { sameUser, frontFromStart: this.sameUserInFront } : {}),
           });
         }
         break;

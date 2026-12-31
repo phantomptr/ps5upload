@@ -3481,6 +3481,7 @@ library_mount_tooltip_smp: "Serahkan image ini ke ShadowMount+, yang memasang da
 "cheats_format_unsupported_hint": "Cheat {format} terenkripsi dan belum bisa dibaca. Memasangnya hanya akan menampilkan «cheat tidak ditemukan».",
 "power_wake_hint": "Membangunkan konsol lewat protokol penemuan Sony. Remote Play harus aktif di konsol.",
 "power_wake_sent_body": "Konsol tidak mengonfirmasi pembangunan. Jika tetap mati, periksa Pengaturan → Sistem → Remote Play → Aktifkan Remote Play.",
+"wake_remote_play_off": "PS5 tidak menerima koneksi Remote Play, jadi Anda tidak bisa dimasukkan. Di PS5, nyalakan Pengaturan → Sistem → Remote Play → Aktifkan Remote Play, lalu coba lagi.",
 "power_confirm_restart": "Mulai ulang PS5 sekarang? Ini mengakhiri jailbreak: jalankan lagi di PS5, lalu kirim helper.",
 "power_wake_req_remoteplay": "Aktifkan Remote Play",
 "power_wake_req_remoteplay_path": "Pengaturan › Sistem › Remote Play",

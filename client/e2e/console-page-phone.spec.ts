@@ -67,6 +67,16 @@ test("a running task's long name does not push the page past a phone's edge; the
   const rail = (await page.locator(".cw-rail").boundingBox())!;
   expect(rail.width).toBe(360);
   expect(rail.y + rail.height).toBeGreaterThan(790);
+  // Names keep a gap between them, and the firmware and temperature are read whole.
+  const gaps = await page.locator(".cw-rail-item span").evaluateAll((els) => {
+    const b = els.map((e) => e.getBoundingClientRect());
+    return b.slice(1).map((r, i) => r.left - b[i].right);
+  });
+  expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3);
+  const chip = page.locator(".cw-chip");
+  expect(await chip.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await chip.innerText()).toBe("13.60 · 54°C");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await expect(page.locator(".cw-hints")).toBeHidden();
   expect(errors).toEqual([]);
 });

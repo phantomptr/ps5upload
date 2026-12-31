@@ -3432,6 +3432,7 @@ library_mount_tooltip_smp: "把此镜像交给 ShadowMount+，由它挂载并注
 "cheats_format_unsupported_hint": "{format} 金手指是加密的，目前无法读取。安装后只会显示“未找到金手指”。",
 "power_wake_hint": "通过索尼的设备发现协议唤醒主机。需要在主机上启用远程游玩。",
 "power_wake_sent_body": "主机不会确认唤醒。如果仍未开机，请检查 设置 → 系统 → 远程游玩 → 启用远程游玩。",
+"wake_remote_play_off": "PS5 没有接受远程游玩连接，因此无法为您登录。请在 PS5 上打开 设置 → 系统 → 远程游玩 → 启用远程游玩，然后重试。",
 "power_confirm_restart": "现在重启 PS5 吗？这会结束越狱：请在 PS5 上重新运行，然后发送助手。",
 "power_wake_req_remoteplay": "启用远程游玩",
 "power_wake_req_remoteplay_path": "设置 › 系统 › 远程游玩",
