@@ -548,8 +548,9 @@ pub fn reason_from_reply(reply: &Result<ic::InstallReply, String>) -> Option<Fai
     match reply {
         Ok(ic::InstallReply::Busy { .. }) => Some(FailReason::Busy),
         Ok(ic::InstallReply::SourceUnreadable) => Some(FailReason::SourceGone),
-        Ok(ic::InstallReply::BadPath)
-        | Ok(ic::InstallReply::BadRequest) => Some(FailReason::BadRequest),
+        Ok(ic::InstallReply::BadPath) | Ok(ic::InstallReply::BadRequest) => {
+            Some(FailReason::BadRequest)
+        }
         Ok(ic::InstallReply::NotAllowed) => Some(FailReason::DeviceNotAllowed),
         Ok(ic::InstallReply::LoopbackFailed) | Ok(ic::InstallReply::NotReady { .. }) => {
             Some(FailReason::NoBringup)

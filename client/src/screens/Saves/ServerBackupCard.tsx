@@ -358,11 +358,21 @@ export default function ServerBackupCard({
           )}
           {!running && shareCheckedNothingNew(status) !== null && (
             <p data-testid="server-save-backup-last-check">
-              {tr(
-                "saves_last_check_none",
-                { when: formatDate(new Date(shareCheckedNothingNew(status)!)) },
-                "Last check: {when}, no new changes.",
-              )}
+              {/* Nothing backed up yet: "no new changes" read as if the saves had been looked at. */}
+              {settings.mode === "after_close" && !status?.last_at
+                ? tr(
+                    "saves_last_check_waits",
+                    {
+                      when: formatDate(new Date(shareCheckedNothingNew(status)!)),
+                      button: tr("saves_auto_run_now", undefined, "Back up now"),
+                    },
+                    "Last check: {when}. A game's save is backed up after you close the game on the PS5. To back up every save now, press “{button}”.",
+                  )
+                : tr(
+                    "saves_last_check_none",
+                    { when: formatDate(new Date(shareCheckedNothingNew(status)!)) },
+                    "Last check: {when}, no new changes.",
+                  )}
             </p>
           )}
           {!running && status?.last_verified && (

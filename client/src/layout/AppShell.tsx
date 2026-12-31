@@ -162,7 +162,7 @@ import {
 } from "../state/consoleSettings";
 import { ensurePayloadCurrent, lastEnsureOutcome } from "../lib/ensurePayloadCurrent";
 import { loaderOpenSince, noteConsoleGone, noteHelperUp, unattendedSettle } from "../lib/loaderSettle";
-import { clearHelperSend } from "../state/helperSend";
+import { clearHelperSend, noteHelperAnswer } from "../state/helperSend";
 import { isHelperStopped, noteHelperAnswering } from "../state/helperStopped";
 import { helperSendUnsettled } from "../lib/helperSendGate";
 import { startAutoUpdateLoop } from "../state/helperAutoUpdate";
@@ -563,7 +563,9 @@ function useStatusPolling() {
         delete transferProgressRef.current[key];
       }
       try {
+        const askedAt = Date.now();
         const s = await payloadCheck(probedHost);
+        noteHelperAnswer(probedHost, s, askedAt);
         if (cancelled) return "blind";
         const prev =
           useConnectionStore.getState().runtimeByHost[key] ??

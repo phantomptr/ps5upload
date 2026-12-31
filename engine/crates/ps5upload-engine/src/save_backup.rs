@@ -956,6 +956,13 @@ fn back_up_one_sparing(
             "{}{st}.zip",
             auto_backup_stem(&entry.title_id, user)
         ));
+        if let Some(name) = dest
+            .file_name()
+            .filter(|_| owner.console.is_none())
+            .and_then(|n| n.to_str())
+        {
+            note_made(host, name);
+        }
         let note = crate::save_about::of(host, entry).with(listed).note();
         // Zipped under a temporary name and moved into place once whole: a zip cut short (the
         // app closed, the disk full) never takes a backup's name, where restore would list it
@@ -1038,13 +1045,77 @@ pub(crate) fn prune_local(
 /// Whether the backup `zip` in the shared place (a game's own folder: made before backups were
 /// kept per PS5, or by a PS5 that did not say which it is) is this console's for certain. Its
 /// note says where it was made: a PS5 that says which it is owns the ones noting it, one that
-/// does not owns the ones noting no console. Any other is left as it is.
-pub(crate) fn shared_backup_is_mine(zip: &Path, console: Option<&str>) -> bool {
+/// does not owns the ones noting no console that this engine made for it (`made`: the one just
+/// made for it). Any other is left as it is.
+pub(crate) fn shared_backup_is_mine(zip: &Path, console: Option<&str>, made: &str) -> bool {
     match (backup_console(zip), console) {
         (Some(made), Some(me)) => layout::same_console_id(&made, me),
-        (None, None) => zip.is_file(),
+        (None, None) => {
+            zip.is_file()
+                && zip
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| made_together(made, n))
+        }
         _ => false,
     }
+}
+
+/// What this engine made for consoles that do not say which PS5 they are: `<address>|<title>_user<8
+/// hex>_` → the times, in the order they were made. Two such PS5s keep their backups in the same
+/// folder, under the same names when it is an emulator's save (profile 0 on both), and nothing in
+/// the files tells them apart: "Versions to keep" of one deleted the other's.
+type Made = BTreeMap<String, Vec<String>>;
+const MADE_FILE: &str = "save-backup-made.json";
+/// More than "Versions to keep" allows, for each kind a save has.
+const MADE_MAX: usize = 250;
+
+fn made() -> &'static Mutex<Made> {
+    static MADE: OnceLock<Mutex<Made>> = OnceLock::new();
+    MADE.get_or_init(|| Mutex::new(load(MADE_FILE)))
+}
+
+/// A backup's name as (`<title>_user<8 hex>_`, its time); its tag is left out, so the decrypted
+/// copy of a backup goes with it.
+fn stem_and_time(name: &str) -> Option<(&str, &str)> {
+    let at = name.find("_user")? + "_user".len() + 8 + 1;
+    let time = name.get(at..at + 17)?;
+    is_stamp(time).then(|| (&name[..at], time))
+}
+
+/// Notes that the backup `name` is of a save on `host`, a console that does not say which PS5 it is.
+pub(crate) fn note_made(host: &str, name: &str) {
+    let Some((stem, time)) = stem_and_time(name) else {
+        return;
+    };
+    let Ok(mut g) = made().lock() else { return };
+    let host = ps5upload_core::events::console_host(host);
+    let times = g.entry(format!("{host}|{stem}")).or_default();
+    if times.iter().any(|t| t == time) {
+        return;
+    }
+    times.push(time.to_string());
+    let over = times.len().saturating_sub(MADE_MAX);
+    times.drain(..over);
+    if let Err(e) = save(MADE_FILE, &*g) {
+        crate::log_warn!("save backup: {e}");
+    }
+}
+
+/// Whether the backups `a` and `b` are noted ([`note_made`]) as of the same save on one console.
+pub(crate) fn made_together(a: &str, b: &str) -> bool {
+    let (Some((stem, one)), Some((other_stem, two))) = (stem_and_time(a), stem_and_time(b)) else {
+        return false;
+    };
+    let has = |times: &[String], t: &str| times.iter().any(|x| x == t);
+    stem == other_stem
+        && made().lock().is_ok_and(|g| {
+            g.iter().any(|(k, times)| {
+                k.split_once('|').is_some_and(|(_, s)| s == stem)
+                    && has(times, one)
+                    && has(times, two)
+            })
+        })
 }
 
 /// Says once per save and place (not at every backup) that older backups there are left as they
@@ -1103,10 +1174,15 @@ fn prune_local_sparing(
     let spared: Vec<PathBuf> = spared.iter().map(|p| real(p)).collect();
     let list = local_list(dir);
     let files = layout::backup_files(&list, title_id);
+    let made = spared
+        .first()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     // A backup here can be opened: whose a shared one is, is read from its note.
     let left = std::cell::Cell::new(0usize);
     let mine = |f: &layout::Found| {
-        let is = shared_backup_is_mine(&local_path(dir, &f.rel()), console);
+        let is = shared_backup_is_mine(&local_path(dir, &f.rel()), console, &made);
         if !is {
             left.set(left.get() + 1);
         }
@@ -1202,7 +1278,7 @@ fn known_console(host: &str) -> Option<String> {
         if let Ok(mut said) = SAID.get_or_init(Mutex::default).lock() {
             if said.len() < 256 && said.insert(host.to_string()) {
                 crate::log_info!(
-                    "save backup: the PS5 at {host} did not say which console it is (it answers that only with Remote Play turned on), so its backups go in each game's own folder as before, not in a folder of this PS5's own. If another PS5 that does not say either backs up into the same folder, their \"Versions to keep\" are counted together"
+                    "save backup: the PS5 at {host} did not say which console it is (it answers that only with Remote Play turned on), so its backups go in each game's own folder as before, not in a folder of this PS5's own. \"Versions to keep\" then removes only backups this engine noted making for it: older ones there stay, and can be deleted by hand"
                 );
             }
         }
@@ -1315,6 +1391,7 @@ pub(crate) fn export_decrypted_local(
             Some(layout::DECRYPTED_TAG),
             keep,
             owner.console.as_deref(),
+            &name,
         ) {
             let p = local_path(dir, &old.rel());
             if p != dest {
@@ -4769,6 +4846,7 @@ mod tests {
         let older = title.join(name("2025-12-01_000000"));
         let made = title.join(name("2026-02-01_000000"));
         for p in [&restoring, &older, &made] {
+            note_made("spare", &p.file_name().unwrap().to_string_lossy());
             std::fs::write(p, b"z").unwrap();
         }
         // The restored one named another way than the folder's listing spells it.
@@ -4812,6 +4890,7 @@ mod tests {
             let p = local_path(&d, rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, b"z").unwrap();
+            note_made("both-layouts", &p.file_name().unwrap().to_string_lossy());
             p
         };
         put("PPSA01234/PPSA01234_user00000001_2026-10-01_000000.zip");
@@ -5146,11 +5225,19 @@ mod tests {
             [(GAME.to_string(), 0, "2026-11-15_000000".to_string())]
         );
 
-        // A PS5 that does not say which it is (Remote Play off) keeps its versions where they
-        // always were, in the game's folder, among the ones noting no PS5: never a console's own.
-        let mine = made(GAME, 20, None);
-        prune_local(&d, GAME, 0, None, 2, None, &mine);
-        assert!(!unknown[0].exists() && unknown[1].exists() && mine.exists());
+        // PS5s that do not say which they are (Remote Play off) keep their versions where they
+        // always were, in the game's folder. Each counts and deletes only what was noted as made
+        // for it: never a console's own, the other's, or one nothing is known of.
+        let (c, e) = ("192.0.2.31", "192.0.2.32");
+        let of = |host: &str, day: u32| {
+            note_made(host, &name(day));
+            made(GAME, day, None)
+        };
+        let (c1, e1, c2) = (of(c, 20), of(e, 21), of(c, 22));
+        prune_local(&d, GAME, 0, None, 1, None, &c2);
+        assert!(!c1.exists() && c2.exists(), "its own older one goes");
+        assert!(e1.exists(), "another PS5's backup was deleted");
+        assert!(unknown[0].exists() && unknown[1].exists());
         assert!(new_a[2].exists() && new_b[1].exists() && new_b[2].exists());
         let _ = cleanup_temp_dir(&d);
     }

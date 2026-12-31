@@ -375,7 +375,7 @@ pub(crate) fn copy_one(
         Kind::Decrypted => layout::decrypted_files(&list, title_id),
     };
     let (tag, console) = (backup_tag(file), owner.console.as_deref());
-    for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console) {
+    for old in layout::to_prune_unread(&files, title_id, user, tag, keep, console, file) {
         let path = layout::join(&root, &old.rel());
         if path != dest {
             let _ = c.delete(&path);
@@ -1088,8 +1088,11 @@ pub(crate) mod tests {
                 size: 1,
             })
             .collect();
+        for n in &names {
+            local::note_made("one-ps5", n);
+        }
         let to_prune = |user, tag, keep| -> Vec<String> {
-            layout::to_prune_unread(&files, T, user, tag, keep, None)
+            layout::to_prune_unread(&files, T, user, tag, keep, None, &names[2])
                 .into_iter()
                 .map(|f| f.name)
                 .collect()
@@ -1179,8 +1182,10 @@ pub(crate) mod tests {
             fake.files
                 .borrow_mut()
                 .insert(format!("{folder}/{old}"), b"old".to_vec());
+            local::note_made("h", old);
         }
         let (tmp, zip) = backup_zip("PPSA01234_user00000001_2026-11-17_101500.zip");
+        local::note_made("h", "PPSA01234_user00000001_2026-11-17_101500.zip");
         let ok = check_drive(&fake, "/mnt/ext0");
         assert!(ok.is_ok());
         let got = copy_one(
@@ -1235,10 +1240,12 @@ pub(crate) mod tests {
         let old = format!("{root}/PPSA01234/PPSA01234_user00000001_2026-11-01_000000.zip");
         let older = format!("{root}/PPSA01234/PPSA01234_user00000001_2026-10-01_000000.zip");
         let mine = format!("{root}/PPSA01234/PPSA01234_user00000001_by-hand.zip");
+        let name = "PPSA01234_user00000001_2026-11-17_101500.zip";
         for p in [&old, &older, &mine] {
             fake.files.borrow_mut().insert(p.clone(), b"old".to_vec());
+            local::note_made("h", p.rsplit('/').next().unwrap());
         }
-        let name = "PPSA01234_user00000001_2026-11-17_101500.zip";
+        local::note_made("h", name);
         let (tmp, zip) = backup_zip(name);
         let got = copy_one(
             &fake,
@@ -1406,6 +1413,8 @@ pub(crate) mod tests {
         let older =
             format!("{folder}/Decrypted/PPSA01234_user00000001_2026-10-01_000000_decrypted.zip");
         fake.files.borrow_mut().insert(older.clone(), b"x".to_vec());
+        local::note_made("h", "PPSA01234_user00000001_2026-10-01_000000.zip");
+        local::note_made("h", "PPSA01234_user00000001_2026-11-17_101500.zip");
         let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
         assert!(matches!(
             copies.copy(&fake, "h", &alex(), &zip),
@@ -1440,8 +1449,9 @@ pub(crate) mod tests {
         let folder = title_folder("/mnt/ext0", T).unwrap();
         let mut copies = Copies::new("/mnt/ext0", 1, Arrange::default()).unwrap();
         for day in ["17", "18"] {
-            let (tmp, zip) =
-                backup_zip(&format!("PPSA01234_user00000001_2026-11-{day}_101500.zip"));
+            let name = format!("PPSA01234_user00000001_2026-11-{day}_101500.zip");
+            local::note_made("h", &name);
+            let (tmp, zip) = backup_zip(&name);
             let about = crate::save_about::About {
                 user: Some(1),
                 firmware: Some("14.42".into()),

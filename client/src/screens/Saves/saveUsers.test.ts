@@ -67,14 +67,25 @@ describe("latestUsbBackup", () => {
     "Bob-80000001": [],
   };
   const list = async (rel: string) => tree[rel] ?? [];
+  const whole = async () => true;
+
+  it("passes over a backup that was cut short, whose folder has no zip", async () => {
+    const all = (cut: string[]) => async (rel: string) => !cut.includes(rel);
+    const last = "Alice-150c71a1/2026-04-01_090000";
+    const before = "Alice-150c71a1/2026-03-01_120000";
+    expect(await latestUsbBackup(list, 0x150c71a1, false, all([last]))).toBe(before);
+    expect(await latestUsbBackup(list, 0x150c71a1, false, all([last, before]))).toBeNull();
+    // Of the old shared ones too.
+    expect(await latestUsbBackup(list, 0x80000001 | 0, true, all(["2026-02-01_120000"]))).toBe("2026-01-01_120000");
+  });
 
   it("takes the user's own newest backup, found by id even after a rename", async () => {
-    expect(await latestUsbBackup(list, 0x150c71a1, false)).toBe("Alice-150c71a1/2026-04-01_090000");
+    expect(await latestUsbBackup(list, 0x150c71a1, false, whole)).toBe("Alice-150c71a1/2026-04-01_090000");
   });
 
   it("uses an old shared backup only when the user is the title's only user", async () => {
-    expect(await latestUsbBackup(list, 0x80000001 | 0, false)).toBeNull();
-    expect(await latestUsbBackup(list, 0x80000001 | 0, true)).toBe("2026-02-01_120000");
-    expect(await latestUsbBackup(async () => [], 0x22, true)).toBeNull();
+    expect(await latestUsbBackup(list, 0x80000001 | 0, false, whole)).toBeNull();
+    expect(await latestUsbBackup(list, 0x80000001 | 0, true, whole)).toBe("2026-02-01_120000");
+    expect(await latestUsbBackup(async () => [], 0x22, true, whole)).toBeNull();
   });
 });

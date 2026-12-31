@@ -111,9 +111,27 @@ impl Console for Live {
     }
 }
 
+/// Whether `e` (lower case) says a disk is full. AVA1 puts "network: " in front of an error on a
+/// file of this computer too: a full disk then read as a PS5 that went away, was waited for, and
+/// the other saves of the run were left with that reason.
+fn disk_full(e: &str) -> bool {
+    [
+        "no space left",
+        "not enough space on the disk",
+        "os error 28)",
+        "os error 112)",
+        "disk quota exceeded",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+}
+
 /// Whether `e` says the console (or the helper on it) is not answering: worth waiting for.
 pub(crate) fn console_gone(e: &str) -> bool {
     let l = e.to_ascii_lowercase();
+    if disk_full(&l) {
+        return false;
+    }
     [
         "isn't answering",
         "not answering",
@@ -884,6 +902,9 @@ impl Ctx<'_, '_> {
             Some((_, rel)) => What::Folder(rel.clone()),
             None => What::Save(self.console.owner(host, entry, self.arrange)),
         };
+        if matches!(&what, What::Save(o) if o.console.is_none()) {
+            local::note_made(host, &name);
+        }
         let scratch = tmp.join("readback.zip");
         let key = done_key(host, &entry.path);
         // What the save is now, once the places that do not go over the console have it: the
@@ -2244,6 +2265,22 @@ mod tests {
             );
             assert_eq!(again.summary.total, 0);
         }
+    }
+
+    /// A full disk is said as what it is, whatever the error is wrapped in.
+    #[test]
+    fn a_full_disk_is_not_a_ps5_that_went_away() {
+        for full in [
+            "network: No space left on device (os error 28)",
+            "connection lost: network: There is not enough space on the disk. (os error 112)",
+            "writing the download on this computer failed: No space left on device (os error 28)",
+        ] {
+            assert!(!console_gone(full), "{full}");
+        }
+        assert!(console_gone(
+            "network: Connection reset by peer (os error 104)"
+        ));
+        assert!(console_gone("connection lost: the link ended"));
     }
 
     /// A PS5 that does not answer for a moment is waited for; one that stays away stops the run

@@ -6,6 +6,7 @@ import {
   pauseFsUpload,
   resumeFsUploadItem,
   sendFsUploadNow,
+  stopFsUpload,
   useFsUploadQueue,
 } from "./fsUploadQueue";
 
@@ -236,3 +237,47 @@ it("Send now still runs when the copy it paused finished just as the stop landed
   expect(e.started()).toEqual(["big.bin", "small.txt", "big.bin"]);
 });
 
+
+it("Send now while a copy is being paused by the person leaves it theirs to resume", async () => {
+  const e = engine();
+  enqueueFsUpload(request("big.bin"), e.deps, []);
+  const small = enqueueFsUpload(request("small.txt"), e.deps, []);
+  await vi.waitFor(() => expect(active()).toBe("big.bin"));
+  pauseFsUpload(host, e.deps);
+  sendFsUploadNow(host, small, e.deps);
+  await vi.waitFor(() => expect(active()).toBe("small.txt"));
+  expect(queued()[0]).toEqual({ name: "big.bin", paused: "user" });
+  e.finish.add("small.txt");
+  await vi.waitFor(() => expect(queued()).toEqual([{ name: "big.bin", paused: "user" }]));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(e.started()).toEqual(["big.bin", "small.txt"]);
+});
+
+it("Send now while a copy is being cancelled does not bring it back", async () => {
+  const e = engine();
+  enqueueFsUpload(request("big.bin"), e.deps, []);
+  const small = enqueueFsUpload(request("small.txt"), e.deps, []);
+  await vi.waitFor(() => expect(active()).toBe("big.bin"));
+  stopFsUpload(host, e.deps);
+  sendFsUploadNow(host, small, e.deps);
+  await vi.waitFor(() => expect(active()).toBe("small.txt"));
+  e.finish.add("small.txt");
+  await vi.waitFor(() => expect(queued()).toEqual([]));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(e.started()).toEqual(["big.bin", "small.txt"]);
+  expect(active()).toBeNull();
+});
+
+it("Cancel right after a Send now cancels the copy it was pausing", async () => {
+  const e = engine();
+  enqueueFsUpload(request("big.bin"), e.deps, []);
+  const small = enqueueFsUpload(request("small.txt"), e.deps, []);
+  await vi.waitFor(() => expect(active()).toBe("big.bin"));
+  sendFsUploadNow(host, small, e.deps);
+  stopFsUpload(host, e.deps);
+  await vi.waitFor(() => expect(active()).toBe("small.txt"));
+  e.finish.add("small.txt");
+  await vi.waitFor(() => expect(queued()).toEqual([]));
+  await new Promise((r) => setTimeout(r, 20));
+  expect(e.started()).toEqual(["big.bin", "small.txt"]);
+});

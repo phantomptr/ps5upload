@@ -186,6 +186,23 @@ pub(crate) fn sole_saved_host() -> Option<String> {
     sole_host_of(shared_state::read(DOC).value.as_ref())
 }
 
+/// The address of every console in the app's list, each once (reads the disk: call it on a blocking
+/// thread).
+pub(crate) fn saved_hosts() -> Vec<String> {
+    hosts_in(shared_state::read(DOC).value.as_ref())
+}
+
+fn hosts_in(value: Option<&Value>) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for p in profiles_of(value) {
+        let host = key_of(str_of(&p, "host"));
+        if !host.is_empty() && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    hosts
+}
+
 fn sole_host_of(value: Option<&Value>) -> Option<String> {
     let mut hosts: Vec<String> = profiles_of(value)
         .iter()

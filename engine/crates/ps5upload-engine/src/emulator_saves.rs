@@ -486,6 +486,9 @@ mod tests {
                 })
             })
             .collect();
+        for f in &files {
+            crate::save_backup::note_made("switch-saves", &f.name);
+        }
         for save in [eden, eglantine] {
             let old = crate::save_layout::to_prune_unread(
                 &files,
@@ -494,6 +497,7 @@ mod tests {
                 None,
                 1,
                 None,
+                &format!("{}2026-11-02_000000.zip", name(save)),
             );
             assert_eq!(old.len(), 1);
             assert_eq!(old[0].name, format!("{}2026-11-01_000000.zip", name(save)));

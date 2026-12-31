@@ -665,6 +665,31 @@ fn rest_waits_for_an_install_to_end_but_not_for_a_game() {
     assert_eq!(*playing.asked_use.borrow(), 1);
 }
 
+/// Between two items of the queue nothing runs on the PS5 for a moment.
+#[test]
+fn rest_waits_for_what_is_still_on_the_queue() {
+    let row = |id: &str, status: &str| Row {
+        id: id.into(),
+        status: status.into(),
+        ..Row::default()
+    };
+    let f = Fake {
+        awake: RefCell::new(true),
+        rows: RefCell::new(vec![
+            row("first", "done"),
+            row("second", "queued"),
+            row("third", "queued"),
+            row("held back", "paused"),
+        ]),
+        ..fake()
+    };
+    let (_, r, _) = go(&f, &AtomicBool::new(false), &[], &[Step::Rest]);
+    assert_eq!(codes(&r), ["resting"]);
+    let ends: Vec<_> = f.rows.borrow().iter().map(|r| r.status.clone()).collect();
+    assert_eq!(ends, ["done", "done", "done", "paused"], "rested too early");
+    assert_eq!(*f.log.borrow(), ["rest"]);
+}
+
 #[test]
 fn nothing_to_do_is_no_failure() {
     let f = Fake {

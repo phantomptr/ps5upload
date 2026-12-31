@@ -499,14 +499,29 @@ fn persist(g: &Shared) {
     }
 }
 
-/// The consoles a pass covers: the chosen ones, or every console the app knows.
+/// The consoles a pass covers: the chosen ones, or every console the app knows. Not only those the
+/// backups to this computer cover: with none chosen there, no console was looked at, and the
+/// backup ended at once as if nothing had changed (#1437).
 fn hosts_of(s: &ServerSettings) -> Vec<String> {
     if s.hosts.is_empty() {
-        local::settings().hosts
+        every_host(crate::consoles_api::saved_hosts(), local::settings().hosts)
     } else {
         s.hosts.clone()
     }
 }
+
+/// `listed`, and those of `backed_up_here` that are not in it.
+fn every_host(mut listed: Vec<String>, backed_up_here: Vec<String>) -> Vec<String> {
+    for h in backed_up_here {
+        if !listed.contains(&h) {
+            listed.push(h);
+        }
+    }
+    listed
+}
+
+/// What "Back up now" answers when there is no console to look at.
+const NO_CONSOLE: &str = "no PS5 to back up: add your PS5 in PS5Upload first";
 
 // ── the server ──────────────────────────────────────────────────────────
 
@@ -832,7 +847,7 @@ pub(crate) async fn store_verified_with(
     // console's in the same share are never counted or deleted.
     let files = with_listings(fs, folder, |list| layout::backup_files(list, title_id)).await;
     let (tag, console) = (backup_tag(name), layout::console_of_rel(rel));
-    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console) {
+    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console, name) {
         let p = layout::join(folder, &old.rel());
         if p == target {
             continue;
@@ -995,6 +1010,9 @@ pub(crate) fn store_asked(host: &str, entry: &SaveEntry, zip: &Path) -> Result<(
 fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<(), String> {
     let s = settings();
     let owner = local::owner_of(host, entry, s.arrange());
+    if owner.console.is_none() {
+        local::note_made(host, name);
+    }
     let tmp = make_temp_dir(&entry.title_id)?;
     let result = store_zip(&s, &owner, name, zip, &tmp.join("readback.zip"));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
@@ -1053,9 +1071,15 @@ pub(crate) fn export_decrypted(
             .await;
             let tag = Some(layout::DECRYPTED_TAG);
             let console = owner.console.as_deref();
-            for old in
-                layout::to_prune_unread(&files, &entry.title_id, owner.user, tag, keep, console)
-            {
+            for old in layout::to_prune_unread(
+                &files,
+                &entry.title_id,
+                owner.user,
+                tag,
+                keep,
+                console,
+                &name,
+            ) {
                 let p = layout::join(&folder, &old.rel());
                 if p != target {
                     let _ = fs.remove_file(&p).await;
@@ -1536,12 +1560,15 @@ fn run_with(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String>
     if trigger != "manual" && last.is_none() {
         return Err("there is no earlier backup to continue".into());
     }
+    let hosts: Vec<(String, Option<String>)> =
+        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
+    if hosts.is_empty() && trigger == "manual" {
+        return Err(NO_CONSOLE.into());
+    }
     let Some(_running) = begin() else {
         return Ok(());
     };
     let run = journal.begin(Which::Share, trigger)?;
-    let hosts: Vec<(String, Option<String>)> =
-        hosts_of(&s).into_iter().map(|h| (h, None)).collect();
     let work = match (&last, trigger) {
         (Some(l), "continue" | "retry") => Work::Carry(l, ids),
         _ => Work::Hosts(&hosts, false),
@@ -1894,6 +1921,10 @@ pub async fn post_run() -> Response {
             "choose a server folder for the backups first",
         );
     }
+    let none = tokio::task::spawn_blocking(|| hosts_of(&settings()).is_empty()).await;
+    if none.unwrap_or(false) {
+        return json_error(StatusCode::BAD_REQUEST, NO_CONSOLE);
+    }
     tokio::task::spawn_blocking(|| {
         if let Err(e) = run_now() {
             crate::log_warn!("save backup to server: {e}");
@@ -1990,6 +2021,23 @@ mod tests {
             mtime,
             kind: "ps5".into(),
         }
+    }
+
+    #[test]
+    fn every_console_the_app_knows_is_covered_when_none_is_chosen() {
+        let v = |h: &[&str]| h.iter().map(|h| h.to_string()).collect::<Vec<_>>();
+        // Nothing chosen for the backups to this computer (#1437).
+        assert_eq!(every_host(v(&["10.0.0.5"]), v(&[])), v(&["10.0.0.5"]));
+        // Some chosen there: the others are covered as well, and nobody twice.
+        assert_eq!(
+            every_host(v(&["10.0.0.5", "10.0.0.6"]), v(&["10.0.0.6", "10.0.0.7"])),
+            v(&["10.0.0.5", "10.0.0.6", "10.0.0.7"])
+        );
+        let chosen = ServerSettings {
+            hosts: v(&["10.0.0.9"]),
+            ..ServerSettings::default()
+        };
+        assert_eq!(hosts_of(&chosen), v(&["10.0.0.9"]));
     }
 
     #[test]
@@ -2407,6 +2455,7 @@ mod tests {
         .enumerate()
         {
             let name = format!("{stem}{s}.zip");
+            local::note_made("h", &name);
             let v = store_verified(
                 &fs,
                 &zip,
@@ -2502,6 +2551,9 @@ mod tests {
         );
         let zip = make_zip(&dir, "PPSA01234", b"progress");
         let name = format!("{stem}2026-11-17_101500.zip");
+        for made in [&old_a, &old_b, &name] {
+            local::note_made("h", made.rsplit('/').next().unwrap());
+        }
         store_verified(
             &fs,
             &zip,

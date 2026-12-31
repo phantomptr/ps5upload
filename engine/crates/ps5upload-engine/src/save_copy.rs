@@ -1831,7 +1831,7 @@ fn put_backup_told(
                 // have the game write over what is in its place.
                 // Not when it opened a moment ago, or is no backup but a copy being made.
                 _ if e.as_before && !tried && !copying && wont_open(&e.failed.msg) => {
-                    let why = format!("{}: {}", firmwares.cannot_open(), e.failed.msg);
+                    let why = with_rest(firmwares.cannot_open(), &e.failed.msg);
                     use_openable(c, &backup, None, why, told)
                 }
                 _ => Err(e.failed),
@@ -1862,7 +1862,7 @@ fn put_backup_told(
                 );
                 if wont_open(&e) {
                     sealed.set(true);
-                    format!("{} ({e})", firmwares.cannot_open())
+                    firmwares.cannot_open()
                 } else {
                     format!("the backup could not be read on this PS5: {e}")
                 }
@@ -1978,6 +1978,28 @@ impl Firmwares {
 /// Whether `e`, from the helper, says the PS5 would not open a save image.
 fn wont_open(e: &str) -> bool {
     e.contains("save_mount_failed") || e.contains("save_key_unseal_failed")
+}
+
+/// `e` without the helper's own answer in it (`: payload rejected …: {…}`), which is for the log.
+fn for_person(e: &str) -> String {
+    match e.split_once("payload rejected ") {
+        Some((before, answer)) => {
+            let after = answer.rfind('}').map_or("", |end| &answer[end + 1..]);
+            format!("{}{after}", before.trim_end_matches([' ', ':']))
+        }
+        None => e.to_string(),
+    }
+}
+
+/// `why`, and what `e` says besides the helper's own answer: what became of the saves there.
+fn with_rest(why: String, e: &str) -> String {
+    let rest = for_person(e);
+    let rest = rest.trim_matches(|c: char| c.is_whitespace() || ":;,.(".contains(c));
+    if rest.is_empty() {
+        format!("{why}.")
+    } else {
+        format!("{why}. {rest}.")
+    }
 }
 
 /// Restores `b`, whose sealed images this PS5 can't open (`why`, a sentence that also says what
@@ -2231,7 +2253,10 @@ fn try_backup(
         ),
     }
     tried.map_err(|e: String| TryFailed {
-        msg: format!("{e}. The saves on this PS5 were not touched."),
+        msg: format!(
+            "{}. The saves on this PS5 were not touched.",
+            for_person(&e)
+        ),
         why,
     })
 }
@@ -5087,6 +5112,29 @@ mod tests {
         std::fs::remove_file(&copy).unwrap();
         run(&there(), "The saves on this PS5 were not touched.");
         let _ = cleanup_temp_dir(&tmp.to_string_lossy());
+    }
+
+    #[test]
+    fn the_helpers_own_answer_stays_out_of_the_message() {
+        let raw =
+            r#"payload rejected SAVE_MOUNT: {"ok":false,"error":"save_mount_failed","code":5}"#;
+        let why = || "this PS5 can't open the backup".to_string();
+        assert_eq!(with_rest(why(), raw), "this PS5 can't open the backup.");
+        assert_eq!(
+            with_rest(
+                why(),
+                &format!("{raw}. The saves on this PS5 were not touched.")
+            ),
+            "this PS5 can't open the backup. The saves on this PS5 were not touched."
+        );
+        assert_eq!(
+            for_person(&format!("this PS5 can't open the backup (sdimg_a: {raw})")),
+            "this PS5 can't open the backup (sdimg_a)"
+        );
+        assert_eq!(
+            with_rest(why(), "save_mount_failed"),
+            "this PS5 can't open the backup. save_mount_failed."
+        );
     }
 
     /// A backup neither way opens names both firmwares when they are known, guesses none, and

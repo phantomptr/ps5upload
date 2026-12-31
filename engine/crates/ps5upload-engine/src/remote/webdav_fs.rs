@@ -217,8 +217,8 @@ impl ureq::unversioned::resolver::Resolver for RedirectGuard {
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
         let found = self.inner.resolve(uri, config, timeout)?;
-        // Through a proxy this is the proxy's own address, which the operator chose.
-        if config.proxy().is_some() {
+        // Through a proxy it is the proxy that connects, which the operator chose.
+        if crate::remote_pkg::goes_through_proxy(config, uri) {
             return Ok(found);
         }
         let host = uri.host().unwrap_or_default().trim_matches(['[', ']']);
@@ -1610,6 +1610,35 @@ mod tests {
         assert!(e.contains("not followed"), "{e}");
         std::thread::sleep(std::time::Duration::from_millis(150));
         assert_eq!(hits.load(Ordering::SeqCst), 0, "something connected there");
+    }
+
+    /// With a proxy set, a hop to a host in NO_PROXY is connected to directly, and held to the
+    /// same rule.
+    #[test]
+    fn a_hop_that_goes_around_the_proxy_is_checked_too() {
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let proxy = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
+            .host("192.0.2.1")
+            .port(9)
+            .no_proxy("127.0.0.1")
+            .build()
+            .unwrap();
+        let agent = ureq::Agent::with_parts(
+            ureq::Agent::config_builder()
+                .proxy(Some(proxy))
+                .timeout_global(Some(std::time::Duration::from_millis(500)))
+                .build(),
+            ureq::unversioned::transport::DefaultConnector::default(),
+            RedirectGuard::new("dav.example", 443),
+        );
+        let e = agent
+            .get(format!("http://{}/install", other.local_addr().unwrap()))
+            .call()
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains(REFUSED_HOP), "{e}");
+        assert!(other.accept().is_err(), "something connected there");
     }
 
     #[test]
