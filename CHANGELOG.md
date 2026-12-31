@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **Resuming a link download costs less.** It fetched up to 96 MB again that was on your disk already. Now it checks a few KB and goes on where it stopped.
 - **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
 
