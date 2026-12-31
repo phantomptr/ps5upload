@@ -1101,6 +1101,9 @@ same PS5 instead (that account must have a save of the game; its current save is
 first).
 
 **Q: Restoring saves after a factory reset**
+When you first connect after a reset, the app says **A different PS5 answered at this address**: the
+PS5 has a new key. Press **Forget the old one and pair this one**.
+
 After a reset you sign in as a new user with a new account, so your old backups belong to a user
 the PS5 no longer has. Before restoring, sign in on the PS5, start any PS5 game once and save, then
 close it. Plug in the USB drive with your backups, open **Save Data** and press **Restore from a

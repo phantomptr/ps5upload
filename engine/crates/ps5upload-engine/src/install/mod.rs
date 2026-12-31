@@ -445,6 +445,7 @@ pub fn status_from_ensure(e: &ic::Ensure) -> InstallStatus {
     s.reason = Some(match e.reason {
         Some(DPI_REASON_LOADER_UNREACHABLE) => FailReason::LoaderUnreachable,
         Some(DPI_REASON_NO_IMAGE) => FailReason::NoImage,
+        Some(ic::NOT_ALLOWED) => FailReason::DeviceNotAllowed,
         _ => FailReason::NoBringup,
     });
     s.hint = e.error.clone();
@@ -548,8 +549,8 @@ pub fn reason_from_reply(reply: &Result<ic::InstallReply, String>) -> Option<Fai
         Ok(ic::InstallReply::Busy { .. }) => Some(FailReason::Busy),
         Ok(ic::InstallReply::SourceUnreadable) => Some(FailReason::SourceGone),
         Ok(ic::InstallReply::BadPath)
-        | Ok(ic::InstallReply::BadRequest)
-        | Ok(ic::InstallReply::NotAllowed) => Some(FailReason::BadRequest),
+        | Ok(ic::InstallReply::BadRequest) => Some(FailReason::BadRequest),
+        Ok(ic::InstallReply::NotAllowed) => Some(FailReason::DeviceNotAllowed),
         Ok(ic::InstallReply::LoopbackFailed) | Ok(ic::InstallReply::NotReady { .. }) => {
             Some(FailReason::NoBringup)
         }

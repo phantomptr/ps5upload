@@ -199,6 +199,11 @@ const REASON_GUIDANCE: Record<string, [string, string, boolean]> = {
     "The install daemon couldn't be brought up on the PS5.",
     false,
   ],
+  device_not_allowed: [
+    "pkg.reason.device_not_allowed",
+    "This PS5 doesn't let this device install: it is blocked, or not allowed yet. Allow it under Connection › Devices, then try again.",
+    true,
+  ],
   no_image: [
     "pkg.reason.no_image",
     "This build has no bundled installer daemon image.",

@@ -118,6 +118,8 @@ pub enum FailReason {
     /// The file is not a package, or its beginning is damaged. The console would only answer with
     /// a code.
     NotAPackage,
+    /// The PS5's installer turned this device away: the owner blocked it, or has not allowed it yet.
+    DeviceNotAllowed,
 }
 
 /// Where a stream install stopped (#1060), in facts: the app words it in the user's language.

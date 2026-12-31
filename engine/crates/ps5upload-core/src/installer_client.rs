@@ -163,7 +163,7 @@ fn talk(addr: &str, read_timeout: Duration, request: &str) -> Result<String, Str
 }
 
 /// The daemon's word for a device the owner blocked or has not allowed yet (1.6.6+).
-const NOT_ALLOWED: &str = "device_not_allowed";
+pub const NOT_ALLOWED: &str = "device_not_allowed";
 /// What that is called in a job's error.
 pub const NOT_ALLOWED_TEXT: &str = "the PS5 doesn't let this device install: it is blocked, or not allowed yet (Connection, Devices). If its address changed, connect to the PS5 again and retry";
 
@@ -371,6 +371,18 @@ fn ensure_with(
     )
 }
 
+/// The daemon runs and turns this device away (1.6.6+). It is neither mute nor missing: waiting,
+/// or sending it again, changes nothing until the owner allows this device.
+fn not_allowed(sent: bool) -> Ensure {
+    Ensure {
+        listening: false,
+        sent,
+        state: None,
+        reason: Some(NOT_ALLOWED),
+        error: Some(NOT_ALLOWED_TEXT.into()),
+    }
+}
+
 fn ensure_with_waits(
     ip: &str,
     port: u16,
@@ -386,7 +398,13 @@ fn ensure_with_waits(
     let mut replacing: Option<Hello> = None;
     // 1) probe
     if port_is_open(&addr, PROBE_TIMEOUT) {
-        if let Ok(h) = hello_at(&addr) {
+        let hello = hello_at(&addr);
+        if let Err(e) = &hello {
+            if e == NOT_ALLOWED_TEXT {
+                return not_allowed(false);
+            }
+        }
+        if let Ok(h) = hello {
             if needs_upgrade(INSTALLER_VERSION, &h.version) {
                 if protect_running {
                     // never tear down a daemon that may be serving a loopback job
@@ -534,7 +552,12 @@ fn ensure_with_waits(
     };
     while Instant::now() < deadline {
         if port_is_open(&addr, PROBE_TIMEOUT) {
-            if let Ok(h) = hello_at(&addr) {
+            let hello = hello_at(&addr);
+            if hello.as_ref().is_err_and(|e| e == NOT_ALLOWED_TEXT) {
+                forget_stored_copy();
+                return not_allowed(true);
+            }
+            if let Ok(h) = hello {
                 if replacing.is_some() && needs_upgrade(INSTALLER_VERSION, &h.version) {
                     // the daemon being replaced, not yet gone
                     old_answering = Some(h);
@@ -924,6 +947,18 @@ mod tests {
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(!e.listening, "{e:?}");
         assert_eq!(e.reason, Some("daemon_mute"));
+    }
+
+    #[test]
+    fn a_daemon_that_turns_this_device_away_is_not_waited_for_or_sent_again() {
+        let (ip, port, reqs, stop) = fake_multi(r#"{"ok":false,"error":"device_not_allowed"}"#);
+        let started = Instant::now();
+        let e = ensure_with(&ip, port, Some(b"elf"), false, Duration::from_secs(20));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(started.elapsed() < Duration::from_secs(10), "it waited");
+        assert_eq!((e.listening, e.sent, e.reason), (false, false, Some(NOT_ALLOWED)));
+        assert_eq!(e.error.as_deref(), Some(NOT_ALLOWED_TEXT));
+        assert!(reqs.lock().unwrap().iter().all(|r| !r.contains("stop")));
     }
 
     #[test]

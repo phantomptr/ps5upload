@@ -147,7 +147,7 @@ export function PairingPanel({
             {tr(
               "pairing_wrong_console_body",
               undefined,
-              "This app remembers another PS5 at this address, for example after the address changed hands. If you replaced or swapped consoles, forget the old one and pair this one.",
+              "This app remembers another PS5 at this address. A PS5 that was reset counts as another one too. If you reset or replaced yours, forget the old one and pair this one.",
             )}
           </p>
           {error && (
