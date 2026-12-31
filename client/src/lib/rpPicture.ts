@@ -29,6 +29,9 @@ export interface PictureTools {
   pixelated: boolean;
   /** Soft, dark backgrounds without the steps the video's few shades leave in them. */
   deband: boolean;
+  /** Nobody chose this: what a new install starts with. It only upscales where the graphics chip was
+   *  timed and is fast enough, and says nothing when it is not. */
+  auto: boolean;
 }
 
 export const DEFAULT_PICTURE: PictureTools = {
@@ -40,7 +43,27 @@ export const DEFAULT_PICTURE: PictureTools = {
   crop219: false,
   pixelated: false,
   deband: false,
+  auto: false,
 };
+
+/** What a new install starts with. A phone's screen is hardly larger than the stream, and it runs on a
+ *  battery: the picture as it comes. */
+export function firstPicture(phone: boolean): PictureTools {
+  return phone ? DEFAULT_PICTURE : { ...DEFAULT_PICTURE, enhance: "smart", auto: true };
+}
+
+/** The two choices above the detailed settings: as sharp as this device has time for, or as it comes. */
+export type Look = "sharpest" | "plain";
+
+export function withLook(p: PictureTools, look: Look): PictureTools {
+  return look === "plain" ? DEFAULT_PICTURE : { ...p, enhance: "smart", sharpen: 0, pixelated: false, auto: false };
+}
+
+/** Which of the two these tools are; null for a mix of the person's own. */
+export function lookOf(p: PictureTools): Look | null {
+  if (p.enhance === "smart" && p.sharpen === 0 && !p.pixelated) return "sharpest";
+  return needsPass(p) || p.pixelated ? null : "plain";
+}
 
 /** Whether any tool changes the picture (pixelated is CSS): with none, the plain pass. */
 export function needsPass(p: PictureTools): boolean {
@@ -67,14 +90,15 @@ export function upscales(p: PictureTools): boolean {
 /** The most work these tools ask of the graphics chip (rpPace.ts). */
 export function workOf(p: PictureTools): Work {
   if (!upscales(p)) return 0;
-  return p.enhance === "smart" ? 2 : 1;
+  return p.enhance === "smart" ? 3 : 1;
 }
 
-/** The tools as they are drawn when the device only has time for `work`: the network gives way to
- *  FSR 1, then both to the picture as it is. Colours and the crop always stay. */
+/** The tools as they are drawn when the device only has time for `work`: first the
+ *  network gives way to a smaller one and to FSR 1, then both to the picture as it is. The colours and the crop always stay. */
 export function eased(p: PictureTools, work: Work): PictureTools {
-  if (work >= workOf(p)) return p;
-  return work === 1 ? { ...p, enhance: "fsr" } : { ...p, enhance: "off", deband: false };
+  // Which of the two networks is the drawing's own business (RemotePlayStream.useNetwork).
+  if (work >= 2 || work >= workOf(p)) return p;
+  return { ...p, enhance: work === 1 ? "fsr" : "off" };
 }
 
 /** RCAS's sharpness in stops for a 0–100 strength: 0 is FSR's mild 2 stops, 100 its strongest. */
@@ -140,6 +164,7 @@ export function readPicture(v: unknown): PictureTools {
     crop219: o.crop219 === true,
     pixelated: o.pixelated === true,
     deband: o.deband === true,
+    auto: o.auto === true,
   };
 }
 
@@ -901,23 +926,44 @@ export class PicturePass {
     to: { w: number; h: number } | null = null,
     compare: number | null = null,
   ): { w: number; h: number } {
-    const gl = this.gl;
     const crop = cropRect(w, h, p.crop219);
-    const up = !!to && upscales(p);
-    const sharp = sharpens(p);
-    const deband = debands(p);
-    const out = up && to ? to : { w, h: crop.h };
+    const out = this.fit(w, crop.h, p, to);
+    const src = srcRect(frame, h, crop);
+    // Smart on a screen no larger than the picture has nothing to do.
+    const idle = p.enhance === "smart" && p.sharpen === 0 && !(to && upscales(p));
+    const from = this.source(frame, w, crop.h, src, p, sharpens(p) && !idle ? "deband" : null);
+    if (from) this.present(from, out, p);
+    if (compare !== null) this.asItCame(frame, src, out, compare);
+    return out;
+  }
+
+  /** The canvas at the size the picture gets with these tools. */
+  private fit(w: number, h: number, p: PictureTools, to: { w: number; h: number } | null): { w: number; h: number } {
+    const out = to && upscales(p) ? to : { w, h };
     if (this.canvas.width !== out.w || this.canvas.height !== out.h) {
       this.canvas.width = out.w;
       this.canvas.height = out.h;
     }
-    // The colour pass, at the picture's own size: onto the canvas, or into the first texture
-    // for the passes after it.
+    return out;
+  }
+
+  /** The picture at its own size with its colours, and debanded: into a texture (`into`: the name of
+   *  the one that debanding writes), or onto the canvas when nothing comes after it (null). */
+  private source(
+    frame: TexImageSource | Planes,
+    w: number,
+    h: number,
+    src: [number, number, number, number],
+    p: PictureTools,
+    into: string | null,
+  ): Target | null {
+    const gl = this.gl;
+    const deband = debands(p);
     let from: Target | null = null;
-    if (sharp || deband) from = this.drawInto("colour", w, crop.h);
-    else this.drawToCanvas(w, crop.h);
+    if (into && !deband) from = this.drawInto(into === "deband" ? "colour" : into, w, h);
+    else if (deband) from = this.drawInto("colour", w, h);
+    else this.drawToCanvas(w, h);
     const u = this.input(frame);
-    const src = srcRect(frame, h, crop);
     // Into a texture: the top row first.
     if (from) gl.uniform4f(u.src, src[0], src[1] + src[3], src[2], -src[3]);
     else gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
@@ -925,40 +971,51 @@ export class PicturePass {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     if (from && deband) {
-      const to = sharp ? this.drawInto("deband", w, crop.h, "10") : null;
-      if (!to) this.drawToCanvas(w, crop.h);
+      const to = into ? this.drawInto(into, w, h, "10") : null;
+      if (!to) this.drawToCanvas(w, h);
       const at = this.use("deband", FS_DEBAND, from);
       gl.uniform3f(at("tone"), p.brightness / 100, 1 + p.contrast / 100, 1 + p.saturation / 50);
       gl.uniform1f(at("onCanvas"), to ? 0 : 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       from = to;
     }
-    if (from && up && p.enhance === "smart") from = this.enlarge(from, out);
-    if (from && up && (from.w < out.w || from.h < out.h)) {
+    return from;
+  }
+
+  /** A picture in a texture, enlarged to the canvas's size and sharpened onto it. */
+  private present(from: Target, out: { w: number; h: number }, p: PictureTools): void {
+    const gl = this.gl;
+    this.drewNet = false;
+    if (p.enhance === "smart") from = this.enlarge(from, out);
+    if (from.w < out.w || from.h < out.h) {
       // EASU: to the screen's size.
       const to = this.drawInto("easu", out.w, out.h, from.shades);
       const at = this.use("easu", FS_EASU, from);
       gl.uniform2f(at("scale"), from.w / out.w, from.h / out.h);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       from = to;
-    } else if (from && up && (from.w > out.w || from.h > out.h)) {
+    } else if (from.w > out.w || from.h > out.h) {
       const to = this.drawInto("down", out.w, out.h, from.shades);
       const at = this.use("down", FS_DOWN, from);
       gl.uniform2f(at("size"), out.w, out.h);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       from = to;
     }
-    if (from) {
-      // RCAS: sharpened onto the canvas.
-      this.drawToCanvas(out.w, out.h);
-      const at = this.use("rcas", FS_RCAS, from);
-      gl.uniform1f(at("sharp"), Math.pow(2, -rcasStops(p.sharpen)));
-      gl.uniform1f(at("fine"), from.shades === "8" ? 0 : 1);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    }
-    if (compare !== null) this.asItCame(frame, src, out, compare);
-    return out;
+    // RCAS: sharpened onto the canvas (or only drawn there, when no sharpening is on).
+    this.drawToCanvas(out.w, out.h);
+    const at = this.use("rcas", FS_RCAS, from);
+    // After a network only what was asked for: it is sharp already.
+    gl.uniform1f(at("sharp"), !sharpens(p) || (this.drewNet && p.sharpen === 0) ? 0 : Math.pow(2, -rcasStops(p.sharpen)));
+    gl.uniform1f(at("fine"), from.shades === "8" ? 0 : 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
+
+  /** Whether this chip can draw into the textures the network needs. Asked
+   *  once, with the first picture: turning it on can take a browser a tenth of a second. */
+  get canFloat(): boolean {
+    return (this.floats ??= !!this.gl.getExtension("EXT_color_buffer_float") || !!this.gl.getExtension("EXT_color_buffer_half_float"));
+  }
+  private floats: boolean | null = null;
 
   private net: {
     of: Network;
@@ -994,19 +1051,17 @@ export class PicturePass {
     return this.net?.state ?? "none";
   }
 
-  /** A step of building the network's programs. Never waits where the browser builds them out of
-   *  the way; elsewhere one program for each picture. */
+  /** A step of building the network's programs: one for each picture, so that no picture waits for
+   *  more than that, and out of the way where the browser can. */
   private netReady(): boolean {
     const net = this.net;
     if (!net) return false;
     if (net.state !== "building") return net.state === "ready";
     const gl = this.gl;
     try {
-      if (net.progs.length === 0 && !gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float"))
-        throw new Error("no float textures to draw into");
+      if (!this.canFloat) throw new Error("no float textures to draw into");
       const passes = net.of.passes;
-      const add = this.parallel ? passes.length : 1;
-      for (let n = 0; n < add && net.progs.length < passes.length; n++) {
+      if (net.progs.length < passes.length) {
         const shader = (type: number, src: string) => {
           const s = gl.createShader(type)!;
           gl.shaderSource(s, src);
@@ -1039,13 +1094,24 @@ export class PicturePass {
     }
     return net.state === "ready";
   }
+  /** Before the first picture: build what these tools draw with, a step for each call, and draw a
+   *  small black picture through all of it once (a driver may build a shader only then). True when
+   *  there is nothing left to do. A stream takes seconds to start; the shaders half a second. */
+  warm(p: PictureTools): boolean {
+    if (this.lost) return false;
+    if (upscales(p) && p.enhance === "smart" && this.net?.state !== "failed" && !this.netReady()) return false;
+    const black = new ImageData(64, 36);
+    const to = { w: 128, h: 72 };
+    this.render(black, 64, 36, p, to);
+    return true;
+  }
+
   /** Why the network cannot be used here. */
   netError = "";
 
   /** The picture made larger by the network, twice as large each time, until the screen's size is
    *  reached or nearly so. As it is while the network is not ready. */
   private enlarge(from: Target, out: { w: number; h: number }): Target {
-    this.drewNet = false;
     const longest = (this.longest ||= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number);
     for (let turn = 0; turn < 2 && Math.max(out.w / from.w, out.h / from.h) > 1.15; turn++) {
       if (Math.max(from.w, from.h) * 2 > longest || !this.netReady()) break;
@@ -1101,24 +1167,61 @@ export class PicturePass {
     return all;
   }
 
+  /** The chip's own clock, where the browser has it. */
+  private clock: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined;
+  /** The query that is running, from `begin` to `watch`. */
+  private query: WebGLQuery | null = null;
+
+  /** Time the chip for what is drawn from here on, until `watch`. */
+  begin(): void {
+    const gl = this.gl;
+    if (this.clock === undefined) this.clock = gl.getExtension("EXT_disjoint_timer_query_webgl2") as PicturePass["clock"];
+    if (!this.clock || this.query) return;
+    this.query = gl.createQuery();
+    if (this.query) gl.beginQuery(this.clock.TIME_ELAPSED_EXT, this.query);
+  }
+
+  /** How long the chip took, by its own clock: null when it cannot say. */
+  private read(query: WebGLQuery): number | null {
+    const gl = this.gl;
+    const ready = gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) as boolean;
+    const broken = !!this.clock && (gl.getParameter(this.clock.GPU_DISJOINT_EXT) as boolean);
+    const ms = ready && !broken ? (gl.getQueryParameter(query, gl.QUERY_RESULT) as number) / 1e6 : null;
+    gl.deleteQuery(query);
+    return ms;
+  }
+
+  /** This graphics chip's name, as far as the browser tells it. */
+  get chip(): string {
+    const gl = this.gl;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
   /** The graphics chip's work for the last picture, while it is not done. */
-  private running: { sync: WebGLSync; from: number; seen: number; then: (ms: number | null) => void } | null = null;
+  private running: { sync: WebGLSync; query: WebGLQuery | null; from: number; seen: number; then: (ms: number | null) => void } | null = null;
 
   /** Whether the chip still works on the last picture that was watched. */
   get busy(): boolean {
     return !!this.running && !this.done();
   }
 
-  /** Watch the picture just drawn (its drawing began at `from`). `then` gets the milliseconds from
-   *  there to the chip having it done; null when that cannot be told (this page was held up, so the
-   *  end was seen late). */
+  /** Watch the picture just drawn (its drawing began at `from`, with `begin`). When the chip is done
+   *  with it, `then` gets the milliseconds it took: by the chip's own clock, else from `from` to when
+   *  the end was seen; null when that cannot be told (this page was held up). Never waits. */
   watch(from: number, then: (ms: number | null) => void): void {
     const gl = this.gl;
     if (this.running) this.finish(null);
+    const query = this.query;
+    this.query = null;
+    if (query && this.clock) gl.endQuery(this.clock.TIME_ELAPSED_EXT);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!sync) return then(null);
+    if (!sync) {
+      if (query) gl.deleteQuery(query);
+      return then(null);
+    }
     gl.flush();
-    this.running = { sync, from, seen: performance.now(), then };
+    this.running = { sync, query, from, seen: performance.now(), then };
     const look = () => {
       if (this.running?.sync !== sync || this.done()) return;
       // Never waits for ever on a chip that does not answer.
@@ -1142,7 +1245,8 @@ export class PicturePass {
       run.seen = now;
       return false;
     }
-    this.finish(now - run.seen > 8 ? null : now - run.from);
+    // It was done some time since it was last asked: timers of a page come 4 ms apart.
+    this.finish(now - run.seen > 8 ? null : (now + run.seen) / 2 - run.from);
     return true;
   }
 
@@ -1151,6 +1255,7 @@ export class PicturePass {
     this.running = null;
     if (!run) return;
     this.gl.deleteSync(run.sync);
+    if (run.query) ms = this.read(run.query);
     // Not from inside a draw that only asked whether the chip is busy.
     queueMicrotask(() => run.then(ms));
   }

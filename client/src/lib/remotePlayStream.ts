@@ -21,7 +21,7 @@ import { getEngineUrl } from "../state/engine";
 import { log } from "../state/logs";
 import { hevcCodecString, spsVisibleRect, visibleFix, type VisibleRect } from "./rpSps";
 import { safeGetItem, safeRemoveItem, safeSetItem } from "./safeStorage";
-import { Pace, type Work } from "./rpPace";
+import { Pace, paceKey, rememberedWork, rememberWork, tooLong, type Work } from "./rpPace";
 import type { Network } from "./rpNetwork";
 import { ClockSync, inputEstimate, LatencyStages, percentile, stagesLogText, type StageSummary } from "./rpLatency";
 import { decoderVerdict, FED_RECENT_MS, MAX_REBUILDS } from "./rpDecoderWatch";
@@ -964,9 +964,9 @@ export interface StreamStats {
   /** The stream is the console's HDR one. */
   hdr?: boolean;
   /** Upscaling, while it is asked for: what draws it now ("off": this device had no time for it,
-   *  null: the picture is shown no larger than it comes), and the ms until the graphics chip has a
-   *  picture done (null until measured). */
-  upscale?: { how: "smart" | "fsr" | "off" | null; ms: number | null } | null;
+   *  null: the picture is shown no larger than it comes), the ms until the graphics chip has a
+   *  picture done (null until measured), and the size it is drawn at. */
+  upscale?: { how: "smart" | "fsr" | "off" | null; ms: number | null; w: number; h: number } | null;
   lossPct: number;
   rebuilt: number;
   lost: number;
@@ -1277,6 +1277,14 @@ export class BacklogGate {
  *  longer: the decoder's queue grew until the page skipped to a keyframe (a freeze). Only the
  *  last frame drawn before the browser paints is ever seen, so the older ones are closed
  *  undrawn. */
+/** What Pace's numbers stand for, in the log. */
+const WORK_NAMES = ["off", "FSR 1", "the lighter network", "the network"] as const;
+/** Black pictures drawn to time the graphics chip: for each amount of work at least so many,
+ *  for so long, and at most in all. */
+const TRY_EACH = 16;
+const TRY_MS = 600;
+const TRIALS = 1000;
+
 export class NewestFrame<F extends { close(): void }> {
   /** Frames a newer one replaced before they were drawn. */
   superseded = 0;
@@ -1836,21 +1844,21 @@ export class RemotePlayStream {
   /** Bring Smart's network to the graphics pass (fetched the first time; FSR 1 draws until it is
    *  there and its shaders are built). */
   private useNetwork(pass: PicturePass): void {
-    if (!this.pace || this.pace.work < 2) return pass.setNetwork(null);
-    if (this.network) return pass.setNetwork(this.network);
+    if (!this.pace || this.pace.work < 2 || this.tools.enhance !== "smart") return pass.setNetwork(null);
+    if (this.networks) return pass.setNetwork(this.networks[this.pace.work === 3 ? 0 : 1]);
+    void pass.canFloat;
     if (this.networkAsked) return;
     this.networkAsked = true;
     void import("./rpNetwork")
-      .then((m) => m.smartNetwork())
+      .then((m) => m.smartNetworks())
       .then(
-        (n) => (this.network = n),
+        (n) => (this.networks = n),
         (e) => {
           log.warn("remote-play", `picture: the upscaling network could not be loaded (${String(e)}): FSR 1 instead`);
-          this.pace?.cannot(2, performance.now());
         },
       );
   }
-  private network: Network | null = null;
+  private networks: [Network, Network] | null = null;
   private networkAsked = false;
 
   /** Hold `frame` back while the graphics chip is busy with the last one? Only with upscaling on:
@@ -1861,7 +1869,8 @@ export class RemotePlayStream {
     this.waiting = null;
     if (had) {
       this.chipDrops++;
-      this.pace?.gaveUp();
+      // (While the network's shaders are built, the driver is busy with them.)
+      if (pass.netState !== "building" && this.pace?.gaveUp()) this.easeOff();
     }
     if (!this.pace?.work || !pass.busy) return false;
     this.waiting = frame;
@@ -1873,18 +1882,19 @@ export class RemotePlayStream {
   private watchChip(pass: PicturePass, from: number): void {
     const pace = this.pace;
     if (!pace?.work) return;
-    if (pass.netState === "failed" && pace.work === 2) {
-      log.warn("remote-play", `picture: the upscaling network does not run here (${pass.netError}): FSR 1 instead`);
-      this.diag?.fallback(`upscaling network failed: FSR 1 (${pass.netError})`);
-      pace.cannot(2, performance.now());
+    if (pass.netState === "failed" && pace.work >= 2 && this.tools.enhance === "smart") {
+      log.warn("remote-play", `picture: an upscaling network does not run here (${pass.netError}): the next lighter way instead`);
+      this.diag?.fallback(`upscaling network failed (${pass.netError})`);
+      pace.down();
       this.easeOff();
     }
-    const work: Work = pass.drewNet ? 2 : 1;
+    const { work } = pace;
+    // While the network's shaders are built, FSR 1 draws: that says nothing about the network.
+    const counts = work < 2 || pass.drewNet;
     pass.watch(from, (ms) => {
-      if (this.pace === pace && ms !== null) {
-        const hidden = this.cv.ownerDocument?.visibilityState === "hidden";
-        if (hidden) pace.forget();
-        else if (pace.took(ms, work, performance.now())) this.easeOff();
+      if (this.pace === pace && ms !== null && counts) {
+        if (this.cv.ownerDocument?.visibilityState === "hidden") pace.forget();
+        else if (pace.took(ms, work)) this.easeOff();
       }
       const next = this.waiting;
       this.waiting = null;
@@ -1892,13 +1902,135 @@ export class RemotePlayStream {
     });
   }
 
-  /** The work went down (or back up): say so once, quietly. */
+  /** What the work is remembered under (paceKey), once the sizes are known. */
+  private paceFor = "";
+
+  /** Whether the work for this device is known or was tried. */
+  private settled = false;
+
+  /** The most points the picture can get here: the whole screen. What is timed holds for a window. */
+  private screenSize(w: number, h: number): { w: number; h: number } | null {
+    const win = this.cv.ownerDocument?.defaultView;
+    if (!win?.screen) return null;
+    const r = win.devicePixelRatio || 1;
+    const k = Math.min((win.screen.width * r) / w, (win.screen.height * r) / h);
+    return upscaleSize({ w, h }, { w: w * k, h: h * k });
+  }
+
+  /** The sizes are known: go on with what this device had time for the last time. Not known: it is
+   *  tried (`warmUp`), or found while playing. */
+  private place(pass: PicturePass, from: { w: number; h: number }, to: { w: number; h: number }): void {
+    const { pace } = this;
+    if (!pace) return;
+    const key = paceKey((this.chip ||= pass.chip), from, to, Math.round(1000 / pace.every));
+    if (key === this.paceFor) return;
+    const first = this.paceFor === "";
+    this.paceFor = key;
+    // No graphics chip at all (the processor draws): not by itself, and not worth a trial.
+    const known = rememberedWork(key) ?? (this.tools.auto && /swiftshader|llvmpipe|softpipe|basic render|software/i.test(this.chip) ? 0 : null);
+    if (known === null) return;
+    this.settled = true;
+    // Another screen while playing: less if it has to be, never up again.
+    if (first || known < pace.work) pace.start(known);
+  }
+  private chip = "";
+
+  /** Before a picture of the stream is drawn. */
+  private placeFor(pass: PicturePass, w: number, h: number): void {
+    const { pace } = this;
+    if (!pace || this.passOff) return;
+    const to = this.screenSize(w, cropRect(w, h, this.tools.crop219).h);
+    if (!to) return;
+    this.place(pass, { w, h }, to);
+    if (this.settled) return;
+    this.settled = true;
+    // The trial was not finished: what nobody chose waits for the next stream.
+    if (this.tools.auto) pace.start(0);
+  }
+
+  /** What the chip took for each picture of the trial, for the work that is tried now. */
+  private tried: number[] = [];
+  private triedFor: Work | null = null;
+  private triedAt = 0;
+  private trials = 0;
+  private warmed = false;
+
+  /** While the session starts: build the graphics pass's shaders, and where this device is not known
+   *  yet, time the chip with black pictures of the stream's size, from the most work down, until one
+   *  takes little enough. A PS5 needs seconds to start a stream; this less than one. */
+  private warmUp(): void {
+    const { pace } = this;
+    if (!pace || this.passOff || this.noGl || !this.ws || typeof VideoDecoder === "undefined" || this.codecChoice === "h265_hdr" || this.device || this.mse) return;
+    const from = { w: this.o.width, h: this.o.height };
+    const to = this.screenSize(from.w, cropRect(from.w, from.h, this.tools.crop219).h);
+    if (!to) {
+      this.warmed = true;
+      return;
+    }
+    const d = this.drawer ?? this.pickDrawer();
+    if (d.kind !== "gl" || d.pass.lost || d.pass.busy) return;
+    this.place(d.pass, from, to);
+    if (pace.work >= 2 && this.tools.enhance === "smart") {
+      this.useNetwork(d.pass);
+      if (!this.networks) return;
+    }
+    try {
+      if (this.triedFor !== pace.work) {
+        if (!d.pass.warm(eased(this.tools, pace.work)) && d.pass.netState !== "failed") return;
+        this.triedFor = pace.work;
+        this.tried = [];
+        this.triedAt = performance.now();
+        if (d.pass.netState === "failed" && pace.work >= 2) return void pace.down();
+      }
+      if (this.settled || this.trials >= TRIALS || pace.work === 0) {
+        this.warmed = true;
+        return;
+      }
+      const at = performance.now();
+      const work = pace.work;
+      d.pass.begin();
+      // Drawn at the stream's size from a small picture: handing a large one over is not the tools' work.
+      d.pass.render(new ImageData(64, 36), from.w, from.h, eased(this.tools, work), to);
+      d.pass.watch(at, (ms) => this.tryNext(pace, work, ms));
+    } catch (e) {
+      this.warmed = true;
+      log.warn("remote-play", `picture: the tools could not be tried (${String(e)})`);
+    }
+  }
+
+  private tryNext(pace: Pace, work: Work, ms: number | null): void {
+    // The stream is here: what was not finished is found while playing.
+    if (this.pace !== pace || pace.work !== work || this.decoded || this.warmed) return;
+    this.trials++;
+    if (ms !== null) this.tried.push(ms);
+    // One after the other, for a while: a chip with little to do sleeps, needs a quarter of a second to
+    // wake up, and looks three times as slow until then. (Ten pictures at five times the limit are no
+    // sleepy chip, nor is one in all that time.)
+    const long = performance.now() - this.triedAt >= TRY_MS;
+    const hopeless = (long || this.tried.length >= 10) && Math.min(...this.tried, Infinity) > pace.every * 2;
+    if (!hopeless && (this.tried.length < TRY_EACH || !long)) return this.trials < TRIALS ? this.warmUp() : undefined;
+    // For the same reason not the middle one but a quick one. Too hopeful is put right while playing.
+    const middle = [...this.tried].sort((a, b) => a - b)[this.tried.length >> 3];
+    const what = `${WORK_NAMES[work]} takes ${middle.toFixed(1)} ms`;
+    // Chosen by the person, FSR 1 stays as long as it keeps up; by itself it must be as quick as a network.
+    if (tooLong(middle, this.tools.auto ? 2 : work, pace.every)) {
+      pace.down();
+      log.info("remote-play", `picture: ${what} here: too long, ${WORK_NAMES[pace.work]} next`);
+      if (pace.work) return;
+    } else log.info("remote-play", `picture: ${what} here`);
+    this.settled = true;
+    rememberWork(this.paceFor, pace.work);
+  }
+
+  /** The work went down: keep it for the next time, and say so once, quietly. */
   private easeOff(): void {
     const work = this.pace?.work ?? 0;
-    log.info("remote-play", `picture: upscaling is now ${["off", "FSR 1", "the network"][work]} (${this.pace?.middle?.toFixed(1) ?? "?"} ms a picture)`);
-    if (work === workOf(this.tools) || this.easedSaid.has(work)) return;
+    log.info("remote-play", `picture: upscaling is now ${WORK_NAMES[work]} (${this.pace?.middle?.toFixed(1) ?? "?"} ms a picture before)`);
+    if (this.paceFor) rememberWork(this.paceFor, work);
+    this.diag?.fallback(`upscaling eased to ${WORK_NAMES[work]}`);
+    // The lighter network looks much the same: nothing to say.
+    if (work === 2 || this.easedSaid.has(work)) return;
     this.easedSaid.add(work);
-    this.diag?.fallback(`upscaling eased to ${["off", "FSR 1"][work]}`);
     this.o.onPictureOff?.(work === 1 ? "lighter" : "slow");
   }
 
@@ -1907,7 +2039,14 @@ export class RemotePlayStream {
     this.tools = p;
     // The same upscaling with another colour: what is known about this device stays.
     const work = workOf(p);
-    if (work !== (this.pace?.most ?? 0)) this.pace = work ? new Pace(work, 1000 / (this.o.fps ?? 60)) : null;
+    if (work !== (this.pace?.most ?? 0)) {
+      this.pace = work ? new Pace(work, 1000 / (this.o.fps ?? 60)) : null;
+      this.paceFor = "";
+      this.settled = false;
+      this.triedFor = null;
+      this.trials = 0;
+      this.warmed = false;
+    }
     this.cv.style.imageRendering = p.pixelated ? "pixelated" : "";
     this.watchBox(upscales(p));
   }
@@ -2305,7 +2444,7 @@ export class RemotePlayStream {
         audioMs: this.audioMs,
         underruns: this.underruns,
         audio: this.currentAudioHealth(),
-        upscale: this.pace && { how: this.upscaled, ms: this.pace.middle },
+        upscale: this.pace && { how: this.upscaled, ms: this.pace.middle, w: this.cv.width, h: this.cv.height },
         rttMs: this.rttMs,
         consoleRttMs: this.consoleRttMs,
         ps5Mbps: this.ps5Mbps,
@@ -2756,6 +2895,7 @@ export class RemotePlayStream {
     // The pad first: a frame's draw (the Linux app's, NewestFrame) can take a while.
     this.sendPad();
     this.drawNewest();
+    if (!this.warmed && !this.decoded) this.warmUp();
     if (this.outputPending) {
       // The browser shows what was drawn at this frame. A page that was hidden has no frames: a
       // wait that long is not drawing time.
@@ -3564,9 +3704,11 @@ export class RemotePlayStream {
         }
         if (this.planes && isPlaneFormat(frame.format)) return this.drawPlanes(frame);
         if (this.chipBusy(d.pass, frame)) return;
+        this.placeFor(d.pass, fw, fh);
         const tools = this.toolsNow();
         const t0 = performance.now();
         this.useNetwork(d.pass);
+        d.pass.begin();
         let to: { w: number; h: number } | null;
         try {
           const band = cropRect(fw, fh, tools.crop219).h;
@@ -3608,8 +3750,7 @@ export class RemotePlayStream {
     if (this.slowFrames > 30) {
       this.slowFrames = 0;
       const pace = this.pace;
-      if (pace?.work) {
-        pace.cannot(pace.work, performance.now());
+      if (pace?.down()) {
         this.easeOff();
       } else if (needsPass(tools)) this.picturePassOff("slow");
       else this.glFailed("too slow on this device");
@@ -3634,9 +3775,9 @@ export class RemotePlayStream {
     const fh = frame.displayHeight;
     const next = () => {
       this.planesBusy = false;
-      const n = this.planesNext;
+      const f = this.planesNext;
       this.planesNext = null;
-      if (n) this.drawFrame(n);
+      if (f) this.drawFrame(f);
     };
     reader
       .read(frame)
@@ -3679,10 +3820,12 @@ export class RemotePlayStream {
           return;
         }
         this.planesShort = 0;
+        this.placeFor(d.pass, fw, fh);
         const tools = this.toolsNow();
         const band = cropRect(fw, fh, tools.crop219).h;
         this.useNetwork(d.pass);
         const drawFrom = performance.now();
+        d.pass.begin();
         const to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
         let out: { w: number; h: number };
         try {

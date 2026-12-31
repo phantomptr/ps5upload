@@ -27,7 +27,7 @@ import { chordKey } from "../lib/room/padChords";
 import { backgroundPadsAvailable, dedupeAppPads, gamepadsOf, padsLive } from "../lib/nativePad";
 import { deadzonesFor, padKind, profileFor } from "../lib/padProfiles";
 import { describePads, padActive, padFromMessage, type PadInput } from "../lib/padFrom";
-import { isPlayStationPortal } from "../lib/platform";
+import { isMobile, isPlayStationPortal } from "../lib/platform";
 import { safeGetItem, safeSetItem } from "../lib/safeStorage";
 import { discardBody } from "../lib/discardBody";
 import { setGameMode } from "../lib/gameMode";
@@ -38,7 +38,7 @@ import { installPadTouchReceiver, padMotion, padPsHeld, padTouchState, setPadTou
 import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
 import { holdUsbPad, onUsbPadTrouble, usbPadAtStart, usbPadChoice, usbPadHeld, usbPadWanted, withUsbPad, type UsbPadChoice } from "../lib/padUsb";
 import { applyControls } from "../lib/gameControls";
-import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
+import { DEFAULT_PICTURE, firstPicture, readPicture, type PictureTools } from "../lib/rpPicture";
 import { SwipePlayer } from "../lib/padSwipe";
 import { DEFAULT_BUTTON_MAP, readButtonMap, remapPad, swipesHeld, type ButtonMap } from "../lib/rpButtonMap";
 import { comboToPs } from "../lib/psButton";
@@ -176,7 +176,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   autoQuality: true,
   mic: false,
   replayS: 0,
-  picture: DEFAULT_PICTURE,
+  picture: firstPicture(isMobile()),
   toPhotos: true,
   decoding: "auto",
   codec: "auto",
@@ -273,7 +273,8 @@ export function loadRpPrefs(): RpPrefs {
       touchpadSpeed,
       touchpadReverseScroll: p.touchpadReverseScroll === true,
       touchpadKeyboard: p.touchpadKeyboard === true,
-      picture: readPicture(p.picture),
+      // Saved before there were picture tools: as the PS5 sends it, as then.
+      picture: raw && !(JSON.parse(raw) as Partial<RpPrefs>).picture ? DEFAULT_PICTURE : readPicture(p.picture),
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,
       padInBackground: p.padInBackground === true,
@@ -642,6 +643,8 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
       codec: quality?.codec ?? prefs.codec,
       bitrateKbps: (quality?.bitrateKbps ?? prefs.bitrateKbps) || undefined,
       onPictureOff: (why) =>
+        // Nobody chose what a new install starts with: nothing to tell when a device has no time for it.
+        get().prefs.picture.auto ||
         pushNotification(
           why === "lighter" ? "info" : "warning",
           why === "lighter"

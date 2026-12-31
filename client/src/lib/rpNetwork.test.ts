@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fromLayers, fromPassText, smartNetwork, type Network } from "./rpNetwork";
+import { fromLayers, fromPassText, smartNetworks, type Network } from "./rpNetwork";
 
 /** Every pass reads only what was written before it, and the last one doubles the picture. */
 function whole(n: Network) {
@@ -14,10 +14,13 @@ function whole(n: Network) {
 }
 
 describe("upscaling networks", () => {
-  it("reads the one Smart uses", async () => {
-    const n = await smartNetwork();
-    expect(n.passes.length).toBeGreaterThan(4);
-    whole(n);
+  it("reads the two Smart uses, the one with more work first", async () => {
+    const [large, small] = await smartNetworks();
+    // Every device with WebGL 2 takes four textures at once.
+    for (const n of [large, small]) {
+      whole(n);
+      for (const p of n.passes) expect(p.writes.length).toBeLessThanOrEqual(4);
+    }
   });
 
   it("reads the pass text form", () => {

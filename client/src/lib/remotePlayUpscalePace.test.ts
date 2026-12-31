@@ -3,10 +3,15 @@ import { DEFAULT_PICTURE } from "./rpPicture";
 
 vi.mock("./mediaProbe", () => ({ probeWebgl2: () => ({ ok: true, vendor: "", renderer: "" }) }));
 const { RemotePlayStream } = await import("./remotePlayStream");
-afterEach(() => vi.unstubAllGlobals());
+const store = new Map<string, string>();
+const localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
+afterEach(() => {
+  store.clear();
+  vi.unstubAllGlobals();
+});
 
 /** A stream that draws with a stand-in for the graphics pass: the test says when the chip is done. */
-function stream(enhance: "smart" | "fsr" | "off") {
+function stream(enhance: "smart" | "fsr" | "off", extra: { auto?: boolean } = {}) {
   vi.stubGlobal("document", {
     createElement: () => ({
       dataset: {},
@@ -14,10 +19,10 @@ function stream(enhance: "smart" | "fsr" | "off") {
       addEventListener() {},
       getContext: () => null,
       getBoundingClientRect: () => ({ width: 0, height: 0 }),
-      ownerDocument: { visibilityState: "visible", defaultView: { devicePixelRatio: 2 } },
+      ownerDocument: { visibilityState: "visible", defaultView: { devicePixelRatio: 2, screen: { width: 1920, height: 1080 } } },
     }),
   });
-  vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout });
+  vi.stubGlobal("window", { localStorage, addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout });
   const said: string[] = [];
   const s = new RemotePlayStream({
     host: "192.168.1.100",
@@ -32,15 +37,18 @@ function stream(enhance: "smart" | "fsr" | "off") {
     onPictureOff: (why) => said.push(why),
     readPad: () => ({ buttons: 0, l2: 0, r2: 0, lx: 0, ly: 0, rx: 0, ry: 0 }),
   });
-  s.setPicture({ ...DEFAULT_PICTURE, enhance });
+  s.setPicture({ ...DEFAULT_PICTURE, enhance, ...extra });
   const drawn: Array<{ n: number; enhance: string }> = [];
   let done: ((ms: number | null) => void) | null = null;
   const pass = {
+    chip: "Test GPU",
+    begin() {},
     lost: false,
     netState: "ready",
     netError: "",
     drewNet: true,
     setNetwork() {},
+    release() {},
     get busy() {
       return done !== null;
     },
@@ -90,12 +98,31 @@ describe("upscaling never lets pictures queue up", () => {
 
   it("goes to FSR 1 and says so once when the network takes too long", () => {
     const { frame, finish, drawn, said } = stream("smart");
-    for (let n = 1; n <= 120; n++) {
+    for (let n = 1; n <= 260; n++) {
       frame(n);
       finish(13);
     }
     expect(drawn[0].enhance).toBe("smart");
     expect(drawn[drawn.length - 1].enhance).toBe("fsr");
     expect(said).toEqual(["lighter"]);
+  });
+
+  it("starts with what this device had time for the last time, and keeps what it finds", () => {
+    const slow = stream("smart");
+    for (let n = 1; n <= 260; n++) {
+      slow.frame(n);
+      slow.finish(13);
+    }
+    const next = stream("smart");
+    next.frame(1);
+    expect(next.drawn[0].enhance).toBe("fsr");
+    expect(next.said).toEqual([]);
+  });
+
+  it("what nobody chose does not upscale before the chip was timed", () => {
+    const { frame, drawn } = stream("smart", { auto: true });
+    frame(1);
+    frame(2);
+    expect(drawn.map((d) => d.enhance)).toEqual(["off", "off"]);
   });
 });

@@ -283,6 +283,10 @@ function StatsLine({
       )}
       {" · "}
       {tr("rp_stats_audio", { ms: v.audio }, `sound ${v.audio} ms`)}
+      {/* Upscaled: the size it is drawn at, and what that takes the graphics card. */}
+      {(stats.upscale?.how === "smart" || stats.upscale?.how === "fsr") && (
+        <span data-testid="rp-stats-upscale">{` · ${stats.upscale.w}×${stats.upscale.h}${stats.upscale.ms === null ? "" : ` +${stats.upscale.ms.toFixed(1)} ms`}`}</span>
+      )}
       {/* The sound ran dry (each one a short fade out and in): shown once it happened. */}
       {stats.underruns > 0 && (
         <>

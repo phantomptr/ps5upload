@@ -113,7 +113,7 @@ test("Smart upscaling comes closer to the original than FSR 1, at any size", asy
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const r = await page.evaluate(async () => {
     const { PicturePass, DEFAULT_PICTURE, planeLayout } = await import("/src/lib/rpPicture.ts");
-    const { smartNetwork } = await import("/src/lib/rpNetwork.ts");
+    const { smartNetworks } = await import("/src/lib/rpNetwork.ts");
     const W = 640;
     const H = 360;
     const orig = new OffscreenCanvas(W, H);
@@ -157,7 +157,7 @@ test("Smart upscaling comes closer to the original than FSR 1, at any size", asy
       return 10 * Math.log10((255 * 255) / (se / ((a.length / 4) * 3)));
     };
     const pass = new PicturePass(new OffscreenCanvas(16, 16));
-    pass.setNetwork(await smartNetwork());
+    pass.setNetwork((await smartNetworks())[0]);
     const small = scaled(W / 2, H / 2);
     const smart = { ...DEFAULT_PICTURE, enhance: "smart" as const };
     const to = { w: W, h: H };

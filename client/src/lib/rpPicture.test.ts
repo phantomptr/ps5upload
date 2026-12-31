@@ -5,7 +5,9 @@ import {
   PicturePass,
   cropRect,
   eased,
+  firstPicture,
   isPlaneFormat,
+  lookOf,
   needsPass,
   PADDED_STRIDE_ALIGN,
   paddingChangesStride,
@@ -17,6 +19,7 @@ import {
   sharpens,
   upscaleSize,
   upscales,
+  withLook,
   workOf,
   yuvToRgb,
 } from "./rpPicture";
@@ -109,14 +112,46 @@ describe("upscaling", () => {
     const smart = { ...DEFAULT_PICTURE, enhance: "smart" as const, sharpen: 20, deband: true, contrast: 5, crop219: true };
     expect(readPicture(smart)).toEqual(smart);
     expect(upscales(smart)).toBe(true);
-    expect(workOf(smart)).toBe(2);
+    expect(workOf(smart)).toBe(3);
     expect(workOf({ ...smart, enhance: "fsr" })).toBe(1);
     expect(workOf({ ...smart, pixelated: true })).toBe(0);
-    expect(eased(smart, 2)).toBe(smart);
+    expect(eased(smart, 3)).toEqual(smart);
+    expect(eased(smart, 2)).toEqual(smart); // with the smaller network
     expect(eased(smart, 1)).toEqual({ ...smart, enhance: "fsr" });
     // The colours and the crop are not what makes it slow.
-    expect(eased(smart, 0)).toEqual({ ...smart, enhance: "off", deband: false });
+    expect(eased(smart, 0)).toEqual({ ...smart, enhance: "off" });
     expect(eased({ ...smart, enhance: "sharpen" }, 0).enhance).toBe("sharpen");
+  });
+
+  it("the two choices: as sharp as the device can, keeping the person's own colours, or as it comes", () => {
+    const own = { ...DEFAULT_PICTURE, enhance: "sharpen" as const, sharpen: 70, contrast: 12, crop219: true, pixelated: true };
+    expect(lookOf(own)).toBeNull();
+    const sharp = withLook(own, "sharpest");
+    expect(sharp).toEqual({ ...own, enhance: "smart", sharpen: 0, pixelated: false });
+    expect(lookOf(sharp)).toBe("sharpest");
+    expect(lookOf({ ...sharp, sharpen: 33 })).toBeNull();
+    expect(withLook(sharp, "plain")).toEqual(DEFAULT_PICTURE);
+    expect(lookOf(DEFAULT_PICTURE)).toBe("plain");
+  });
+
+  it("a new install upscales by itself on a computer only, and that is not taken for a choice", () => {
+    expect(firstPicture(true)).toEqual(DEFAULT_PICTURE);
+    expect(firstPicture(false)).toEqual({ ...DEFAULT_PICTURE, enhance: "smart", auto: true });
+    expect(readPicture(JSON.parse(JSON.stringify(firstPicture(false)))).auto).toBe(true);
+    // Debanding takes faint texture too: never by itself.
+    expect(firstPicture(false).deband).toBe(false);
+    expect(withLook(firstPicture(false), "sharpest").auto).toBe(false);
+  });
+
+  it("what people had saved keeps meaning what it meant", () => {
+    // As 14.0.21 saved them: none of the new tools comes on by itself.
+    for (const was of [
+      { enhance: "off", sharpen: 0, brightness: 0, contrast: 0, saturation: 0, crop219: false, pixelated: false },
+      { enhance: "fsr", sharpen: 45, brightness: 5, contrast: 0, saturation: -10, crop219: true, pixelated: false },
+      { enhance: "sharpen", sharpen: 60, brightness: 0, contrast: 0, saturation: 0, crop219: false, pixelated: true },
+    ]) {
+      expect(readPicture(was)).toEqual({ ...was, deband: false, auto: false });
+    }
   });
 
   it("sets RCAS from mild (0) to strongest (100)", () => {
