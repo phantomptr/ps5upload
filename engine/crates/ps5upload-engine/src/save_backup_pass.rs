@@ -902,6 +902,9 @@ impl Ctx<'_, '_> {
             Some((_, rel)) => What::Folder(rel.clone()),
             None => What::Save(self.console.owner(host, entry, self.arrange)),
         };
+        if matches!(&what, What::Save(o) if o.console.is_none()) {
+            local::note_made(host, &name);
+        }
         let scratch = tmp.join("readback.zip");
         let key = done_key(host, &entry.path);
         // What the save is now, once the places that do not go over the console have it: the

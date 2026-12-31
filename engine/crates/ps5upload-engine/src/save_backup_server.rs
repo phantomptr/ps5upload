@@ -832,7 +832,7 @@ pub(crate) async fn store_verified_with(
     // console's in the same share are never counted or deleted.
     let files = with_listings(fs, folder, |list| layout::backup_files(list, title_id)).await;
     let (tag, console) = (backup_tag(name), layout::console_of_rel(rel));
-    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console) {
+    for old in layout::to_prune_unread(&files, title_id, user_id, tag, keep, console, name) {
         let p = layout::join(folder, &old.rel());
         if p == target {
             continue;
@@ -995,6 +995,9 @@ pub(crate) fn store_asked(host: &str, entry: &SaveEntry, zip: &Path) -> Result<(
 fn store_named(host: &str, entry: &SaveEntry, zip: &Path, name: &str) -> Result<(), String> {
     let s = settings();
     let owner = local::owner_of(host, entry, s.arrange());
+    if owner.console.is_none() {
+        local::note_made(host, name);
+    }
     let tmp = make_temp_dir(&entry.title_id)?;
     let result = store_zip(&s, &owner, name, zip, &tmp.join("readback.zip"));
     let _ = cleanup_temp_dir(&tmp.to_string_lossy());
@@ -1053,9 +1056,15 @@ pub(crate) fn export_decrypted(
             .await;
             let tag = Some(layout::DECRYPTED_TAG);
             let console = owner.console.as_deref();
-            for old in
-                layout::to_prune_unread(&files, &entry.title_id, owner.user, tag, keep, console)
-            {
+            for old in layout::to_prune_unread(
+                &files,
+                &entry.title_id,
+                owner.user,
+                tag,
+                keep,
+                console,
+                &name,
+            ) {
                 let p = layout::join(&folder, &old.rel());
                 if p != target {
                     let _ = fs.remove_file(&p).await;
@@ -2407,6 +2416,7 @@ mod tests {
         .enumerate()
         {
             let name = format!("{stem}{s}.zip");
+            local::note_made("h", &name);
             let v = store_verified(
                 &fs,
                 &zip,
@@ -2502,6 +2512,9 @@ mod tests {
         );
         let zip = make_zip(&dir, "PPSA01234", b"progress");
         let name = format!("{stem}2026-11-17_101500.zip");
+        for made in [&old_a, &old_b, &name] {
+            local::note_made("h", made.rsplit('/').next().unwrap());
+        }
         store_verified(
             &fs,
             &zip,

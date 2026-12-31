@@ -66,6 +66,7 @@ What's new in ps5upload, written for humans.
 - **After sending the helper, the app goes on as soon as any of its checks sees it.** When the PS5 restarted right after the helper had come up, **Starting the helper…** could stay up for a minute or more.
 - **Restore from USB takes the newest whole backup.** When a save backup to the USB drive was cut short (the drive pulled out, the PS5 switched off), its empty folder was taken for the newest backup and the restore failed. The newest one that is complete is used now. Not tried on a real PS5.
 - **Save backups: a full disk is called a full disk.** In some cases it was taken for a PS5 that had stopped answering: the backup waited for it and left the other saves out. Now the message names the real reason.
+- **Versions to keep never removes another PS5's save backups.** Two PS5s with Remote Play switched off that back up into the same folder, network share or drive were counted together, so one could push the other's backups out. Now only backups PS5Upload noted making for that same PS5 are removed. Older ones from such a PS5 stay until you delete them yourself. Not tried on a real PS5.
 
 ## 14.0.20
 
