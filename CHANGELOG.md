@@ -6,6 +6,8 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+- **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
+
 ## 14.0.21
 
 Tried on a real PS5 (firmware 13.60): the new helper and installer, installing a package, uninstalling one, and reading the play sessions. The rest of what happens on the PS5 was tested with stand-ins. Where something else is untested, the line says so.

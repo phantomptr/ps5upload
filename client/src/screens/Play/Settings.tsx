@@ -4,7 +4,7 @@ import { Button, Select, Toggle } from "../../components";
 import { DEFAULT_PICTURE, type Enhance, type PictureTools } from "../../lib/rpPicture";
 import { hdrScreen, hdrSupport, type HdrSupport } from "../../lib/rpHdr";
 import { useTr } from "../../state/lang";
-import { isMobile, isWindows } from "../../lib/platform";
+import { isMobile, isPlayStationPortal, isWindows } from "../../lib/platform";
 import { backgroundPadsAvailable } from "../../lib/nativePad";
 import { androidPipAvailable } from "../../lib/androidPip";
 import { appSavesToPhotos } from "../../lib/rpCapture";
@@ -13,6 +13,7 @@ import { mseAvailable } from "../../lib/remotePlayStream";
 import { AUTO_MAX_KBPS, RP_BITRATES, useRemotePlayStore, type RpPrefs, padsCannotVibrate } from "../../state/remotePlay";
 import { askMotion, motionAvailable } from "../../lib/motion";
 import { dualSenseBlocked, dualSenseCapable } from "../../lib/dualSense";
+import { askUsbPad, portalPadHere, usbPadAvailable, usbPadWanted, type UsbPadAnswer, type UsbPadChoice } from "../../lib/padUsb";
 import { PadTouchpadNote } from "./PadTouchpadNote";
 import { MicSetting } from "./MicControl";
 import { CaptureSetting } from "./CaptureSetting";
@@ -279,6 +280,69 @@ function DualSenseBlockedNote() {
         "This computer doesn't let the app open your DualSense, so its touchpad, motion and adaptive triggers are off. The FAQ has the one line to add (a udev rule).",
       )}
     </p>
+  );
+}
+
+/** The Android app and a DualSense on a USB cable (lib/padUsb.ts): off until turned on, and turning
+ *  it on asks Android at once, so the question does not come in the middle of a start. The Portal's
+ *  own controller has a switch of its own, only on a Portal. */
+function UsbPadSettings() {
+  const tr = useTr();
+  const prefs = useRemotePlayStore((s) => s.prefs);
+  const setPrefs = useRemotePlayStore((s) => s.setPrefs);
+  const [answer, setAnswer] = useState<UsbPadAnswer | null>(null);
+  const [portal, setPortal] = useState(isPlayStationPortal());
+  useEffect(() => {
+    let live = true;
+    void portalPadHere().then((here) => live && here && setPortal(true));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!usbPadAvailable()) return null;
+  const change = (p: Partial<RpPrefs>, asked: UsbPadChoice) => {
+    setPrefs(p);
+    setAnswer(null);
+    if (usbPadWanted(asked)) void askUsbPad(asked).then(setAnswer);
+  };
+  const said =
+    answer === "not_found"
+      ? tr("rp_usb_pad_none", undefined, "No controller found on USB. Use a cable that carries data, not only power.")
+      : answer === "refused"
+        ? tr("rp_usb_pad_refused", undefined, "Android did not let the app use the controller, so it plays without trigger effects.")
+        : answer === "failed"
+          ? tr("rp_usb_pad_failed", undefined, "The controller could not be used over USB, so it plays without trigger effects.")
+          : null;
+  return (
+    <>
+      <Toggle
+        checked={prefs.padUsb}
+        onChange={(v) => change({ padUsb: v }, { dualsense: v, portal: false })}
+        label={tr("rp_usb_pad", undefined, "DualSense on a USB cable (experimental)")}
+        hint={tr(
+          "rp_usb_pad_hint",
+          undefined,
+          "Adaptive triggers, light bar, touchpad and motion from a DualSense plugged into this device. Android asks you first. Applies from the next start. If the app closes by itself and the controller stops working, open the app again or unplug the controller and plug it back in.",
+        )}
+      />
+      {portal && (
+        <Toggle
+          checked={prefs.padUsbPortal}
+          onChange={(v) => change({ padUsbPortal: v }, { dualsense: false, portal: v })}
+          label={tr("rp_usb_portal", undefined, "The Portal's own controls (experimental)")}
+          hint={tr(
+            "rp_usb_portal_hint",
+            undefined,
+            "The same for the controls built into the PlayStation Portal. Nobody has tried it yet. If they stop answering, restart the Portal.",
+          )}
+        />
+      )}
+      {said && (
+        <p className="text-xs text-[var(--color-warn)]" data-testid="rp-usb-pad-note">
+          {said}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -635,6 +699,7 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
           />
         )}
         {dualSenseCapable() && <DualSenseBlockedNote />}
+        <UsbPadSettings />
         {backgroundPadsAvailable() && (
           <Toggle
             checked={prefs.padInBackground}

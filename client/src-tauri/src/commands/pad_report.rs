@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::commands::pad_dualsense::{DualSenseInfo, PadStats};
 use crate::commands::pad_touchpad::{DS4_ADAPTER_PID, DS4_PIDS, DUALSENSE_PIDS};
+use crate::commands::pad_usb::PORTAL_PID;
 
 /// The most entries listed (a controller is one or two; a hub of them is not a bug report).
 const MOST_PADS: usize = 16;
@@ -61,6 +62,7 @@ pub struct PadReport {
 pub fn model_of(product: u16) -> &'static str {
     match product {
         0x0df2 => "DualSense Edge",
+        PORTAL_PID => "PlayStation Portal's controller",
         p if DUALSENSE_PIDS.contains(&p) => "DualSense",
         p if p == DS4_ADAPTER_PID => "DualShock 4 USB wireless adaptor",
         p if DS4_PIDS.contains(&p) => "DualShock 4",
@@ -177,6 +179,7 @@ mod tests {
     fn a_controller_is_named_by_its_product_id() {
         assert_eq!(model_of(0x0ce6), "DualSense");
         assert_eq!(model_of(0x0df2), "DualSense Edge");
+        assert_eq!(model_of(0x0e45), "PlayStation Portal's controller");
         assert_eq!(model_of(0x05c4), "DualShock 4");
         assert_eq!(model_of(0x09cc), "DualShock 4");
         assert_eq!(model_of(0x0ba0), "DualShock 4 USB wireless adaptor");
