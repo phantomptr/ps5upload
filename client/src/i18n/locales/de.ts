@@ -7958,6 +7958,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "fs_device_empty_folder": "Leere Ordner werden aus einem Browser nicht gesendet",
 "collection.send_free_space": "Speicherplatz freigeben",
 "game_show_in_files": "In Dateien anzeigen",
+"game_location_unknown": "Die App konnte nicht herausfinden, wo das installierte Spiel gespeichert ist.",
 "game_search_files": "Dateien dieses Spiels durchsuchen",
 "installed_uninstall_no_copy": "Deine Sammlung auf diesem Computer enthält keine Kopie dieses Spiels: Bewahre sein Paket irgendwo auf, bevor du es deinstallierst.",
 "connection_send_payload_moved": "Einen anderen Payload senden (kstuff, etaHEN, eine beliebige .elf)? Das geht unter Payloads → Payload senden. Dieser Bildschirm sendet nur den PS5Upload-Helfer.",

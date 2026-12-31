@@ -7918,6 +7918,7 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "fs_device_empty_folder": "ব্রাউজার থেকে খালি ফোল্ডার পাঠানো হয় না",
 "collection.send_free_space": "জায়গা খালি করুন",
 "game_show_in_files": "ফাইলে দেখান",
+"game_location_unknown": "ইনস্টল করা গেমটি কোথায় সংরক্ষিত আছে, অ্যাপটি তা জানতে পারেনি।",
 "game_search_files": "এই গেমের ফাইল খুঁজুন",
 "installed_uninstall_no_copy": "এই কম্পিউটারে আপনার সংগ্রহে এই গেমের কোনো কপি নেই: আনইনস্টল করার আগে এর প্যাকেজ কোথাও রেখে দিন।",
 "connection_send_payload_moved": "অন্য কোনো পেলোড (kstuff, etaHEN, যেকোনো .elf) পাঠাতে চান? সেটি আছে পেলোড → পেলোড পাঠান-এ। এই স্ক্রিন শুধু PS5Upload হেল্পার পাঠায়।",

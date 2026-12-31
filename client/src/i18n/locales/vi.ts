@@ -7920,6 +7920,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "fs_device_empty_folder": "Thư mục trống không được gửi từ trình duyệt",
 "collection.send_free_space": "Giải phóng dung lượng",
 "game_show_in_files": "Hiện trong Tệp",
+"game_location_unknown": "Ứng dụng không tìm được nơi lưu trò chơi đã cài đặt.",
 "game_search_files": "Tìm trong tệp của game này",
 "installed_uninstall_no_copy": "Bộ sưu tập trên máy tính này không có bản sao của game này: hãy lưu gói của nó ở đâu đó trước khi gỡ cài đặt.",
 "connection_send_payload_moved": "Muốn gửi payload khác (kstuff, etaHEN, bất kỳ .elf nào)? Mục đó nằm ở Payload → Gửi payload. Màn hình này chỉ gửi trình trợ giúp PS5Upload.",

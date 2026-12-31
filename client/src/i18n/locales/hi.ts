@@ -7931,6 +7931,7 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "fs_device_empty_folder": "ब्राउज़र से खाली फ़ोल्डर नहीं भेजे जाते",
 "collection.send_free_space": "जगह खाली करें",
 "game_show_in_files": "फ़ाइलें में दिखाएँ",
+"game_location_unknown": "ऐप यह पता नहीं लगा सका कि इंस्टॉल किया गया गेम कहाँ रखा है।",
 "game_search_files": "इस गेम की फ़ाइलें खोजें",
 "installed_uninstall_no_copy": "इस कंप्यूटर पर आपके संग्रह में इस गेम की कोई कॉपी नहीं है: अनइंस्टॉल करने से पहले इसका पैकेज कहीं रख लें।",
 "connection_send_payload_moved": "कोई दूसरा पेलोड (kstuff, etaHEN, कोई भी .elf) भेजना है? वह पेलोड → पेलोड भेजें में है। यह स्क्रीन केवल PS5Upload हेल्पर भेजती है।",

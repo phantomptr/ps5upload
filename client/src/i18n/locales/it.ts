@@ -7872,6 +7872,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "fs_device_empty_folder": "Le cartelle vuote non vengono inviate da un browser",
 "collection.send_free_space": "Libera spazio",
 "game_show_in_files": "Mostra in File",
+"game_location_unknown": "L'app non è riuscita a scoprire dove è salvato il gioco installato.",
 "game_search_files": "Cerca nei file di questo gioco",
 "installed_uninstall_no_copy": "La tua Collezione su questo computer non ha una copia di questo gioco: conserva il suo pacchetto da qualche parte prima di disinstallarlo.",
 "connection_send_payload_moved": "Vuoi inviare un altro payload (kstuff, etaHEN, qualsiasi .elf)? Si trova in Payload → Invia payload. Questa schermata invia solo l'helper di PS5Upload.",

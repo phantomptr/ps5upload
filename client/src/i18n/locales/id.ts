@@ -7927,6 +7927,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "fs_device_empty_folder": "Folder kosong tidak dikirim dari browser",
 "collection.send_free_space": "Kosongkan ruang",
 "game_show_in_files": "Tampilkan di Berkas",
+"game_location_unknown": "Aplikasi tidak dapat mengetahui di mana game yang terinstal disimpan.",
 "game_search_files": "Cari file game ini",
 "installed_uninstall_no_copy": "Koleksi Anda di komputer ini tidak memiliki salinan game ini: simpan paketnya di suatu tempat sebelum menghapus instalasinya.",
 "connection_send_payload_moved": "Ingin mengirim payload lain (kstuff, etaHEN, .elf apa pun)? Itu ada di Payload → Kirim payload. Layar ini hanya mengirim helper PS5Upload.",

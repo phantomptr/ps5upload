@@ -8196,6 +8196,7 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "fs_device_empty_folder": "پوشه‌های خالی از مرورگر فرستاده نمی‌شوند",
 "collection.send_free_space": "آزاد کردن فضا",
 "game_show_in_files": "نمایش در فایل‌ها",
+"game_location_unknown": "برنامه نتوانست بفهمد بازی نصب‌شده کجا ذخیره شده است.",
 "game_search_files": "جستجو در فایل‌های این بازی",
 "installed_uninstall_no_copy": "مجموعهٔ شما در این رایانه نسخه‌ای از این بازی ندارد: پیش از حذف نصب، بستهٔ آن را جایی نگه دارید.",
 "connection_send_payload_moved": "می‌خواهید پی‌لود دیگری (kstuff، etaHEN یا هر فایل ‎.elf) بفرستید؟ این کار در پی‌لودها ← ارسال پی‌لود است. این صفحه فقط کمک‌یار PS5Upload را می‌فرستد.",
