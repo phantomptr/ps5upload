@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* In a layer: the old-WebKit build (postcss/oldWebkit.mjs) makes Tailwind's own reset stronger than
+ * any rule outside one, and the heart lost its place in the middle. */
+@import "./thanks/thanksSky.css" layer(components);
 
 /* `phone:` — the phone layout: narrower than `sm`, or a touch screen held sideways (about
  * 390-430 px tall; same height test as PHONE_LANDSCAPE_QUERY in screens/Play/immersive.ts).

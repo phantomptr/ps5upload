@@ -62,7 +62,8 @@ export const gamesApi = {
   /** Every game the saved consoles were last read to have installed (no console is asked now). */
   installed: async (): Promise<InstalledGame[]> => {
     const r = await call<InstalledGame[]>(`/games/installed`);
-    return r.body ?? [];
+    // Anything else (an older engine, a proxy's page) took the whole window down with the search.
+    return Array.isArray(r.body) ? r.body : [];
   },
   /** The game, or null when neither the Collection nor any console read so far knows it. */
   view: async (titleId: string): Promise<GameView | null> => {

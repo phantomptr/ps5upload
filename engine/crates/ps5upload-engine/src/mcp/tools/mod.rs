@@ -948,7 +948,13 @@ mod tests {
         assert_eq!(hints("games_stop"), (false, true));
         assert_eq!(hints("files_mkdir"), (false, false));
         // Presses and typing can do anything a controller or keyboard can: asked first.
-        for presses in ["rp_input", "rp_sequence", "rp_keyboard", "console_pad"] {
+        for presses in [
+            "rp_input",
+            "rp_sequence",
+            "rp_keyboard",
+            "console_pad",
+            "console_type_text",
+        ] {
             assert_eq!(hints(presses), (false, true), "{presses}");
         }
         // What copies or unpacks can overwrite what is there.

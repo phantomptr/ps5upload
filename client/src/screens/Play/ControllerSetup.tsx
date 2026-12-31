@@ -23,7 +23,7 @@ import {
 } from "../../lib/padProfiles";
 import { isWeak8BitDo, padName } from "../../lib/padMappings";
 import { EightBitDoHint } from "./PadHint";
-import { gamepadsOf } from "../../lib/nativePad";
+import { gamepadsHere } from "../../lib/padUsb";
 import { padReport, type PadReport } from "../../lib/padFrom";
 import { setPadForwardReason } from "../../lib/androidPadBridge";
 import {
@@ -40,7 +40,7 @@ import { rpInput } from "../../state/remotePlay";
 type Tr = ReturnType<typeof useTr>;
 
 /** The controller at `index` (the browser's, or the one the Android app forwards). */
-const padAt = (index: number) => gamepadsOf(navigator).find((g) => g?.index === index) ?? null;
+const padAt = (index: number) => gamepadsHere(navigator).find((g) => g?.index === index) ?? null;
 
 interface PadInfo {
   index: number;
@@ -56,7 +56,7 @@ function useConnectedPads(): PadInfo[] {
   const read = (): PadInfo[] =>
     typeof navigator === "undefined"
       ? []
-      : gamepadsOf(navigator)
+      : gamepadsHere(navigator)
           .filter((g): g is Gamepad => !!g?.connected)
           .map((g) => {
             const kind = padKind(g);

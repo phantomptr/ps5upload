@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { streamErrorMessage } from "./StreamPanel";
 import { sameUserEndMessage, streamErrorFor } from "./streamErrors";
 
@@ -26,6 +26,22 @@ const tr = ((_key: string, _vars: unknown, fallback?: string) => fallback ?? "")
 >[0];
 
 describe("streamErrorMessage", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("names Windows' firewall only in the Windows app, when the PS5 doesn't answer", () => {
+    const at = (ua: string, app: boolean) => {
+      vi.stubGlobal("navigator", { userAgent: ua });
+      vi.stubGlobal("window", app ? { __TAURI_INTERNALS__: {} } : {});
+      return streamErrorMessage(tr, { code: "unreachable", detail: "" });
+    };
+    const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
+    expect(at(windows, true)).toContain("choose Allow");
+    expect(at(windows, false)).not.toContain("Windows");
+    expect(at("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", true)).not.toContain("Windows");
+  });
+
   it("says a stream lost mid-way dropped, not just that it stopped", () => {
     const m = streamErrorMessage(tr, { code: "lost", detail: "" });
     expect(m).toContain("dropped during the stream");

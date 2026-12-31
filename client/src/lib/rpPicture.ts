@@ -8,9 +8,12 @@
 // (ffx_fsr1.h, MIT, Advanced Micro Devices; LICENSES/FidelityFX-FSR-MIT.txt), ported to GLSL ES
 // 3.0. It is plain shader code, so it runs the same on any GPU with WebGL 2.
 
-/** Sharpening and upscaling: none, sharpen at the picture's own size (RCAS), or FSR 1 (EASU up
- *  to the picture's size on screen, then RCAS). */
-export type Enhance = "off" | "sharpen" | "fsr";
+import type { Network } from "./rpNetwork";
+import type { Work } from "./rpPace";
+
+/** Sharpening and upscaling: none, sharpen at the picture's own size (RCAS), FSR 1 (EASU up to the
+ *  picture's size on screen, then RCAS), or a small neural network up to that size, then RCAS. */
+export type Enhance = "off" | "sharpen" | "fsr" | "smart";
 
 export interface PictureTools {
   enhance: Enhance;
@@ -24,6 +27,11 @@ export interface PictureTools {
   crop219: boolean;
   /** Scale with hard edges (retro games): CSS only. */
   pixelated: boolean;
+  /** Soft, dark backgrounds without the steps the video's few shades leave in them. */
+  deband: boolean;
+  /** Nobody chose this: what a new install starts with. It only upscales where the graphics chip was
+   *  timed and is fast enough, and says nothing when it is not. */
+  auto: boolean;
 }
 
 export const DEFAULT_PICTURE: PictureTools = {
@@ -34,23 +42,63 @@ export const DEFAULT_PICTURE: PictureTools = {
   saturation: 0,
   crop219: false,
   pixelated: false,
+  deband: false,
+  auto: false,
 };
+
+/** What a new install starts with. A phone's screen is hardly larger than the stream, and it runs on a
+ *  battery: the picture as it comes. */
+export function firstPicture(phone: boolean): PictureTools {
+  return phone ? DEFAULT_PICTURE : { ...DEFAULT_PICTURE, enhance: "smart", auto: true };
+}
+
+/** The two choices above the detailed settings: as sharp as this device has time for, or as it comes. */
+export type Look = "sharpest" | "plain";
+
+export function withLook(p: PictureTools, look: Look): PictureTools {
+  return look === "plain" ? DEFAULT_PICTURE : { ...p, enhance: "smart", sharpen: 0, pixelated: false, auto: false };
+}
+
+/** Which of the two these tools are; null for a mix of the person's own. */
+export function lookOf(p: PictureTools): Look | null {
+  if (p.enhance === "smart" && p.sharpen === 0 && !p.pixelated) return "sharpest";
+  return needsPass(p) || p.pixelated ? null : "plain";
+}
 
 /** Whether any tool changes the picture (pixelated is CSS): with none, the plain pass. */
 export function needsPass(p: PictureTools): boolean {
   return (
-    sharpens(p) || p.brightness !== 0 || p.contrast !== 0 || p.saturation !== 0 || p.crop219
+    sharpens(p) || debands(p) || p.brightness !== 0 || p.contrast !== 0 || p.saturation !== 0 || p.crop219
   );
 }
 
-/** Sharpen or FSR is on (sharp pixels wants the pixels as they are). */
+/** Sharpening or upscaling is on (sharp pixels wants the pixels as they are). */
 export function sharpens(p: PictureTools): boolean {
   return p.enhance !== "off" && !p.pixelated;
 }
 
+/** Debanding is on (sharp pixels wants the pixels as they are). */
+export function debands(p: PictureTools): boolean {
+  return p.deband && !p.pixelated;
+}
+
 /** Upscaling is asked for and can apply. */
 export function upscales(p: PictureTools): boolean {
-  return p.enhance === "fsr" && !p.pixelated;
+  return (p.enhance === "fsr" || p.enhance === "smart") && !p.pixelated;
+}
+
+/** The most work these tools ask of the graphics chip (rpPace.ts). */
+export function workOf(p: PictureTools): Work {
+  if (!upscales(p)) return 0;
+  return p.enhance === "smart" ? 3 : 1;
+}
+
+/** The tools as they are drawn when the device only has time for `work`: first the
+ *  network gives way to a smaller one and to FSR 1, then both to the picture as it is. The colours and the crop always stay. */
+export function eased(p: PictureTools, work: Work): PictureTools {
+  // Which of the two networks is the drawing's own business (RemotePlayStream.useNetwork).
+  if (work >= 2 || work >= workOf(p)) return p;
+  return { ...p, enhance: work === 1 ? "fsr" : "off" };
 }
 
 /** RCAS's sharpness in stops for a 0–100 strength: 0 is FSR's mild 2 stops, 100 its strongest. */
@@ -90,7 +138,7 @@ export function cropRect(w: number, h: number, crop219: boolean): { y: number; h
   return { y: Math.round((h - band) / 2), h: band };
 }
 
-const ENHANCE: ReadonlyArray<Enhance> = ["off", "sharpen", "fsr"];
+const ENHANCE: ReadonlyArray<Enhance> = ["off", "sharpen", "fsr", "smart"];
 
 /** A stored setting, checked (anything odd is the default). Settings saved before Sharpening
  *  and upscaling was one choice keep their look: the Upscale switch is FSR, a sharpen amount
@@ -115,6 +163,8 @@ export function readPicture(v: unknown): PictureTools {
     saturation: n(o.saturation, -50, 50),
     crop219: o.crop219 === true,
     pixelated: o.pixelated === true,
+    deband: o.deband === true,
+    auto: o.auto === true,
   };
 }
 
@@ -441,10 +491,14 @@ const FS_NV12 = fsColour(YUV_DECL, "yuvM * (vec3(texture(t, uv).r, texture(t1, u
 /** I420: Y, U and V each in a plane. */
 const FS_I420 = fsColour(YUV_DECL, "yuvM * (vec3(texture(t, uv).r, texture(t1, uv).r, texture(t2, uv).r) - yuvOff)");
 
-/** A full-screen triangle strip in pixel space (no flip: these passes read and write GL space). */
+/** A full-screen triangle strip in pixel space. The textures between the passes have the picture's
+ *  top row first (a network was made with pictures that way up); only what is drawn onto the
+ *  canvas, whose rows count from the bottom, turns them. */
 const VS_PX = `#version 300 es
 in vec2 p;
+out vec2 uv; // for the network's passes
 void main() {
+  uv = p * 0.5 + 0.5;
   gl_Position = vec4(p, 0.0, 1.0);
 }`;
 
@@ -550,6 +604,68 @@ void main() {
   o = vec4(clamp(aC / aW, mn, mx), 1.0);
 }`;
 
+/** Half a step of still noise where a value lies between two of the screen's 256 shades, so that a
+ *  soft slope kept in finer shades does not get steps again on the canvas. What already is one of
+ *  the 256 stays exactly that. */
+const DITHER = `
+vec3 dither(vec3 c) {
+  vec3 v = c * 255.0;
+  vec3 near = floor(v + 0.5);
+  float n = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+  return mix(floor(v + n), near, step(abs(v - near), vec3(0.15))) / 255.0;
+}`;
+
+/** Debanding, with the colour tools after it (they would make the steps larger). A video has few
+ *  shades for the dark: a soft night sky comes in wide, flat steps. Each step is flat close by, and
+ *  one or two shades from the next one farther off. Only there a point becomes the middle of points
+ *  around it, up to 24 away. Film grain and text differ close by, edges differ by more: they stay
+ *  as they are. */
+const FS_DEBAND = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform sampler2D t;
+uniform ivec2 maxp;
+uniform vec3 tone; // brightness, contrast, saturation, as in the colour pass
+uniform float onCanvas; // 1: the last pass
+${DITHER}
+vec3 at(ivec2 q) { return texelFetch(t, clamp(q, ivec2(0), maxp), 0).rgb; }
+float most(vec3 c) { return max(c.r, max(c.g, c.b)); }
+float chance(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  if (onCanvas > 0.5) q.y = maxp.y - q.y;
+  vec3 c = at(q);
+  // How much differs close by: grain, text, any drawing.
+  vec3 lo = c, hi = c;
+  for (int i = 0; i < 8; i++) {
+    ivec2 d = ivec2(i < 3 ? i - 1 : i < 5 ? (i - 3) * 2 - 1 : i - 6, i < 3 ? -1 : i < 5 ? 0 : 1) * 2;
+    vec3 n = at(q + d);
+    lo = min(lo, n);
+    hi = max(hi, n);
+  }
+  float flat_ = 1.0 - smoothstep(2.2 / 255.0, 3.6 / 255.0, most(hi - lo));
+  // All of it in the dark, less and less toward the light, where the steps do not show.
+  flat_ *= 1.0 - smoothstep(0.35, 0.75, most(c));
+  if (flat_ > 0.0) {
+    vec3 was = c;
+    float turn = 6.2831853 * chance(floor(gl_FragCoord.xy));
+    for (int n = 1; n <= 3; n++) {
+      float far = float(n) * 8.0 * (0.4 + 0.6 * chance(floor(gl_FragCoord.yx) + float(n) * 17.0));
+      ivec2 d = ivec2(round(far * vec2(cos(turn), sin(turn))));
+      ivec2 e = ivec2(-d.y, d.x);
+      vec3 p0 = at(q + d), p1 = at(q - d), p2 = at(q + e), p3 = at(q - e);
+      // All four within a step or two of it, or something begins there.
+      float off = max(max(most(abs(p0 - was)), most(abs(p1 - was))), max(most(abs(p2 - was)), most(abs(p3 - was))));
+      c = mix((p0 + p1 + p2 + p3 + c) * 0.2, c, smoothstep(2.6 / 255.0, 5.0 / 255.0, off));
+      turn += 2.4;
+    }
+    c = mix(was, c, flat_);
+  }
+  c = (c - 0.5) * tone.y + 0.5 + tone.x;
+  c = clamp(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, tone.z), 0.0, 1.0);
+  o = vec4(onCanvas > 0.5 ? dither(c) : c, 1.0);
+}`;
+
 /** FSR 1 RCAS (robust contrast-adaptive sharpening), ported from ffx_fsr1.h FsrRcasF with its
  *  noise damping (compressed video): sharpens as far as it can without clipping. */
 const FS_RCAS = `#version 300 es
@@ -558,12 +674,15 @@ out vec4 o;
 uniform sampler2D t;
 uniform ivec2 maxp;
 uniform float sharp; // exp2(-stops)
+uniform float fine; // 1: what comes in has more than 256 shades
+${DITHER}
 
 vec3 at(ivec2 q) { return texelFetch(t, clamp(q, ivec2(0), maxp), 0).rgb; }
 float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
 
 void main() {
-  ivec2 q = ivec2(gl_FragCoord.xy);
+  // Onto the canvas: its rows count from the bottom.
+  ivec2 q = ivec2(int(gl_FragCoord.x), maxp.y - int(gl_FragCoord.y));
   //   b
   // d e f
   //   h
@@ -582,15 +701,33 @@ void main() {
   float lobe = max(-(0.25 - 1.0 / 16.0), min(max(max(lobeRGB.r, lobeRGB.g), lobeRGB.b), 0.0)) * sharp;
   lobe *= nz;
   float rcpL = 1.0 / (4.0 * lobe + 1.0);
-  o = vec4(clamp((lobe * (b + d + f + h) + e) * rcpL, 0.0, 1.0), 1.0);
+  vec3 c = clamp((lobe * (b + d + f + h) + e) * rcpL, 0.0, 1.0);
+  o = vec4(fine > 0.5 ? dither(c) : c, 1.0);
+}`;
+
+/** Smaller by less than half: what a network made too large, to the screen's size. */
+const FS_DOWN = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform sampler2D t;
+uniform vec2 size; // of the output
+void main() {
+  vec2 q = gl_FragCoord.xy, a = vec2(0.25), b = vec2(0.25, -0.25);
+  vec3 c = texture(t, (q + a) / size).rgb + texture(t, (q - a) / size).rgb + texture(t, (q + b) / size).rgb + texture(t, (q - b) / size).rgb;
+  o = vec4(c * 0.25, 1.0);
 }`;
 
 function isPlanes(f: TexImageSource | Planes): f is Planes {
   return (f as Planes).data instanceof Uint8Array && Array.isArray((f as Planes).layout);
 }
 
+/** What a texture between the passes holds: 256 shades, 1024 (the same memory), or the numbers of a
+ *  network, below 0 and above 1 too. */
+type Shades = "8" | "10" | "float";
+
 /** A texture to render into and read back from, at a size. */
 interface Target {
+  shades: Shades;
   tex: WebGLTexture;
   fb: WebGLFramebuffer;
   w: number;
@@ -604,16 +741,14 @@ export class PicturePass {
   private prog: WebGLProgram;
   private tex: WebGLTexture;
   private u: Record<string, WebGLUniformLocation | null> = {};
-  /** RCAS (Sharpen and FSR) and EASU (FSR), made when first used. */
-  private rcas: { prog: WebGLProgram; t: WebGLUniformLocation | null; max: WebGLUniformLocation | null; sharp: WebGLUniformLocation | null } | null = null;
-  private easu: { prog: WebGLProgram; t: WebGLUniformLocation | null; scale: WebGLUniformLocation | null; max: WebGLUniformLocation | null } | null = null;
+  /** The passes after the colour pass (deband, EASU, RCAS), made when first used. */
+  private passes = new Map<string, { prog: WebGLProgram; u: (name: string) => WebGLUniformLocation | null }>();
   /** The colour pass for YUV planes (NV12 or I420), made when first used, and the planes'
    *  textures (Y, then UV or U and V) with the size each holds. */
   private yuv: Partial<Record<PlaneFormat, { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }>> = {};
   private planeTex: Array<{ tex: WebGLTexture; w: number; h: number; fmt: number }> = [];
-  /** The textures between the passes: the colour pass's output (a), EASU's (b). */
-  private a: Target | null = null;
-  private b: Target | null = null;
+  /** The textures between the passes, by the name of the pass that writes them. */
+  private targets = new Map<string, Target>();
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     // preserveDrawingBuffer: a screenshot (toBlob) and a clip (captureStream) read the canvas
@@ -667,31 +802,34 @@ export class PicturePass {
     return prog;
   }
 
-  private target(): Target {
+  /** The texture `name`, sized `w`×`h`, bound for drawing into. */
+  private drawInto(name: string, w: number, h: number, shades: Shades = "8"): Target {
     const gl = this.gl;
-    const tex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const fb = gl.createFramebuffer()!;
-    return { tex, fb, w: 0, h: 0 };
-  }
-
-  /** `t` sized `w`×`h` and bound for drawing into. */
-  private drawInto(t: Target, w: number, h: number): void {
-    const gl = this.gl;
-    if (t.w !== w || t.h !== h) {
+    let t = this.targets.get(name);
+    if (!t) {
+      const tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      t = { tex, fb: gl.createFramebuffer()!, w: 0, h: 0, shades };
+      this.targets.set(name, t);
+    }
+    if (t.w !== w || t.h !== h || t.shades !== shades) {
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      if (shades === "float") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      else if (shades === "10") gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, w, h, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
       t.w = w;
       t.h = h;
+      t.shades = shades;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
     gl.viewport(0, 0, w, h);
+    return t;
   }
 
   /** Draw onto the canvas itself. */
@@ -700,32 +838,28 @@ export class PicturePass {
     this.gl.viewport(0, 0, w, h);
   }
 
-  private rcasProgram(): NonNullable<PicturePass["rcas"]> {
-    if (!this.rcas) {
-      const gl = this.gl;
-      const prog = this.program(VS_PX, FS_RCAS);
-      this.rcas = {
+  /** One of the passes between textures, in use and reading `from`. */
+  private use(name: string, fs: string, from: Target): (uniform: string) => WebGLUniformLocation | null {
+    const gl = this.gl;
+    let p = this.passes.get(name);
+    if (!p) {
+      const prog = this.program(VS_PX, fs);
+      const at = new Map<string, WebGLUniformLocation | null>();
+      p = {
         prog,
-        t: gl.getUniformLocation(prog, "t"),
-        max: gl.getUniformLocation(prog, "maxp"),
-        sharp: gl.getUniformLocation(prog, "sharp"),
+        u: (n) => {
+          if (!at.has(n)) at.set(n, gl.getUniformLocation(prog, n));
+          return at.get(n)!;
+        },
       };
+      this.passes.set(name, p);
     }
-    return this.rcas;
-  }
-
-  private easuProgram(): NonNullable<PicturePass["easu"]> {
-    if (!this.easu) {
-      const gl = this.gl;
-      const prog = this.program(VS_PX, FS_EASU);
-      this.easu = {
-        prog,
-        t: gl.getUniformLocation(prog, "t"),
-        scale: gl.getUniformLocation(prog, "scale"),
-        max: gl.getUniformLocation(prog, "maxp"),
-      };
-    }
-    return this.easu;
+    gl.useProgram(p.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    gl.uniform1i(p.u("t"), 0);
+    gl.uniform2i(p.u("maxp"), from.w - 1, from.h - 1);
+    return p.u;
   }
 
   private yuvProgram(format: PlaneFormat): { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null> } {
@@ -782,77 +916,403 @@ export class PicturePass {
   }
 
   /** Draw `frame` (w×h) with `p` onto the canvas, which is sized to the result (returned).
-   *  `to`: the size to upscale to (upscaleSize), or null for the picture's own size. */
+   *  `to`: the size to upscale to (upscaleSize), or null for the picture's own size.
+   *  `compare`: left of this part of the width (0-1) the picture stays as it came. */
   render(
     frame: TexImageSource | Planes,
     w: number,
     h: number,
     p: PictureTools,
     to: { w: number; h: number } | null = null,
+    compare: number | null = null,
   ): { w: number; h: number } {
-    const gl = this.gl;
     const crop = cropRect(w, h, p.crop219);
-    const up = !!to && upscales(p);
-    const sharp = sharpens(p);
-    const out = up && to ? to : { w, h: crop.h };
+    const out = this.fit(w, crop.h, p, to);
+    const src = srcRect(frame, h, crop);
+    // Smart on a screen no larger than the picture has nothing to do.
+    const idle = p.enhance === "smart" && p.sharpen === 0 && !(to && upscales(p));
+    const from = this.source(frame, w, crop.h, src, p, sharpens(p) && !idle ? "deband" : null);
+    if (from) this.present(from, out, p);
+    if (compare !== null) this.asItCame(frame, src, out, compare);
+    return out;
+  }
+
+  /** The canvas at the size the picture gets with these tools. */
+  private fit(w: number, h: number, p: PictureTools, to: { w: number; h: number } | null): { w: number; h: number } {
+    const out = to && upscales(p) ? to : { w, h };
     if (this.canvas.width !== out.w || this.canvas.height !== out.h) {
       this.canvas.width = out.w;
       this.canvas.height = out.h;
     }
-    // The colour pass, at the picture's own size: onto the canvas, or into the first texture
-    // for the sharpening and upscaling passes.
-    if (sharp) this.drawInto((this.a ??= this.target()), w, crop.h);
-    else this.drawToCanvas(w, crop.h);
-    let u = this.u;
-    if (isPlanes(frame)) {
-      const y = this.yuvProgram(frame.format);
-      u = y.u;
-      gl.useProgram(y.prog);
-      this.uploadPlanes(frame);
-      const c = yuvToRgb(frame.colorSpace);
-      gl.uniformMatrix3fv(u.yuvM, false, c.m);
-      gl.uniform3f(u.yuvOff, c.off[0], c.off[1], c.off[2]);
-      gl.uniform1i(u.t1, 1);
-      gl.uniform1i(u.t2, 2);
-    } else {
+    return out;
+  }
+
+  /** The picture at its own size with its colours, and debanded: into a texture (`into`: the name of
+   *  the one that debanding writes), or onto the canvas when nothing comes after it (null). */
+  private source(
+    frame: TexImageSource | Planes,
+    w: number,
+    h: number,
+    src: [number, number, number, number],
+    p: PictureTools,
+    into: string | null,
+  ): Target | null {
+    const gl = this.gl;
+    const deband = debands(p);
+    let from: Target | null = null;
+    if (into && !deband) from = this.drawInto(into === "deband" ? "colour" : into, w, h);
+    else if (deband) from = this.drawInto("colour", w, h);
+    else this.drawToCanvas(w, h);
+    const u = this.input(frame);
+    // Into a texture: the top row first.
+    if (from) gl.uniform4f(u.src, src[0], src[1] + src[3], src[2], -src[3]);
+    else gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
+    this.colours(u, deband ? null : p);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (from && deband) {
+      const to = into ? this.drawInto(into, w, h, "10") : null;
+      if (!to) this.drawToCanvas(w, h);
+      const at = this.use("deband", FS_DEBAND, from);
+      gl.uniform3f(at("tone"), p.brightness / 100, 1 + p.contrast / 100, 1 + p.saturation / 50);
+      gl.uniform1f(at("onCanvas"), to ? 0 : 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    }
+    return from;
+  }
+
+  /** A picture in a texture, enlarged to the canvas's size and sharpened onto it. */
+  private present(from: Target, out: { w: number; h: number }, p: PictureTools): void {
+    const gl = this.gl;
+    this.drewNet = false;
+    if (p.enhance === "smart") from = this.enlarge(from, out);
+    if (from.w < out.w || from.h < out.h) {
+      // EASU: to the screen's size.
+      const to = this.drawInto("easu", out.w, out.h, from.shades);
+      const at = this.use("easu", FS_EASU, from);
+      gl.uniform2f(at("scale"), from.w / out.w, from.h / out.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    } else if (from.w > out.w || from.h > out.h) {
+      const to = this.drawInto("down", out.w, out.h, from.shades);
+      const at = this.use("down", FS_DOWN, from);
+      gl.uniform2f(at("size"), out.w, out.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    }
+    // RCAS: sharpened onto the canvas (or only drawn there, when no sharpening is on).
+    this.drawToCanvas(out.w, out.h);
+    const at = this.use("rcas", FS_RCAS, from);
+    // After a network only what was asked for: it is sharp already.
+    gl.uniform1f(at("sharp"), !sharpens(p) || (this.drewNet && p.sharpen === 0) ? 0 : Math.pow(2, -rcasStops(p.sharpen)));
+    gl.uniform1f(at("fine"), from.shades === "8" ? 0 : 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /** Whether this chip can draw into the textures the network needs. Asked
+   *  once, with the first picture: turning it on can take a browser a tenth of a second. */
+  get canFloat(): boolean {
+    return (this.floats ??= !!this.gl.getExtension("EXT_color_buffer_float") || !!this.gl.getExtension("EXT_color_buffer_half_float"));
+  }
+  private floats: boolean | null = null;
+
+  private net: {
+    of: Network;
+    /** Its programs, in the order of its passes; built a little at a time (netReady). */
+    progs: Array<{ prog: WebGLProgram; fs: WebGLShader; at: Array<WebGLUniformLocation | null> }>;
+    state: "building" | "ready" | "failed";
+  } | null = null;
+
+  /** The network Smart draws with, or null to give back what it took. */
+  setNetwork(net: Network | null): void {
+    if ((this.net?.of ?? null) === net) return;
+    if (this.net && !this.lost) {
+      for (const p of this.net.progs) this.gl.deleteProgram(p.prog);
+      for (const [name, t] of this.targets) {
+        if (!name.startsWith("net:")) continue;
+        this.gl.deleteTexture(t.tex);
+        this.gl.deleteFramebuffer(t.fb);
+        this.targets.delete(name);
+      }
+      for (const fb of this.groups.values()) this.gl.deleteFramebuffer(fb.fb);
+      this.groups.clear();
+    }
+    this.net = net && { of: net, progs: [], state: "building" };
+    this.parallel = this.gl.getExtension("KHR_parallel_shader_compile") as { COMPLETION_STATUS_KHR: number } | null;
+  }
+  private parallel: { COMPLETION_STATUS_KHR: number } | null = null;
+  /** Framebuffers of passes that write several textures at once. */
+  private groups = new Map<string, { fb: WebGLFramebuffer; w: number; h: number }>();
+
+  /** Whether the network can draw; "building" while its shaders are made, which happens beside the
+   *  pictures: nothing waits for it. */
+  get netState(): "none" | "building" | "ready" | "failed" {
+    return this.net?.state ?? "none";
+  }
+
+  /** A step of building the network's programs: one for each picture, so that no picture waits for
+   *  more than that, and out of the way where the browser can. */
+  private netReady(): boolean {
+    const net = this.net;
+    if (!net) return false;
+    if (net.state !== "building") return net.state === "ready";
+    const gl = this.gl;
+    try {
+      if (!this.canFloat) throw new Error("no float textures to draw into");
+      const passes = net.of.passes;
+      if (net.progs.length < passes.length) {
+        const shader = (type: number, src: string) => {
+          const s = gl.createShader(type)!;
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          return s;
+        };
+        const prog = gl.createProgram()!;
+        const fs = shader(gl.FRAGMENT_SHADER, passes[net.progs.length].fs);
+        gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS_PX));
+        gl.attachShader(prog, fs);
+        gl.bindAttribLocation(prog, 0, "p");
+        gl.linkProgram(prog);
+        net.progs.push({ prog, fs, at: [] });
+        if (!this.parallel) gl.getProgramParameter(prog, gl.LINK_STATUS); // built now, not all at the end
+      }
+      if (net.progs.length < passes.length) return false;
+      const { parallel } = this;
+      if (parallel && !net.progs.every((p) => gl.getProgramParameter(p.prog, parallel.COMPLETION_STATUS_KHR))) return false;
+      net.progs.forEach((p, i) => {
+        if (!gl.getProgramParameter(p.prog, gl.LINK_STATUS))
+          throw new Error(`pass ${i}: ${gl.getShaderInfoLog(p.fs) || gl.getProgramInfoLog(p.prog) || "does not link"}`);
+        gl.deleteShader(p.fs);
+        p.at = passes[i].reads.map((n) => gl.getUniformLocation(p.prog, `${n}_raw`));
+      });
+      net.state = "ready";
+    } catch (e) {
+      if (this.lost) return false;
+      net.state = "failed";
+      this.netError = String(e);
+    }
+    return net.state === "ready";
+  }
+  /** Before the first picture: build what these tools draw with, a step for each call, and draw a
+   *  small black picture through all of it once (a driver may build a shader only then). True when
+   *  there is nothing left to do. A stream takes seconds to start; the shaders half a second. */
+  warm(p: PictureTools): boolean {
+    if (this.lost) return false;
+    if (upscales(p) && p.enhance === "smart" && this.net?.state !== "failed" && !this.netReady()) return false;
+    const black = new ImageData(64, 36);
+    const to = { w: 128, h: 72 };
+    this.render(black, 64, 36, p, to);
+    return true;
+  }
+
+  /** Why the network cannot be used here. */
+  netError = "";
+
+  /** The picture made larger by the network, twice as large each time, until the screen's size is
+   *  reached or nearly so. As it is while the network is not ready. */
+  private enlarge(from: Target, out: { w: number; h: number }): Target {
+    const longest = (this.longest ||= this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number);
+    for (let turn = 0; turn < 2 && Math.max(out.w / from.w, out.h / from.h) > 1.15; turn++) {
+      if (Math.max(from.w, from.h) * 2 > longest || !this.netReady()) break;
+      from = this.double(from, turn);
+      this.drewNet = true;
+    }
+    return from;
+  }
+  private longest = 0;
+  /** The last picture was made larger by the network. */
+  drewNet = false;
+
+  private double(main: Target, turn: number): Target {
+    const gl = this.gl;
+    const { of, progs } = this.net!;
+    const made = new Map<string, Target>([["MAIN", main]]);
+    of.passes.forEach((pass, i) => {
+      const w = main.w * pass.by;
+      const h = main.h * pass.by;
+      const last = pass.writes[0] === "MAIN";
+      const to =
+        pass.writes.length === 1
+          ? [this.drawInto(`net:${turn}:${pass.writes[0]}`, w, h, last ? "10" : "float")]
+          : this.drawIntoAll(pass.writes.map((n) => `net:${turn}:${n}`), w, h);
+      gl.useProgram(progs[i].prog);
+      pass.reads.forEach((n, unit) => {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, made.get(n)!.tex);
+        gl.uniform1i(progs[i].at[unit], unit);
+      });
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      pass.writes.forEach((n, k) => made.set(n, to[k]));
+    });
+    gl.activeTexture(gl.TEXTURE0);
+    return made.get("MAIN")!;
+  }
+
+  /** Several textures of a network, bound for drawing into all at once. */
+  private drawIntoAll(names: string[], w: number, h: number): Target[] {
+    const gl = this.gl;
+    const all = names.map((n) => this.drawInto(n, w, h, "float"));
+    const key = names.join();
+    let g = this.groups.get(key);
+    if (!g) this.groups.set(key, (g = { fb: gl.createFramebuffer()!, w: 0, h: 0 }));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, g.fb);
+    if (g.w !== w || g.h !== h) {
+      all.forEach((t, k) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t.tex, 0));
+      gl.drawBuffers(all.map((_, k) => gl.COLOR_ATTACHMENT0 + k));
+      g.w = w;
+      g.h = h;
+    }
+    gl.viewport(0, 0, w, h);
+    return all;
+  }
+
+  /** The chip's own clock, where the browser has it. */
+  private clock: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null | undefined;
+  /** The query that is running, from `begin` to `watch`. */
+  private query: WebGLQuery | null = null;
+
+  /** Time the chip for what is drawn from here on, until `watch`. */
+  begin(): void {
+    const gl = this.gl;
+    if (this.clock === undefined) this.clock = gl.getExtension("EXT_disjoint_timer_query_webgl2") as PicturePass["clock"];
+    if (!this.clock || this.query) return;
+    this.query = gl.createQuery();
+    if (this.query) gl.beginQuery(this.clock.TIME_ELAPSED_EXT, this.query);
+  }
+
+  /** How long the chip took, by its own clock: null when it cannot say. */
+  private read(query: WebGLQuery): number | null {
+    const gl = this.gl;
+    const ready = gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) as boolean;
+    const broken = !!this.clock && (gl.getParameter(this.clock.GPU_DISJOINT_EXT) as boolean);
+    const ms = ready && !broken ? (gl.getQueryParameter(query, gl.QUERY_RESULT) as number) / 1e6 : null;
+    gl.deleteQuery(query);
+    return ms;
+  }
+
+  /** This graphics chip's name, as far as the browser tells it. */
+  get chip(): string {
+    const gl = this.gl;
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  }
+
+  /** The graphics chip's work for the last picture, while it is not done. */
+  private running: { sync: WebGLSync; query: WebGLQuery | null; from: number; seen: number; then: (ms: number | null) => void } | null = null;
+
+  /** Whether the chip still works on the last picture that was watched. */
+  get busy(): boolean {
+    return !!this.running && !this.done();
+  }
+
+  /** Watch the picture just drawn (its drawing began at `from`, with `begin`). When the chip is done
+   *  with it, `then` gets the milliseconds it took: by the chip's own clock, else from `from` to when
+   *  the end was seen; null when that cannot be told (this page was held up). Never waits. */
+  watch(from: number, then: (ms: number | null) => void): void {
+    const gl = this.gl;
+    if (this.running) this.finish(null);
+    const query = this.query;
+    this.query = null;
+    if (query && this.clock) gl.endQuery(this.clock.TIME_ELAPSED_EXT);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) {
+      if (query) gl.deleteQuery(query);
+      return then(null);
+    }
+    gl.flush();
+    this.running = { sync, query, from, seen: performance.now(), then };
+    const look = () => {
+      if (this.running?.sync !== sync || this.done()) return;
+      // Never waits for ever on a chip that does not answer.
+      if (performance.now() - from > 1000) return this.finish(1000);
+      setTimeout(look, 1);
+    };
+    setTimeout(look, 0);
+  }
+
+  private done(): boolean {
+    const run = this.running;
+    if (!run) return true;
+    const gl = this.gl;
+    if (gl.isContextLost()) {
+      this.finish(null);
+      return true;
+    }
+    const state = gl.clientWaitSync(run.sync, 0, 0);
+    const now = performance.now();
+    if (state === gl.TIMEOUT_EXPIRED) {
+      run.seen = now;
+      return false;
+    }
+    // It was done some time since it was last asked: timers of a page come 4 ms apart.
+    this.finish(now - run.seen > 8 ? null : (now + run.seen) / 2 - run.from);
+    return true;
+  }
+
+  private finish(ms: number | null): void {
+    const run = this.running;
+    this.running = null;
+    if (!run) return;
+    this.gl.deleteSync(run.sync);
+    if (run.query) ms = this.read(run.query);
+    // Not from inside a draw that only asked whether the chip is busy.
+    queueMicrotask(() => run.then(ms));
+  }
+
+  /** The colour pass's program in use, with `frame` as its input (uploaded, unless `again`). */
+  private input(frame: TexImageSource | Planes, again = false): Record<string, WebGLUniformLocation | null> {
+    const gl = this.gl;
+    if (!isPlanes(frame)) {
       gl.useProgram(this.prog);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      if (!again) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      gl.uniform1i(this.u.t, 0);
+      return this.u;
     }
-    const src = srcRect(frame, h, crop);
-    gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
-    gl.uniform1f(u.bright, p.brightness / 100);
-    gl.uniform1f(u.contr, 1 + p.contrast / 100);
-    gl.uniform1f(u.satur, 1 + p.saturation / 50);
-    gl.uniform1i(u.t, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (!sharp || !this.a) return out;
+    const y = this.yuvProgram(frame.format);
+    gl.useProgram(y.prog);
+    if (again) this.planeTex.forEach((t, i) => (gl.activeTexture(gl.TEXTURE0 + i), gl.bindTexture(gl.TEXTURE_2D, t.tex)));
+    else this.uploadPlanes(frame);
+    gl.activeTexture(gl.TEXTURE0);
+    const c = yuvToRgb(frame.colorSpace);
+    gl.uniformMatrix3fv(y.u.yuvM, false, c.m);
+    gl.uniform3f(y.u.yuvOff, c.off[0], c.off[1], c.off[2]);
+    gl.uniform1i(y.u.t, 0);
+    gl.uniform1i(y.u.t1, 1);
+    gl.uniform1i(y.u.t2, 2);
+    return y.u;
+  }
 
-    let from = this.a;
-    if (up) {
-      // EASU: to the screen's size, into the second texture.
-      const easu = this.easuProgram();
-      this.drawInto((this.b ??= this.target()), out.w, out.h);
-      gl.useProgram(easu.prog);
-      gl.bindTexture(gl.TEXTURE_2D, this.a.tex);
-      gl.uniform1i(easu.t, 0);
-      gl.uniform2f(easu.scale, w / out.w, crop.h / out.h);
-      gl.uniform2i(easu.max, w - 1, crop.h - 1);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      from = this.b;
-    }
+  /** The colour tools of the colour pass; null leaves the colours as they are. */
+  private colours(u: Record<string, WebGLUniformLocation | null>, p: PictureTools | null): void {
+    const gl = this.gl;
+    gl.uniform1f(u.bright, p ? p.brightness / 100 : 0);
+    gl.uniform1f(u.contr, p ? 1 + p.contrast / 100 : 1);
+    gl.uniform1f(u.satur, p ? 1 + p.saturation / 50 : 1);
+  }
 
-    // RCAS: sharpened onto the canvas.
-    const rcas = this.rcasProgram();
+  /** Compare: the left part of the canvas once more, as the picture came (made larger the way the
+   *  page does it), and a line beside it. */
+  private asItCame(frame: TexImageSource | Planes, src: [number, number, number, number], out: { w: number; h: number }, part: number): void {
+    const gl = this.gl;
+    const x = Math.round(Math.min(1, Math.max(0, part)) * out.w);
+    const line = Math.max(2, Math.round(out.w / 960));
     this.drawToCanvas(out.w, out.h);
-    gl.useProgram(rcas.prog);
-    gl.bindTexture(gl.TEXTURE_2D, from.tex);
-    gl.uniform1i(rcas.t, 0);
-    gl.uniform2i(rcas.max, out.w - 1, out.h - 1);
-    gl.uniform1f(rcas.sharp, Math.pow(2, -rcasStops(p.sharpen)));
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return out;
+    gl.enable(gl.SCISSOR_TEST);
+    try {
+      gl.scissor(0, 0, x, out.h);
+      const u = this.input(frame, true);
+      gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
+      this.colours(u, null);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.scissor(Math.max(0, x - (line >> 1)), 0, line, out.h);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    } finally {
+      gl.disable(gl.SCISSOR_TEST);
+    }
   }
 
   /** Free the GPU objects and give the context back at once (the stream ended, or the canvas
@@ -874,13 +1334,14 @@ export class PicturePass {
     gl.deleteTexture(this.tex);
     for (const t of this.planeTex) gl.deleteTexture(t.tex);
     for (const y of Object.values(this.yuv)) if (y) gl.deleteProgram(y.prog);
-    for (const t of [this.a, this.b]) {
-      if (!t) continue;
+    this.running = null;
+    for (const p of this.net?.progs ?? []) gl.deleteProgram(p.prog);
+    for (const g of this.groups.values()) gl.deleteFramebuffer(g.fb);
+    for (const t of this.targets.values()) {
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fb);
     }
     gl.deleteProgram(this.prog);
-    if (this.rcas) gl.deleteProgram(this.rcas.prog);
-    if (this.easu) gl.deleteProgram(this.easu.prog);
+    for (const p of this.passes.values()) gl.deleteProgram(p.prog);
   }
 }

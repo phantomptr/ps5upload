@@ -1,4 +1,4 @@
-import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, MonitorSmartphone, Users } from "lucide-react";
+import { DoorOpen, Keyboard, LayoutGrid, ListChecks, LogIn, MonitorPlay, MonitorSmartphone, Type, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
@@ -24,6 +24,7 @@ import { RoomsOpenLine } from "../../components/RoomsOpenLine";
 import { AnotherDevice } from "./AnotherDevice";
 import { SelfPlayLine } from "./SelfPlayLine";
 import { hostOf } from "../../lib/addr";
+import { openSendText } from "../../state/sendText";
 import { PLAY_TAB_KEY as TAB_KEY } from "../../lib/consoleRoutes";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 
@@ -202,6 +203,18 @@ export default function PlayScreen() {
                 data-testid="play-keyboard-mouse"
               >
                 {tr("pad_touchpad_tab", undefined, "Touchpad & keyboard")}
+              </Button>
+            )}
+            {/* For a PS5 on its TV; over a stream its own box does it. */}
+            {hasConsole && host && !tv && !streaming && tab === "mine" && (
+              <Button
+                variant="secondary"
+                size="md"
+                leftIcon={<Type size={16} />}
+                onClick={() => openSendText(host)}
+                data-testid="play-send-text"
+              >
+                {tr("send_text_short", undefined, "Send text")}
               </Button>
             )}
             {/* Easy to find (10.0.1): a filled button with the progress while setup isn't done. */}

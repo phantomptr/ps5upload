@@ -302,6 +302,8 @@ fn ctrl_open(
         "rp ctrl: {host}: connected in {} ms; asking with codec {codec:?}",
         t0.elapsed().as_millis()
     );
+    // RP-PadProcNo: without it the PS5 sends some trigger effects in a form the controller does not
+    // apply (05 where the game asked for 21), so the resistance is gone while driving (#1435).
     let req = format!(
         "GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\n\
          Host: {host}:{SESSION_PORT}\r\n\
@@ -315,6 +317,7 @@ fn ctrl_open(
          RP-ClientType: 11\r\n\
          RP-OSType: {ostype}\r\n\
          RP-ConPath: 1\r\n\
+         RP-PadProcNo: 3\r\n\
          RP-StartBitrate: {bitrate}\r\n\
          RP-StreamingType: {streaming_type}\r\n\r\n"
     );

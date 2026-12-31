@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Globe,
   Home as HomeIcon,
+  Keyboard,
   Pencil,
   Power,
   RefreshCw,
@@ -66,6 +67,7 @@ import { InviteSheet } from "./InviteSheet";
 import { meshDevice } from "../../../api/mesh";
 import { resetMeshCursor } from "../../../state/mesh";
 import { consoleBusy } from "../../../lib/usePoll";
+import { openSendText } from "../../../state/sendText";
 
 // ---- words ----
 
@@ -432,6 +434,7 @@ export interface ConsoleCardViewProps {
   onResend: () => void;
   onWake: () => void;
   onSettings: () => void;
+  onSendText: () => void;
   onInvite: () => void;
   onRename: () => void;
   onNotes: () => void;
@@ -586,6 +589,11 @@ export function ConsoleCardView(p: ConsoleCardViewProps) {
             {s.helper === "update"
               ? tr("helper_update_action", undefined, "Update helper")
               : tr("connection_send_resend", undefined, "Resend helper")}
+          </Button>
+        ) : null}
+        {s.ready ? (
+          <Button size="sm" variant="secondary" leftIcon={<Keyboard size={13} />} onClick={p.onSendText} data-testid="consoles-send-text">
+            {tr("send_text_short", undefined, "Send text")}
           </Button>
         ) : null}
         {up ? p.stop : null}
@@ -786,6 +794,7 @@ export function ConsoleCard({
         onResend={() => void resend()}
         onWake={() => void wake.wake()}
         onSettings={() => navigate(ps5SettingsLink(profile.id))}
+        onSendText={() => openSendText(profile.host)}
         onInvite={() => setInviteOpen(true)}
         onRename={async () => {
           const name = await prompt({

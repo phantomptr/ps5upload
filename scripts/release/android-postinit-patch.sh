@@ -82,6 +82,7 @@
 # 21) The native code compressed in the APK. See step (21) below.
 # 22) What controllers the device has and what they can do, for a bug report (#1435):
 #     ControllerInventory.kt and PS5UploadControllers. See step (22) below.
+# 23) A DualSense on a USB cable for Remote Play (#1435): PadUsb.kt. See step (23) below.
 #
 # A WebView renderer crash is handled in wry's generated RustWebViewClient, which this script
 # cannot patch (it is written during the Rust build): see client/.cargo/config.toml.
@@ -2369,6 +2370,8 @@ features = [
     "android.hardware.camera.autofocus",
     "android.hardware.wifi",
     "android.software.leanback",
+    # A DualSense on a cable (step 23), only where the device takes USB devices.
+    "android.hardware.usb.host",
 ]
 missing = [f for f in features if f'android:name="{f}"' not in src]
 if missing:
@@ -3969,6 +3972,261 @@ src = src.replace(anchor, anchor + """    // What controllers the device has and
 """, 1)
 open(path, "w", encoding="utf-8").write(src)
 print("patched MainActivity.kt to expose PS5UploadControllers")
+PY
+fi
+
+# --- (23) a DualSense on a USB cable (#1435) ------------------------------
+# Adaptive triggers need the controller itself, which Android gives an app after the person allows
+# it (its own dialog; no permission in the manifest). PadUsb.kt finds a DualSense on a cable, asks,
+# opens it and hands the file descriptor to Rust (client/src-tauri/src/commands/pad_usb.rs), which
+# takes it from the system only while a stream plays with the app in front. The activity says when
+# it comes and goes: leaving it waits (half a second at most) until the controller is the system's
+# again, because Android may freeze or end the process right after. At start it also gives back a
+# controller an earlier run left without a driver by ending while it had it. The class is rewritten
+# on every run, like TransferService.
+if [ -n "$mainactivity" ]; then
+  cat >"$(dirname "$mainactivity")/PadUsb.kt" <<'KT'
+package com.phantomptr.ps5upload
+
+// Written by scripts/release/android-postinit-patch.sh (step 23); edit it there.
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import kotlin.concurrent.thread
+
+/**
+ * A DualSense on a USB cable, for the app's own reader (pad_usb.rs): found, asked for and opened
+ * here, read and given back there. Never logs what names the controller (its path or number).
+ */
+object PadUsb {
+  private const val TAG = "PS5UploadPadUsb"
+  private const val ACTION = "com.phantomptr.ps5upload.PAD_USB"
+  private const val SONY = 0x054c
+  private const val DUALSENSE = 0x0ce6
+  private const val DUALSENSE_EDGE = 0x0df2
+  /** The controller inside a PlayStation Portal, only when its own switch is on. People with one
+   *  read a plain DualSense's number from it (#1435), so that switch takes either. */
+  private const val PORTAL = 0x0e45
+
+  // What open() answers first (pad_usb_android.rs has the same).
+  private const val NONE = 0
+  private const val ASKING = 1
+  private const val REFUSED = 2
+  private const val CANNOT_OPEN = 3
+  private const val ALLOWED = 4
+
+  private val lock = Any()
+  private var app: Context? = null
+  /** The controller Android's dialog is up for, and the one the person said no to. */
+  private var askingFor: String? = null
+  private var refusedFor: String? = null
+  private var asked = 0
+  private var allowed = 0
+  private var refused = 0
+
+  // Rust (pad_usb_android.rs).
+  @JvmStatic private external fun front(on: Boolean)
+  @JvmStatic private external fun gone()
+  @JvmStatic private external fun heal(fd: Int, itf: Int)
+
+  /** The dialog closed. What it answered is asked of the system, not read from the message. */
+  private val answered = object : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+      synchronized(lock) {
+        val name = askingFor ?: return
+        askingFor = null
+        val manager = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager
+        val device = manager?.deviceList?.get(name)
+        if (device != null && manager.hasPermission(device)) {
+          allowed += 1
+        } else {
+          refused += 1
+          refusedFor = name
+        }
+      }
+    }
+  }
+
+  /** The app's activity was created. */
+  fun start(activity: Context) {
+    val ctx = activity.applicationContext
+    synchronized(lock) {
+      if (app != null) return
+      app = ctx
+      val filter = IntentFilter(ACTION)
+      if (Build.VERSION.SDK_INT >= 33) {
+        ctx.registerReceiver(answered, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        ctx.registerReceiver(answered, filter)
+      }
+    }
+    thread(name = "ps5upload-pad-heal") { giveBackLeft(ctx) }
+  }
+
+  /** The activity came to the front, or leaves it. */
+  fun inFront(on: Boolean) = native { front(on) }
+
+  /** The activity is closed for good. */
+  fun closed() = native { gone() }
+
+  private fun native(call: () -> Unit) {
+    try {
+      call()
+    } catch (e: UnsatisfiedLinkError) {
+      Log.w(TAG, "the app's library is not loaded")
+    }
+  }
+
+  /** Ask again after a "no" (the person turned the switch on, or started a stream). */
+  @JvmStatic
+  fun askAgain() {
+    synchronized(lock) {
+      refusedFor = null
+      askingFor = null
+    }
+  }
+
+  /** [1 when Android lists a PlayStation Portal's own controller (the app need not be allowed it),
+   *  asked, allowed, refused]. */
+  @JvmStatic
+  fun about(): IntArray {
+    synchronized(lock) {
+      val manager = app?.getSystemService(Context.USB_SERVICE) as? UsbManager
+      val portal = manager != null && find(manager) { it == PORTAL } != null
+      return intArrayOf(if (portal) 1 else 0, asked, allowed, refused)
+    }
+  }
+
+  /**
+   * The controller to use: asks for it when Android has not allowed it yet, and with `open` opens
+   * it. [answer, fd, product, interface, endpoint in, endpoint out]; the descriptor is the caller's.
+   */
+  @JvmStatic
+  fun open(dualsense: Boolean, portal: Boolean, open: Boolean): IntArray {
+    synchronized(lock) {
+      val ctx = app ?: return answer(NONE)
+      val manager = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return answer(NONE)
+      try {
+        val device = find(manager) {
+          (dualsense && (it == DUALSENSE || it == DUALSENSE_EDGE)) || (portal && (it == PORTAL || it == DUALSENSE))
+        }
+        if (device == null) {
+          askingFor = null
+          refusedFor = null
+          return answer(NONE)
+        }
+        if (!manager.hasPermission(device)) {
+          if (refusedFor == device.deviceName) return answer(REFUSED)
+          if (askingFor != device.deviceName) {
+            val back = Intent(ACTION).setPackage(ctx.packageName)
+            manager.requestPermission(device, PendingIntent.getBroadcast(ctx, 0, back, PendingIntent.FLAG_IMMUTABLE))
+            askingFor = device.deviceName
+            asked += 1
+          }
+          return answer(ASKING)
+        }
+        if (!open) return answer(ALLOWED)
+        val hid = hid(device) ?: return answer(CANNOT_OPEN)
+        val fd = descriptor(manager, device)
+        if (fd < 0) return answer(CANNOT_OPEN)
+        val ends = intArrayOf(UsbConstants.USB_DIR_IN, UsbConstants.USB_DIR_OUT).map { endpoint(hid, it) }
+        return answer(ALLOWED, fd, device.productId, hid.id, ends[0], ends[1])
+      } catch (e: RuntimeException) {
+        // A device without the dialog, a controller gone between two calls.
+        Log.w(TAG, "the controller cannot be used: ${e.javaClass.simpleName}")
+        return answer(CANNOT_OPEN)
+      }
+    }
+  }
+
+  private fun answer(what: Int, vararg more: Int): IntArray {
+    val out = intArrayOf(what, -1, 0, 0, 0, 0)
+    more.copyInto(out, 1)
+    return out
+  }
+
+  private fun find(manager: UsbManager, wanted: (Int) -> Boolean): UsbDevice? =
+    manager.deviceList.values.firstOrNull { it.vendorId == SONY && wanted(it.productId) && hid(it) != null }
+
+  /** The interface with the controller's buttons (its others are its sound). */
+  private fun hid(device: UsbDevice): UsbInterface? =
+    (0 until device.interfaceCount).map { device.getInterface(it) }
+      .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_HID && endpoint(it, UsbConstants.USB_DIR_IN) != 0 }
+
+  private fun endpoint(itf: UsbInterface, direction: Int): Int =
+    (0 until itf.endpointCount).map { itf.getEndpoint(it) }
+      .firstOrNull { it.type == UsbConstants.USB_ENDPOINT_XFER_INT && it.direction == direction }?.address ?: 0
+
+  /** A descriptor of our own: Android's connection is closed at once, so Rust is the only owner. */
+  private fun descriptor(manager: UsbManager, device: UsbDevice): Int {
+    val connection = manager.openDevice(device) ?: return -1
+    try {
+      return ParcelFileDescriptor.fromFd(connection.fileDescriptor).detachFd()
+    } catch (e: java.io.IOException) {
+      return -1
+    } finally {
+      connection.close()
+    }
+  }
+
+  /** A controller an earlier run of the app had when it ended has no driver: give it back. Android
+   *  still allows the app that controller until it is unplugged; without that nothing is opened. */
+  private fun giveBackLeft(ctx: Context) {
+    val manager = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+    try {
+      for (device in manager.deviceList.values) {
+        val known = device.productId == DUALSENSE || device.productId == DUALSENSE_EDGE || device.productId == PORTAL
+        if (device.vendorId != SONY || !known || !manager.hasPermission(device)) continue
+        val hid = hid(device) ?: continue
+        val fd = descriptor(manager, device)
+        if (fd >= 0) native { heal(fd, hid.id) }
+      }
+    } catch (e: RuntimeException) {
+      Log.w(TAG, "could not look for a controller left behind: ${e.javaClass.simpleName}")
+    }
+  }
+}
+KT
+  echo "wrote PadUsb.kt"
+
+  # Rust finds the class and its methods by name, and the native ones are found by theirs.
+  cat >"$root/client/src-tauri/gen/android/app/ps5upload-padusb.pro" <<'PRO'
+# PadUsb is driven from Rust over JNI (pad_usb_android.rs); keep its names.
+-keep class com.phantomptr.ps5upload.PadUsb { *; }
+PRO
+  echo "wrote ps5upload-padusb.pro"
+
+  python3 - "$mainactivity" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "PadUsb." in src:
+    print("MainActivity.kt already has PadUsb — skipping")
+    sys.exit(0)
+hooks = [
+    # After WryActivity loaded the app's library.
+    ("    super.onCreate(savedInstanceState)\n", "    super.onCreate(savedInstanceState)\n    PadUsb.start(this)\n"),
+    ("    super.onResume()\n", "    super.onResume()\n    PadUsb.inFront(true)\n"),
+    # Before anything else as the app leaves the front (picture in picture too).
+    ("    super.onPause()\n", "    PadUsb.inFront(false)\n    super.onPause()\n"),
+    ("  override fun onDestroy() {\n", "  override fun onDestroy() {\n    if (isFinishing) PadUsb.closed()\n"),
+]
+for old, new in hooks:
+    if src.count(old) != 1:
+        sys.exit(f"::error::{old.strip()} is not in MainActivity.kt exactly once (steps 9, 12 and 16 must run first)")
+    src = src.replace(old, new)
+open(path, "w", encoding="utf-8").write(src)
+print("patched MainActivity.kt to take and give back a controller on USB")
 PY
 fi
 

@@ -12,6 +12,8 @@
  *   - a script fails to parse/load (a SyntaxError, or a <script> that errors), also one the app
  *     loads later: main.tsx imports the rest, and its failure is a rejected promise (#1332), or
  *   - nothing has rendered into #root after BOOT_TIMEOUT_MS.
+ * In a browser, code that did not arrive (the network went away) is said as that, with a button to
+ * load the page again: "too old" sent people the wrong way.
  * The notice removes itself if the app does start after all, or its style sheet arrives late.
  */
 (function (w, d) {
@@ -54,7 +56,13 @@
     }
   }
 
-  function show(reason, force) {
+  // The app itself has its files with it; only a page from a server can lose them on the way.
+  function fromServer() {
+    var l = w.location;
+    return !!l && /^https?:$/.test(l.protocol || "") && (l.hostname || "") !== "tauri.localhost";
+  }
+
+  function show(reason, force, lost) {
     if (shown || (!force && mounted())) return;
     shown = true;
     box = d.createElement("div");
@@ -66,11 +74,13 @@
       "position:fixed;z-index:2147483647;top:10vh;left:16px;right:16px;max-height:80vh;overflow:auto;box-sizing:border-box;font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#111;background:#fff;border:1px solid #ccc;border-radius:8px";
     var h = d.createElement("h1");
     h.style.cssText = "font-size:20px;margin:0 0 12px";
-    h.appendChild(d.createTextNode("PS5 Upload cannot start in this web view"));
+    h.appendChild(d.createTextNode(lost ? "PS5 Upload could not be loaded" : "PS5 Upload cannot start in this web view"));
     var p = d.createElement("p");
     p.appendChild(
       d.createTextNode(
-        "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system or the browser. On a Mac, a newer Safari alone does not help: the app uses the one that belongs to macOS.",
+        lost
+          ? "Part of the page did not arrive. Check this device's connection and that PS5 Upload is still running on the computer or server it comes from, then load the page again."
+          : "The system component that draws this app is too old or blocked part of it. Update PS5 Upload first. If it still does not start, update your operating system or the browser. On a Mac, a newer Safari alone does not help: the app uses the one that belongs to macOS.",
       ),
     );
     var q = d.createElement("p");
@@ -79,6 +89,15 @@
     q.appendChild(d.createTextNode("Reason: " + reason + " | " + ua + " | Include this when you report the problem."));
     box.appendChild(h);
     box.appendChild(p);
+    if (lost) {
+      var b = d.createElement("button");
+      b.style.cssText = "font:inherit;padding:8px 16px;border:1px solid #888;border-radius:8px;background:#f3f3f3;color:#111;cursor:pointer";
+      b.appendChild(d.createTextNode("Load again"));
+      b.onclick = function () {
+        w.location.reload();
+      };
+      box.appendChild(b);
+    }
     box.appendChild(q);
     (d.body || d.documentElement).appendChild(box);
   }
@@ -94,11 +113,16 @@
 
   var BROKEN = /SyntaxError|Unexpected (token|identifier|number|end)|Invalid regular expression|BigInt|not a function|is not defined|Can't find variable/i;
 
+  // What the browsers say when a module's file did not come.
+  var LOST = /Importing a module script failed|Failed to fetch dynamically imported module|error loading dynamically imported module/i;
+
   // show() does nothing once the app has rendered, so only a failed start is told here.
   w.addEventListener("unhandledrejection", function (e) {
     var r = e && e.reason;
     var msg = r ? (r.name ? r.name + ": " : "") + (r.message || String(r)) : "";
     if (BROKEN.test(msg)) show(msg);
+    // The entry has loaded the page a second time by itself before this is told (main.tsx).
+    else if (LOST.test(msg) && fromServer()) show(msg, false, true);
   });
 
   w.addEventListener(
@@ -106,7 +130,7 @@
     function (e) {
       var t = e && e.target;
       if (t && t !== w && t.tagName === "SCRIPT") {
-        show("script failed to load");
+        show("script failed to load", false, fromServer());
         return;
       }
       var msg = (e && e.message) || "";

@@ -4,8 +4,10 @@
 // allowlisting, and host-local calls (folder inspection, ELF loader
 // TCP send) stay in-process.
 
+import type { CheatFileInfo } from "../lib/cheatFiles";
 import type { LeaseHit } from "../lib/consoleLeases";
 import { trStatic } from "../lib/trStatic";
+import { BLOCKED_HERE, blockedHereText, connectionBlockedText } from "../lib/connectionBlocked";
 import type { InstallWaiting, ReachFail } from "../lib/streamReach";
 import { discardBody } from "../lib/discardBody";
 import { notifyPathsGone } from "../lib/fsPathsGone";
@@ -5445,6 +5447,8 @@ export function humanizeJobErrorReason(
         "joberr.ava1_cannot_watch",
         "This send goes through the other device, so it can be taken over but not watched.",
       );
+    case BLOCKED_HERE:
+      return blockedHereText();
     case "ava1_unreachable":
       return trStatic(
         "joberr.ava1_unreachable",
@@ -5685,6 +5689,9 @@ export async function jobStatus(
       const text = describeSpaceRefusal(space);
       return { ...raw, error: text, error_detail: text } as unknown as JobSnapshot;
     }
+    // The connection never left this computer: not "the PS5 could not be reached" (#1450).
+    const why = connectionBlockedText(typeof raw.error === "string" ? raw.error : null);
+    if (why) return { ...raw, error: why, error_reason: BLOCKED_HERE, error_detail: raw.error } as unknown as JobSnapshot;
   }
   return raw as unknown as JobSnapshot;
 }
@@ -6726,6 +6733,8 @@ export interface CheatMod {
 
 export interface CheatsGetResponse {
   mods: CheatMod[];
+  /** Absent from a helper that can't remove one file. */
+  files?: CheatFileInfo[];
   error?: string;
 }
 
@@ -6793,6 +6802,18 @@ export async function cheatsDelete(
     req: { addr: addr ?? null, title_id: titleId },
   });
   return assertOk(resp, "Remove cheats");
+}
+
+/** Remove one cheat file, by its name in `CheatsGetResponse.files`. `err` says why nothing was
+ *  removed ("cheats_on": its cheats are on in the running game). */
+export async function cheatsDeleteFile(
+  titleId: string,
+  file: string,
+  addr?: string,
+): Promise<{ ok: boolean; err?: string }> {
+  return invoke("cheats_delete_file", {
+    req: { addr: addr ?? null, title_id: titleId, file },
+  });
 }
 
 export async function cheatsReload(addr?: string): Promise<{ ok: boolean }> {

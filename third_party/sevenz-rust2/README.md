@@ -1,4 +1,4 @@
-# sevenz-rust2 0.23.0 — vendored, with one fix and one addition
+# sevenz-rust2 0.23.0 — vendored, with one fix, one addition and limits on crafted headers
 
 Upstream: <https://github.com/hasenbanck/sevenz-rust2> (Apache-2.0).
 Only `src/`, `Cargo.toml` and the licence are vendored; upstream's examples,
@@ -54,3 +54,12 @@ is worked out from (`StreamMap::block_first_pack_stream_index`, `pack_stream_off
 last block backwards and cut the archive short behind each one
 (`ps5upload-core/src/archive_extract/free.rs`). It reads nothing and changes no behaviour; if
 this copy is dropped, that code needs another way to learn the offsets.
+
+## The limits on a block's coders
+
+`read_block` refuses a block with more than 32 coders, with more than 128 coder streams (32
+coders of BCJ2's four), or with a stream that is bound twice. Upstream takes any number: a chain
+of thousands of coders overflows the stack when it is read, one coder that declares millions of
+streams keeps the parser busy almost without end, and four inputs bound to one output build that coder
+again and again. 7-Zip writes at most a handful, each stream bound once, so no archive it makes is
+refused. There is no limit on a dictionary here: game archives use up to 1.5 GiB.

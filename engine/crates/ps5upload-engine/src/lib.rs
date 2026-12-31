@@ -176,6 +176,7 @@ mod rp_user_watch;
 mod save_about;
 mod save_backup;
 mod save_backup_console;
+mod save_backup_later;
 mod save_backup_pass;
 mod save_backup_run;
 mod save_backup_server;
@@ -207,6 +208,7 @@ mod tailnet_guest;
 pub(crate) mod tailnet_system;
 mod telemetry;
 mod title_meta_api;
+mod title_records_api;
 mod title_restore_api;
 mod tls_provider;
 mod together_guard;
@@ -218,6 +220,7 @@ mod unpack_packs;
 mod usbnet_api;
 pub(crate) mod usbnet_engine;
 mod vinput_api;
+mod vinput_text;
 mod wake_login_api;
 mod web_pages;
 mod webui;
@@ -853,6 +856,33 @@ fn failure_key(method: &str, path: &str, console: Option<&str>) -> String {
 fn is_constant_poll(method: &axum::http::Method, path: &str) -> bool {
     matches!(path, "/api/engine-logs" | "/api/activity")
         || (method == axum::http::Method::GET && path == "/api/archive-links")
+}
+
+/// The largest body [`take_small_body`] takes in. Every ordinary call of the app is far below.
+const SMALL_BODY: usize = 64 * 1024;
+
+/// Takes a small body in before the route runs. A route that has no use for a body never reads one:
+/// the connection is then closed with the body still waiting, the system answers with a reset, and
+/// what was not yet delivered of a long answer is lost (`POST /api/collection/organize/plan` with
+/// `{}`, 3 of 84 cut off). A larger body, or one of unknown length, is left to its route.
+async fn take_small_body(req: Request, next: Next) -> axum::response::Response {
+    let small = req
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse::<usize>().ok())
+        .is_some_and(|n| (1..=SMALL_BODY).contains(&n));
+    if !small {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    match axum::body::to_bytes(body, SMALL_BODY).await {
+        Ok(b) => {
+            next.run(Request::from_parts(parts, axum::body::Body::from(b)))
+                .await
+        }
+        // The client went away in the middle of it.
+        Err(_) => StatusCode::BAD_REQUEST.into_response(),
+    }
 }
 
 /// Log every (allowed) request: method, path, status, duration. Recorded at
@@ -2767,7 +2797,7 @@ struct TransferDirReconcileReq {
     tx_id: Option<String>,
     dest_root: String,
     src_dir: String,
-    /// "fast" = size and mtime (default), "safe" = content.
+    /// "fast" = size and mtime (default), "safe" = content. `dir-diff-preview` is always "fast".
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
@@ -4080,6 +4110,7 @@ async fn ps5_app_unregister(
         }
     }
     let title_for_log = title_id.clone();
+    let addr_for_note = addr.clone();
     // Sony's uninstall removes the title's own folder (#974).
     if looks_like_title_id(&title_id) {
         folder_sizes::changed(&addr, &[format!("/user/app/{title_id}")]);
@@ -4183,6 +4214,20 @@ async fn ps5_app_unregister(
                     started.elapsed().as_millis()
                 );
             }
+            let failed = if outcome.refusal_stands() {
+                Some("refused")
+            } else if outcome.unverified {
+                Some("unverified")
+            } else if outcome.still_present == Some(true) {
+                Some("still_present")
+            } else {
+                None
+            };
+            title_records_api::note(
+                &addr_for_note,
+                &title_for_log,
+                failed.map(|f| (Some(outcome.sony_uninstall_rc), f.to_string())),
+            );
             let mut body = serde_json::json!({
                 "ok": true,
                 "sony_uninstall_refused": outcome.refusal_stands(),
@@ -4205,6 +4250,11 @@ async fn ps5_app_unregister(
                 "files",
                 "app_unregister failed: {title_for_log} in {} ms: {e}",
                 started.elapsed().as_millis()
+            );
+            title_records_api::note(
+                &addr_for_note,
+                &title_for_log,
+                Some((None, format!("{e:#}"))),
             );
             json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response()
         }
@@ -11187,6 +11237,15 @@ struct CheatsDeleteQuery {
 }
 
 #[derive(Deserialize)]
+struct CheatsDeleteFileReq {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    title_id: String,
+    /// The file's name, from `files` of `/api/ps5/cheats/get`.
+    file: String,
+}
+
+#[derive(Deserialize)]
 struct CheatsToggleReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
@@ -11281,6 +11340,26 @@ async fn cheats_delete_handler(
     .and_then(|r| r);
     match r {
         Ok(ok) => (StatusCode::OK, Json(serde_json::json!({ "ok": ok }))).into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/ps5/cheats/delete-file `{addr, title_id, file}`: remove one of a title's cheat files and
+/// keep the others with their switches. `ok` is false with `err` when nothing was removed (`cheats_on`:
+/// switch its cheats off first, or close the game). A route of its own: an engine without it answers
+/// 404, where `cheats/delete` would have ignored the field and removed every file.
+async fn cheats_delete_file_handler(Json(q): Json<CheatsDeleteFileReq>) -> impl IntoResponse {
+    let Some(addr) = required_console_addr(q.addr) else {
+        return missing_console_addr();
+    };
+    let r = tokio::task::spawn_blocking(move || {
+        ps5upload_core::cheats::cheats_delete_file(&addr, &q.title_id, &q.file)
+    })
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
+    match r {
+        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
         Err(e) => json_err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
     }
 }
@@ -15648,6 +15727,10 @@ fn build_app_and_mcp(
         )
         .route("/api/ps5/appinfo", get(ps5_appinfo_query))
         .route(
+            "/api/ps5/title-records",
+            get(title_records_api::title_records),
+        )
+        .route(
             "/api/ps5/apps/hidden",
             get(ps5_hidden_icons).post(ps5_set_icon_hidden),
         )
@@ -15850,6 +15933,13 @@ fn build_app_and_mcp(
             get(vinput_api::http_get).put(vinput_api::http_put),
         )
         .route("/api/ps5/vinput/report", post(vinput_api::http_report))
+        .route(
+            "/api/ps5/vinput/text",
+            get(vinput_text::status)
+                .post(vinput_text::start)
+                .delete(vinput_text::stop),
+        )
+        .route("/api/ps5/vinput/text/setup", get(vinput_text::setup))
         .route("/rp-player", get(rp_stream_api::player))
         .route("/app-icon/{name}", get(app_icon::file))
         .route("/pad", get(pad_link::page))
@@ -16023,6 +16113,10 @@ fn build_app_and_mcp(
         .route("/api/ps5/cheats/get", get(cheats_get_handler))
         .route("/api/ps5/cheats/toggle", post(cheats_toggle_handler))
         .route("/api/ps5/cheats/delete", post(cheats_delete_handler))
+        .route(
+            "/api/ps5/cheats/delete-file",
+            post(cheats_delete_file_handler),
+        )
         .route("/api/ps5/cheats/reload", post(cheats_reload_handler))
         .route("/api/ps5/cheats/status", get(cheats_status_handler))
         .route(
@@ -16400,6 +16494,7 @@ fn build_app_and_mcp(
         // paths is well under 30 MiB encoded JSON) and small enough
         // that a runaway request can't blow up RAM on a 4 GB box.
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(middleware::from_fn(take_small_body))
         // Request trace — inside the loopback guard (so we don't log rejected
         // LAN probes), wrapping the handlers so it times the full request.
         .layer(middleware::from_fn(log_requests))
@@ -17018,6 +17113,8 @@ mod loopback_guard_tests {
             "/api/ps5/rp/mic",
             "/api/ps5/vinput",
             "/api/ps5/vinput/report",
+            "/api/ps5/vinput/text",
+            "/api/ps5/vinput/text/setup",
             "/api/consoles",
             "/api/consoles/document",
             "/api/settings",

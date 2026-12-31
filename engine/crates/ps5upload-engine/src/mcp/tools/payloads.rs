@@ -121,7 +121,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "payloads_pm_choice",
             title: "Choose what Payload Manager keeps",
             description: "Sets which library payloads a console's Payload Manager keeps (`ids`) \
-                          and which of them it loads at boot (`autoload_ids`). Nothing changes on \
+                          and which of them it loads at boot (`autoload_ids`). A list left out \
+                          stays as it is. Nothing changes on \
                           the console until payloads_pm_sync. Only what the user chose.",
             kind: Kind::Write { idempotent: true },
             schema: object(

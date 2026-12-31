@@ -289,6 +289,15 @@ describe("Saves section", () => {
     expect(h).toContain(t("cw_saves_backups_n", { n: 2 }));
   });
 
+  it("shows each game's title ID beside its name, however many backups it has (once, for a game without a name)", () => {
+    const ids = (over: Partial<SavesViewProps>) => html(over).match(/>PPSA04609</g)?.length;
+    expect(ids({})).toBe(1);
+    expect(ids({ backups: new Map() })).toBe(1);
+    expect(ids({ backups: new Map([["PPSA04609", []]]) })).toBe(1);
+    expect(ids({ names: new Map() })).toBe(1);
+    expect(html({ names: new Map() })).toContain(t("cw_saves_backups_n", { n: 2 }));
+  });
+
   it("opens a game with Back up now and each backup's Restore and Delete; marks the one made before a restore", () => {
     const h = html({ open: "PPSA04609" });
     expect(h).toContain(t("cw_saves_back_up"));
@@ -302,6 +311,13 @@ describe("Saves section", () => {
     expect(h).toContain(t("cw_saves_running", { name: "Hogwarts Legacy" }));
     expect(h).toContain('data-action="save-close-game"');
     expect(h).toMatch(/data-action="save-restore" disabled/);
+  });
+
+  it("asks before it backs up a running game's save (#1448), and not in red", () => {
+    const h = html({ open: "PPSA04609", ask: { kind: "backup" } });
+    expect(h).toContain(t("cw_saves_running_backup", { name: "Hogwarts Legacy" }));
+    expect(h).toContain(t("cw_saves_backup_anyway"));
+    expect(h).not.toContain(t("cw_saves_delete_title"));
   });
 
   it("asks before closing the running game, with the Play Room warning, like Home does", () => {

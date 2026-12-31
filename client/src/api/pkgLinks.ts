@@ -41,7 +41,10 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const pkgLinks = {
-  list: () => call<SharedLink[]>(""),
+  list: async () => {
+    const links = await call<SharedLink[]>("");
+    return Array.isArray(links) ? links : [];
+  },
   /** Hosts `path` for the console at `ps5Addr`; an existing link for it is returned. */
   create: (ps5Addr: string, path: string) =>
     call<SharedLink>("", { ps5_addr: ps5Addr, path }),

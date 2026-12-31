@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -513,6 +514,25 @@ static void save_devices(void) {
     free(p);
 }
 
+/* While the console goes to rest or wakes (power_phase.c, #1454): what only says who was seen waits.
+ * What a person changed (a name, a block) is still written at once, with everything that waited. */
+static atomic_int g_hold_saves;
+static int g_unsaved; /* under g_mu */
+
+/* Under g_mu. */
+static void save_seen(void) {
+    g_unsaved = atomic_load(&g_hold_saves);
+    if (!g_unsaved) save_devices();
+}
+
+void mesh_hold_saves(int on) {
+    atomic_store(&g_hold_saves, on);
+    if (on) return;
+    pthread_mutex_lock(&g_mu);
+    if (g_unsaved) save_seen();
+    pthread_mutex_unlock(&g_mu);
+}
+
 /* One of the words a device's `via` may hold, or "". */
 static const char *via_word(const char *s) {
     static const char *const words[] = { "network", "tailscale", "approved" };
@@ -805,7 +825,7 @@ int mesh_admit(const uint8_t key[32], const char *name, uint32_t ip) {
             d->ip = ip;
             snprintf(d->via, sizeof d->via, "%s", via);
         }
-        save_devices();
+        save_seen();
     }
     pthread_mutex_unlock(&g_mu);
     if (evicted && M.h.forget) (void)M.h.forget(ev);
@@ -917,7 +937,7 @@ static int do_hello(const uint8_t caller[32], const char *body, size_t n, char *
         o->used = 0;
         M.rev++;
     }
-    save_devices();
+    save_seen();
     M.rev++;
     to_hex(caller, hex);
     puts_(&b, "{\"ok\":true,\"you\":");
@@ -948,7 +968,7 @@ static int prune_locked(uint64_t t, const mesh_online_t *on, int non, uint8_t ou
         d->used = 0;
     }
     if (n) {
-        save_devices();
+        save_seen();
         M.rev++;
     }
     return n;
@@ -985,7 +1005,7 @@ static int do_state(const uint8_t caller[32], const char *body, size_t n, char *
         d->ip = on[i].ip;
         clean_field(d->name, sizeof d->name, on[i].name);
         M.rev++;
-        save_devices();
+        save_seen();
     }
     sig = sig_of(on, non);
     if (sig != M.online_sig) {

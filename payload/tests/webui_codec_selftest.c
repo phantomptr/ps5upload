@@ -1058,6 +1058,18 @@ static void cheats_mods(void) {
     CHECK(strstr(out, "\"applied\":\"applied\",\"applied_after_ms\":6400,\"applied_late\":true,\"on\":true}") != NULL);
     CHECK(strstr(out, "\"name\":\"C\",\"desc\":\"\",\"button\":false,\"applied\":\"applied\",\"applied_late\":true,\"on\":true}") != NULL);
     CHECK(strstr(out, "\"name\":\"D\",\"desc\":\"\",\"button\":false,\"applied\":\"waiting\",\"on\":true}") != NULL);
+    /* the files the cheats come from (#1453), after the list; one that is not whole is left out */
+    j = "{\"title_id\":\"PPSA01234\",\"mods\":[{\"index\":0,\"name\":\"A\",\"desc\":\"\",\"type\":\"checkbox\",\"on\":false}],"
+        "\"files\":[{\"name\":\"PPSA01234_01.00.json\",\"cheats\":1,\"ours\":true},{\"name\":\"x\"},"
+        "{\"name\":\"PPSA01234 \\\"b\\\".xml\",\"cheats\":0,\"ours\":false}]}";
+    CHECK(webui_cheats_mods_to_json(j, strlen(j), out, sizeof out, err, sizeof err) == 1);
+    CHECK(json_valid(out));
+    CHECK(strstr(out, "\"on\":false}],\"truncated\":false,\"files\":[{\"name\":\"PPSA01234_01.00.json\",\"cheats\":1,\"ours\":true},"
+                      "{\"name\":\"PPSA01234 \\\"b\\\".xml\",\"cheats\":0,\"ours\":false}]}") != NULL);
+    /* no room for them: the list as it is, still whole */
+    CHECK(webui_cheats_mods_to_json(j, strlen(j), out, 150, err, sizeof err) == 1);
+    CHECK(json_valid(out));
+    CHECK(strstr(out, "files") == NULL);
     /* the helper's "no cheat files" answer: an empty list, not an error */
     j = "{\"mods\":[],\"error\":\"no cheat files found\"}";
     CHECK(webui_cheats_mods_to_json(j, strlen(j), out, sizeof out, err, sizeof err) == 0);

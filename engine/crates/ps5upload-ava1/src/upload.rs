@@ -490,6 +490,11 @@ pub(crate) fn terminal_connection_reason(error: &Ava1Error) -> Option<&'static s
         Ava1Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
             Some("ava1_unreachable")
         }
+        // This computer refused to open the connection (a VPN, a firewall): said now, with the
+        // system's error behind it, not after ten minutes of trying (#1450).
+        Ava1Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Some("ava1_unreachable")
+        }
         Ava1Error::NotPaired => Some("ava1_not_paired"),
         // The console's own refusal of an unpaired peer (pairing window closed).
         Ava1Error::Refused { code, .. }
@@ -2231,6 +2236,14 @@ mod failure_reason_tests {
             Some("ava1_wrong_console")
         );
         assert_eq!(terminal_connection_reason(&Ava1Error::Timeout), None);
+        // This computer blocks it: three tries, and the system's words are kept (#1450).
+        let blocked = || Ava1Error::Io(io::Error::from(io::ErrorKind::PermissionDenied));
+        let mut gate = super::SessionGate::default();
+        assert!(gate.failed(&blocked()).is_none());
+        assert!(gate.failed(&blocked()).is_none());
+        let f = gate.failed(&blocked()).unwrap();
+        assert_eq!(f.reason, "ava1_unreachable");
+        assert!(f.detail.starts_with("network: "), "{}", f.detail);
     }
 
     #[test]

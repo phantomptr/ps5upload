@@ -76,7 +76,7 @@ pub(crate) trait Port: Send + Sync + 'static {
     fn report(&self, host: &str, id: u64, r: &[Report]) -> Result<Option<ReportAck>>;
 }
 
-struct HelperPort;
+pub(crate) struct HelperPort;
 
 impl Port for HelperPort {
     fn session(&self, host: &str, op: SessionOp, id: u64) -> Result<Option<SessionState>> {
@@ -107,7 +107,7 @@ pub(crate) enum Cmd {
 }
 
 /// A fresh owner token for the helper (never 0).
-fn new_token() -> u64 {
+pub(crate) fn new_token() -> u64 {
     let mut b = [0u8; 8];
     if getrandom::fill(&mut b).is_ok() {
         let t = u64::from_le_bytes(b);
@@ -612,6 +612,12 @@ fn send(host: &str, cmd: Cmd, spawn: bool) {
     let (gen, tx) = spawn_link(host);
     let _ = tx.send(cmd);
     map.insert(host.to_string(), (gen, tx));
+}
+
+/// This engine has a link to `host`: a page or a script here uses (or just used) its devices.
+pub(crate) fn link_runs(host: &str) -> bool {
+    let g = LINKS.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref().is_some_and(|m| m.contains_key(&host_key(host)))
 }
 
 /// The owner wants input sent to `host` (also its heartbeat); both false turns it off.

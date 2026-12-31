@@ -42,6 +42,37 @@ impl Default for Settings {
     }
 }
 
+/// What a client changes: a field left out stays as it is.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CollectionSettingsPatch {
+    /// Folders scanned, in order: the whole list.
+    pub roots: Option<Vec<String>>,
+    /// Seconds between automatic scans; `null` turns automatic refresh off.
+    #[serde(deserialize_with = "crate::alerts::given")]
+    pub refresh_secs: Option<Option<u64>>,
+    /// Remove AppleDouble `._` sidecars in every folder a scan walks.
+    pub sweep_sidecars: Option<bool>,
+    /// Where the engine has no trash (Docker, a headless server): Move to Trash deletes for
+    /// good instead. Off unless the user turns it on; every delete is still confirmed.
+    pub allow_permanent_delete: Option<bool>,
+}
+
+impl CollectionSettingsPatch {
+    /// `now` with these changes, checked.
+    pub fn onto(self, now: Settings) -> Result<Settings, String> {
+        Settings {
+            roots: self.roots.unwrap_or(now.roots),
+            refresh_secs: self.refresh_secs.unwrap_or(now.refresh_secs),
+            sweep_sidecars: self.sweep_sidecars.unwrap_or(now.sweep_sidecars),
+            allow_permanent_delete: self
+                .allow_permanent_delete
+                .unwrap_or(now.allow_permanent_delete),
+        }
+        .validated()
+    }
+}
+
 impl Settings {
     /// Checks and tidies settings a client sent: roots trimmed and de-duplicated, a refresh
     /// interval from the offered list.
@@ -291,6 +322,30 @@ pub fn to_markdown(lib: &Library, generated: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_that_is_left_out_stays_as_it_is() {
+        let now = Settings {
+            roots: vec!["/games".into(), "/more".into()],
+            refresh_secs: Some(300),
+            sweep_sidecars: true,
+            allow_permanent_delete: false,
+        };
+        let put = |body: &str| {
+            serde_json::from_str::<CollectionSettingsPatch>(body)
+                .unwrap()
+                .onto(now.clone())
+        };
+        assert_eq!(put("{}").unwrap(), now);
+        let mut want = now.clone();
+        want.allow_permanent_delete = true;
+        assert_eq!(put(r#"{"allow_permanent_delete":true}"#).unwrap(), want);
+        // `null` is a choice (no automatic refresh), and so is an empty list.
+        let s = put(r#"{"refresh_secs":null,"roots":[]}"#).unwrap();
+        assert_eq!((s.refresh_secs, s.roots.len()), (None, 0));
+        assert!(s.sweep_sidecars);
+        assert!(put(r#"{"refresh_secs":7}"#).is_err());
+    }
 
     /// A settings file that does not read is kept, not left where the next save writes over it.
     #[test]

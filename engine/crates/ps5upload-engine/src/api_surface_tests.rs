@@ -2279,3 +2279,35 @@ async fn languages_are_listed_and_an_unknown_one_is_refused() {
     assert!(text.contains("xx"), "{text}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A route that takes no body answers only once the body is in: else the connection is closed with
+/// it still waiting, and the end of a long answer is lost.
+#[tokio::test]
+async fn a_body_no_route_reads_is_taken_in_before_the_answer() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let serve = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app().into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let mut s = tokio::net::TcpStream::connect(at).await.unwrap();
+    let head = format!("POST /api/no-such-route HTTP/1.1\r\nHost: {at}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n");
+    s.write_all(head.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    let early = tokio::time::timeout(Duration::from_millis(400), s.read_buf(&mut buf)).await;
+    assert!(early.is_err(), "answered before the body was there");
+    s.write_all(b"{}").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), s.read_to_end(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let text = String::from_utf8_lossy(&buf);
+    assert!(text.starts_with("HTTP/1.1 404"), "{text}");
+    assert!(text.contains("}"), "the whole answer: {text}");
+    serve.abort();
+}

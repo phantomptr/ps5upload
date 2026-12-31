@@ -692,7 +692,7 @@ fn copy_to_file(
             let mut have = vec![0u8; (to - from) as usize];
             file.seek(SeekFrom::Start(from))?;
             file.read_exact(&mut have)?;
-            if src.read_range(from, to - 1)? != have {
+            if src.read_only(from, to - 1)? != have {
                 same = false;
                 break;
             }
@@ -709,13 +709,23 @@ fn copy_to_file(
     file.set_len(offset)?;
     file.seek(SeekFrom::Start(offset))?;
     dl.written.store(offset, Ordering::Relaxed);
+    let mut resumed = offset > 0;
 
     while offset < total {
         if dl.cancelled.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        let end = (offset + COPY_WINDOW).min(total) - 1;
-        let bytes = match src.read_range(offset, end) {
+        // A resume seldom starts where a window does. Only the rest of that window is fetched:
+        // its start is in the partial file.
+        let edge = src.window_end(offset);
+        let (end, read) = if resumed {
+            (edge - 1, src.read_only(offset, edge - 1))
+        } else {
+            let end = (offset + COPY_WINDOW).min(total) - 1;
+            (end, src.read_range(offset, end))
+        };
+        resumed = false;
+        let bytes = match read {
             Ok(bytes) => bytes,
             // The fetch was given up for the cancel: that is not a failed download.
             Err(_) if dl.cancelled.load(Ordering::Relaxed) => return Ok(false),
@@ -1088,6 +1098,35 @@ mod tests {
         );
         assert!(copy_to_file(&src, &dl, true).unwrap());
         assert_eq!(std::fs::read(&dl.path).unwrap(), data);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A resume fetches the 64 KiB at both ends of the partial and what is missing, not the
+    /// whole windows around them (up to 32 MiB each, so a small file came whole again).
+    #[test]
+    fn a_resume_fetches_only_its_check_and_what_is_missing() {
+        use crate::remote_pkg::origin_tests::{body, spawn_origin};
+        let data = body(3_000_000);
+        let origin = spawn_origin(data.clone(), 0, false);
+        let dir = scratch("resume-cost");
+        let dl = download_for(&dir, data.len() as u64);
+        let have = 2_500_000;
+        std::fs::write(&dl.partial, &data[..have]).unwrap();
+        let src = crate::remote_pkg::RemoteSource::new(
+            format!("http://{}/game.pkg", origin.addr),
+            data.len() as u64,
+        );
+        assert!(copy_to_file(&src, &dl, true).unwrap());
+        assert_eq!(std::fs::read(&dl.path).unwrap(), data);
+        let check = RESUME_CHECK as usize;
+        assert_eq!(
+            *origin.ranges.lock().unwrap(),
+            [
+                (0, check - 1),
+                (have - check, have - 1),
+                (have, data.len() - 1)
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

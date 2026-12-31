@@ -437,6 +437,34 @@ pub fn appinfo_query(addr: &str, title_id: &str, keys: Option<&str>) -> Result<A
     Ok(serde_json::from_slice(&resp)?)
 }
 
+/// What app.db and appinfo.db record of a title: the helper's `content_db_title_records_json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TitleRecords {
+    /// One entry a database: `db`, then `error` or `tables`. As the helper built them.
+    pub records: Vec<serde_json::Value>,
+    /// More than the answer holds.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// Every record of `title_id` in the two databases, and the ones that name no title (#1368), for
+/// a bug report. The helper only reads. `None` from a helper that does not know the question: it
+/// answers the title's appinfo.db keys instead.
+pub fn title_records(addr: &str, title_id: &str) -> Result<Option<TitleRecords>> {
+    let body = serde_json::json!({ "title_id": title_id, "keys": "TITLE_ID", "records": "1" });
+    let resp = mgmt::call_legacy_body(
+        addr,
+        m::APP_INFO_QUERY,
+        "APPINFO_QUERY",
+        body.to_string().as_bytes(),
+    )?;
+    let v: serde_json::Value = serde_json::from_slice(&resp)?;
+    if v.get("records").is_none() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_value(v)?))
+}
+
 /// The helper's answer to `app.icon_set` / `app.hidden_list` (#407).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HiddenIcons {

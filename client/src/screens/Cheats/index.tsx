@@ -422,7 +422,8 @@ function EngineBar({
         size={18}
         className={status.enabled ? "text-[var(--color-good)]" : "text-[var(--color-muted)]"}
       />
-      <div className="min-w-0 flex-1">
+      {/* On a phone the words keep the line: what plays and the buttons go below. */}
+      <div className="min-w-0 flex-1 max-md:basis-[70%]">
         <div className="text-sm font-medium">
           {status.enabled
             ? tr("cheats_engine_on", undefined, "Cheat engine is on")
@@ -479,6 +480,8 @@ function EngineBar({
           variant="ghost"
           size="sm"
           leftIcon={<RotateCcw size={13} />}
+          // Two lines on a phone: one ran past the edge in German and with large text.
+          className="max-md:max-w-full max-md:[&>span]:whitespace-normal"
           onClick={onReapply}
           title={tr(
             "cheats_reapply_hint",

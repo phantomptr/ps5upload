@@ -1669,6 +1669,13 @@ export async function browserInvoke<T>(
         title_id: args["req"]?.title_id,
       });
 
+    case "cheats_delete_file":
+      return postJson<T>("/api/ps5/cheats/delete-file", {
+        addr: args["req"]?.addr,
+        title_id: args["req"]?.title_id,
+        file: args["req"]?.file,
+      });
+
     case "cheats_reload":
       return postJson<T>("/api/ps5/cheats/reload", {
         addr: args["req"]?.addr,

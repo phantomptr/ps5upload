@@ -120,7 +120,15 @@ fn disk_full(e: &str) -> bool {
         "not enough space on the disk",
         "os error 28)",
         "os error 112)",
-        "disk quota exceeded",
+        "quota exceeded",
+        // A server's: WebDAV, NFS, SMB, and FTP's reply 552.
+        "http 507",
+        "disk is full",
+        "disk_full",
+        "disk full",
+        "over the quota",
+        "insufficient storage",
+        "exceeded storage",
     ]
     .iter()
     .any(|k| e.contains(k))
@@ -682,13 +690,50 @@ fn pause(d: Duration, cancel: &AtomicBool) -> bool {
     !cancel.load(Ordering::SeqCst)
 }
 
-/// A failure that trying again can't change.
+/// A failure that trying again can't change: a backup that is not one, a server that refuses this
+/// user (each try more is a failed sign-in, and some servers lock the account), a full disk.
 fn permanent(e: &str) -> bool {
     let l = e.to_ascii_lowercase();
-    l.contains("unexpected backup")
-        || l.contains("the backup made here")
-        || l.contains("not a backup of")
-        || l.contains("no folder chosen")
+    let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+    has(&[
+        "unexpected backup",
+        "the backup made here",
+        "not a backup of",
+        "no folder chosen",
+        "no longer exists",
+        "permission denied",
+        "access denied",
+        "access_denied",
+        "read-only",
+    ]) || disk_full(&l)
+        // An FTP server answers "too many connections" as a refused sign-in: that one passes.
+        || (l.contains("sign-in failed")
+            && !has(&["too many connect", "too many users", "maximum number of"]))
+}
+
+/// The pauses before each try again of a backup someone waits for: shorter than a run's.
+pub(crate) fn asked_pauses() -> [Duration; 3] {
+    [2, 8, 20].map(Duration::from_secs)
+}
+
+/// Runs `f`, and again after each of `pauses` while it fails in a way another try can change (a
+/// connection that dropped): for one backup sent outside a run, which has these tries itself.
+pub(crate) fn with_retries<T>(
+    pauses: &[Duration],
+    what: &str,
+    mut f: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut tries = 0usize;
+    loop {
+        match f() {
+            Err(e) if tries < pauses.len() && !permanent(&e) => {
+                tries += 1;
+                crate::log_warn!("save backup: {what} (try {tries}): {e}");
+                std::thread::sleep(pauses[tries - 1]);
+            }
+            r => return r,
+        }
+    }
 }
 
 // ── one save ────────────────────────────────────────────────────────────
@@ -1177,14 +1222,21 @@ pub(crate) fn add_items(
     run.add(items).zip(entries).collect()
 }
 
+const RUNNING_NOW: &str = " is running on the PS5: its save waits until it is closed";
+
 /// Why a save is not copied now: its game (or emulator) is running and may be writing it.
 pub(crate) fn running_now(app: &str) -> String {
-    format!("{app} is running on the PS5: its save waits until it is closed")
+    format!("{app}{RUNNING_NOW}")
+}
+
+/// The title a [`running_now`] is about.
+fn running_app(why: &str) -> Option<&str> {
+    why.strip_suffix(RUNNING_NOW)
 }
 
 /// The title of `e`'s writer that is running, if one is: the game, or the emulator whose save it
 /// is (either of an emulator's titles).
-fn writer_running<'a>(e: &'a SaveEntry, running: &BTreeSet<String>) -> Option<&'a str> {
+pub(crate) fn writer_running<'a>(e: &'a SaveEntry, running: &BTreeSet<String>) -> Option<&'a str> {
     crate::emulator_saves::titles_of(crate::emulator_saves::app_of(e))
         .into_iter()
         .find(|a| running.contains(&a.to_ascii_uppercase()))
@@ -1375,6 +1427,9 @@ pub(crate) struct ShareOut {
     /// Console → its saves (not console folders) verified and failed in the run, for the notice
     /// after a game is closed (#1187).
     pub saves: BTreeMap<String, SaveCount>,
+    /// Console → the titles running there whose changed saves were left for when they are closed
+    /// (#1448).
+    pub waiting: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A console's saves in a run: verified everywhere they went, and failed somewhere.
@@ -1455,8 +1510,12 @@ pub(crate) fn plan_folders(
     out
 }
 
+/// Saves planned for a run, each with its item there.
+pub(crate) type Planned = Vec<(Item, SaveEntry)>;
+
 /// The saves of `host` due on the share or the PS5 drive (`copies`), as run items; with
-/// `with_folders`, the chosen console folders too (#899).
+/// `with_folders`, the chosen console folders too (#899). And the titles running now whose changed
+/// saves wait for them to be closed.
 pub(crate) fn plan_share_host(
     p: &SharePass,
     copies: Option<&mut Copies>,
@@ -1464,7 +1523,7 @@ pub(crate) fn plan_share_host(
     title: Option<&str>,
     settle: bool,
     with_folders: bool,
-) -> Result<Vec<(Item, SaveEntry)>, String> {
+) -> Result<(Planned, BTreeSet<String>), String> {
     use crate::save_backup_server::{due_saves, Pick};
     let saves = p.console.list_saves(host)?;
     // A game running now is still writing its save; one closed is not. A console that can't say
@@ -1485,6 +1544,20 @@ pub(crate) fn plan_share_host(
         drive_done: copies.is_some().then_some(&drive_done),
     };
     let now = (local::now_ms() / 1000) as i64;
+    let waiting = due_saves(
+        host,
+        &saves,
+        &done,
+        now,
+        &Pick {
+            running: &BTreeSet::new(),
+            settle: false,
+            ..pick
+        },
+    )
+    .into_iter()
+    .filter_map(|e| writer_running(e, &running).map(str::to_ascii_uppercase))
+    .collect();
     let drive = p.console.drive(host);
     let mut out = Vec::new();
     for e in due_saves(host, &saves, &done, now, &pick) {
@@ -1536,7 +1609,7 @@ pub(crate) fn plan_share_host(
             true,
         ));
     }
-    Ok(out)
+    Ok((out, waiting))
 }
 
 /// The same trouble is said again only after this long: a backup every ten minutes to a NAS that
@@ -1604,6 +1677,7 @@ pub(crate) fn tell_of(place: &'static str, s: &crate::save_backup_run::Summary) 
 pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut {
     let mut copies = Copies::new(&p.s.console_drive, p.s.drive_keep(), p.s.arrange());
     let mut answered = BTreeSet::new();
+    let mut waiting: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let todo: Vec<(usize, String, SaveEntry)> = match work {
         Work::Hosts(list, settle) => {
             let mut todo = Vec::new();
@@ -1619,8 +1693,12 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
                     settle,
                     with_folders,
                 ) {
-                    Ok(items) => {
+                    Ok((items, waits)) => {
                         answered.insert(host.clone());
+                        if !waits.is_empty() {
+                            run.waiting(host, &waits);
+                            waiting.entry(host.clone()).or_default().extend(waits);
+                        }
                         for (i, e) in add_items(&run, items) {
                             todo.push((i, host.clone(), e));
                         }
@@ -1688,6 +1766,12 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
             journal::Outcome::Failed => saves.entry(it.host.clone()).or_default().failed += 1,
             _ => {}
         }
+        // Its game was started since the run was planned, or runs still (Continue, Retry).
+        if let Some(app) = it.error.as_deref().and_then(running_app) {
+            let titles = waiting.entry(it.host.clone()).or_default();
+            titles.insert(app.to_ascii_uppercase());
+            run.waiting(&it.host, titles);
+        }
         let on_share = it
             .dests
             .get(&Place::Share)
@@ -1708,6 +1792,7 @@ pub(crate) fn share_pass(p: &SharePass, run: RunRef<'_>, work: Work) -> ShareOut
         copies: drive.map(|d| d.copies.status).filter(|c| c.at > 0),
         last_verified: share.last,
         saves,
+        waiting,
     }
 }
 
@@ -2374,7 +2459,7 @@ mod tests {
                 after_share: &after,
             };
             let mut copies = Copies::new(&s.console_drive, s.drive_keep(), s.arrange());
-            let items = plan_share_host(&p, copies.as_mut(), HOST, None, false, true).unwrap();
+            let (items, _) = plan_share_host(&p, copies.as_mut(), HOST, None, false, true).unwrap();
             let todo: Vec<(usize, String, SaveEntry)> = add_items(&run, items)
                 .into_iter()
                 .map(|(i, e)| (i, HOST.to_string(), e))
@@ -2520,6 +2605,100 @@ mod tests {
         assert_eq!(out.summary.places[&Place::Drive].verified, 66);
         assert_eq!(*c.drive.uploads.borrow(), 2 * 66);
         assert_eq!(on_share(&fs).len(), 2);
+    }
+
+    /// One backup sent outside a run: a connection that drops is tried again a few times, a refusal
+    /// or a full disk is not, whichever kind of server says it.
+    #[test]
+    fn a_dropped_connection_is_tried_again_and_a_refusal_is_not() {
+        let tries = |e: &str| {
+            let n = std::cell::Cell::new(0);
+            let r = with_retries(&[Duration::ZERO; 3], "x.zip", || {
+                n.set(n.get() + 1);
+                Err::<(), _>(e.to_string())
+            });
+            assert_eq!(r, Err(e.to_string()));
+            n.get()
+        };
+        use crate::remote::RemoteError as E;
+        let sent = |e: E| tries(&format!("write /b/x.zip: {e}"));
+        for lost in [
+            E::Io("nas: connection reset".into()),
+            E::Io("the server answered before /b/x.zip was all sent".into()),
+            E::Unreachable("nas:445: connection lost".into()),
+            E::Io("426 Connection closed; transfer aborted.".into()),
+            E::Auth("530 Sorry, the maximum number of connections (3) is reached".into()),
+        ] {
+            assert_eq!(sent(lost), 4);
+        }
+        for refused in [
+            E::Auth("the server rejected the user and password (HTTP 401)".into()),
+            E::Io("nas: PUT returned HTTP 507".into()),
+            E::Io("write: the disk is full".into()),
+            E::Io("SMB error: STATUS_DISK_FULL".into()),
+            E::Io("552 Disk quota exceeded".into()),
+            E::Io("SMB permission denied: STATUS_ACCESS_DENIED".into()),
+            E::UnknownConnection("nas".into()),
+        ] {
+            assert_eq!(sent(refused), 1);
+        }
+        // One drop, then it goes through.
+        let mut left = 1;
+        let r = with_retries(&[Duration::ZERO; 3], "x.zip", || match left {
+            0 => Ok(()),
+            _ => {
+                left -= 1;
+                Err("connection reset".to_string())
+            }
+        });
+        assert_eq!(r, Ok(()));
+    }
+
+    /// #1448: Back up now with a game running copies every other game's saves, and says which one
+    /// waits; a game started part way is named too.
+    #[test]
+    fn back_up_now_names_the_running_games_it_left_out() {
+        let c = console(0, 0);
+        let game = c.saves[0].title_id.clone();
+        *c.running.borrow_mut() = Ok(BTreeSet::from([game.clone()]));
+        let (fs, records) = (MemFs::new(&[]), MemRecords::default());
+        let journal = Journal::open(None);
+        let hosts = all_hosts();
+        let go = |hosts: &[(String, Option<String>)]| {
+            pass_over(
+                &c,
+                &fs,
+                &records,
+                &Retry::instant(),
+                &journal,
+                "manual",
+                Work::Hosts(hosts, false),
+            )
+        };
+        let out = go(&hosts);
+        let waits = BTreeMap::from([(HOST.to_string(), BTreeSet::from([game.clone()]))]);
+        assert_eq!(out.waiting, waits);
+        assert_eq!(journal.last(Which::Share).unwrap().waiting, waits);
+        assert_eq!((out.summary.verified, out.summary.failed), (55, 0));
+        // Closed: its saves are what is left, and nothing waits.
+        *c.running.borrow_mut() = Ok(BTreeSet::new());
+        let out = go(&[(HOST.to_string(), Some(game))]);
+        assert_eq!(out.summary.verified, 11);
+        assert!(out.waiting.is_empty());
+        // One that starts while the run is under way.
+        let late = "PPSA01003".to_string();
+        let c = console(0, 0);
+        *c.starts_on_read.borrow_mut() = Some(late.clone());
+        let out = pass_over(
+            &c,
+            &MemFs::new(&[]),
+            &MemRecords::default(),
+            &Retry::instant(),
+            &journal,
+            "manual",
+            Work::Hosts(&hosts, false),
+        );
+        assert_eq!(out.waiting[HOST], BTreeSet::from([late]));
     }
 
     /// A cancel stops the run after the step it is on: what is done stays done, the rest waits
@@ -2885,9 +3064,10 @@ mod tests {
             .contains("could not ask the PS5 what is running"));
         // Saying a game runs: its saves wait, every other one is planned.
         *c.running.borrow_mut() = Ok(BTreeSet::from([game.clone()]));
-        let items = plan_share_host(&p, None, HOST, None, false, false).unwrap();
+        let (items, waits) = plan_share_host(&p, None, HOST, None, false, false).unwrap();
         assert!(!items.is_empty());
         assert!(items.iter().all(|(_, e)| e.title_id != game));
+        assert_eq!(waits, BTreeSet::from([game.clone()]));
 
         // A run that left everything, continued.
         let journal = Journal::open(None);

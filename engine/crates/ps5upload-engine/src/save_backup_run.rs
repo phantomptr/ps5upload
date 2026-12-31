@@ -11,7 +11,7 @@
 //! One record per kind of backup: the network share's (`share`) and the automatic backups to a
 //! folder here (`local`). Each holds its last run whole and the last few runs in short.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -208,6 +208,9 @@ pub struct Run {
     pub items: Vec<Item>,
     /// Consoles that could not be looked at, with why.
     pub unreached: BTreeMap<String, String>,
+    /// Console → the titles that ran there: their changed saves are not in this run, and are backed
+    /// up once they are closed (#1448).
+    pub waiting: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// How many saves each place verified, failed and has left.
@@ -798,6 +801,13 @@ impl RunRef<'_> {
     pub fn unreached(&self, host: &str, why: &str) {
         self.with(true, |r| {
             r.unreached.insert(host.to_string(), why.to_string());
+        });
+    }
+
+    /// These titles ran on `host`: their saves wait until they are closed.
+    pub fn waiting(&self, host: &str, titles: &BTreeSet<String>) {
+        self.with(true, |r| {
+            r.waiting.insert(host.to_string(), titles.clone());
         });
     }
 

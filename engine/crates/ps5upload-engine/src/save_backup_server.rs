@@ -50,6 +50,7 @@ use crate::save_backup::{
     self as local, changed_since, done_key, json_error, now_ms, parse_backup_name, plain, stamp,
     waited, BackupFile, Done,
 };
+use crate::save_backup_later::Ended;
 use crate::save_backup_pass::{
     self as pass, share_pass, Records, Retry, ShareOut, SharePass, Work,
 };
@@ -960,26 +961,29 @@ fn store_zip(
     zip: &Path,
     scratch: &Path,
 ) -> Result<Verified, String> {
-    let result = rt().block_on(async {
-        let (fs, folder) = open_target(&s.target).await?;
-        let rel = remote_place(fs.as_ref(), &folder, s.layout, Kind::Encrypted, owner).await?;
-        store_verified(
-            fs.as_ref(),
-            zip,
-            &folder,
-            &rel,
-            &owner.title_id,
-            owner.user,
-            name,
-            s.keep,
-            scratch,
-        )
-        .await
-    });
-    if result.is_err() {
-        drop_session(&s.target);
-    }
-    result
+    // A connection that drops is tried again, as in a run (`save_backup_pass::Ctx::send_to`).
+    pass::with_retries(&pass::asked_pauses(), name, || {
+        let result = rt().block_on(async {
+            let (fs, folder) = open_target(&s.target).await?;
+            let rel = remote_place(fs.as_ref(), &folder, s.layout, Kind::Encrypted, owner).await?;
+            store_verified(
+                fs.as_ref(),
+                zip,
+                &folder,
+                &rel,
+                &owner.title_id,
+                owner.user,
+                name,
+                s.keep,
+                scratch,
+            )
+            .await
+        });
+        if result.is_err() {
+            drop_session(&s.target);
+        }
+        result
+    })
 }
 
 /// Called by a change to a save with no local backup folder: the zip just made of the save there
@@ -1575,12 +1579,71 @@ fn run_with(trigger: &str, ids: Option<&BTreeSet<String>>) -> Result<(), String>
     };
     let (out, decrypted) = live_pass(&s, run, work);
     keep_missing(&s, &out, now_ms());
+    // "After a game is closed" sees the close itself.
+    if s.mode != Mode::AfterClose {
+        for w in after_close(&out) {
+            if let Err(e) = crate::save_backup_later::add(w) {
+                crate::log_warn!("save backup to server: {e}");
+            }
+        }
+    }
     finish(trigger, &out, decrypted);
     Ok(())
 }
 
+/// The games that ran during a pass: their changed saves go to the server once they are closed.
+fn after_close(out: &ShareOut) -> Vec<crate::save_backup_later::Waiting> {
+    let of = |host: &String, title: &String| crate::save_backup_later::Waiting {
+        host: host.clone(),
+        title_id: title.clone(),
+        apps: vec![title.clone()],
+        share: true,
+        ..Default::default()
+    };
+    out.waiting
+        .iter()
+        .flat_map(|(h, titles)| titles.iter().map(move |t| of(h, t)))
+        .collect()
+}
+
+/// Backs up the changed saves of `title` on `host`, closed since a "Back up now" left them out.
+pub(crate) fn run_closed(host: &str, title: &str) -> Ended {
+    let s = settings();
+    if s.target.trim().is_empty() {
+        return Ended::Done;
+    }
+    let Some(_running) = begin() else {
+        return Ended::Wait;
+    };
+    let journal = runs::global();
+    let Ok(run) = journal.begin(Which::Share, "closed") else {
+        return Ended::Wait;
+    };
+    let work = [(host.to_string(), Some(title.to_string()))];
+    let (out, decrypted) = live_pass(&s, run, Work::Hosts(&work, false));
+    if out.summary.total == 0 {
+        journal.discard(Which::Share);
+    }
+    finish("closed", &out, decrypted);
+    closed_end(&out, host)
+}
+
+/// How [`run_closed`] went, for the list of saves that wait.
+fn closed_end(out: &ShareOut, host: &str) -> Ended {
+    if out.waiting.contains_key(host) {
+        return Ended::Wait;
+    }
+    if out.answered.contains(host) && !out.missing.contains_key(host) {
+        return Ended::Done;
+    }
+    let sum = &out.summary;
+    let why = sum.first_error.clone().or_else(|| sum.reason.clone());
+    Ended::Failed(why.unwrap_or_else(|| "the PS5 did not answer".into()))
+}
+
 pub fn spawn() {
     crate::ava1_api::spawn_periodic(TICK, tick);
+    crate::ava1_api::spawn_periodic(TICK, crate::save_backup_later::tick);
 }
 
 // ── restore ─────────────────────────────────────────────────────────────
@@ -2922,6 +2985,7 @@ mod tests {
             copies: None,
             last_verified: None,
             saves: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         };
         let interval = ServerSettings {
             mode: Mode::Interval,
@@ -2966,6 +3030,7 @@ mod tests {
             copies: None,
             last_verified: None,
             saves: BTreeMap::new(),
+            waiting: BTreeMap::new(),
         };
         if answered {
             out.answered.insert(host.to_string());

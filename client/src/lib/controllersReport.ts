@@ -11,7 +11,8 @@
  *    rumble, trigger effects, haptics and light-bar colours that came, and where each went;
  *  - in the desktop app, what its own controller path sees (commands/pad_report.rs);
  *  - in the Android app, its own inventory of input devices, vibrators, sound outputs and USB
- *    devices (lib/androidControllers.ts).
+ *    devices (lib/androidControllers.ts), and how it stands with a DualSense on a USB cable: asked,
+ *    allowed, taken, given back, reports and errors (commands/pad_usb.rs `UsbPadState`).
  *
  * A browser lists a controller only after it was used (a button, on Android a stick), so the ones seen during
  * this run of the app are remembered (a few facts each, in memory only) for a report made after
@@ -21,7 +22,7 @@
  */
 import { androidControllerInventory, type AndroidInventory } from "./androidControllers";
 import { invoke } from "./invokeLogged";
-import { gamepadsOf } from "./nativePad";
+import { gamepadsHere, USB_PAD_INDEX, usbPadAvailable } from "./padUsb";
 import { isAndroid, isLinuxDesktop, isMobile, isWindows } from "./platform";
 import { padFeedbackCounts, padFeedbackLine, rpClientSessions, type PadFeedbackCounts, type RpClientSession } from "./rpClientSessions";
 import { isTauriEnv } from "./tauriEnv";
@@ -38,6 +39,8 @@ export type InputPath =
   | "gamepad_api"
   /** The Android app forwards the controller's keys and sticks (step 9 of android-postinit-patch.sh). */
   | "android_forwarded_keys"
+  /** The Android app has the controller on its USB cable (commands/pad_usb.rs). */
+  | "android_usb"
   /** The Windows app reads a DualSense or DUALSHOCK 4 over HID (commands/pad_native.rs). */
   | "desktop_hid"
   /** The Linux app reads controllers from the kernel (commands/pad_native.rs). */
@@ -100,6 +103,8 @@ export interface ControllersReport {
   desktop_app: unknown;
   /** The Android app's inventory (lib/androidControllers.ts); null elsewhere. */
   android_app: AndroidInventory | null;
+  /** The Android app and a DualSense on a USB cable (commands/pad_usb.rs); null elsewhere. */
+  android_usb: unknown;
 }
 
 // Measured on Android (WebView 134, a virtual DualSense): its buttons alone did not list it, a stick did.
@@ -162,6 +167,7 @@ function factsOf(g: Gamepad, appPath: InputPath | null, inUse: boolean): PadFact
     // The app's own readings carry this ending (lib/nativePad.ts).
     if (appPath && id.endsWith(" (app)")) out.input_path = appPath;
     out.index = Number(g.index) || 0;
+    if (out.input_path === "android_forwarded_keys" && out.index === USB_PAD_INDEX) out.input_path = "android_usb";
     out.connected = g.connected !== false;
     out.mapping = safeText(g.mapping || "none");
     out.axes = g.axes?.length ?? 0;
@@ -246,7 +252,7 @@ function remember(pads: PadFacts[], now: number): void {
 /** Note the controllers listed now. Never throws. */
 export function noteControllers(now = Date.now()): void {
   try {
-    remember(look(typeof navigator === "undefined" ? undefined : navigator, gamepadsOf), now);
+    remember(look(typeof navigator === "undefined" ? undefined : navigator, gamepadsHere), now);
   } catch {
     // Nothing noted this time.
   }
@@ -273,7 +279,7 @@ export function watchControllers(): void {
 export function feedbackSummary(sessions: ReadonlyArray<RpClientSession>, desktopApp: boolean): PadFeedbackSummary[] {
   const out: PadFeedbackSummary[] = [];
   for (const s of sessions) {
-    if (s.pad_feedback) out.push({ started_at: s.started_at, ended_at: s.ended_at, ...padFeedbackCounts(s.pad_feedback, desktopApp) });
+    if (s.pad_feedback) out.push({ started_at: s.started_at, ended_at: s.ended_at, ...padFeedbackCounts(s.pad_feedback, desktopApp || !!s.pad_feedback.light_sent) });
   }
   return out;
 }
@@ -315,13 +321,15 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
 
 export interface ControllerProbes {
   nav: Navigator | undefined;
-  /** The controllers as the app reads them (lib/nativePad.ts `gamepadsOf`). */
+  /** The controllers as the app reads them (lib/padUsb.ts `gamepadsHere`). */
   readPads: (nav: Navigator | undefined) => ReadonlyArray<Gamepad | null>;
   sessions: () => RpClientSession[];
   /** The desktop app's own view; null outside it. */
   desktop: () => Promise<unknown>;
   /** The Android app's inventory; null outside it. */
   android: () => Promise<AndroidInventory | null>;
+  /** The Android app's controller on USB; null outside it. */
+  usb: () => Promise<unknown>;
   desktopApp: boolean;
   now: () => number;
 }
@@ -330,10 +338,11 @@ function defaults(): ControllerProbes {
   const desktopApp = isTauriEnv() && !isMobile();
   return {
     nav: typeof navigator === "undefined" ? undefined : navigator,
-    readPads: gamepadsOf,
+    readPads: gamepadsHere,
     sessions: rpClientSessions,
     desktop: () => (desktopApp ? within(invoke<unknown>("pad_controllers_report"), DESKTOP_WAIT_MS) : Promise.resolve(null)),
     android: () => androidControllerInventory(),
+    usb: () => (usbPadAvailable() ? within(invoke<unknown>("pad_usb_state"), DESKTOP_WAIT_MS) : Promise.resolve(null)),
     desktopApp,
     now: () => Date.now(),
   };
@@ -370,7 +379,7 @@ export async function collectControllers(over: Partial<ControllerProbes> = {}): 
       return null;
     }
   };
-  const [desktop, android] = await Promise.all([safely(d.desktop), safely(d.android)]);
+  const [desktop, android, usb] = await Promise.all([safely(d.desktop), safely(d.android), safely(d.usb)]);
   return {
     web_view: webView(d.nav),
     app_reader: appReader(),
@@ -382,6 +391,7 @@ export async function collectControllers(over: Partial<ControllerProbes> = {}): 
     ps5_feedback: feedback,
     desktop_app: withoutIdentifiers(desktop),
     android_app: withoutIdentifiers(android) as AndroidInventory | null,
+    android_usb: withoutIdentifiers(usb),
   };
 }
 
@@ -426,6 +436,21 @@ function desktopLine(v: unknown): string | null {
   return `The app's own controller reader: ${d.hid_access === false ? "no HID access" : pads.length ? [...new Set(pads)].join(", ") : "no Sony controller"}; reading ${yn(d.reader_running)}, effects reach it ${yn(d.output_ok)}, haptics sound ${d.haptics_audio || "?"}`;
 }
 
+/** The controller on USB in a line; nothing while the app never tried. */
+function usbLine(v: unknown): string | null {
+  if (!v || typeof v !== "object") return null;
+  const u = v as Record<string, unknown> & { last_error?: { step?: unknown; error?: unknown } | null };
+  if (!u.asked && !u.taken && !u.healed && u.state === "off") return null;
+  const n = (k: string) => String(u[k] ?? 0);
+  return [
+    `Controller on USB: ${String(u.state)}${u.model ? ` (${String(u.model)})` : ""}`,
+    `asked ${n("asked")}, allowed ${n("allowed")}, refused ${n("refused")}`,
+    `taken ${n("taken")}, given back ${n("given_back")}, unplugged ${n("unplugged")}, left behind and given back at the next start ${n("healed")}`,
+    `Android had it again ${yn(u.system_has_it_again)}${u.last_reason ? ` (${String(u.last_reason)})` : ""}`,
+    `reports read ${n("reports_read")}, written ${n("reports_written")}, errors ${n("read_errors")} and ${n("write_errors")}${u.last_error ? `, the last ${String(u.last_error.error)} (${String(u.last_error.step)})` : ""}`,
+  ].join("; ");
+}
+
 /** report.md's lines about controllers. Exported for tests. */
 export function controllerLines(c: ControllersReport | null): string[] {
   if (!c) return [];
@@ -445,6 +470,8 @@ export function controllerLines(c: ControllersReport | null): string[] {
   const desktop = desktopLine(c.desktop_app);
   if (desktop) out.push(desktop);
   if (c.android_app) out.push(androidLine(c.android_app));
+  const usb = usbLine(c.android_usb);
+  if (usb) out.push(usb);
   return out;
 }
 

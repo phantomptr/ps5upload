@@ -37,6 +37,8 @@ const STATUS_ENDPOINTS = new Set([
   "consoleCancelInstall",
   // ok:false carries why the console kept the add-on (refused, not_installed), shown to the user
   "consoleUninstallAddon",
+  // ok:false carries why the cheat file stayed (cheats_on, not_ours), shown to the user
+  "cheatsDeleteFile",
   "fwSpoofStatus",
   "profileInfo",
   "appListRunning",

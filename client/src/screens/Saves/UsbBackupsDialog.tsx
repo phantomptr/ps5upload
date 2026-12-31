@@ -31,6 +31,75 @@ export function usbOwnerLabel(b: UsbBackup, users: readonly ProfileUser[], tr: T
     : tr("saves_usb_owner_other", { id: o.hex }, "From another account ({id})");
 }
 
+const keyOf = (b: UsbBackup) => `${b.titleId}/${b.rel}`;
+
+/** One backup in the list. `cutShort`: it was picked, and there is no save in it. */
+export function UsbBackupRow({
+  b,
+  users,
+  gameName,
+  cutShort,
+  checking,
+  disabled,
+  onPick,
+}: {
+  b: UsbBackup;
+  users: readonly ProfileUser[];
+  gameName: (titleId: string) => string;
+  cutShort: boolean;
+  checking: boolean;
+  disabled: boolean;
+  onPick: () => void;
+}) {
+  const tr = useTr();
+  const owner = usbBackupOwner(b, users);
+  return (
+    <li
+      data-testid="usb-backup"
+      data-owner={owner.kind}
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[var(--radius-field)] border border-[var(--color-border)] px-3 py-2 text-sm"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block break-words font-medium">
+          {gameName(b.titleId)}
+          {gameName(b.titleId) !== b.titleId && (
+            <span className="ms-1 text-xs font-normal text-[var(--color-muted)]">{b.titleId}</span>
+          )}
+        </span>
+        <span className="block text-xs tabular-nums text-[var(--color-muted)]">
+          {usbStampLabel(b.stamp)}
+          <span
+            className={
+              "ms-2 rounded-full px-2 py-0.5 text-[11px] " +
+              (owner.kind === "here"
+                ? "bg-[var(--color-surface-2)] text-[var(--color-muted)]"
+                : "bg-[var(--color-warn)]/10 text-[var(--color-warn)]")
+            }
+          >
+            {usbOwnerLabel(b, users, tr)}
+          </span>
+        </span>
+        {cutShort && (
+          <span className="block text-xs text-[var(--color-bad)]" role="alert">
+            {tr("saves_usb_cut_short", undefined, "This backup was cut short and has no save in it. Pick another one.")}
+          </span>
+        )}
+      </span>
+      <Button
+        variant="secondary"
+        size="sm"
+        leftIcon={<RotateCcw size={12} />}
+        disabled={disabled || cutShort}
+        loading={checking}
+        onClick={onPick}
+        data-testid="usb-backup-restore"
+      >
+        {tr("saves_usb_restore_to", undefined, "Restore to…")}
+      </Button>
+    </li>
+  );
+}
+
 export default function UsbBackupsDialog({
   base,
   titleId,
@@ -38,6 +107,7 @@ export default function UsbBackupsDialog({
   saves,
   gameName,
   load,
+  isWhole,
   restore,
   gameIds,
   findLoose,
@@ -54,6 +124,8 @@ export default function UsbBackupsDialog({
   saves: readonly SaveEntry[];
   gameName: (titleId: string) => string;
   load: (titleId?: string) => Promise<UsbBackup[]>;
+  /** Whether `b` holds a save (one that was cut short holds none). */
+  isWhole: (b: UsbBackup) => Promise<boolean>;
   /** Puts `b` into `t`'s save; throws with the reason when it can't. */
   restore: (b: UsbBackup, t: UsbRestoreTarget) => Promise<void>;
   /** The games on the PS5, to say which one save files are from. */
@@ -70,6 +142,8 @@ export default function UsbBackupsDialog({
   const [backups, setBackups] = useState<UsbBackup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<UsbBackup | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [cutShort, setCutShort] = useState<ReadonlySet<string>>(new Set());
   const [loose, setLoose] = useState<LoosePick | null>(null);
 
   useEffect(() => {
@@ -83,6 +157,17 @@ export default function UsbBackupsDialog({
       live = false;
     };
   }, [load, titleId]);
+
+  /** Looks into `b` before it asks for whom: one without a save stays in the list and says so. */
+  async function pick(b: UsbBackup) {
+    const key = keyOf(b);
+    setChecking(key);
+    // Not readable now: the restore says why.
+    const whole = await isWhole(b).catch(() => true);
+    setChecking(null);
+    if (whole) setPicked(b);
+    else setCutShort((s) => new Set(s).add(key));
+  }
 
   if (picked) {
     const targets = usbRestoreTargets(users, saves, picked.titleId);
@@ -156,46 +241,18 @@ export default function UsbBackupsDialog({
         ) : (
           <ul className="flex max-h-[50vh] flex-col gap-1 overflow-y-auto">
             {backups.map((b) => {
-              const owner = usbBackupOwner(b, users);
+              const key = keyOf(b);
               return (
-                <li
-                  key={`${b.titleId}/${b.rel}`}
-                  data-testid="usb-backup"
-                  data-owner={owner.kind}
-                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[var(--radius-field)] border border-[var(--color-border)] px-3 py-2 text-sm"
-                >
-                  <span className="min-w-0 flex-1">
-                    <span className="block break-words font-medium">
-                      {gameName(b.titleId)}
-                      {gameName(b.titleId) !== b.titleId && (
-                        <span className="ms-1 text-xs font-normal text-[var(--color-muted)]">{b.titleId}</span>
-                      )}
-                    </span>
-                    <span className="block text-xs tabular-nums text-[var(--color-muted)]">
-                      {usbStampLabel(b.stamp)}
-                      <span
-                        className={
-                          "ms-2 rounded-full px-2 py-0.5 text-[11px] " +
-                          (owner.kind === "here"
-                            ? "bg-[var(--color-surface-2)] text-[var(--color-muted)]"
-                            : "bg-[var(--color-warn)]/10 text-[var(--color-warn)]")
-                        }
-                      >
-                        {usbOwnerLabel(b, users, tr)}
-                      </span>
-                    </span>
-                  </span>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    leftIcon={<RotateCcw size={12} />}
-                    disabled={noTargets}
-                    onClick={() => setPicked(b)}
-                    data-testid="usb-backup-restore"
-                  >
-                    {tr("saves_usb_restore_to", undefined, "Restore to…")}
-                  </Button>
-                </li>
+                <UsbBackupRow
+                  key={key}
+                  b={b}
+                  users={users}
+                  gameName={gameName}
+                  cutShort={cutShort.has(key)}
+                  checking={checking === key}
+                  disabled={noTargets || checking !== null}
+                  onPick={() => void pick(b)}
+                />
               );
             })}
           </ul>

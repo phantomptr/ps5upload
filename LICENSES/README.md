@@ -11,6 +11,8 @@ licenses. This folder holds the texts that do not live next to the code; the REA
 | `UnRAR-license.txt`, `UnRAR-exception.md` | The UnRAR source compiled into the separate `ps5upload-unrar` program for `.rar` extraction (the engine runs it over pipes, never links it), and the GPLv3 §7 permission to combine it |
 | `Noto-OFL-1.1.txt` | The Noto Sans font subsets in `client/src/assets/fonts/` |
 | `FidelityFX-FSR-MIT.txt` | The Remote Play upscaling shaders (EASU, RCAS) ported from AMD FidelityFX Super Resolution 1 in `client/src/lib/rpPicture.ts` |
+| `ArtCNN-MIT.txt` | The neural network of Remote Play's Smart upscaling (ArtCNN C4F16), its numbers in `client/src/lib/nets/artcnn-c4f16.json` |
+| `Anime4K-MIT.txt` | The lighter network for slower devices (Anime4K v3.2 Upscale CNN x2 M), `client/src/lib/shaders/anime4k-m.glsl` |
 | `Opus-BSD-3-Clause.txt` | libopus 1.5.2, fetched at build time and linked into PS5Upload Play (its text also travels in the app's `NOTICE.md`) |
 
 License texts kept next to the code:

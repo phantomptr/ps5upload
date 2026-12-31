@@ -463,6 +463,9 @@
 /* a package file's name, #1230 (webui_pkg.c) */
 #define MGMT_FRAME_PKG_NAME 408u
 #define MGMT_FRAME_PKG_NAME_ACK 409u
+/* remove one of a game's cheat files, #1453 (cheats.c) */
+#define MGMT_FRAME_CHEATS_DELETE_FILE 410u
+#define MGMT_FRAME_CHEATS_DELETE_FILE_ACK 411u
 #define MGMT_FRAME_SDK_SCAN 214u
 #define MGMT_FRAME_SDK_SCAN_ACK 215u
 #define MGMT_FRAME_SDK_PATCH 216u
@@ -6385,6 +6388,26 @@ static int handle_cheats_delete(runtime_state_t *state, const char *body) {
     return mgmt_reply(MGMT_FRAME_CHEATS_DELETE_ACK, resp, strlen(resp));
 }
 
+/* One file (#1453), a call of its own: a helper without it refuses, where CHEATS_DELETE with one more
+ * field would have removed them all. */
+static int handle_cheats_delete_file(runtime_state_t *state, const char *body, uint64_t body_len) {
+    (void)body_len;
+    if (!state) return -1;
+    char title_id[CHEATS_TITLE_ID_LEN] = {0};
+    char file[256] = {0};
+    if (body) {
+        extract_json_string_field(body, "title_id", title_id, sizeof(title_id));
+        extract_json_string_field(body, "file", file, sizeof(file));
+    }
+    int cleared = 0;
+    const char *why = cheats_delete_file(title_id, file, &cleared);
+    cheat_inc_cmd_count(state);
+    char resp[96];
+    int n = why ? snprintf(resp, sizeof(resp), "{\"ok\":false,\"err\":\"%s\"}", why)
+                : snprintf(resp, sizeof(resp), "{\"ok\":true%s}", cleared ? ",\"switches_cleared\":true" : "");
+    return mgmt_reply(MGMT_FRAME_CHEATS_DELETE_FILE_ACK, resp, (uint64_t)n);
+}
+
 static int handle_cheats_reload(runtime_state_t *state) {
     if (!state) return -1;
     char err[256] = {0};
@@ -8203,8 +8226,14 @@ static int handle_appinfo_query(runtime_state_t *state, const char *body,
             rc = mgmt_reply(MGMT_FRAME_APPINFO_QUERY_ACK, err, strlen(err));
         } else {
             size_t written = 0;
-            if (content_db_appinfo_json(title_id, keys[0] ? keys : NULL, resp,
-                                        cap, &written) != 0 || written == 0) {
+            char records[4] = {0};
+            /* "records":"1": what both databases hold of the title, for a bug report (#1368). A
+             * helper before it answers the key rows, without "records". */
+            (void)parse_json_string_field_local(body, body_len, "records", records, sizeof(records));
+            int got = strcmp(records, "1") == 0
+                          ? content_db_title_records_json(title_id, resp, cap, &written)
+                          : content_db_appinfo_json(title_id, keys[0] ? keys : NULL, resp, cap, &written);
+            if (got != 0 || written == 0) {
                 const char *err =
                     "{\"ok\":false,\"error\":\"appinfo.db unreadable\"}";
                 rc = mgmt_reply(MGMT_FRAME_APPINFO_QUERY_ACK, err, strlen(err));

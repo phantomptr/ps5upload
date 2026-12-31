@@ -197,6 +197,8 @@ int webui_cheats_status_to_json(const char *json, size_t n, char *out, size_t ca
  *   {"mods":[{"index":N,"name":"..","desc":"..","button":bool,"on":bool},...],"truncated":bool}
  * plus, when the helper sends them, "other_version":true (an XML patch for another version) and
  * "version_locked":true,"made_for":"..","game_version":".." (a file locked to another version, #1175).
+ * After "truncated", "files":[{"name":"..","cheats":N,"ours":bool},...] when the helper names the game's
+ * cheat files (#1453): `cheats` is how many of the mods, in order, are that file's.
  * Every string is re-escaped (valid JSON whatever the cheat file held). A mod without an index or a
  * name is left out. The helper's reply can end mid-entry (its 64 KiB buffer): the entries before the
  * cut are kept and "truncated" is set; so too when `out` is full. Returns the number of mods written,

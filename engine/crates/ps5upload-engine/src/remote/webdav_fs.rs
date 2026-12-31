@@ -655,7 +655,8 @@ impl std::io::Read for BodyReader {
 /// A file being written by one streamed PUT.
 struct WebdavWriter {
     tx: Option<tokio::sync::mpsc::Sender<BodyPiece>>,
-    job: tokio::task::JoinHandle<Result<(), RemoteError>>,
+    /// `None` once its result was taken: asking a finished task again panics.
+    job: Option<tokio::task::JoinHandle<Result<(), RemoteError>>>,
     path: String,
     /// The Content-Length, and what the request has taken of it.
     size: u64,
@@ -666,14 +667,24 @@ impl WebdavWriter {
     /// The PUT ended before its body did: its own failure says why.
     async fn ended_early(&mut self) -> RemoteError {
         self.tx = None;
-        match (&mut self.job).await {
-            Ok(Err(e)) => e,
-            Ok(Ok(())) => RemoteError::Io(format!(
+        match self.outcome().await {
+            Err(e) => e,
+            Ok(()) => RemoteError::Io(format!(
                 "the server answered before {} was all sent",
                 self.path
             )),
-            Err(e) => RemoteError::Io(format!("{e}")),
         }
+    }
+
+    /// How the PUT ended.
+    async fn outcome(&mut self) -> Result<(), RemoteError> {
+        let Some(job) = &mut self.job else {
+            return Err(RemoteError::Io(format!("{} was given up", self.path)));
+        };
+        // Waited for in place, so that a write that is dropped here leaves it for `abort`.
+        let ended = job.await;
+        self.job = None;
+        ended.unwrap_or_else(|e| Err(RemoteError::Io(format!("{e}"))))
     }
 }
 
@@ -700,16 +711,13 @@ impl super::RemoteWriter for WebdavWriter {
                 return Err(self.ended_early().await);
             }
         }
-        match (&mut self.job).await {
-            Ok(r) => r,
-            Err(e) => Err(RemoteError::Io(format!("{e}"))),
-        }
+        self.outcome().await
     }
 
     /// The body ends in an error, so the PUT fails rather than store a short file.
     async fn abort(mut self: Box<Self>) {
         self.tx = None;
-        let _ = (&mut self.job).await;
+        let _ = self.outcome().await;
     }
 }
 
@@ -1305,7 +1313,7 @@ impl RemoteFs for WebdavFs {
         });
         Ok(Box::new(WebdavWriter {
             tx: Some(tx),
-            job,
+            job: Some(job),
             path: path.to_string(),
             size,
             taken,
@@ -1686,7 +1694,7 @@ mod tests {
             drop(rx); // the request is over
             Box::new(WebdavWriter {
                 tx: Some(tx),
-                job: tokio::spawn(async move { answer }),
+                job: Some(tokio::spawn(async move { answer })),
                 path: "/d/a.bin".into(),
                 size: 1000,
                 taken: Arc::new(AtomicU64::new(taken)),
@@ -1707,7 +1715,45 @@ mod tests {
         assert!(e.to_string().contains("was all sent"), "{e}");
     }
 
-    /// The same with a real request, a file with nothing in it too.
+    /// The server hung up in the middle: the failure is taken once, and giving the file up after it
+    /// asked the finished request again and panicked (found by Emutron).
+    #[tokio::test]
+    async fn a_server_that_hangs_up_in_the_middle_is_an_error_and_no_panic() {
+        use super::super::{send_file, PutProgress, RemoteWriter};
+        let cut = || {
+            let (tx, rx) = tokio::sync::mpsc::channel::<BodyPiece>(PUT_QUEUE);
+            drop(rx);
+            Box::new(WebdavWriter {
+                tx: Some(tx),
+                job: Some(tokio::spawn(async {
+                    Err(RemoteError::Io("nas: connection reset".into()))
+                })),
+                path: "/d/a.bin".into(),
+                size: 1000,
+                taken: Arc::new(AtomicU64::new(10)),
+            })
+        };
+        let local = crate::remote::store::test_dir().join("cut.bin");
+        std::fs::write(&local, [1u8; 1000]).unwrap();
+        let progress = PutProgress {
+            add: Box::new(|_| {}),
+            cancel: Default::default(),
+        };
+        let file = tokio::fs::File::open(&local).await.unwrap();
+        let limit = std::time::Duration::from_secs(5);
+        let e = send_file(file, cut(), &progress, limit, "/d/a.bin")
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("connection reset"), "{e}");
+        // Whatever is asked of it afterwards has an answer too.
+        let mut w = cut();
+        w.write(b"a").await.unwrap_err();
+        w.write(b"b").await.unwrap_err();
+        w.finish().await.unwrap_err();
+        cut().abort().await;
+    }
+
+    /// An answer at once, with a real request, and for a file with nothing in it too.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_file_is_written_to_a_server_that_answers_at_once() {
         use std::io::{Read, Write};
@@ -1780,6 +1826,96 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             w.finish().await.unwrap();
         }
+    }
+
+    /// A server that cuts the connection while a backup is being sent: the backup is sent again,
+    /// and is there whole.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_backup_cut_off_part_way_is_sent_again() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (arrived, puts) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut put = 0;
+            while let Ok((mut s, _)) = l.accept() {
+                let mut buf = vec![0u8; 16 * 1024];
+                let mut got = Vec::new();
+                let head = loop {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    got.extend_from_slice(&buf[..n]);
+                    if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                    if n == 0 {
+                        break 0;
+                    }
+                };
+                if !got.starts_with(b"PUT") {
+                    let b = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/d/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>";
+                    let _ = s.write_all(
+                        format!(
+                            "HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                            b.len()
+                        )
+                        .as_bytes(),
+                    );
+                    continue;
+                }
+                put += 1;
+                if put == 1 {
+                    continue; // most of the body unread: the connection is reset
+                }
+                while got.len() - head < 4 << 20 {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                let _ = s.write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = arrived.send((put, got.len() - head));
+            }
+        });
+        let conn = Connection {
+            id: "t".into(),
+            name: "t".into(),
+            protocol: Protocol::Webdav,
+            host: "127.0.0.1".into(),
+            port,
+            share: String::new(),
+            user: "u".into(),
+            start_path: "/d".into(),
+            from_root: false,
+            host_key: None,
+            insecure_tls: false,
+            user_agent: None,
+        };
+        let secret = Secret::Password {
+            password: "p".into(),
+        };
+        let fs = WebdavFs::connect(&conn, &secret).await.unwrap();
+        let local = crate::remote::store::test_dir().join("again.zip");
+        std::fs::write(&local, vec![5u8; 4 << 20]).unwrap();
+        let progress = super::super::PutProgress {
+            add: Box::new(|_| {}),
+            cancel: Default::default(),
+        };
+        let rt = tokio::runtime::Handle::current();
+        tokio::task::block_in_place(|| {
+            crate::save_backup_pass::with_retries(
+                &[std::time::Duration::ZERO; 3],
+                "again.zip",
+                || {
+                    rt.block_on(fs.put_file("/d/again.zip", &local, &progress))
+                        .map_err(|e| e.to_string())
+                },
+            )
+        })
+        .unwrap();
+        assert_eq!(puts.try_recv(), Ok((2, 4 << 20)));
     }
 
     #[test]

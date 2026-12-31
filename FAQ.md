@@ -2336,6 +2336,24 @@ sign-in screen. The box shows on the device that started it; phones used as cont
 watchers only see that the PS5 is waiting. The passcode goes straight to the console and is never
 saved or logged. Waking the PS5 for an upload never asks: uploads work at the sign-in screen.
 
+**Q: How do I paste an address or a path from my phone or computer into a field on the PS5?**
+Open the text field on the TV, so that the cursor is in it. In the app, press **Send text** on the
+PS5's card under **Consoles**, on **Play**, or find it in the search. Type or paste your line and press
+**Send**. It is typed on the PS5 as on a USB keyboard, so it can take a minute for a very long line.
+**Stop** ends it.
+
+- **Keyboard type.** The PS5 decides which character a key gives. Pick the type your PS5 is set to
+  under **Settings › Accessories › Keyboard**. The app reads that setting when it can and suggests it.
+  Check the first line on the TV. If `@` or `/` came out as something else, pick another type.
+- **What can't be typed.** Only plain letters, digits and symbols: no accents, emoji or Chinese and
+  Japanese characters. A few symbols are missing on some keyboard types (`^` and `` ` `` on a German
+  one, for example). The app names them and sends nothing until you take them out.
+- **While you play** with **Play** on this PS5, type there instead: open the field, and a box for your
+  text comes up over the picture. That also works when the PS5's firmware has no virtual keyboard.
+- **Your text isn't saved**, and it is in no log or bug report.
+
+This is new in 14.0.22 and hasn't been tried on a real PS5 yet.
+
 **Q: Do I still have to "Register" a game after uploading it?**
 Not anymore. When you upload a game folder, **"Add to PS5 home screen
 when done"** is on by default — the game is registered automatically the
@@ -4176,6 +4194,22 @@ Controls › DualSense effects**; it applies from the next start. Games then set
 resistance as on the PS5, and the gyro and accelerometer reach the console. Haptics play on a
 controller plugged in with a USB cable; over Bluetooth they become rumble. On a Mac, set the
 controller to 4 channels in Audio MIDI Setup for haptics. The touchpad works too, finger and click.
+On Android it works with the controller on a USB cable: see the next question.
+
+**Q: Android: how do I get a DualSense's adaptive triggers in Play?**
+Plug the DualSense or DualSense Edge into the phone or tablet with a USB cable that carries data, and
+turn on **Play › Settings › Controls › DualSense on a USB cable**. Android asks whether PS5Upload may
+use the controller, and asks again each time you plug it in. It may add that the app could record
+sound with it, because a DualSense has a microphone; PS5Upload does not use its microphone or
+speaker. From the next start, games set the triggers and the light bar, vibration goes to the
+controller, and its touchpad and motion work too. This is experimental: it has not been tried with a
+real controller yet. Over Bluetooth nothing changes: Android gives apps no way to the triggers there.
+
+While a stream plays and PS5Upload is in front, the app has the controller for itself. Android gets it
+back when the stream ends, when you turn the setting off, and when you leave the app. If the app ever
+closes by itself during a stream, the controller may stop working for all of Android: open PS5Upload
+again, or unplug the controller and plug it back in. A **Bug Report** says what happened with the
+controller.
 
 **Q: Can Play show HDR?**
 Yes, as an experiment: **Play › Settings › Picture › Video format › HDR**. It is offered only where
@@ -4417,13 +4451,39 @@ Windows frees the mouse, and you can click outside the app. If keys still act st
 that, press and let go of Ctrl, Alt, Shift and the Windows key once each. Then send a bug report
 from the app: it records when the keyboard and mouse were taken and given back, and why.
 
+**Q: Play's picture: Sharpest, or As it comes?**
+Both are at the top of **Play › Settings › Picture**:
+
+- **Sharpest (recommended)**: your graphics card brings the picture up to your screen's own size, up to 4K,
+  with a small neural network. The first time, while the PS5 starts the stream, PS5Upload times how long
+  your graphics card needs, and picks the best way that takes no more than about 6 thousandths of a second a
+  picture: one of two networks (ArtCNN, Anime4K), or the lighter AMD FSR 1. If a picture takes too long
+  later, it goes one step down and stays there. A late picture is dropped, never shown late. What was found
+  is kept for this device; press **Sharpest** again to have it timed anew. When the picture is shown no
+  larger than it comes, there is nothing to do.
+- **As it comes**: the picture as the PS5 sends it.
+
+A new install on a computer starts with Sharpest where the graphics card is quick enough; a phone starts
+with As it comes. What you had set before stays as it was. While you play, turn on **Compare** there: left
+of the line is what the PS5 sent. In HDR the picture stays as it comes.
+
+The PS5 sends at most 1080p at 60 pictures a second. In fast games more data helps the picture more than
+any of this: **Bitrate**, in the same place, goes from Auto (15 Mbps) up to 100. Use a network cable for the
+PS5 and the computer, and go back to **Auto** if it stutters. A PS5 Pro accepted 30 and 50; 75 and 100 are
+not tried on a real PS5 yet. If the PS5 refuses, the stream starts again at Auto by itself.
+
 **Q: Can I sharpen the Play picture or crop an ultrawide game?**
-Play › Settings › **Picture**: Sharpen, Brightness, Contrast, Colour, Crop to 21:9 and
-Sharp pixels, applied at once. If the device cannot keep up (or has no WebGL 2) they turn off by
-themselves and say so.
+Play › Settings › **Picture** › **Set it up yourself**: how the picture is enlarged and sharpened,
+Brightness, Contrast, Colour, Smooth dark backgrounds, Crop to 21:9 and Sharp pixels, applied at once.
+**Smooth dark backgrounds** takes the visible steps out of a night sky or fog; very faint texture can go
+with them, so it is off until you turn it on.
 
 **Q: Can Play upscale the picture to my screen?**
-Yes, from 9.11.0 (experimental): Play › Settings › Picture › **Upscale to the screen (FSR 1)**. The PS5 streams at most 1080p; on a bigger or 4K screen the picture is normally scaled up by plain smoothing, which looks soft. With this on, each frame is upscaled on the graphics card to the picture's own size on your screen with AMD FidelityFX Super Resolution 1 (edge-aware upscaling, then sharpening). It is plain shader code, so it works the same on AMD, NVIDIA, Intel and Apple GPUs, and phones. **Sharpen** sets how crisp it is. It does nothing when the picture is not shown bigger than the stream, and it turns itself off with a notice if the device can't keep up. Screenshots and clips are saved at the upscaled size. NVIDIA's RTX Video Super Resolution and Apple's MetalFX can't be used here: they only work on video players or native apps, not on the app's stream picture.
+Yes: **Sharpest**, above. Under **Set it up yourself › Sharpening and upscaling** you can also pick
+**AMD FSR 1** (FidelityFX Super Resolution 1) yourself, or only sharpening. All of it is plain shader code:
+it works the same on AMD, NVIDIA, Intel and Apple GPUs. Screenshots and clips are saved at the enlarged
+size. NVIDIA's RTX Video Super Resolution and Apple's MetalFX can't be used here: they only work on video
+players or native apps, not on the app's stream picture.
 
 **Q: How do I take a screenshot or record a clip in Play?**
 Use the **camera** (Screenshot) and **video** (Record a clip) buttons on the picture's bar (desktop, also in full screen), or in the **⋯** menu on a phone. A screenshot is a PNG at the stream's own size (1920×1080 or 1280×720), whatever size the picture is shown at. A clip records the picture and the game's sound (also while the player is muted); a red **Recording** light with the time shows on the picture, and pressing it (or the button again) stops and saves the clip. Clips are MP4 where the device records MP4, else WebM, and stop by themselves after 10 minutes (they are held in memory until saved). Files are named like `PS5 Living room 2026-10-30 21-14-05.png`. On a phone they go to the photo library (**Play › Settings › Save screenshots and clips to Photos**, on by default): the iPhone and iPad app adds them to **Photos** (it asks once, for adding only; it never reads your photos), the Android app to the gallery's **PS5Upload** album (Pictures/PS5Upload and Movies/PS5Upload, Android 10 and later), and a phone's browser shows **Save to Photos**, which opens the share sheet where **Save Image** or **Save Video** puts it there. With that off, if Photos access was refused, or on older Android, the apps save into **Downloads** (the iPhone app into its folder in the Files app). The desktop app saves straight into **Downloads**, and the web UI on a computer downloads them through the browser. Recording needs a device that can record video from a web page; where it can't, only Screenshot shows.

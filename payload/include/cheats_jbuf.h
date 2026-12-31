@@ -14,8 +14,10 @@
 
 #include "cheats_list.h" /* cheats_utf8_char_len */
 
-/* Room for `],"truncated":true}` and the NUL, kept back while the entries are written. */
-#define CHEATS_MODS_TAIL_ROOM 32u
+/* Room for `],"files":[],"truncated":true}` and the NUL, kept back while the entries are written. */
+#define CHEATS_MODS_TAIL_ROOM 48u
+/* Room for the entries of 16 files (cheats_file_entry): a 255-byte name, every byte escaped. */
+#define CHEATS_FILES_ROOM (16u * 640u)
 
 typedef struct {
     char  *buf;
@@ -95,5 +97,16 @@ static inline void jb_raw(jbuf_t *jb, const char *s) {
     if (_n >= (int)sizeof(_tmp)) (jb)->over = 1; \
     if (_n > 0) jb_raw((jb), _tmp); \
 } while(0)
+
+/* One cheat file of a title: its name, how many cheats it lists, and whether it may be removed (it is
+ * in PS5Upload's own folder). */
+static inline void cheats_file_entry(jbuf_t *jb, const char *path, int cheats, int ours) {
+    const char *b = strrchr(path, '/');
+    size_t mark = jb->off;
+    jb_raw(jb, mark ? ",{\"name\":\"" : "{\"name\":\"");
+    jb_str(jb, b ? b + 1 : path);
+    JB_PRINTF(jb, "\",\"cheats\":%d,\"ours\":%s}", cheats, ours ? "true" : "false");
+    if (jb->over) jb_rollback(jb, mark);
+}
 
 #endif /* PS5UPLOAD_CHEATS_JBUF_H */

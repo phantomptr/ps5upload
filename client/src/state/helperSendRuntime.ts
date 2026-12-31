@@ -1,5 +1,6 @@
 import { bundledPayloadPath, payloadCheck, PayloadSendRefused, sendPayload, type HelperSendOptions } from "../api/ps5";
 import { hostOf, PS5_LOADER_PORT } from "../lib/addr";
+import { connectionBlockedText } from "../lib/connectionBlocked";
 import { isNotPairedError, reportIfNotPaired } from "../lib/consoleSession";
 import { LISTENER_LOADER_HINT, STUCK_LOADER_MESSAGE, waitForLoader } from "../lib/elfldrGuard";
 import { useConnectionStore } from "./connection";
@@ -33,6 +34,8 @@ export function loaderHint(error: string, host?: string): string {
       "This PS5 address is an IPv6 address. The PS5's loader and the helper listen on IPv4 only: use the console's IPv4 address (like 192.168.1.20, under Settings › Network › View Connection Status on the PS5). ({error})",
     ).replace("{error}", error);
   }
+  const blocked = connectionBlockedText(error);
+  if (blocked) return blocked;
   // In a browser the engine on another computer made the connection: this device's Local
   // Network or Android permission has nothing to do with it.
   if (isTauriEnv() && /no route to host|EHOSTUNREACH|os error 65\b/i.test(error)) {

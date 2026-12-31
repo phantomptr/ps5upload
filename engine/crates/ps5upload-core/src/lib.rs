@@ -35,6 +35,7 @@ pub mod install_cancel;
 pub mod install_help;
 pub mod installer_client;
 pub mod internet;
+pub mod kbd_layout;
 pub mod kraken;
 pub mod leases;
 pub mod loader_gate;

@@ -268,6 +268,10 @@ int cheats_state_get(const char *buf, int flat);
  * of `old` (indices below `max_keys`) kept. Length written, or -1 when it does not fit. */
 int cheats_state_build(const char *old, int flat, int value, int max_keys, char *out, size_t cap);
 
+/* The sidecar `old` after its cheats moved: `map[i]` is where the cheat at `i` is now, -1 when it is
+ * gone (its key goes too). Length written, or -1 when it does not fit. */
+int cheats_state_remap(const char *old, const int *map, int n, char *out, size_t cap);
+
 /* Whether a cheat is switched on: an off not saved yet (`pending_off`) wins, then the sidecar,
  * then (no key) the file's own flag. A sidecar that cannot be read keeps it on (it was on when
  * listed). */
@@ -292,6 +296,8 @@ typedef struct {
 void cheats_offs_add(cheats_offs_t *o, int pid, const char *title, int flat);
 void cheats_offs_del(cheats_offs_t *o, const char *title, int flat);
 int cheats_offs_has(const cheats_offs_t *o, const char *title, int flat);
+/* The title's cheats moved (see cheats_state_remap). */
+void cheats_offs_remap(cheats_offs_t *o, const char *title, const int *map, int n);
 /* The game running now (pid <= 0: none): offs kept for another process are forgotten. */
 void cheats_offs_session(cheats_offs_t *o, int pid, const char *title);
 

@@ -84,3 +84,5 @@ d4e2339917805a0513a5aba660a5d2b44510f15b:client/src/lib/aiHelp.test.ts:generic-a
 # The public half of the made-up test key of the update signatures (14.0.18); the line now says gitleaks:allow
 15d4885f63c36b97f15352edc69aa3c3de8e5c3c:client/src-tauri/src/commands/update_sources.rs:generic-api-key:1309
 a733d913bc776662a4dd76d0308251cf1781325a:client/src-tauri/src/commands/update_sources.rs:generic-api-key:1309
+# A made-up game beside a content ID in a self-test (14.0.22); the name has changed since
+1c203091c2f7c2f061d2dd35049c1064da05926f:payload/tests/content_db_selftest.c:generic-api-key:279

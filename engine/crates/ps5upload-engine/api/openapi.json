@@ -1344,6 +1344,17 @@
           "user_id": {
             "minimum": 0,
             "type": "integer"
+          },
+          "while_running": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhileRunning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the save's game is running: `now` (left out: this) copies it at once, `later` backs it\nup once the game is closed, `ask` does nothing and says so."
           }
         },
         "required": [
@@ -2135,6 +2146,29 @@
         ],
         "type": "object"
       },
+      "CheatFile": {
+        "description": "One of the cheat files a title's cheats come from (#1453).",
+        "properties": {
+          "cheats": {
+            "description": "How many of the title's cheats are in this file: the files' cheats follow each other in\n`mods`, in this order. 0 for a file that could not be read.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ours": {
+            "description": "It is in PS5Upload's own folder, so [`cheats_delete_file`] may remove it. Another tool's\nfiles are only read.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "cheats",
+          "ours"
+        ],
+        "type": "object"
+      },
       "CheatImportReq": {
         "properties": {
           "addr": {
@@ -2391,6 +2425,54 @@
         },
         "type": "object"
       },
+      "CheatsDeleteFileReq": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "file": {
+            "description": "The file's name, from `files` of `/api/ps5/cheats/get`.",
+            "type": "string"
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "file"
+        ],
+        "type": "object"
+      },
+      "CheatsDeleteFileResponse": {
+        "properties": {
+          "err": {
+            "description": "Why nothing was removed: `cheats_on` (its cheats are on in the running game), `not_ours`\n(another tool's file), `no_such_file`, `bad_request` or `io_error`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "switches_cleared": {
+            "description": "The file is gone, but the other files' switches could not be saved and are off now.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "CheatsDeleteQuery": {
         "properties": {
           "addr": {
@@ -2468,6 +2550,16 @@
           "error": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "files": {
+            "description": "The files the cheats come from. Absent from helpers that can't remove one file.",
+            "items": {
+              "$ref": "#/components/schemas/CheatFile"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -2780,7 +2872,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "host": {
             "type": "string",
@@ -2793,7 +2888,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2977,6 +3075,44 @@
           "sign_in",
           "account"
         ],
+        "type": "object"
+      },
+      "CollectionSettingsPatch": {
+        "description": "What a client changes: a field left out stays as it is.",
+        "properties": {
+          "allow_permanent_delete": {
+            "description": "Where the engine has no trash (Docker, a headless server): Move to Trash deletes for\ngood instead. Off unless the user turns it on; every delete is still confirmed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "refresh_secs": {
+            "description": "Seconds between automatic scans; `null` turns automatic refresh off.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "roots": {
+            "description": "Folders scanned, in order: the whole list.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sweep_sidecars": {
+            "description": "Remove AppleDouble `._` sidecars in every folder a scan walks.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "CommsBody": {
@@ -5440,6 +5576,36 @@
           "source_console_changed"
         ],
         "type": "string"
+      },
+      "FailedUninstall": {
+        "description": "An uninstall that did not remove the game.",
+        "properties": {
+          "at_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "description": "`refused`, `still_present`, `unverified`, or the error it ended with.",
+            "type": "string"
+          },
+          "sony_rc": {
+            "description": "What the PS5's own uninstall answered (`0x80B21B02`); null when it was not reached.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "sony_rc",
+          "outcome",
+          "at_ms"
+        ],
+        "type": "object"
       },
       "FanThresholdReq": {
         "properties": {
@@ -14741,6 +14907,32 @@
         ],
         "type": "object"
       },
+      "Quiet": {
+        "description": "The hours nothing but an urgent alert is sent, in minutes since midnight where the person is.",
+        "properties": {
+          "from_min": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to_min": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "utc_offset_min": {
+            "description": "Minutes east of UTC, as the app that saved this saw it.",
+            "type": "integer"
+          },
+          "zone": {
+            "description": "Its IANA name, which is right after the clocks change too; the minutes stand in for one\nthat is not known here.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_min",
+          "to_min"
+        ],
+        "type": "object"
+      },
       "RarInspectReq": {
         "description": "`/api/rar/inspect` request. Desktop-only, same gate as the handler.",
         "properties": {
@@ -17569,35 +17761,7 @@
         ],
         "type": "object"
       },
-      "Settings.request": {
-        "properties": {
-          "allow_permanent_delete": {
-            "description": "Where the engine has no trash (Docker, a headless server): Move to Trash deletes for\ngood instead. Off unless the user turns it on; every delete is still confirmed.",
-            "type": "boolean"
-          },
-          "refresh_secs": {
-            "description": "Seconds between automatic scans; `None` turns automatic refresh off.",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "roots": {
-            "description": "Folders scanned, in order.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "sweep_sidecars": {
-            "description": "Remove AppleDouble `._` sidecars in every folder a scan walks.",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "Settings.response": {
+      "Settings": {
         "properties": {
           "allow_permanent_delete": {
             "description": "Where the engine has no trash (Docker, a headless server): Move to Trash deletes for\ngood instead. Off unless the user turns it on; every delete is still confirmed.",
@@ -17770,7 +17934,7 @@
             "type": "object"
           },
           {
-            "$ref": "#/components/schemas/Settings.response"
+            "$ref": "#/components/schemas/Settings"
           }
         ]
       },
@@ -18515,6 +18679,17 @@
           },
           "title_id": {
             "type": "string"
+          },
+          "while_running": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhileRunning"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the game is running: `now` (left out: this) copies its saves at once, `later` backs\nthem up once it is closed, `ask` does nothing and says so."
           }
         },
         "required": [
@@ -19614,6 +19789,34 @@
         ],
         "type": "object"
       },
+      "TextRequest": {
+        "properties": {
+          "enter": {
+            "description": "Press Enter after the text.",
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string",
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          },
+          "layout": {
+            "description": "The keyboard type set on the PS5: us, uk, de, fr, es, it or ja.",
+            "type": "string"
+          },
+          "text": {
+            "description": "One line of ASCII, at most 500 characters.",
+            "type": "string"
+          },
+          "wait": {
+            "description": "Answer when the typing has ended instead of when it starts.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "TimeSyncReq": {
         "properties": {
           "addr": {
@@ -19702,6 +19905,53 @@
           "target_unix",
           "source",
           "ntp_server"
+        ],
+        "type": "object"
+      },
+      "TitleRecordsReply": {
+        "properties": {
+          "available": {
+            "description": "False: `why` says what there is no answer for (`no_title`, `helper_old`, or the error).",
+            "type": "boolean"
+          },
+          "last_uninstall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailedUninstall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "records": {
+            "description": "One entry a database (`app.db`, `appinfo.db`): its `tables` that have the title or a row\nwithout a title ID, or its `error`.",
+            "items": {},
+            "type": "array"
+          },
+          "title_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title_id",
+          "last_uninstall",
+          "available",
+          "why",
+          "records",
+          "truncated"
         ],
         "type": "object"
       },
@@ -19905,7 +20155,7 @@
             "type": "array"
           },
           "mode": {
-            "description": "\"fast\" = size and mtime (default), \"safe\" = content.",
+            "description": "\"fast\" = size and mtime (default), \"safe\" = content. `dir-diff-preview` is always \"fast\".",
             "type": [
               "string",
               "null"
@@ -21256,6 +21506,15 @@
         ],
         "type": "object"
       },
+      "WhileRunning": {
+        "description": "What a backup asked for does when the save's game (or emulator) is running (#1448).",
+        "enum": [
+          "ask",
+          "later",
+          "now"
+        ],
+        "type": "string"
+      },
       "WhoBody": {
         "properties": {
           "addr": {
@@ -21646,8 +21905,15 @@
             ]
           },
           "quiet": {
-            "description": "`null` turns quiet hours off; left out keeps them.",
-            "x-rust-type": "Option<Option<Quiet>>"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quiet"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` turns quiet hours off; left out keeps them."
           },
           "texts": {
             "additionalProperties": {
@@ -27537,11 +27803,12 @@
         }
       },
       "put": {
+        "description": "`PUT /api/collection/settings`: what is left out stays as it is.",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Settings.request"
+                "$ref": "#/components/schemas/CollectionSettingsPatch"
               }
             }
           },
@@ -38852,7 +39119,7 @@
         }
       },
       "put": {
-        "description": "PUT /api/payloads/pm-sync `{host, ids, autoload_ids}`: the payloads Payload Manager keeps,\nand those it loads at boot. Takes effect on the next sync.",
+        "description": "PUT /api/payloads/pm-sync `{host, ids, autoload_ids}`: the payloads Payload Manager keeps,\nand those it loads at boot. A list left out stays as it is. Takes effect on the next sync.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -45812,6 +46079,66 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/cheats/delete-file": {
+      "post": {
+        "description": "POST /api/ps5/cheats/delete-file `{addr, title_id, file}`: remove one of a title's cheat files and\nkeep the others with their switches. `ok` is false with `err` when nothing was removed (`cheats_on`:\nswitch its cheats off first, or close the game). A route of its own: an engine without it answers\n404, where `cheats/delete` would have ignored the field and removed every file.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheatsDeleteFileReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheatsDeleteFileResponse"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Remove one of a title's cheat files",
+        "tags": [
+          "cheats"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
         }
       }
     },
@@ -60854,6 +61181,81 @@
         }
       }
     },
+    "/api/ps5/title-records": {
+      "get": {
+        "description": "GET /api/ps5/title-records: the records the PS5's databases have of a title, and those that\nname no title, with ids and states only. An older helper or a PS5 that does not answer is\n`available: false`, not an error.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "Left out: the game whose uninstall failed last on this PS5.",
+            "in": "query",
+            "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRecordsReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The records the PS5's databases have of a title, and those that name no title, with ids and states only",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
     "/api/ps5/title-sdk-pair": {
       "get": {
         "description": "The SDK pair actually written in a title's eboot, and whether it is the one\na backport targets.\n\nThis exists because an un-backported title is INDISTINGUISHABLE from a wrong\nlibrary set: the launch returns ok, the game dies before producing a process,\nand there is no `Call to unpatched function` line. Diagnosing that as a\nlibrary problem cost a full day. Checking the pair takes two small reads.\n\nNote `param.json`'s `sdkVersion` is a different field and does NOT change\nwhen the eboot is patched, so it cannot answer this.",
@@ -62085,6 +62487,391 @@
             "required": false
           },
           "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/vinput/text": {
+      "delete": {
+        "description": "`DELETE /api/ps5/vinput/text?host=`: stops the typing after the key it is on, with every key let\ngo. What is typed already stays in the field.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "host": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Stops the typing after the key it is on, with every key let go",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      },
+      "get": {
+        "description": "`GET /api/ps5/vinput/text?host=`: how the typing stands (`state`: idle, starting, typing, done,\nstopped, failed), how many characters are typed, and why it failed. Never the text.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "err": {
+                      "type": "null"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "integer"
+                    },
+                    "typed": {
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "How far typing a line on the PS5 is",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
+        }
+      },
+      "post": {
+        "description": "`POST /api/ps5/vinput/text`: types a line on the PS5, into whatever text field is open there.\nFollow it with `GET`, stop it with `DELETE`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "$ref": "#/components/responses/Error",
+            "description": "Conflict"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Type a line into the text field open on the PS5",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "body",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
+    "/api/ps5/vinput/text/setup": {
+      "get": {
+        "description": "`GET /api/ps5/vinput/text/setup?host=`: whether a line can be typed on this PS5 now (`err` says\nwhy not), the longest one, the keyboard layouts with the characters each can't type, and the\nlayout the PS5's own keyboard setting names (`ps5_layout`; null when it names none of these or\ncan't be read). Read only.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "x-aliases": [
+              "addr",
+              "console"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "err": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "layouts": {
+                      "items": {},
+                      "type": "array"
+                    },
+                    "max_chars": {},
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "ps5_keyboard_type": {
+                      "type": "string"
+                    },
+                    "ps5_layout": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether a line can be typed on the PS5, and with which keyboard types",
+        "tags": [
+          "remote-play"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "addr",
+              "console"
+            ],
+            "in": "query",
+            "name": "host",
+            "required": false
+          },
+          "response_schema": "literal"
         }
       }
     },
@@ -65049,7 +65836,7 @@
     },
     "/api/save-backup/latest": {
       "get": {
-        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,\nuser_id, step, drive}]}`: the newest backup of each game and user in the backup folder (Save\nData's \"Backed up …\" line), and what each open Back up now still does (`now_busy`).",
+        "description": "`GET /api/save-backup/latest` — `{latest: [{title_id, user_id, stamp, made_on?}], busy: [{title_id,\nuser_id, step, drive}], waiting: [{addr, title_id, user_id}]}`: the newest backup of each game\nand user in the backup folder (Save Data's \"Backed up …\" line), what each open Back up now still\ndoes (`now_busy`), and the saves that are backed up once their game is closed.",
         "responses": {
           "200": {
             "content": {
@@ -65060,7 +65847,11 @@
                       "items": {},
                       "type": "array"
                     },
-                    "latest": {}
+                    "latest": {},
+                    "waiting": {
+                      "items": {},
+                      "type": "array"
+                    }
                   },
                   "type": "object"
                 }
@@ -65383,7 +66174,7 @@
     },
     "/api/save-backup/now": {
       "post": {
-        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id}`: one user's save of a game, now.\n`{ok, file, openable: {made, why?}}`; `openable` is null when those copies are switched off, or\nthe save needs none.",
+        "description": "`POST /api/save-backup/now` `{addr, title_id, user_id, while_running?}`: one user's save of a\ngame, now. `{ok, file, openable: {made, why?}, backed_up, running, queued}`; `openable` is null\nwhen those copies are switched off, or the save needs none. `running` is the save's game when it\nwas running. Only with `while_running` `later` or `ask` is no backup made then: `backed_up` is\nfalse, `file` is empty, and `queued` says whether it is made once the game is closed.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -65400,11 +66191,14 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "backed_up": {},
                     "file": {},
                     "ok": {
                       "type": "boolean"
                     },
-                    "openable": {}
+                    "openable": {},
+                    "queued": {},
+                    "running": {}
                   },
                   "type": "object"
                 }
@@ -66523,7 +67317,7 @@
     },
     "/api/save-backup/snapshot": {
       "post": {
-        "description": "`POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.",
+        "description": "`POST /api/save-backup/snapshot` — back up a game's save now, while it may be running.\n`backed_up`, `running` and `queued` as `POST /api/save-backup/now` answers them.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -66540,10 +67334,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "backed_up": {},
                     "files": {},
                     "ok": {
                       "type": "boolean"
-                    }
+                    },
+                    "queued": {},
+                    "running": {}
                   },
                   "type": "object"
                 }

@@ -100,6 +100,25 @@ export interface ConsoleCopyStatus {
   note: string | null;
 }
 
+/** What a backup asked for does when the save's game is running (#1448): `ask` nothing, `later`
+ *  once the game is closed, `now` a copy while the save sits still. */
+export type WhileRunning = "ask" | "later" | "now";
+
+/** Of the answer to a backup asked for: `running` is the save's game when it was running. After
+ *  `ask` and `later` no backup was made then, and `queued` says it is once that is closed. An
+ *  engine before 14.0.22 says neither and makes the backup at once. */
+export interface RunningAnswer {
+  running?: string | null;
+  queued?: boolean;
+}
+
+/** A save that is backed up once its game is closed (`addr`: the console's bare IP). */
+export interface WaitsForClose {
+  addr: string;
+  title_id: string;
+  user_id: number;
+}
+
 /** A Back up now still open on the engine: `saving` (into the backup folder), then, with a PS5
  *  drive chosen for copies, `copying` and `checking` on that `drive` (#1039). */
 export interface NowStep {
@@ -331,6 +350,9 @@ export interface BackupRun {
   items: BackupRunItem[];
   /** Consoles that could not be looked at, with why. */
   unreached: Record<string, string>;
+  /** Console → the titles that ran: their changed saves are backed up once they are closed. Left
+   *  out by an engine before 14.0.22. */
+  waiting?: Record<string, string[]>;
 }
 
 export interface BackupPlaceCount {
@@ -523,11 +545,11 @@ export const saveBackupApi = {
     ).note,
   /** Back up a game's save now, while it may be running: a copy taken only while the save sits
    *  still, kept apart from the automatic backups. */
-  snapshot: (req: { addr: string; title_id: string }) =>
-    call<{ ok: boolean; files: string[] }>("/snapshot", { ...LONG, method: "POST", body: JSON.stringify(req) }),
-  /** Back up one user's save of a game now, every part of it (a snapshot while it runs). */
-  now: (req: { addr: string; title_id: string; user_id: number }) =>
-    call<{ ok: boolean; file: string; openable?: OpenableCopy | null }>("/now", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  snapshot: (req: { addr: string; title_id: string; while_running?: WhileRunning }) =>
+    call<{ ok: boolean; files: string[] } & RunningAnswer>("/snapshot", { ...LONG, method: "POST", body: JSON.stringify(req) }),
+  /** Back up one user's save of a game now, every part of it. */
+  now: (req: { addr: string; title_id: string; user_id: number; while_running: WhileRunning }) =>
+    call<{ ok: boolean; file: string; openable?: OpenableCopy | null } & RunningAnswer>("/now", { ...LONG, method: "POST", body: JSON.stringify(req) }),
   /** Beside a backup just made to a drive of the PS5 (`backup`, its path there): the small file
    *  that says what it is (`note`: the comment written into the backup), and the copy of the save
    *  folder `folder` for other PS5s. Null: switched off, or the save needs none. */
@@ -569,8 +591,9 @@ export const saveBackupApi = {
     const r = await call<{
       latest: Array<{ title_id: string; user_id: number; stamp: string; made_on?: string }>;
       busy?: NowStep[];
+      waiting?: WaitsForClose[];
     }>("/latest");
-    return { latest: r.latest ?? [], busy: r.busy ?? [] };
+    return { latest: r.latest ?? [], busy: r.busy ?? [], waiting: r.waiting ?? [] };
   },
   /** Switch emulators' saves on a console (bare IP): none when neither has saved. */
   switchSaves: (addr: string) =>

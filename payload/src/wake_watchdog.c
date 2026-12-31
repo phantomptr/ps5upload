@@ -35,6 +35,9 @@
  * threads hard when a game is foreground. A look writes nothing, so this only
  * keeps kernel reads rare. */
 #define WAKE_POLL_S    5
+/* Between two polls, how often only the clocks are looked at (power_phase_look): right after a wake the
+ * helper must not write to the drive, and a poll may be 5 s away (#1454). */
+#define WAKE_LOOK_MS   250
 
 /* ── The ucred, as it is and as we left it ───────────────────────────── */
 
@@ -100,7 +103,10 @@ static void *wake_watchdog_thread_fn(void *arg) {
     while (sys_time_clocks_now(&last_real, &last_mono, &own_step) != 0) sleep(WAKE_POLL_S);
     for (;;) {
         struct timespec real1, mono1;
-        sleep(WAKE_POLL_S);
+        for (int i = 0; i < WAKE_POLL_S * 1000 / WAKE_LOOK_MS; i++) {
+            usleep(WAKE_LOOK_MS * 1000);
+            power_phase_look();
+        }
         if (sys_time_clocks_now(&real1, &mono1, &own_step) != 0) continue;
         int64_t real_elapsed = (int64_t)real1.tv_sec - (int64_t)last_real.tv_sec - own_step;
         int64_t mono_elapsed = (int64_t)mono1.tv_sec - (int64_t)last_mono.tv_sec;

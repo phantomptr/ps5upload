@@ -1,11 +1,11 @@
 //! Operating and watching a console without Remote Play: `console_pad`, `console_pad_release`,
-//! `console_ui_state`, `registry_read`, `registry_snapshot`, `registry_diff`,
+//! `console_type_text`, `console_ui_state`, `registry_read`, `registry_snapshot`, `registry_diff`,
 //! `registry_snapshots`. The routes are in `console_automation_api.rs` and `console_pad.rs`.
 
 use serde_json::{json, Value};
 
 use super::route::{flag, route, text, whole};
-use super::{console_required, object, Kind, ToolDef};
+use super::{console_required, object, Args, Kind, ToolCtx, ToolDef, ToolOutput, ToolResult};
 
 const BUTTONS: [&str; 18] = [
     "cross", "circle", "square", "triangle", "up", "down", "left", "right", "l1", "r1", "l2", "r2",
@@ -87,6 +87,28 @@ fn pad_schema() -> Value {
     object(props, &["console"])
 }
 
+async fn type_text(ctx: ToolCtx, args: Args) -> ToolResult {
+    let body = json!({
+        "host": args.value("console"),
+        "text": args.value("text"),
+        "layout": args.value("layout"),
+        "enter": args.flag("enter").unwrap_or(false),
+        "wait": true,
+    });
+    let answer = ctx.post("/api/ps5/vinput/text", &body).await?;
+    // Typed or not is in the state: a stop or a lost connection is no refusal of the call.
+    if answer.get("state").and_then(Value::as_str) != Some("done") {
+        return Err(ToolOutput::error_with(
+            "Not all of it was typed: look at the screen before typing again.",
+            answer,
+        ));
+    }
+    Ok(ToolOutput::ok(
+        "Typed. That says the keys were sent, not what the field took.",
+        answer,
+    ))
+}
+
 pub(super) fn tools() -> Vec<ToolDef> {
     vec![
         ToolDef {
@@ -118,6 +140,33 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 path: "/api/ps5/pad/release",
                 done: "No virtual controller is held on that console now.",
             ),
+        },
+        ToolDef {
+            name: "console_type_text",
+            title: "Type a line on the console",
+            description: "Types a line into whatever text field is open on the console's screen, \
+                          with a virtual keyboard and no Remote Play session, and answers when it \
+                          is typed. ASCII only. `layout` has to be the keyboard type set on the \
+                          console, or symbols come out differently: GET \
+                          /api/ps5/vinput/text/setup says which one it reads there. Refused while \
+                          a Remote Play page or another device uses the console's keyboard.",
+            // Destructive, as rp_keyboard is: it goes wherever the cursor is (a message, a
+            // purchase form).
+            kind: Kind::Destructive { idempotent: false },
+            schema: object(
+                json!({
+                    "console": console_required(),
+                    "text": text("The line, at most 500 characters."),
+                    "layout": {
+                        "type": "string",
+                        "enum": ["us", "uk", "de", "fr", "es", "it", "ja"],
+                        "description": "The keyboard type set on the console.",
+                    },
+                    "enter": flag("Press Enter afterwards. Default no."),
+                }),
+                &["console", "text", "layout"],
+            ),
+            run: |ctx, args| Box::pin(type_text(ctx, args)),
         },
         ToolDef {
             name: "console_ui_state",

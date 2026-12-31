@@ -299,6 +299,61 @@ test("the build stops when the inventory would read what names a device or a per
   }
 });
 
+// #1435: the app takes a DualSense on a cable from Android, so giving it back must be in every way out.
+test("a DualSense on USB is asked for, opened for Rust alone and given back as the app leaves the front (#1435)", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    patch(root);
+    const kt = readFileSync(activity, "utf8");
+    const body = (name) => {
+      const at = kt.indexOf(`override fun ${name}(`);
+      return kt.slice(at, kt.indexOf("\n  }\n", at));
+    };
+    // Given back before anything else happens on the way out; taken only once the app is in front.
+    assert.match(body("onPause"), /\{\n\s+PadUsb\.inFront\(false\)\n\s+super\.onPause\(\)/);
+    assert.match(body("onResume"), /super\.onResume\(\)\n\s+PadUsb\.inFront\(true\)/);
+    assert.match(body("onDestroy"), /\{\n\s+if \(isFinishing\) PadUsb\.closed\(\)\n/);
+    assert.match(body("onCreate"), /super\.onCreate\(savedInstanceState\)\n\s+PadUsb\.start\(this\)/);
+    assert.equal(count(kt, "PadUsb."), 4);
+
+    const usb = readFileSync(join(dirname(activity), "PadUsb.kt"), "utf8");
+    // The controllers it knows; the Portal's own only by its own switch.
+    assert.match(usb, /DUALSENSE = 0x0ce6\n/);
+    assert.match(usb, /DUALSENSE_EDGE = 0x0df2\n/);
+    assert.match(usb, /PORTAL = 0x0e45\n/);
+    // A Portal's own controller names itself with a plain DualSense's number.
+    assert.ok(usb.includes("(portal && (it == PORTAL || it == DUALSENSE))"));
+    // Android's own dialog, once per controller, never again after a "no" until asked for.
+    assert.equal(count(usb, "manager.requestPermission("), 1);
+    assert.ok(usb.indexOf("if (refusedFor == device.deviceName) return answer(REFUSED)") < usb.indexOf("manager.requestPermission("));
+    assert.ok(usb.includes("PendingIntent.FLAG_IMMUTABLE"));
+    assert.match(usb, /if \(Build\.VERSION\.SDK_INT >= 33\) \{\n\s+[^\n]+Context\.RECEIVER_NOT_EXPORTED\)/);
+    // Rust is the only owner of the descriptor, and Kotlin never claims.
+    assert.match(usb, /ParcelFileDescriptor\.fromFd\(connection\.fileDescriptor\)\.detachFd\(\)[\s\S]+finally \{\n\s+connection\.close\(\)/);
+    assert.ok(!/claimInterface|releaseInterface|serialNumber/.test(usb));
+    // The names Rust looks up and exports.
+    const rust = readFileSync(join(repo, "client/src-tauri/src/commands/pad_usb_android.rs"), "utf8");
+    for (const f of ["front", "gone", "heal"]) {
+      assert.equal(count(usb, `external fun ${f}(`), 1, f);
+      assert.ok(rust.includes(`fn Java_com_phantomptr_ps5upload_PadUsb_${f}(`), f);
+    }
+    assert.ok(rust.includes('"(ZZZ)[I"') && usb.includes("fun open(dualsense: Boolean, portal: Boolean, open: Boolean): IntArray"));
+    assert.ok(rust.includes('"about", "()[I"') && usb.includes("fun about(): IntArray"));
+    for (const [name, value] of [["NONE", 0], ["ASKING", 1], ["REFUSED", 2], ["ALLOWED", 4]]) {
+      assert.ok(usb.includes(`const val ${name} = ${value}\n`) && rust.includes(`const ${name}: jint = ${value};`), name);
+    }
+    const pro = readFileSync(join(root, "client/src-tauri/gen/android/app/ps5upload-padusb.pro"), "utf8");
+    assert.match(pro, /-keep class com\.phantomptr\.ps5upload\.PadUsb \{ \*; \}/);
+    // Devices without USB still get the app, and nothing new is asked for at install.
+    const manifest = readFileSync(join(root, "client/src-tauri/gen/android/app/src/main/AndroidManifest.xml"), "utf8");
+    assert.equal(count(manifest, '<uses-feature android:name="android.hardware.usb.host" android:required="false" />'), 1);
+    assert.ok(!/USB_PERMISSION|MANAGE_USB|USB_DEVICE_ATTACHED/.test(manifest));
+  } finally {
+    done();
+  }
+});
+
 test("patching twice changes nothing, and an older patch starts again from the template", () => {
   const [root, activity, done] = project();
   try {

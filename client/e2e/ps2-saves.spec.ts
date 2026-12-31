@@ -100,7 +100,7 @@ test("Saves lists the PS2 emulators' cards and saved states with their backups",
   // Back up now takes a snapshot of the emulator's saves.
   await rows.nth(0).getByTestId("ps2-save-backup").click();
   await expect.poll(() => calls.snapshot.length).toBe(1);
-  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: PS5SX2 });
+  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: PS5SX2, while_running: "ask" });
 
   // Restore goes to the cards' place with the cards' user number; the refusal shows as it is.
   await rows.nth(0).getByRole("button", { name: "Restore" }).click();
@@ -160,5 +160,5 @@ test("Saves lists PSSwanStation's cards and saved states in a PS1 group of their
 
   await rows.nth(0).getByTestId("ps2-save-backup").click();
   await expect.poll(() => calls.snapshot.length).toBe(1);
-  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: swan });
+  expect(calls.snapshot[0]).toEqual({ addr: HOST, title_id: swan, while_running: "ask" });
 });

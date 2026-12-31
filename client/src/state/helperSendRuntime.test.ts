@@ -237,6 +237,8 @@ describe("plain next steps for the errors a send meets (12.6.15)", () => {
     ['cannot resolve "ps5.lan": failed to lookup address information', "IP address"],
   ])("%s", (raw, says) => {
     vi.stubGlobal("window", { isTauri: true });
+    // (an operation that is not permitted is the phone app's permission; on a computer: #1450)
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 17; Pixel)" });
     try {
       const msg = loaderHint(raw, "192.168.1.5");
       expect(msg).toContain(says);

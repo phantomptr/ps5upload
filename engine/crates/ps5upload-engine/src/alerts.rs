@@ -222,7 +222,8 @@ pub struct Input {
     pub(crate) chat: Option<String>,
 }
 
-fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+/// A field where `null` says something else than leaving it out.
+pub(crate) fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)

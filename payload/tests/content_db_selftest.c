@@ -239,6 +239,155 @@ static int page_all(char *buf, size_t cap, unsigned limit, int *saw_late,
     return total;
 }
 
+/* ── what the databases record of one title (#1368) ─────────────────── */
+
+static int balanced(const char *s) {
+    int depth = 0, quoted = 0;
+    for (; *s; s++) {
+        if (*s == '"') quoted = !quoted;
+        else if (!quoted && (*s == '{' || *s == '[')) depth++;
+        else if (!quoted && (*s == '}' || *s == ']')) depth--;
+        if (depth < 0) return 0;
+    }
+    return depth == 0 && !quoted;
+}
+
+static const char *records_of(const char *id, char *buf, size_t cap) {
+    size_t n = 0;
+    assert(content_db_title_records_json(id, buf, cap, &n) == 0);
+    assert(n == strlen(buf) && n < cap && balanced(buf));
+    /* Nothing was made beside the databases. */
+    static const char *const made[] = {CONTENT_DB_APP "-wal", CONTENT_DB_APP "-shm", CONTENT_DB_APP "-journal",
+                                       CONTENT_DB_APPINFO "-wal", CONTENT_DB_APPINFO "-shm", CONTENT_DB_APPINFO "-journal"};
+    for (size_t i = 0; i < sizeof made / sizeof made[0]; i++) assert(access(made[i], F_OK) != 0);
+    return buf;
+}
+
+static void make_records_db(int blanks) {
+    sqlite3 *db = NULL;
+    unlink(CONTENT_DB_APP);
+    assert(sqlite3_open(CONTENT_DB_APP, &db) == SQLITE_OK);
+    exec_or_die(db,
+        "CREATE TABLE tbl_contentinfo (titleId TEXT, titleName TEXT, contentId TEXT, category TEXT, metaDataPath TEXT,"
+        " installStatus INTEGER, userState TEXT);"
+        "CREATE TABLE tbl_iconinfo_268435456 (titleId TEXT, visible INTEGER, userId INTEGER);"
+        "CREATE TABLE tbl_info_268435456 (titleId TEXT, titleName TEXT);"
+        "CREATE TABLE tbl_keyed (titleId TEXT PRIMARY KEY, contentId TEXT) WITHOUT ROWID;"
+        "CREATE TABLE tbl_other (contentId TEXT);"
+        "INSERT INTO tbl_contentinfo VALUES"
+        " ('CUSA00900','Bloodborne','UP9000-CUSA00900_00-BLOODBORNE000000','gd','/user/a',1,'x'),"
+        " ('PPSA99078','Hidden title','UP1004-PPSA99078_00-REDEMPTION000001','gd','/user/b',7,'bob');"
+        "INSERT INTO tbl_iconinfo_268435456 VALUES ('PPSA99078',1,268435456);"
+        "INSERT INTO tbl_info_268435456 VALUES ('CUSA00900','Bloodborne');"
+        "INSERT INTO tbl_keyed VALUES ('PPSA99078','x'), ('  ','y');");
+    if (blanks)
+        exec_or_die(db,
+            "INSERT INTO tbl_contentinfo VALUES"
+            " (NULL,'Secret DLC','UP1004-PPSA99078_00-DLC0000000000001','ac','/user/c',3,NULL),"
+            " ('  ','Other','/user/home/bob/x','a b',NULL,NULL,NULL), ('',NULL,NULL,NULL,NULL,NULL,NULL);");
+    sqlite3_close(db);
+}
+
+static void title_records_tests(void) {
+    static char buf[32 * 1024];
+    size_t n = 0;
+    sqlite3 *db = NULL;
+    unlink(CONTENT_DB_APP);
+    unlink(CONTENT_DB_APPINFO);
+    const char *r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "{\"db\":\"app.db\",\"error\":\"missing\"},{\"db\":\"appinfo.db\",\"error\":\"missing\"}"));
+    assert(content_db_title_records_json("x' OR 1", buf, sizeof buf, &n) == -1);
+    printf("✓ title records: missing databases are said, a bad id is refused\n");
+
+    make_records_db(0);
+    assert(sqlite3_open(CONTENT_DB_APPINFO, &db) == SQLITE_OK);
+    exec_or_die(db, "CREATE TABLE tbl_appinfo (titleId TEXT, key TEXT, val TEXT);"
+                    "INSERT INTO tbl_appinfo VALUES ('PPSA99078','TITLE_ID',''), ('PPSA99078','VERSION','01.04'),"
+                    " ('PPSA99078','_org_path','/mnt/usb0/bob'), ('CUSA00900','VERSION','01.09');");
+    sqlite3_close(db);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"db\":\"app.db\",\"source\":\"sqlite\""));
+    assert(contains(r, "{\"table\":\"tbl_contentinfo\",\"rows\":2,\"blank\":0,\"match\":1,\"list\":[{\"rowid\":2,"
+                       "\"titleId\":\"PPSA99078\",\"contentId\":\"UP1004-PPSA99078_00-REDEMPTION000001\","
+                       "\"category\":\"gd\",\"installStatus\":7}]}"));
+    assert(contains(r, "\"tbl_iconinfo_<user1>\",\"rows\":1,\"blank\":0,\"match\":1,\"list\":[{\"rowid\":1,\"titleId\":\"PPSA99078\",\"visible\":1}]"));
+    assert(contains(r, "\"tbl_keyed\",\"rows\":2,\"blank\":1,\"match\":1,\"list\":[]"));
+    assert(contains(r, "\"key\":\"TITLE_ID\",\"val\":\"\"") && contains(r, "\"key\":\"VERSION\",\"val\":\"01.04\""));
+    assert(contains(r, "\"key\":\"_org_path\"}"));
+    assert(contains(r, "\"truncated\":false}"));
+    /* no names, paths, user ids or other games; tables that say nothing are left out */
+    assert(!contains(r, "Secret") && !contains(r, "/user") && !contains(r, "bob") && !contains(r, "268435456"));
+    assert(!contains(r, "CUSA00900") && !contains(r, "tbl_info_") && !contains(r, "tbl_other"));
+    printf("✓ title records: the title's rows, ids and states only\n");
+
+    make_records_db(1);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"tbl_contentinfo\",\"rows\":5,\"blank\":3,\"match\":1"));
+    assert(contains(r, "\"titleId\":null,\"contentId\":\"UP1004-PPSA99078_00-DLC0000000000001\",\"category\":\"ac\",\"installStatus\":3"));
+    assert(contains(r, "\"titleId\":\"<2 bytes>\",\"contentId\":\"<16 bytes>\",\"category\":\"<3 bytes>\""));
+    assert(contains(r, "\"titleId\":\"\",\"contentId\":null"));
+    r = records_of("PPSA00001", buf, sizeof buf);
+    assert(contains(r, "\"blank\":3,\"match\":0"));
+    printf("✓ title records: rows with a NULL, empty or blank title id are counted and shown\n");
+
+    /* Held by a writer: read anyway, soon, and the writer is not disturbed. */
+    assert(sqlite3_open(CONTENT_DB_APPINFO, &db) == SQLITE_OK);
+    exec_or_die(db, "PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;");
+    assert(content_db_title_records_json("PPSA99078", buf, sizeof buf, &n) == 0);
+    assert(contains(buf, "\"db\":\"appinfo.db\",\"source\":\"sqlite-immutable\"") && contains(buf, "\"01.04\""));
+    exec_or_die(db, "INSERT INTO tbl_appinfo VALUES ('CUSA00001','K','v'); COMMIT;");
+    sqlite3_close(db);
+    /* WAL mode: no -wal and no -shm appear (records_of looks). */
+    assert(sqlite3_open(CONTENT_DB_APPINFO, &db) == SQLITE_OK);
+    exec_or_die(db, "PRAGMA journal_mode = WAL; INSERT INTO tbl_appinfo VALUES ('CUSA00002','K','v');");
+    sqlite3_close(db);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"db\":\"appinfo.db\",\"source\":\"sqlite-immutable\"") && contains(r, "\"01.04\""));
+    printf("✓ title records: a locked database and one in WAL mode are read, nothing is written\n");
+
+    /* Not a database, then one damaged behind its first page. */
+    FILE *f = fopen(CONTENT_DB_APPINFO, "wb");
+    assert(f);
+    for (int i = 0; i < 5000; i++) fputc(i * 7, f);
+    fclose(f);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "{\"db\":\"appinfo.db\",\"error\":\"unreadable\"}"));
+    unlink(CONTENT_DB_APPINFO);
+    assert((f = fopen(CONTENT_DB_APP, "r+b")) != NULL);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 4096, SEEK_SET);
+    for (long i = 4096; i < size; i++) fputc(0xa5, f);
+    fclose(f);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"table\":\"tbl_contentinfo\",\"error\":\"unreadable\""));
+    printf("✓ title records: a damaged database is said, not guessed at\n");
+
+    /* A database without the tables, and more rows than an answer holds. */
+    unlink(CONTENT_DB_APP);
+    assert(sqlite3_open(CONTENT_DB_APP, &db) == SQLITE_OK);
+    exec_or_die(db, "CREATE TABLE tbl_other (contentId TEXT);");
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"db\":\"app.db\",\"source\":\"sqlite\",\"tables\":[]}"));
+    for (int t = 0; t < 40; t++) {
+        char sql[400];
+        snprintf(sql, sizeof sql,
+                 "CREATE TABLE tbl_many_2684354%02d (titleId TEXT, contentId TEXT);"
+                 "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 100)"
+                 " INSERT INTO tbl_many_2684354%02d SELECT CASE WHEN x %% 2 THEN NULL ELSE 'PPSA99078' END, 'C' || x FROM c;", t, t);
+        exec_or_die(db, sql);
+    }
+    sqlite3_close(db);
+    r = records_of("PPSA99078", buf, sizeof buf);
+    assert(contains(r, "\"rows\":100,\"blank\":50,\"match\":50") && contains(r, "\"truncated\":true}"));
+    /* Whatever the size of the buffer, the answer is whole. */
+    for (size_t cap = 1024; cap < 9000; cap++) {
+        assert(content_db_title_records_json("PPSA99078", buf, cap, &n) == 0);
+        assert(n < cap && balanced(buf));
+    }
+    printf("✓ title records: rows and bytes are capped, the answer always closed\n");
+}
+
 int main(void) {
     char buf[64 * 1024];
     size_t written = 0;
@@ -681,6 +830,8 @@ int main(void) {
         unlink(CONTENT_DB_APP_BACKUP);
         printf("✓ an absent title is 0 in every table; a bad id is refused\n");
     }
+
+    title_records_tests();
 
     unlink(CONTENT_DB_APP);
     unlink(CONTENT_DB_APPINFO);

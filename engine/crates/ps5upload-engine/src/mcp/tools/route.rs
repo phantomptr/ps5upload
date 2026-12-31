@@ -19,6 +19,8 @@ pub(super) struct Route {
     pub in_query: bool,
     /// The route can block for long: the tool takes `wait_s` and `op_id` (see `files.rs`).
     pub long: bool,
+    /// Fields sent in the body when the tool's caller left them out.
+    pub defaults: &'static [(&'static str, &'static str)],
     /// What a success says.
     pub done: &'static str,
 }
@@ -30,6 +32,7 @@ impl Route {
         console: "addr",
         in_query: false,
         long: false,
+        defaults: &[],
         done: "Done.",
     };
 }
@@ -107,6 +110,10 @@ fn build<'a>(route: &'a Route, args: &'a Args) -> Request<'a> {
         } else {
             request.body.insert(field.to_string(), value.clone());
         }
+    }
+    for (name, value) in route.defaults {
+        let field = request.body.entry(name.to_string());
+        field.or_insert_with(|| json!(value));
     }
     request
 }

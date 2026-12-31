@@ -16,9 +16,10 @@ const BACKUP = `${T}_user10000000_2026-10-30_120000.zip`;
 // 12:00 UTC is 09:00 in São Paulo (UTC-3, no daylight saving).
 test.use({ timezoneId: "America/Sao_Paulo", locale: "en-US" });
 
-function mockEngine() {
+function mockEngine(running: string | null = null) {
   const calls = { copyConsole: [] as unknown[], copy: [] as unknown[], restoreTo: [] as unknown[], now: [] as unknown[], open: [] as unknown[] };
   let backedUp = false;
+  let waits = false;
   const handler = async (route: Route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -92,11 +93,18 @@ function mockEngine() {
           next_at: null,
         });
       case "/api/save-backup/latest":
-        return json({ latest: backedUp ? [{ title_id: T, user_id: ANN, stamp: "2026-10-30_120000" }] : [] });
+        return json({
+          latest: backedUp ? [{ title_id: T, user_id: ANN, stamp: "2026-10-30_120000" }] : [],
+          waiting: waits ? [{ addr: HOST, title_id: T, user_id: ANN }] : [],
+        });
       case "/api/save-backup/now":
         calls.now.push(req.postDataJSON());
+        if (running && req.postDataJSON().while_running !== "now") {
+          waits = req.postDataJSON().while_running === "later";
+          return json({ ok: true, backed_up: false, file: "", openable: null, running, queued: waits });
+        }
         backedUp = true;
-        return json({ ok: true, file: BACKUP });
+        return json({ ok: true, backed_up: true, file: BACKUP, running, queued: false });
       case "/api/save-backup/list":
         return json({
           backups:
@@ -168,7 +176,7 @@ test("Copy to another user, Back up now, then Restore to another user", async ({
   // Back up now → the line says so.
   await ann.getByTestId("save-back-up-now").click();
   await expect.poll(() => calls.now.length).toBe(1);
-  expect(calls.now[0]).toEqual({ addr: HOST, title_id: T, user_id: ANN });
+  expect(calls.now[0]).toEqual({ addr: HOST, title_id: T, user_id: ANN, while_running: "ask" });
   await expect(ann.getByTestId("save-backup-status")).toHaveAttribute("data-backed-up", "true");
 
   // Restore… lists that backup as one row, with Restore to another user.
@@ -253,3 +261,40 @@ test("Copy to another console: pick the console, then a user there with a save o
     .poll(() => calls.copyConsole)
     .toEqual([{ from: HOST, to: "100.64.0.2", from_path: folder(ANN), to_user: BEN }]);
 });
+
+// #1448: Back up now while the save's game runs asks first, and waiting for the close is picked.
+for (const size of [
+  { width: 1280, height: 800 },
+  { width: 360, height: 740 },
+]) {
+  test(`Back up now of a running game's save asks before it copies (${size.width} px)`, async ({ page }) => {
+    await page.setViewportSize(size);
+    const { calls, handler } = mockEngine(T);
+    await page.route((url) => url.pathname.startsWith("/api/"), handler);
+    await page.goto("/saves", { waitUntil: "domcontentloaded" });
+    const backUp = page.getByTestId("save-back-up-now").first();
+    await backUp.click({ timeout: 30_000 });
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("is running");
+    await expect(page.getByTestId("confirm-choice-later")).toBeChecked();
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
+    expect(calls.now).toHaveLength(1);
+
+    // Cancel copies nothing and leaves nothing waiting.
+    await page.getByTestId("confirm-cancel").click();
+    await expect(dialog).toHaveCount(0);
+    expect(calls.now).toHaveLength(1);
+
+    await backUp.click();
+    await page.getByTestId("confirm-ok").click();
+    await expect(page.getByTestId("save-waits-for-close")).toHaveText("Will be backed up when the game is closed");
+    await expect(page.getByTestId("save-backup-status").first()).toHaveText("Not backed up yet");
+
+    await backUp.click();
+    await page.getByTestId("confirm-choice-now").check();
+    await page.getByTestId("confirm-ok").click();
+    await expect(page.getByTestId("save-backup-status").first()).toContainText("Backed up");
+    expect(calls.now.map((c) => (c as { while_running: string }).while_running)).toEqual(["ask", "ask", "later", "ask", "now"]);
+  });
+}
