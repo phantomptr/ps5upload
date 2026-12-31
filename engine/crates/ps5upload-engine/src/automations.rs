@@ -520,6 +520,16 @@ impl Row {
     }
 }
 
+/// [`World::in_use`], and `busy` while an item of the engine's queue still waits or runs there:
+/// between two items nothing runs on the PS5 for a moment, and rest mode then stopped the rest.
+fn why_awake(w: &dyn World, console: &str) -> Result<Option<(&'static str, String)>, String> {
+    if let Some(why) = w.in_use(console)? {
+        return Ok(Some(why));
+    }
+    let more = w.queue(console)?.iter().any(Row::going);
+    Ok(more.then(|| ("busy", String::new())))
+}
+
 /// What the steps need of the world, so their order and their rules can be tested without a PS5.
 trait World {
     fn awake(&self, console: &str) -> bool;
@@ -691,7 +701,7 @@ impl Job<'_> {
                 // Work that ends by itself is waited for: a PS5 still installing at night would
                 // otherwise stay on until morning.
                 let use_ = self.until(BUSY_WAIT, Duration::from_secs(30), || {
-                    Ok(match self.w.in_use(self.console) {
+                    Ok(match why_awake(self.w, self.console) {
                         Err(e) => Some(Some(("left_awake", e))),
                         Ok(Some(("busy", _))) => None,
                         other => Some(other.unwrap_or_default()),
@@ -794,7 +804,7 @@ pub(crate) fn wake_now(console: &str) -> Result<(), String> {
 
 /// Puts `console` in rest mode, unless it is in use: the rule every automation follows.
 pub(crate) fn rest_now(console: &str) -> Result<(), String> {
-    match Live.in_use(console)? {
+    match why_awake(&Live, console)? {
         Some((why, what)) => Err(format!("left on, it is in use ({why} {what})")),
         None => Live.rest(console),
     }

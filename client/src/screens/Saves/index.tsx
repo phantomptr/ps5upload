@@ -1036,17 +1036,17 @@ export default function SavesScreen() {
     const onlyUser = (allSaves ?? [])
       .filter((s) => s.title_id === entry.title_id)
       .every((s) => userHex(s.user_id) === userHex(entry.user_id));
+    // No folder: no backup. Any other failure is not a fact about the backups.
+    const list = (rel: string) =>
+      fsListDir(addr, rel ? `${titleDir}/${rel}` : titleDir).catch((e) => {
+        if (isPathMissingError(e)) return [];
+        throw e;
+      });
     return latestUsbBackup(
-      async (rel) => {
-        // No folder: no backup. Any other failure is not a fact about the backups.
-        const list = await fsListDir(addr, rel ? `${titleDir}/${rel}` : titleDir).catch((e) => {
-          if (isPathMissingError(e)) return [];
-          throw e;
-        });
-        return list.filter((e) => e.kind === "dir").map((e) => e.name);
-      },
+      async (rel) => (await list(rel)).filter((e) => e.kind === "dir").map((e) => e.name),
       entry.user_id,
       onlyUser,
+      async (rel) => (await list(rel)).some((e) => e.name === `${entry.title_id}.zip` && e.kind !== "dir" && e.size > 0),
     );
   }
 

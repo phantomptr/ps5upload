@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearHelperSend,
   helperSendFor,
+  noteHelperAnswer,
   runHelperSend,
   useHelperSendStore,
   type HelperSendDeps,
@@ -100,6 +101,36 @@ describe("runHelperSend", () => {
     });
     expect(await runHelperSend(A, w.deps, text)).toBe("ok");
     expect(probes).toBe(3);
+  });
+
+  it("ends when the status poll saw the new helper, though it is gone by its own next look", async () => {
+    type P = { reachable: boolean; payloadVersion?: string };
+    let looks = 0;
+    const w = world({
+      check: async () => {
+        looks++;
+        return { reachable: false, error: "connection refused" };
+      },
+      isNew: (p) => (p as P).payloadVersion === "8.11.0",
+      // The first wait is over at once; the ones between looks last until something else ends them.
+      sleep: (ms) => (ms > 1000 ? Promise.resolve() : new Promise(() => {})),
+    });
+    const run = runHelperSend(A, w.deps, text);
+    await tick();
+    expect(at(A)?.phase).toBe("waiting");
+    const now = Date.now() + 1000;
+    // Not this console, not the new helper, not asked since the send, no answer: none count.
+    noteHelperAnswer(B, { reachable: true, payloadVersion: "8.11.0" } as P, now);
+    noteHelperAnswer(A, { reachable: true, payloadVersion: "8.9.0" } as P, now);
+    noteHelperAnswer(A, { reachable: true, payloadVersion: "8.11.0" } as P, now - 60_000);
+    noteHelperAnswer(A, { reachable: false }, now);
+    await tick();
+    expect(at(A)?.phase).toBe("waiting");
+    noteHelperAnswer(`${A}:9120`, { reachable: true, payloadVersion: "8.11.0" } as P, now);
+    expect(await run).toBe("ok");
+    expect(looks).toBe(1);
+    expect(at(A)).toBeNull();
+    expect(w.log).toContain(`up ${A}`);
   });
 
   it("times out when only the replaced helper ever answers", async () => {

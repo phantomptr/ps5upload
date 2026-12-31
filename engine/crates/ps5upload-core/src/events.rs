@@ -109,7 +109,7 @@ pub fn console_host(addr: &str) -> String {
 impl Event {
     /// Secrets out of its message and detail (`secret_text`): where events are kept or sent.
     pub fn without_secrets(mut self) -> Self {
-        if let std::borrow::Cow::Owned(clean) = crate::secret_text::without_secrets(&self.msg) {
+        if let std::borrow::Cow::Owned(clean) = crate::secret_text::log_line(&self.msg) {
             self.msg = clean;
         }
         if let Some(detail) = self.detail.as_mut() {

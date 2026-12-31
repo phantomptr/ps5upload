@@ -165,7 +165,7 @@ fn stderr_sink() -> &'static std::sync::mpsc::SyncSender<String> {
 
 /// A line as it may be kept: every copy of it, the ring and engine.log, goes through this.
 fn clean(msg: String) -> String {
-    match ps5upload_core::secret_text::without_secrets(&msg) {
+    match ps5upload_core::secret_text::log_line(&msg) {
         std::borrow::Cow::Owned(clean) => clean,
         std::borrow::Cow::Borrowed(_) => msg,
     }

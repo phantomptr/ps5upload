@@ -35,6 +35,7 @@ const drive: Record<string, string[]> = {
   "CUSA00419/1e24b13c": ["2026-09-09_090909"],
 };
 const listDir = async (rel: string) => drive[rel] ?? [];
+const whole = async () => true;
 
 const save = (user_id: number, title_id: string, kind: SaveEntry["kind"] = "ps5"): SaveEntry => ({
   title_id,
@@ -48,9 +49,9 @@ const save = (user_id: number, title_id: string, kind: SaveEntry["kind"] = "ps5"
 describe("USB backups after a factory reset", () => {
   it("the old lookup finds nothing for the new user (why Restore from USB said nothing)", async () => {
     const title = async (rel: string) => drive[rel ? `PPSA01650/${rel}` : "PPSA01650"] ?? [];
-    expect(await latestUsbBackup(title, NEW, false)).toBeNull();
+    expect(await latestUsbBackup(title, NEW, false, whole)).toBeNull();
     // Still found for the user who made it.
-    expect(await latestUsbBackup(title, OLD, false)).toBe("Alice-1e24b13c/2026-11-20_220000");
+    expect(await latestUsbBackup(title, OLD, false, whole)).toBe("Alice-1e24b13c/2026-11-20_220000");
   });
 
   it("lists every backup of every game, whoever's, newest first within a game", async () => {

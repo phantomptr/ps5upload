@@ -244,6 +244,21 @@ fn entries() -> Vec<(PathBuf, String)> {
     v
 }
 
+/// Which of `names` (newest first) go so [`KEEP`] remain. Never `made`, the one just saved. One
+/// dated later than tomorrow was saved while the clock ran ahead, and is the first to go: counted
+/// as the newest, a few of them pushed every backup saved since out, the new one included.
+fn past_keep<'a>(names: &'a [String], made: &str, now_ms: u64) -> Vec<&'a String> {
+    let ahead = |n: &str| {
+        n.split('-')
+            .next()
+            .and_then(|t| t.parse::<u64>().ok())
+            .is_some_and(|at| at > now_ms + 24 * 3600 * 1000)
+    };
+    let mut order: Vec<&String> = names.iter().filter(|n| *n != made).collect();
+    order.sort_by_key(|n| ahead(n));
+    order.into_iter().skip(KEEP - 1).collect()
+}
+
 fn list_now() -> Result<Value> {
     let out: Vec<Entry> = entries()
         .into_iter()
@@ -307,16 +322,14 @@ fn save_now(mut req: SaveReq) -> Result<Value> {
     }
     let d = dir().ok_or_else(|| anyhow!("no data directory"))?;
     std::fs::create_dir_all(&d).with_context(|| format!("make {}", d.display()))?;
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |t| t.as_millis() as u64);
+    let now = crate::now_ms();
     // Two in the same millisecond: the later one takes the next free id, never overwrites.
     let reason = if reason.is_empty() {
         "manual".to_string()
     } else {
         reason
     };
-    let mut at = at;
+    let mut at = now;
     let mut id = format!("{at}-{reason}.json");
     while d.join(&id).exists() {
         at += 1;
@@ -327,8 +340,9 @@ fn save_now(mut req: SaveReq) -> Result<Value> {
     // On the disk before it takes the name: the oldest copies go right after.
     crate::save_backup::sync_file(&tmp)?;
     std::fs::rename(&tmp, d.join(&id))?;
-    for (p, _) in entries().into_iter().skip(KEEP) {
-        let _ = std::fs::remove_file(p);
+    let names: Vec<String> = entries().into_iter().map(|(_, n)| n).collect();
+    for old in past_keep(&names, &id, now) {
+        let _ = std::fs::remove_file(d.join(old));
     }
     Ok(json!({ "id": id }))
 }
@@ -495,6 +509,23 @@ mod tests {
             std::fs::read_to_string(&other).unwrap(),
             "wake_regist_key aabb"
         );
+    }
+
+    #[test]
+    fn a_clock_that_ran_ahead_does_not_push_the_new_backups_out() {
+        let now = 1_800_000_000_000u64;
+        let id = |at: u64| format!("{at}-daily.json");
+        let far = 4_000_000_000_000u64;
+        // Newest first, as `entries` lists them: a full set from the wrong clock, then two real.
+        let mut names: Vec<String> = (0..KEEP as u64).rev().map(|i| id(far + i)).collect();
+        names.extend([id(now), id(now - 1000)]);
+        let gone = past_keep(&names, &id(now), now);
+        assert!(!gone.contains(&&id(now)), "the one just saved went");
+        assert!(!gone.contains(&&id(now - 1000)), "a real one went");
+        assert_eq!(gone, [&id(far + 1), &id(far)]);
+        // With a right clock: the oldest.
+        let names: Vec<String> = (0..16).map(|i| id(now - i * 1000)).collect();
+        assert_eq!(past_keep(&names, &id(now), now), [&names[14], &names[15]]);
     }
 
     #[test]
