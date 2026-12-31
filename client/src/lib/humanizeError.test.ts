@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { caughtText, humanizeCaught, humanizePs5Error, humanizeUninstallError, isPairPending } from "./humanizeError";
+import { caughtText, humanizeCaught, humanizePs5Error, humanizeUninstallError, isPairPending, missingRarVolume } from "./humanizeError";
 import en from "../i18n/locales/en";
 
 describe("humanizePs5Error", () => {
@@ -224,6 +224,14 @@ describe("humanizePs5Error", () => {
       const msg = humanizePs5Error("rar_missing_volume: game.part2.rar");
       expect(msg).toMatch(/game\.part2\.rar/);
       expect(msg).toMatch(/incomplete|missing/i);
+    });
+    it.each([
+      ["rar_missing_volume: My Game (v1.02).part2.rar", "My Game (v1.02).part2.rar"],
+      ["extract rar entry: rar_missing_volume: My Game.r07 (os error 2)", "My Game.r07"],
+      ['{"error":"rar_missing_volume: G.rar.part03.rar"}', "G.rar.part03.rar"],
+    ])("names the missing volume whole in %s", (raw, file) => {
+      expect(missingRarVolume(raw)).toBe(file);
+      expect(humanizePs5Error(raw)).toContain(` ${file} `);
     });
     it("says that a RAR 7 dictionary over 4 GB can't be unpacked", () => {
       const msg = humanizePs5Error("rar_large_dictionary");

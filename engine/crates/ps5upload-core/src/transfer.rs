@@ -872,12 +872,32 @@ mod rar_support {
             e.code,
             RarCode::MissingPassword | RarCode::BadPassword | RarCode::LargeDict | RarCode::Helper
         ) {
-            let on_disk = |p: &str| std::path::Path::new(p).exists();
             if let Some(missing) = missing_volume(path, &on_disk) {
                 return anyhow::anyhow!("rar_missing_volume: {missing}");
             }
         }
         map_rar_err(ctx, e)
+    }
+
+    /// Same, for an archive that opened: UnRAR then failing to open a file means the next
+    /// volume, so the first one that is not there is missing, also at the end of the set.
+    fn map_rar_read_err(path: &str, ctx: &str, e: RarError) -> anyhow::Error {
+        match absent_volume(path, &e) {
+            Some(missing) => anyhow::anyhow!("rar_missing_volume: {missing}"),
+            None => map_rar_err(ctx, e),
+        }
+    }
+
+    fn on_disk(p: &str) -> bool {
+        std::path::Path::new(p).exists()
+    }
+
+    /// The volume UnRAR stopped at while it read the set, when it is not there.
+    fn absent_volume(path: &str, e: &RarError) -> Option<String> {
+        if e.code != RarCode::EOpen {
+            return None;
+        }
+        first_absent_volume(path, &on_disk).map(|(name, _)| name)
     }
 
     /// Name the first missing volume of a multi-part set, if one is missing.
@@ -894,16 +914,26 @@ mod rar_support {
     ///   name.rar / name.r00 / name.r01 …   (older split scheme)
     ///
     /// `exists` is injected so the scan is testable without a filesystem.
+    ///
+    /// Only a gap is reported: past the last volume that is there the set may simply end.
     pub(crate) fn missing_volume(path: &str, exists: &dyn Fn(&str) -> bool) -> Option<String> {
+        first_absent_volume(path, exists)
+            .filter(|(_, more)| *more)
+            .map(|(name, _)| name)
+    }
+
+    /// The first volume of the set that is not there, and whether a later one is.
+    pub(crate) fn first_absent_volume(
+        path: &str,
+        exists: &dyn Fn(&str) -> bool,
+    ) -> Option<(String, bool)> {
         let (dir, file) = match path.rfind(['/', '\\']) {
             Some(i) => (&path[..=i], &path[i + 1..]),
             None => ("", path),
         };
         let lower = file.to_ascii_lowercase();
 
-        // .partN.rar — walk forward until a volume is absent, and only
-        // report a gap if a LATER volume exists (otherwise we are simply
-        // past the end of the set).
+        // .partN.rar — walk forward until a volume is absent.
         if let Some(pos) = lower.rfind(".part") {
             let rest = &lower[pos + 5..];
             if let Some(dot) = rest.find(".rar") {
@@ -920,13 +950,9 @@ mod rar_support {
                         if exists(&format!("{dir}{cand}")) {
                             continue;
                         }
-                        // Absent: a gap only matters if the set continues.
-                        for ahead in 1..=3 {
-                            if exists(&format!("{dir}{}", name_of(n + ahead))) {
-                                return Some(cand);
-                            }
-                        }
-                        return None;
+                        let more =
+                            (1..=3).any(|ahead| exists(&format!("{dir}{}", name_of(n + ahead))));
+                        return Some((cand, more));
                     }
                 }
             }
@@ -939,21 +965,13 @@ mod rar_support {
             let upper = file.ends_with(".RAR");
             let name_of = |n: u32| crate::archive_extract::rar_old_volume_name(stem, n, upper);
             let on_disk = |n: u32| name_of(n).is_some_and(|c| exists(&format!("{dir}{c}")));
-            if on_disk(0) {
-                let mut n = 0u32;
-                loop {
-                    n += 1;
-                    let cand = name_of(n)?;
-                    if on_disk(n) {
-                        continue;
-                    }
-                    for ahead in 1..=3 {
-                        if on_disk(n + ahead) {
-                            return Some(cand);
-                        }
-                    }
-                    return None;
+            let mut n = 0u32;
+            loop {
+                let cand = name_of(n)?;
+                if !on_disk(n) {
+                    return Some((cand, (1..=3).any(|ahead| on_disk(n + ahead))));
                 }
+                n += 1;
             }
         }
         None
@@ -1001,7 +1019,7 @@ mod rar_support {
         for entry in list_headers(&path_str, password)
             .map_err(|e| map_rar_open_err(&path_str, "open rar", e))?
         {
-            let e = entry.map_err(|e| map_rar_err("read rar header", e))?;
+            let e = entry.map_err(|e| map_rar_read_err(&path_str, "read rar header", e))?;
             if e.is_directory() {
                 continue;
             }
@@ -1141,7 +1159,7 @@ mod rar_support {
         for entry in list_headers(&path_str, password)
             .map_err(|e| map_rar_open_err(&path_str, "open rar", e))?
         {
-            let entry = entry.map_err(|e| map_rar_err("read rar header", e))?;
+            let entry = entry.map_err(|e| map_rar_read_err(&path_str, "read rar header", e))?;
             if entry.is_directory() {
                 if let Some(rel) = sanitize_rar_entry(&entry.filename) {
                     out.push(rel);
@@ -1162,7 +1180,7 @@ mod rar_support {
         for entry in list_headers(&path_str, password)
             .map_err(|e| map_rar_open_err(&path_str, "open rar", e))?
         {
-            let e = entry.map_err(|e| map_rar_err("read rar header", e))?;
+            let e = entry.map_err(|e| map_rar_read_err(&path_str, "read rar header", e))?;
             if e.is_directory() {
                 continue;
             }
@@ -1241,7 +1259,10 @@ mod rar_support {
                         return;
                     }
                     Err(e) => {
-                        fail(&tx, format!("{:#}", map_rar_err("read rar header", e)));
+                        fail(
+                            &tx,
+                            format!("{:#}", map_rar_read_err(&path_str, "read rar header", e)),
+                        );
                         return;
                     }
                 };
@@ -1259,7 +1280,10 @@ mod rar_support {
 
                 if skip_this {
                     if let Err(e) = walk.skip() {
-                        fail(&tx, format!("{:#}", map_rar_err("skip rar entry", e)));
+                        fail(
+                            &tx,
+                            format!("{:#}", map_rar_read_err(&path_str, "skip rar entry", e)),
+                        );
                         return;
                     }
                     continue;
@@ -1302,7 +1326,13 @@ mod rar_support {
                         if encrypted && password.is_some() && e.code == RarCode::BadData {
                             fail(&tx, "rar_password_wrong".to_string());
                         } else {
-                            fail(&tx, format!("{:#}", map_rar_err("extract rar entry", e)));
+                            fail(
+                                &tx,
+                                format!(
+                                    "{:#}",
+                                    map_rar_read_err(&path_str, "extract rar entry", e)
+                                ),
+                            );
                         }
                         return;
                     }
@@ -1366,7 +1396,7 @@ mod rar_support {
         let mut mtimes: Vec<u64> = Vec::new();
         let mut excluded_bytes = Some(0u64);
         for entry in opened {
-            let e = entry.map_err(|e| map_rar_err("read rar header", e))?;
+            let e = entry.map_err(|e| map_rar_read_err(&path_str, "read rar header", e))?;
             let Some(rel) = sanitize_rar_entry(&e.filename) else {
                 bail!(
                     "rar contains an unsafe or invalid entry path: {:?}",
@@ -1547,7 +1577,7 @@ mod rar_support {
             }
             let Some(header) = walk
                 .next_header()
-                .map_err(|e| map_rar_err("read rar header", e))?
+                .map_err(|e| map_rar_read_err(path_str, "read rar header", e))?
             else {
                 break;
             };
@@ -1564,7 +1594,7 @@ mod rar_support {
                     })
                     .map_err(|e| {
                         cancel_or(
-                            map_rar_err("measure rar entry", e)
+                            map_rar_read_err(path_str, "measure rar entry", e)
                                 .context(format!("encrypted={}", encrypted && password.is_some())),
                         )
                     })?;
@@ -1573,10 +1603,13 @@ mod rar_support {
                 }
                 None if solid && !header.is_directory() => {
                     walk.read(true, &mut |p: Piece<'_>| piece(p.bytes()))
-                        .map_err(|e| cancel_or(map_rar_err("measure rar entry", e)))?;
+                        .map_err(|e| {
+                            cancel_or(map_rar_read_err(path_str, "measure rar entry", e))
+                        })?;
                 }
                 None => {
-                    walk.skip().map_err(|e| map_rar_err("skip rar entry", e))?;
+                    walk.skip()
+                        .map_err(|e| map_rar_read_err(path_str, "skip rar entry", e))?;
                 }
             }
             idx += 1;
@@ -1660,8 +1693,12 @@ mod rar_support {
             e.message
         } else if kind == RarFailKind::Other {
             // A missing volume surfaces as a generic open failure.
-            let on_disk = |p: &str| std::path::Path::new(p).exists();
-            if let Some(missing) = missing_volume(path, &on_disk) {
+            let missing = if ctx == "open rar" {
+                missing_volume(path, &on_disk)
+            } else {
+                absent_volume(path, &e).or_else(|| missing_volume(path, &on_disk))
+            };
+            if let Some(missing) = missing {
                 kind = RarFailKind::MissingVolume;
                 format!("rar_missing_volume: {missing}")
             } else {
@@ -1889,6 +1926,24 @@ mod rar_support {
             };
             assert_eq!(kind, RarFailKind::Reader);
             assert!(message.contains("stopped unexpectedly"), "{message}");
+        }
+
+        /// The last parts of a set that never came: UnRAR says only "Could not open next
+        /// volume", and there is no later part on the disk to give the gap away.
+        #[test]
+        fn a_missing_last_volume_is_named_wherever_the_archive_is_read() {
+            let part1 = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../payload/extractor/tests/fixtures/rar4-multi.part1.rar");
+            let dir = crate::test_tmp::temp_path(format!("rar-gap-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let f = dir.join("My game.part1.rar");
+            std::fs::copy(part1, &f).unwrap();
+            let want = "rar_missing_volume: My game.part2.rar";
+            let said = |e: anyhow::Error| format!("{e:#}");
+            assert_eq!(said(inspect_rar(&f, None).err().unwrap()), want);
+            assert_eq!(said(rar_plan_preview(&f, None, &[]).unwrap_err()), want);
+            assert_eq!(said(rar_layout(&f, None, &[]).unwrap_err()), want);
+            let _ = std::fs::remove_dir_all(&dir);
         }
 
         // crypted.rar: content-encrypted (names listable without a password),
@@ -2194,7 +2249,7 @@ mod retry_classification_tests {
 
 #[cfg(test)]
 mod rar_volume_tests {
-    use super::rar_support::missing_volume;
+    use super::rar_support::{first_absent_volume, missing_volume};
     use std::collections::HashSet;
 
     fn fs(files: &[&str]) -> impl Fn(&str) -> bool {
@@ -2312,11 +2367,21 @@ mod rar_volume_tests {
         );
     }
 
-    /// A gap at the very end is the end of the set, not a hole.
+    /// A gap at the very end is the end of the set, not a hole: only UnRAR asking for the
+    /// next volume tells, and then it is this one.
     #[test]
     fn trailing_absence_is_the_end_of_the_set() {
         let have = fs(&["/g/game.part1.rar", "/g/game.part2.rar"]);
         assert_eq!(missing_volume("/g/game.part1.rar", &have), None);
+        assert_eq!(
+            first_absent_volume("/g/game.part1.rar", &have),
+            Some(("game.part3.rar".to_string(), false))
+        );
+        let old = fs(&["/g/game.rar"]);
+        assert_eq!(
+            first_absent_volume("/g/game.rar", &old),
+            Some(("game.r00".to_string(), false))
+        );
     }
 }
 

@@ -97,6 +97,8 @@ pub enum Code {
     BadArchive,
     UnknownFormat,
     ERead,
+    /// A file could not be opened: the archive, or (once it is being read) its next volume.
+    EOpen,
     EReference,
     /// Packed with a dictionary over 4 GB (RAR 7), which UnRAR does not unpack here.
     LargeDict,
@@ -115,6 +117,7 @@ impl Code {
             "BadArchive" => Self::BadArchive,
             "UnknownFormat" => Self::UnknownFormat,
             "ERead" => Self::ERead,
+            "EOpen" => Self::EOpen,
             "EReference" => Self::EReference,
             "LargeDict" => Self::LargeDict,
             _ => Self::Other,

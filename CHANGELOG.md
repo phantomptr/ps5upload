@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 ### Smaller fixes
 
+- **A RAR with a part missing says which part.** Also when it is the last one, and for a list of download links.
 - **A 7z file made to crash the reader is refused with a message.** Every normal 7z file opens as before, also those packed with a very large dictionary.
 
 ## 14.0.21
