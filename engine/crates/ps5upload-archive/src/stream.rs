@@ -1810,4 +1810,99 @@ mod tests {
         assert_eq!(encoded_over(&encoded(16, &[100])), Some(false));
         assert_eq!(dictionary(&[0x21], &[36]), Some(1 << 30));
     }
+
+    /// A `.7z` that is only a header, with good checksums: one block of coders that copy, each
+    /// with these (in, out) streams, and these (in, out) pairs.
+    fn crafted_7z(coders: &[(usize, usize)], pairs: &[(usize, usize)]) -> Vec<u8> {
+        // 7z's variable-length number, up to three bytes.
+        let num = |n: usize| match n {
+            0..0x80 => vec![n as u8],
+            0x80..0x4000 => vec![0x80 | (n >> 8) as u8, n as u8],
+            _ => vec![0xc0 | (n >> 16) as u8, n as u8, (n >> 8) as u8],
+        };
+        let (ins, outs) = coders.iter().fold((0, 0), |(i, o), c| (i + c.0, o + c.1));
+        // Header, main streams, one pack stream of a byte for each unbound input.
+        let packed = ins - pairs.len();
+        let mut h = vec![0x01, 0x04, 0x06, 0];
+        h.extend(num(packed));
+        h.push(0x09);
+        h.extend(vec![1u8; packed]);
+        h.extend([0, 0x07, 0x0b, 1, 0]);
+        h.extend(num(coders.len()));
+        for &(i, o) in coders {
+            h.extend([0x11, 0x00]);
+            h.extend(num(i));
+            h.extend(num(o));
+        }
+        for &(i, o) in pairs {
+            h.extend(num(i));
+            h.extend(num(o));
+        }
+        if packed > 1 {
+            let free = (0..ins).filter(|i| pairs.iter().all(|p| p.0 != *i));
+            h.extend(free.take(packed).flat_map(num));
+        }
+        h.push(0x0c);
+        h.extend(vec![1u8; outs]);
+        h.extend([0, 0, 0]);
+        let mut start = 0u64.to_le_bytes().to_vec();
+        start.extend((h.len() as u64).to_le_bytes());
+        start.extend(crc32fast::hash(&h).to_le_bytes());
+        let mut file = vec![b'7', b'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4];
+        file.extend(crc32fast::hash(&start).to_le_bytes());
+        file.extend(start);
+        file.extend(h);
+        file
+    }
+
+    #[test]
+    fn a_crafted_graph_of_7z_coders_is_refused() {
+        let read = |coders: &[(usize, usize)], pairs: &[(usize, usize)]| {
+            let file = crafted_7z(coders, pairs);
+            let mut src = std::io::Cursor::new(&file);
+            guard_7z_header(&mut src, file.len() as u64).unwrap();
+            sevenz_rust2::Archive::read(&mut src, &sevenz_rust2::Password::from(""))
+                .map(|a| a.blocks[0].coders.len())
+                .map_err(|e| e.to_string())
+        };
+        let line = |n: usize| (1..n).map(|i| (i, i - 1)).collect::<Vec<_>>();
+        // As long as the decoder ever took with BCJ2 in it, and no longer.
+        assert_eq!(read(&[(1, 1); 1], &[]), Ok(1));
+        assert_eq!(read(&[(1, 1); 32], &line(32)), Ok(32));
+        let e = read(&[(1, 1); 100], &line(100)).unwrap_err();
+        assert!(e.contains("too many coders"), "{e}");
+        let e = read(&[(120, 1), (120, 1)], &[(0, 1)]).unwrap_err();
+        assert!(e.contains("too many coder streams"), "{e}");
+        // 0 → 1 → 2 → 1 → …
+        let e = read(&[(1, 1); 4], &[(1, 0), (2, 1), (1, 2)]).unwrap_err();
+        assert!(e.contains("bound twice"), "{e}");
+        // All four inputs of one coder from the same output.
+        assert_eq!(read(&[(4, 1), (4, 1)], &[(0, 1)]), Ok(2));
+        let e = read(&[(4, 1), (4, 1), (1, 1)], &[(0, 1), (1, 1)]).unwrap_err();
+        assert!(e.contains("bound twice"), "{e}");
+    }
+
+    /// The decode dictionaries games are packed with stay allowed where they were: only Convert
+    /// has a limit, and reading the archive's list has none.
+    #[test]
+    fn a_large_7z_dictionary_is_no_reason_to_refuse_the_list() {
+        let mut file = crafted_7z(&[(1, 1)], &[]);
+        // The one coder becomes LZMA2 with a 1.5 GiB dictionary (property 37).
+        let at = 32
+            + file[32..]
+                .windows(4)
+                .position(|w| w == [0x11, 0x00, 1, 1])
+                .unwrap();
+        file.splice(at..at + 4, [0x21, 0x21, 1, 37]);
+        let crc = crc32fast::hash(&file[32..]);
+        file[28..32].copy_from_slice(&crc.to_le_bytes());
+        let crc = crc32fast::hash(&file[12..32]);
+        file[8..12].copy_from_slice(&crc.to_le_bytes());
+        let mut src = std::io::Cursor::new(&file);
+        guard_7z_header(&mut src, file.len() as u64).unwrap();
+        let a = sevenz_rust2::Archive::read(&mut src, &sevenz_rust2::Password::from("")).unwrap();
+        let c = &a.blocks[0].coders[0];
+        let asks = dictionary(c.encoder_method_id(), c.properties());
+        assert_eq!(asks, Some(3 << 29));
+    }
 }
