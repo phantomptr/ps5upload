@@ -18,7 +18,8 @@ use axum::body::Bytes;
 
 /// The windows a player can choose.
 pub const WINDOWS_S: [u64; 3] = [15, 30, 60];
-/// Whatever the window, never more than this is held (a 60 s window at a high bitrate fits).
+/// Whatever the window, never more than this is held (a 60 s window fits up to
+/// 34 Mbit/s; at 100 it is the last 20 s or so).
 pub const MAX_BYTES: usize = 256 * 1024 * 1024;
 /// While replay is on, a keyframe is asked for at least this often, so a clip starts at most
 /// this long before the window.

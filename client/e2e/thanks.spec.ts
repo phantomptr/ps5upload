@@ -5,8 +5,8 @@ const supporters = JSON.parse(
   readFileSync(new URL("../src/data/supporters.json", import.meta.url), "utf8"),
 ) as { names: string[]; anonymous: number };
 
-// Thanks & Support: every supporter, most first, the anonymous ones counted, never an amount.
-test("Thanks & Support lists supporters most first, without amounts", async ({ page }) => {
+// Thanks & Support: every supporter, A to Z, the anonymous ones counted, never an amount.
+test("Thanks & Support lists supporters A to Z, without amounts", async ({ page }) => {
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => route.fulfill({ contentType: "application/json", body: "{}" }),
@@ -14,7 +14,7 @@ test("Thanks & Support lists supporters most first, without amounts", async ({ p
   await page.goto("/thanks", { waitUntil: "domcontentloaded" });
   const thanks = page.getByTestId("thanks");
   await expect(thanks).toBeVisible({ timeout: 30_000 });
-  // Everyone, most first.
+  // Everyone, in the list's order.
   await expect(page.getByTestId("thanks-names").locator("li")).toHaveText(supporters.names);
   await expect(page.getByTestId("thanks-anonymous")).toContainText(String(supporters.anonymous));
   // One star each, the anonymous too; the name under the pointer shows in the heart.

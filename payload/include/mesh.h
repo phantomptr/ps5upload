@@ -79,6 +79,10 @@ uint64_t mesh_wall_ms(void);
  * made (the module then keeps everything in memory). Calling it again replaces the state (tests). */
 int mesh_start(const char *dir, const mesh_hooks_t *hooks, const char *helper_version);
 
+/* on = 1: a device that connects or says hello is not written to the drive yet. 0: written now if any
+ * was. A person's own change (rename, block, settings) is always written at once (power_phase.c, #1454). */
+void mesh_hold_saves(int on);
+
 /* Handshake admission for a key that is not trusted yet: 1 trust it (added to the list), 0 the pairing
  * rules (approval is required: the device is listed as asking until someone allows or declines it;
  * once allowed, this answers 1), -1 refuse (blocked). */

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int failures;
@@ -102,6 +103,25 @@ int main(void) {
         }
         CHECK(longest == AVA1_ENDS_LINE - 1); /* the long one, cut (time stamp included) */
         CHECK(strstr(file, "xxxxxxxxxx\n") != NULL);
+    }
+
+    /* Held (the console goes to rest, #1454): in memory only; written once when let go, and not at all
+     * when nothing came. */
+    {
+        struct stat was, st;
+        CHECK(stat(path, &was) == 0);
+        ava1_ends_hold(1);
+        ava1_ends_hold(0);
+        CHECK(stat(path, &st) == 0 && st.st_ino == was.st_ino);
+        ava1_ends_hold(1);
+        ava1_ends_add("while held 1");
+        ava1_ends_add("while held 2");
+        slurp(path, file, sizeof file);
+        CHECK(strstr(file, "while held") == NULL && stat(path, &st) == 0 && st.st_ino == was.st_ino);
+        CHECK(ava1_ends_text(text, sizeof text) > 0 && strstr(text, "while held 2") != NULL);
+        ava1_ends_hold(0);
+        slurp(path, file, sizeof file);
+        CHECK(strstr(file, "while held 1") != NULL && strstr(file, "while held 1") < strstr(file, "while held 2"));
     }
 
     /* A file that cannot be written (its folder is gone) changes nothing in memory. */

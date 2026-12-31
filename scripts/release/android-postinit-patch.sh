@@ -4014,7 +4014,8 @@ object PadUsb {
   private const val SONY = 0x054c
   private const val DUALSENSE = 0x0ce6
   private const val DUALSENSE_EDGE = 0x0df2
-  /** The controller inside a PlayStation Portal: only when its own switch is on. */
+  /** The controller inside a PlayStation Portal, only when its own switch is on. People with one
+   *  read a plain DualSense's number from it (#1435), so that switch takes either. */
   private const val PORTAL = 0x0e45
 
   // What open() answers first (pad_usb_android.rs has the same).
@@ -4117,7 +4118,7 @@ object PadUsb {
       val manager = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return answer(NONE)
       try {
         val device = find(manager) {
-          (dualsense && (it == DUALSENSE || it == DUALSENSE_EDGE)) || (portal && it == PORTAL)
+          (dualsense && (it == DUALSENSE || it == DUALSENSE_EDGE)) || (portal && (it == PORTAL || it == DUALSENSE))
         }
         if (device == null) {
           askingFor = null

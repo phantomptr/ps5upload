@@ -115,7 +115,7 @@ test("on a TV: the console's card, Play with the remote, full screen, Back to Re
   await page.keyboard.press("Enter");
   const settings = page.getByTestId("tv-settings");
   await expect(settings).toBeVisible();
-  for (const id of ["rp-res", "rp-fps", "rp-bitrate", "rp-picture-enhance", "rp-audio-buffer", "rp-volume", "tv-settings-tailscale"])
+  for (const id of ["rp-res", "rp-fps", "rp-bitrate", "rp-look-sharpest", "rp-look-plain", "rp-audio-buffer", "rp-volume", "tv-settings-tailscale"])
     await expect(settings.getByTestId(id)).toBeVisible();
   await expect(settings.getByRole("switch", { name: "Controller vibration" })).toBeVisible();
   // The remote moves through them, never out of the dialog.

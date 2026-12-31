@@ -491,9 +491,8 @@ pub(crate) fn room_view(p: &Party, now: Instant) -> serde_json::Value {
         "public_ok": cfg.public_ok,
         "game": p.room.game,
         "listed": p.room.listed.json(),
-        "blocked": p.room.blocked.iter().map(Block::json)
-            .chain(jr::blocked_always_list().iter().map(Block::json))
-            .collect::<Vec<_>>(),
+        "blocked": jr::blocks_shown(&p.room.blocked, &jr::blocked_always_list())
+            .iter().map(Block::json).collect::<Vec<_>>(),
         "many_wrong_passwords": jr::many_wrong_passwords(),
         // Many wrong room codes (13.1.10): "Many wrong codes. Change it?" (New link).
         "many_wrong_codes": jr::many_wrong_codes(),
