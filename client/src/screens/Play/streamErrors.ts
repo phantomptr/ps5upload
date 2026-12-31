@@ -2,7 +2,9 @@
 // stream stopped while another screen shows.
 
 import { connectionBlockedText } from "../../lib/connectionBlocked";
+import { isWindows } from "../../lib/platform";
 import type { StreamError } from "../../lib/remotePlayStream";
+import { isTauriEnv } from "../../lib/tauriEnv";
 import type { useTr } from "../../state/lang";
 
 type Tr = ReturnType<typeof useTr>;
@@ -92,12 +94,21 @@ export function streamErrorMessage(tr: Tr, e: StreamError, userName?: string | n
         undefined,
         "The PS5 is in rest mode and did not wake. Check that it is plugged in and that Settings › System › Power Saving › Features Available in Rest Mode has Stay Connected to the Internet and Enable Turning On PS5 from Network on.",
       );
-    case "unreachable":
-      return tr(
+    case "unreachable": {
+      const text = tr(
         "rp_err_unreachable",
         undefined,
         "The PS5 does not answer on the network. Check that it is on, on the same network, and that Remote Play is enabled in its settings.",
       );
+      // Until its question is answered, Windows lets no answer of the PS5's search in, while
+      // everything else with the PS5 works. In a browser the engine may be on another computer.
+      if (!isTauriEnv() || !isWindows()) return text;
+      return `${text} ${tr(
+        "rp_err_unreachable_windows",
+        undefined,
+        "If Windows asks whether PS5Upload may use the network, choose Allow: its firewall can be the reason too.",
+      )}`;
+    }
     case "keys":
       return tr(
         "rp_err_keys2",

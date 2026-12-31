@@ -8510,6 +8510,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "web_update_how_docker": "Güncellemek için bunu compose dosyanızın bulunduğu klasörde çalıştırın (Watchtower bunu sizin için de yapabilir):",
 "web_update_how_app": "Bu sayfa başka bir bilgisayardaki PS5Upload'dan geliyor. Uygulamayı orada güncelleyin, bu sayfa da onunla güncellenir.",
 "rp_err_unreachable": "PS5 ağda yanıt vermiyor. Açık olduğunu, aynı ağda olduğunu ve ayarlarında Remote Play'in etkin olduğunu kontrol edin.",
+"rp_err_unreachable_windows": "Windows, PS5Upload'ın ağı kullanıp kullanamayacağını sorarsa izin verin: neden Windows güvenlik duvarı da olabilir.",
 "rp_err_video": "PS5 bu görüntü boyutunu reddetti. 720p deneyin.",
 "rp_err_start_720": "720p olarak başlat",
 "rp_err_no_session_id": "PS5 yayını kabul etti ama başlatmayı bitirmedi. PS5 bir şey soruyor olabilir, TV'ye bakın. Başka bir PS5 kullanıcısının başlattığı bir oyun da onu bekletebilir: kendi kullanıcınıza geçin ya da o oyunu kapatın, sonra Başlat'a basın.",

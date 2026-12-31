@@ -8505,6 +8505,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "web_update_how_docker": "Để cập nhật, chạy lệnh này trong thư mục chứa file compose (Watchtower cũng có thể làm việc này cho bạn):",
 "web_update_how_app": "Trang này đến từ PS5Upload trên một máy tính khác. Cập nhật ứng dụng ở đó, trang này sẽ cập nhật theo.",
 "rp_err_unreachable": "PS5 không phản hồi trên mạng. Hãy kiểm tra máy đang bật, cùng mạng và đã bật Remote Play trong cài đặt.",
+"rp_err_unreachable_windows": "Nếu Windows hỏi có cho PS5Upload dùng mạng không, hãy chọn Cho phép: tường lửa của Windows cũng có thể là nguyên nhân.",
 "rp_err_video": "PS5 từ chối kích thước hình đó. Hãy thử 720p.",
 "rp_err_start_720": "Bắt đầu ở 720p",
 "rp_err_no_session_id": "PS5 đã nhận luồng nhưng chưa khởi động xong. Hãy nhìn TV phòng khi PS5 đang hỏi gì đó. Một trò chơi do người dùng PS5 khác mở cũng có thể giữ nó lại: chuyển sang người dùng của bạn hoặc đóng trò chơi đó, rồi nhấn Bắt đầu.",

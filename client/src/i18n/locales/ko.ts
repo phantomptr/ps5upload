@@ -8519,6 +8519,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "web_update_how_docker": "업데이트하려면 compose 파일이 있는 폴더에서 이것을 실행하세요(Watchtower가 대신 해 줄 수도 있습니다):",
 "web_update_how_app": "이 페이지는 다른 컴퓨터의 PS5Upload에서 제공됩니다. 그곳에서 앱을 업데이트하면 이 페이지도 함께 업데이트됩니다.",
 "rp_err_unreachable": "PS5가 네트워크에서 응답하지 않습니다. 전원이 켜져 있는지, 같은 네트워크에 있는지, 설정에서 리모트 플레이가 켜져 있는지 확인하세요.",
+"rp_err_unreachable_windows": "Windows가 PS5Upload의 네트워크 사용을 허용할지 물으면 허용을 선택하세요. Windows 방화벽이 원인일 수도 있습니다.",
 "rp_err_video": "PS5가 그 화면 크기를 거부했습니다. 720p로 해 보세요.",
 "rp_err_start_720": "720p로 시작",
 "rp_err_no_session_id": "PS5가 스트림을 받아들였지만 시작을 끝내지 못했습니다. PS5가 무언가를 묻고 있는지 TV를 확인하세요. 다른 PS5 사용자가 시작한 게임 때문에 멈출 수도 있습니다. 내 사용자로 전환하거나 그 게임을 닫은 뒤 시작을 누르세요.",

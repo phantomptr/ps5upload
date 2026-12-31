@@ -8457,6 +8457,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "web_update_how_docker": "Para actualizar, ejecuta esto en la carpeta de tu archivo compose (Watchtower también puede hacerlo por ti):",
 "web_update_how_app": "Esta página viene de PS5Upload en otro ordenador. Actualiza la app allí y esta página se actualizará con ella.",
 "rp_err_unreachable": "La PS5 no responde en la red. Comprueba que está encendida, en la misma red y que Remote Play está activado en sus ajustes.",
+"rp_err_unreachable_windows": "Si Windows pregunta si PS5Upload puede usar la red, elige Permitir: su firewall también puede ser la causa.",
 "rp_err_video": "La PS5 rechazó ese tamaño de imagen. Prueba 720p.",
 "rp_err_start_720": "Iniciar a 720p",
 "rp_err_no_session_id": "La PS5 aceptó la transmisión pero no terminó de iniciarla. Mira la TV por si la PS5 está preguntando algo. Un juego iniciado por otro usuario de la PS5 también puede retenerla: cambia a tu usuario o cierra ese juego y pulsa Iniciar.",
