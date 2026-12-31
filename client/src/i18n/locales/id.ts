@@ -8512,6 +8512,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "web_update_how_docker": "Untuk memperbarui, jalankan ini di folder file compose Anda (Watchtower juga bisa melakukannya untuk Anda):",
 "web_update_how_app": "Halaman ini berasal dari PS5Upload di komputer lain. Perbarui aplikasinya di sana, dan halaman ini ikut diperbarui.",
 "rp_err_unreachable": "PS5 tidak merespons di jaringan. Periksa apakah menyala, di jaringan yang sama, dan Remote Play aktif di pengaturannya.",
+"rp_err_unreachable_windows": "Jika Windows bertanya apakah PS5Upload boleh memakai jaringan, pilih Izinkan: firewall Windows juga bisa jadi penyebabnya.",
 "rp_err_video": "PS5 menolak ukuran gambar itu. Coba 720p.",
 "rp_err_start_720": "Mulai di 720p",
 "rp_err_no_session_id": "PS5 menerima stream tetapi tidak selesai memulainya. Lihat TV, mungkin PS5 sedang menanyakan sesuatu. Game yang dimulai pengguna PS5 lain juga bisa menahannya: beralih ke pengguna Anda atau tutup game itu, lalu tekan Mulai.",

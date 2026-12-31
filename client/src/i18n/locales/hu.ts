@@ -8795,6 +8795,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "web_update_how_docker": "A frissítéshez futtasd ezt a compose-fájlod mappájában (a Watchtower is megteheti helyetted):",
 "web_update_how_app": "Ez az oldal egy másik gépen futó PS5Uploadtól jön. Ott frissítsd az alkalmazást, és ez az oldal vele együtt frissül.",
 "rp_err_unreachable": "A PS5 nem válaszol a hálózaton. Ellenőrizd, hogy be van-e kapcsolva, ugyanazon a hálózaton van-e, és hogy a Remote Play be van-e kapcsolva a beállításaiban.",
+"rp_err_unreachable_windows": "Ha a Windows megkérdezi, hogy a PS5Upload használhatja-e a hálózatot, engedélyezd: a Windows tűzfala is lehet az ok.",
 "rp_err_video": "A PS5 elutasította ezt a képméretet. Próbáld 720p-vel.",
 "rp_err_start_720": "Indítás 720p-ben",
 "rp_err_no_session_id": "A PS5 elfogadta a streamet, de nem fejezte be az indítását. Nézz a tévére, hátha a PS5 kérdez valamit. Egy másik PS5-felhasználó által indított játék is feltarthatja: válts a saját felhasználódra, vagy zárd be azt a játékot, majd nyomd meg az Indítást.",

@@ -8463,6 +8463,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "web_update_how_docker": "要更新，请在 compose 文件所在的文件夹中运行（也可以让 Watchtower 自动完成）：",
 "web_update_how_app": "此页面来自另一台电脑上的 PS5Upload。在那台电脑上更新应用，此页面也会随之更新。",
 "rp_err_unreachable": "PS5 在网络上没有响应。请确认它已开机、在同一网络中，并已在设置中启用远程游玩。",
+"rp_err_unreachable_windows": "如果 Windows 询问是否允许 PS5Upload 使用网络，请选择允许：Windows 防火墙也可能是原因。",
 "rp_err_video": "PS5 拒绝了该画面尺寸。请试试 720p。",
 "rp_err_start_720": "以 720p 启动",
 "rp_err_no_session_id": "PS5 接受了串流，但没有完成启动。请看看电视，PS5 可能在询问什么。另一位 PS5 用户启动的游戏也可能卡住它：切换到你的用户或关闭那个游戏，然后按开始。",
