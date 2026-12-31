@@ -5,6 +5,7 @@
  */
 // First: stand-ins for what an older WebKit lacks (lib/polyfills), before any other module runs.
 import "./lib/polyfills";
+import { importWithReload, plainDeps } from "./lib/importWithReload";
 import { installNativePad } from "./lib/nativePad";
 import { isTauriEnv } from "./lib/tauriEnv";
 import { preloadSharedPrefs } from "./lib/sharedPrefs";
@@ -15,4 +16,5 @@ installNativePad();
 if (isTauriEnv()) void import("./lib/nativePadDesktop").then((m) => m.startNativePads());
 
 const ready = isTauriEnv() ? Promise.resolve() : preloadSharedPrefs();
-void ready.then(() => import("./appMain"));
+// A network that changes at this moment (Wi-Fi to mobile data) takes the file away: once more, by itself.
+void ready.then(() => importWithReload(() => import("./appMain"), plainDeps));
