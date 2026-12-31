@@ -2631,10 +2631,11 @@ async fn close(socket: &mut WebSocket, reason: &'static str) {
 /// The lowest and highest video bitrate a page may ask the console for, kbit/s. The console
 /// gets it as the launch spec's `network.bwKbpsSent`, a plain JSON number with no documented
 /// limit; its encoder then aims at it, or lower (the stream report's `target_bitrate`). Below
-/// 2 Mbps a 720p picture falls apart; above 50 Mbps is untried, and a home network that carries
-/// it is rare, so a value outside is pulled in (and logged) rather than sent on.
+/// 2 Mbps a 720p picture falls apart. A PS5 Pro (13.60) took 30 and 50 Mbps; up to 100 is untried on
+/// one and only ever the user's own choice (the page goes back to Auto when the PS5 does not start or
+/// soon stops). A value outside is pulled in (and logged) rather than sent on.
 const MIN_BITRATE_KBPS: u32 = 2_000;
-const MAX_BITRATE_KBPS: u32 = 50_000;
+const MAX_BITRATE_KBPS: u32 = 100_000;
 
 /// Auto: what a session is asked for when the page names no bitrate.
 fn auto_bitrate_kbps(height: u32) -> u32 {
@@ -3495,12 +3496,14 @@ mod slot_held_tests {
         assert_eq!(auto_bitrate_kbps(1080), 15_000);
         assert_eq!(auto_bitrate_kbps(720), 10_000);
         // The Settings choices pass as they are.
-        for b in [3_000, 15_000, 20_000, 30_000, 40_000, 50_000] {
+        for b in [
+            3_000, 15_000, 20_000, 30_000, 40_000, 50_000, 75_000, 100_000,
+        ] {
             assert_eq!(clamp_bitrate_kbps(b), b);
         }
         assert_eq!(clamp_bitrate_kbps(0), MIN_BITRATE_KBPS);
         assert_eq!(clamp_bitrate_kbps(500), MIN_BITRATE_KBPS);
-        assert_eq!(clamp_bitrate_kbps(80_000), MAX_BITRATE_KBPS);
+        assert_eq!(clamp_bitrate_kbps(250_000), MAX_BITRATE_KBPS);
         assert_eq!(clamp_bitrate_kbps(u32::MAX), MAX_BITRATE_KBPS);
     }
 

@@ -13,6 +13,14 @@ What's new in ps5upload, written for humans.
 - **The PlayStation Portal's own controls can be used the same way (For #1435).** Turn on **Play › Settings › Controls › The Portal's own controls**. The app looked for the wrong controller there. Two people with a Portal sent the details; we have no Portal, so this is not tried by us.
 - **A new page to thank everyone who supports PS5Upload:** one star for each of you, together a heart. In **Thanks & Support** and on the website.
 
+### Play
+
+- **A sharper picture, up to 4K.** **Play › Settings › Picture** starts with two choices now. **Sharpest** brings the picture up to your screen's own size with a small neural network on your graphics card; **As it comes** leaves it alone. PS5Upload times your graphics card first, takes the best way it has time for, and drops a late picture instead of showing it late. New installs on a computer start with Sharpest where the card is quick enough; what you had set stays, under **Set it up yourself**. Tried on one Linux PC with recorded game pictures, not yet with a real PS5, on Windows, on a Mac or on a phone.
+- **Bitrate up to 100 Mbps.** **75** and **100 Mbps** are new under **Play › Settings › Picture › Bitrate**. More data makes fast games clearer, best with a network cable; go back to **Auto** if it stutters. If the PS5 doesn't start at the rate you pick, or soon stops, the stream starts again at Auto by itself. A PS5 Pro accepted 30 and 50; 75 and 100 are not tried on a real PS5 yet. Stats now show what arrives beside what the PS5 aims for. Auto stays at 15.
+- **Compare what the picture tools do.** Turn on **Compare** in **Play › Settings › Picture**: left of the line is what the PS5 sent, right of it is your picture. Move the line where you like.
+- **Smooth dark backgrounds.** A new switch in the picture tools takes the visible steps out of a night sky or fog. Text and film grain stay; very faint texture can go with it, so it is off until you turn it on.
+- **The picture can follow a 120 Hz screen in the Mac and Linux apps.** They drew at most 60 times a second, also on a faster screen, so each picture waited longer than it had to. Not tried on a Mac or on a faster Linux screen yet.
+
 ### Saves
 
 - **"Back up now" asks first when that game is running (For #1448).** The game may be saving at that moment. Let PS5Upload back up the save when the game is closed, or copy it right away. When you back up every save, the other games go now, the running game's save follows after it is closed, and the result says so. In Minion you can close the game first or back up anyway. Automatic backups already left a running game alone. Not tried on a real PS5.

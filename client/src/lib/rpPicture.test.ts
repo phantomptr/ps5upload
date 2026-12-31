@@ -4,7 +4,10 @@ import {
   DEFAULT_PICTURE,
   PicturePass,
   cropRect,
+  eased,
+  firstPicture,
   isPlaneFormat,
+  lookOf,
   needsPass,
   PADDED_STRIDE_ALIGN,
   paddingChangesStride,
@@ -16,6 +19,8 @@ import {
   sharpens,
   upscaleSize,
   upscales,
+  withLook,
+  workOf,
   yuvToRgb,
 } from "./rpPicture";
 
@@ -35,6 +40,14 @@ describe("picture tools", () => {
     expect(needsPass({ ...DEFAULT_PICTURE, sharpen: 10 })).toBe(false);
     expect(needsPass({ ...DEFAULT_PICTURE, enhance: "sharpen" })).toBe(true);
     expect(needsPass({ ...DEFAULT_PICTURE, crop219: true })).toBe(true);
+  });
+
+  it("smooths dark backgrounds only when asked, and not with sharp pixels", () => {
+    expect(DEFAULT_PICTURE.deband).toBe(false);
+    expect(readPicture({ enhance: "fsr", sharpen: 20 }).deband).toBe(false);
+    expect(readPicture({ deband: true }).deband).toBe(true);
+    expect(needsPass({ ...DEFAULT_PICTURE, deband: true })).toBe(true);
+    expect(needsPass({ ...DEFAULT_PICTURE, deband: true, pixelated: true })).toBe(false);
   });
 
   it("reads a stored setting safely", () => {
@@ -93,6 +106,52 @@ describe("upscaling", () => {
     expect(readPicture({ upscale: false, sharpen: 30 })).toMatchObject({ enhance: "sharpen", sharpen: 30 });
     expect(readPicture({ upscale: "yes", sharpen: 0 }).enhance).toBe("off");
     expect("upscale" in readPicture({ upscale: true })).toBe(false);
+  });
+
+  it("Smart upscales too, and gives way to FSR 1 and then to the picture as it is", () => {
+    const smart = { ...DEFAULT_PICTURE, enhance: "smart" as const, sharpen: 20, deband: true, contrast: 5, crop219: true };
+    expect(readPicture(smart)).toEqual(smart);
+    expect(upscales(smart)).toBe(true);
+    expect(workOf(smart)).toBe(3);
+    expect(workOf({ ...smart, enhance: "fsr" })).toBe(1);
+    expect(workOf({ ...smart, pixelated: true })).toBe(0);
+    expect(eased(smart, 3)).toEqual(smart);
+    expect(eased(smart, 2)).toEqual(smart); // with the smaller network
+    expect(eased(smart, 1)).toEqual({ ...smart, enhance: "fsr" });
+    // The colours and the crop are not what makes it slow.
+    expect(eased(smart, 0)).toEqual({ ...smart, enhance: "off" });
+    expect(eased({ ...smart, enhance: "sharpen" }, 0).enhance).toBe("sharpen");
+  });
+
+  it("the two choices: as sharp as the device can, keeping the person's own colours, or as it comes", () => {
+    const own = { ...DEFAULT_PICTURE, enhance: "sharpen" as const, sharpen: 70, contrast: 12, crop219: true, pixelated: true };
+    expect(lookOf(own)).toBeNull();
+    const sharp = withLook(own, "sharpest");
+    expect(sharp).toEqual({ ...own, enhance: "smart", sharpen: 0, pixelated: false });
+    expect(lookOf(sharp)).toBe("sharpest");
+    expect(lookOf({ ...sharp, sharpen: 33 })).toBeNull();
+    expect(withLook(sharp, "plain")).toEqual(DEFAULT_PICTURE);
+    expect(lookOf(DEFAULT_PICTURE)).toBe("plain");
+  });
+
+  it("a new install upscales by itself on a computer only, and that is not taken for a choice", () => {
+    expect(firstPicture(true)).toEqual(DEFAULT_PICTURE);
+    expect(firstPicture(false)).toEqual({ ...DEFAULT_PICTURE, enhance: "smart", auto: true });
+    expect(readPicture(JSON.parse(JSON.stringify(firstPicture(false)))).auto).toBe(true);
+    // Debanding takes faint texture too: never by itself.
+    expect(firstPicture(false).deband).toBe(false);
+    expect(withLook(firstPicture(false), "sharpest").auto).toBe(false);
+  });
+
+  it("what people had saved keeps meaning what it meant", () => {
+    // As 14.0.21 saved them: none of the new tools comes on by itself.
+    for (const was of [
+      { enhance: "off", sharpen: 0, brightness: 0, contrast: 0, saturation: 0, crop219: false, pixelated: false },
+      { enhance: "fsr", sharpen: 45, brightness: 5, contrast: 0, saturation: -10, crop219: true, pixelated: false },
+      { enhance: "sharpen", sharpen: 60, brightness: 0, contrast: 0, saturation: 0, crop219: false, pixelated: true },
+    ]) {
+      expect(readPicture(was)).toEqual({ ...was, deband: false, auto: false });
+    }
   });
 
   it("sets RCAS from mild (0) to strongest (100)", () => {

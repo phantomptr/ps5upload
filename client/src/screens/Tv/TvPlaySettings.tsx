@@ -6,7 +6,7 @@ import { Button, Modal } from "../../components";
 import { useTr } from "../../state/lang";
 import { selfTailnet, type ConsoleOnTailnet } from "../../state/useTailnet";
 import type { AppTailnetStatus } from "../../api/tailnet";
-import { BitrateSetting, EnhanceSetting, ResFpsSetting, RumbleSetting, SoundSetting } from "../Play/Settings";
+import { BitrateSetting, LookSetting, ResFpsSetting, RumbleSetting, SoundSetting } from "../Play/Settings";
 import { SettingsDrawer } from "../Play/SettingsDrawer";
 
 /**
@@ -53,7 +53,7 @@ export function TvPlaySettings({
         <div className="space-y-6" data-testid="tv-settings">
           <ResFpsSetting running={running} />
           <BitrateSetting />
-          <EnhanceSetting />
+          <LookSetting />
           <SoundSetting />
           <RumbleSetting />
           <section className="space-y-2" data-testid="tv-settings-away">

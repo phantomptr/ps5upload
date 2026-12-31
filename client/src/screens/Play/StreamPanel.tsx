@@ -186,6 +186,7 @@ import { hostOf } from "../../lib/addr";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { closePip, openPip, pipPadsInBackground, pipSupport } from "./pip";
 import { PictureOffPlaceholder } from "./PictureHere";
+import { CompareBar } from "./CompareBar";
 import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
 import { sameUserEndMessage, streamErrorFor, streamErrorMessage } from "./streamErrors";
@@ -240,7 +241,8 @@ export function streamErrorHelp(tr: Tr, e: StreamError, linux = isLinuxDesktop()
 export function statsLineValues(stats: StreamStats) {
   return {
     fps: stats.fps,
-    mbps: stats.mbps.toFixed(1),
+    // What arrives, beside what the PS5's encoder aims for at most: a still picture needs far less.
+    mbps: stats.ps5Mbps ? `${stats.mbps.toFixed(1)} / ${stats.ps5Mbps.toFixed(1)}` : stats.mbps.toFixed(1),
     ms: stats.decodeMs === null ? "?" : stats.decodeMs.toFixed(1),
     codec: stats.codec.startsWith("hev") || stats.codec.startsWith("hvc") ? (stats.hdr ? "HEVC HDR" : "HEVC") : "H.264",
     loss: stats.lossPct.toFixed(2),
@@ -282,6 +284,10 @@ function StatsLine({
       )}
       {" · "}
       {tr("rp_stats_audio", { ms: v.audio }, `sound ${v.audio} ms`)}
+      {/* Upscaled: the size it is drawn at, and what that takes the graphics card. */}
+      {(stats.upscale?.how === "smart" || stats.upscale?.how === "fsr") && (
+        <span data-testid="rp-stats-upscale">{` · ${stats.upscale.w}×${stats.upscale.h}${stats.upscale.ms === null ? "" : ` +${stats.upscale.ms.toFixed(1)} ms`}`}</span>
+      )}
       {/* The sound ran dry (each one a short fade out and in): shown once it happened. */}
       {stats.underruns > 0 && (
         <>
@@ -1550,6 +1556,7 @@ export function StreamPanel({
               </Button>
             </div>
           )}
+          {playing && pictureHere && !pip && <CompareBar />}
           {homeTip && !settingsOpen && !pip && (
             <div
               className="absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-2xl bg-black/80 px-3 py-2 text-xs text-white/90"

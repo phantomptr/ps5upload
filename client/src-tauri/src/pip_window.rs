@@ -192,6 +192,8 @@ fn open_popup<R: Runtime>(
     .build();
     match built {
         Ok(window) => {
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            crate::screen_rate::lift(&window, |_| {});
             if let Some(p) = saved {
                 crate::pip_place::show_at(&window, &p);
             }
