@@ -36,6 +36,7 @@ What's new in ps5upload, written for humans.
 - **The helper no longer writes to the PS5's drive by itself while the console goes to rest or wakes (For #1454).** One person measured that the PS5 sometimes did not wake with the helper loaded. We haven't proven that these writes were the cause. Not tried on a real PS5.
 - **Minion's Cheats page fits a phone (#1451).** One cheat a row with its whole name, and the buttons under the game's name instead of over it. The running game on Minion's Home had the same trouble and is fixed too. In the app's Cheats, long button texts no longer run past a small screen's edge.
 - **Adaptive triggers keep their resistance in more games (For #1435).** The PS5 sent some effects in a form the controller doesn't use, for example while driving in GTA VI. This is for the computer too. Found and tried by a user on a Portal.
+- **Long answers from the engine no longer get cut off now and then.** It happened when a page or script sent data to a call that takes none.
 - **Play Rooms: somebody you block on this computer is listed once,** not twice.
 - **The names on the Thanks page are in alphabetical order.**
 - **A VPN or firewall on your computer that blocks the PS5 is now named as the cause (#1450).** Sending the helper told you to start a loader on the PS5 instead. Transfers, installs, the connection check and Remote Play say it too.
