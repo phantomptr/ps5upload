@@ -150,13 +150,15 @@ export async function appIdle(): Promise<boolean> {
   if (isLive(useGoLiveStore.getState().status?.live)) return false;
   if (Object.values(useTransferStore.getState().phasesByHost).some((p) => p.kind === "starting" || p.kind === "running"))
     return false;
-  // A save backup the schedule started: a hidden window may not have looked for one.
-  const [{ engineIsOnThisDevice }, { lookAtSaveBackups }] = await Promise.all([
+  // A save backup the schedule started, or a dump another device did: a hidden window may not have
+  // looked for one.
+  const [{ engineIsOnThisDevice }, { lookAtSaveBackups }, { lookAtDumps }] = await Promise.all([
     import("./engine"),
     import("./saveBackupRuns"),
+    import("./appDump"),
   ]);
   if (!engineIsOnThisDevice()) return true;
-  await lookAtSaveBackups();
+  await Promise.all([lookAtSaveBackups(), lookAtDumps()]);
   return !busyTasks(useTaskStore.getState().tasks);
 }
 

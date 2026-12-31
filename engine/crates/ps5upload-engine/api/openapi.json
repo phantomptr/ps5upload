@@ -4896,6 +4896,10 @@
           "fself": {
             "type": "boolean"
           },
+          "name": {
+            "description": "The game's name, for the pages that show this dump (app_dump_runs).",
+            "type": "string"
+          },
           "op_id": {
             "minimum": 0,
             "type": "integer"
@@ -4916,6 +4920,121 @@
           "dest"
         ],
         "type": "object"
+      },
+      "DumpRun": {
+        "properties": {
+          "addr": {
+            "type": "string"
+          },
+          "decrypt": {
+            "type": "boolean"
+          },
+          "dest": {
+            "type": "string"
+          },
+          "dlc": {
+            "type": "boolean"
+          },
+          "ended_at": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fself": {
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The game's name as the page that started it knew it; empty when it did not say.",
+            "type": "string"
+          },
+          "op_id": {
+            "description": "The request's own id: progress and Stop go by it (`op-status`, `op-cancel`).",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppDumpResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "description": "Unix milliseconds, by this engine's clock.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DumpState"
+          },
+          "title_id": {
+            "type": "string"
+          },
+          "to_computer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "op_id",
+          "addr",
+          "title_id",
+          "name",
+          "dest",
+          "decrypt",
+          "fself",
+          "dlc",
+          "to_computer",
+          "state",
+          "started_at",
+          "ended_at",
+          "result",
+          "error"
+        ],
+        "type": "object"
+      },
+      "DumpRuns": {
+        "properties": {
+          "dumps": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/DumpRun"
+            },
+            "type": "array"
+          },
+          "now": {
+            "description": "This engine's clock, Unix milliseconds.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "now",
+          "dumps"
+        ],
+        "type": "object"
+      },
+      "DumpState": {
+        "enum": [
+          "running",
+          "done",
+          "failed",
+          "cancelled"
+        ],
+        "type": "string"
       },
       "ElfldrSwap": {
         "properties": {
@@ -48670,6 +48789,39 @@
             "name": "addr",
             "required": true
           },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/dumps": {
+      "get": {
+        "description": "GET /api/ps5/dumps: the running dumps and the last finished ones. Asks no console.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DumpRuns"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The dumps that run, and how the last ones ended",
+        "tags": [
+          "games"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
           "response_schema": "struct"
         }
       }

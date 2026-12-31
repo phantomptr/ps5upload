@@ -88,6 +88,7 @@ import { anyAwakeWork, awakeConsoles } from "../lib/awakeWork";
 import { readConsoleTasks } from "../state/consoleTasks";
 import { startSaveBackupWatch } from "../state/saveBackupRuns";
 import { startArchiveLinksWatch } from "../state/archiveLinks";
+import { startDumpWatch } from "../state/appDump";
 import { readConsoleSync } from "../state/consoleSync";
 import { useTaskStore } from "../state/tasks";
 import { transferScreenBusy } from "../lib/ps5Transfers";
@@ -1891,6 +1892,8 @@ export default function AppShell() {
     const stopSaveBackupWatch = startSaveBackupWatch();
     // The lists of download links the engine works through, in the same place (#1430, #1432).
     const stopArchiveLinksWatch = startArchiveLinksWatch();
+    // The dumps the engine runs, also after the page that started one was closed (#1456).
+    const stopDumpWatch = startDumpWatch();
     // A notice when the engine finds or applies payload updates (lib/payloadUpdateNotices).
     const stopPayloadUpdateNotices = startPayloadUpdateNotices();
     // Subscribe-once: cross-store accumulator that credits running
@@ -1918,6 +1921,7 @@ export default function AppShell() {
       stopSaveBackupSync();
       stopSaveBackupWatch();
       stopArchiveLinksWatch();
+      stopDumpWatch();
       stopPayloadUpdateNotices();
     };
   }, []);

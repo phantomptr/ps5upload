@@ -26,6 +26,7 @@ mod ampr_trace;
 mod api_errors;
 mod api_types;
 mod app_dump_api;
+mod app_dump_runs;
 mod app_icon;
 #[cfg(test)]
 mod archive_build_tests;
@@ -15650,6 +15651,7 @@ fn build_app_and_mcp(
         .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/fs/get", get(console_file_get::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
+        .route("/api/ps5/dumps", get(app_dump_runs::list))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))
         .route("/api/ps5/fs/op-status", get(ps5_fs_op_status))
         .route("/api/ps5/fs/op-cancel", post(ps5_fs_op_cancel))

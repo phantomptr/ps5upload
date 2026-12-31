@@ -4,6 +4,12 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+### Games
+
+- **A dump stays in view after you close the browser (#1456).** The dump always went on, but the page called it "Interrupted" or didn't show it at all. Now the same entry carries on when you open the page again, another browser or device shows the running dump too, and you see how it ended if that happened while the page was closed. A connection that breaks during a long dump, on a phone or behind a proxy, no longer makes it look failed.
+
 ## 14.0.22
 
 ### Play

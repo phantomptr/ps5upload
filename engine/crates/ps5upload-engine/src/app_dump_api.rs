@@ -18,6 +18,8 @@
 //! computer, lays the light dump over it, and removes the staging folder. The result is the
 //! same folder a dump on a drive makes (payload/tests/app_dump_selftest.c checks the overlay).
 //! PS5 titles only (`dump_lite_ps5_only`). Progress and Stop go through the same op id.
+//!
+//! What runs, and how it ended, is also in `GET /api/ps5/dumps` (app_dump_runs).
 
 use std::time::{Duration, Instant};
 
@@ -40,19 +42,22 @@ const DUMP_DEADLINE: Duration = Duration::from_secs(12 * 60 * 60);
 pub struct DumpReq {
     #[serde(alias = "console", alias = "host")]
     addr: Option<String>,
-    title_id: String,
-    dest: String,
+    pub(crate) title_id: String,
+    pub(crate) dest: String,
+    /// The game's name, for the pages that show this dump (app_dump_runs).
     #[serde(default)]
-    decrypt: bool,
+    pub(crate) name: String,
     #[serde(default)]
-    fself: bool,
+    pub(crate) decrypt: bool,
+    #[serde(default)]
+    pub(crate) fself: bool,
     #[serde(default = "yes")]
-    dlc: bool,
+    pub(crate) dlc: bool,
     #[serde(default)]
-    op_id: u64,
+    pub(crate) op_id: u64,
     /// #1263: a folder on this computer instead of `dest` on the console.
     #[serde(default)]
-    to_computer: Option<String>,
+    pub(crate) to_computer: Option<String>,
 }
 
 fn yes() -> bool {
@@ -260,6 +265,7 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
         return json_err(StatusCode::BAD_REQUEST, "dump_bad_dest").into_response();
     }
     crate::folder_sizes::changed(&addr, &[&req.dest]);
+    let kept = crate::app_dump_runs::begin(&addr, &req);
     let mut x = ps5upload_core::fs_ops::AppDumpRequest {
         title_id: req.title_id.clone(),
         dest: req.dest,
@@ -285,10 +291,13 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
         let wanted = x.decrypt;
         x.decrypt = decrypt_allowed(&addr, wanted);
         x.fself &= x.decrypt;
-        ensure_running(&addr, &x.title_id)?;
+        // Kept in here: nobody may be waiting for the answer any more (#1456).
+        if let Err(e) = ensure_running(&addr, &x.title_id) {
+            return kept.end(Err(e));
+        }
         // It was mounted a moment ago: a refusal now means the game closed (some apps exit
         // on their own) rather than that it never started.
-        ps5upload_core::fs_ops::app_dump(&addr, &x, op_id, DUMP_DEADLINE)
+        let outcome = ps5upload_core::fs_ops::app_dump(&addr, &x, op_id, DUMP_DEADLINE)
             .map_err(|e| {
                 if format!("{e:#}").contains("dump_not_running") {
                     anyhow::anyhow!(
@@ -301,7 +310,8 @@ pub async fn dump(Json(mut req): Json<DumpReq>) -> Response {
             .map(|mut done| {
                 note_decrypt_left_out(&mut done, wanted, x.decrypt);
                 done
-            })
+            });
+        kept.end(outcome)
     })
     .await
     .map_err(anyhow::Error::from)
@@ -399,6 +409,7 @@ mod to_computer {
             req.dlc
         );
         let started = Instant::now();
+        let kept = crate::app_dump_runs::begin(&addr, &req);
         let r = tokio::task::spawn_blocking(move || {
             let _busy = busy;
             // One at a time per console: they share the stage folder there, which each removes.
@@ -406,9 +417,11 @@ mod to_computer {
             let _stage = match stage.try_lock() {
                 Ok(g) => g,
                 Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-                Err(std::sync::TryLockError::WouldBlock) => anyhow::bail!("dump_busy"),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return kept.end(Err(anyhow::anyhow!("dump_busy")))
+                }
             };
-            run(&addr, &req, &local)
+            kept.end(run(&addr, &req, &local))
         })
         .await
         .map_err(anyhow::Error::from)

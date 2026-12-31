@@ -6,7 +6,7 @@
 // the finally. The first call settles the task, so the finally cannot undo a failure and an early
 // return cannot leave a task running.
 
-import { useTaskStore, type TaskKind, type TaskProgress } from "./tasks";
+import { useTaskStore, type TaskKind, type TaskPayload, type TaskProgress } from "./tasks";
 
 export type TaskReport = (patch: { stage?: string; progress?: TaskProgress }) => void;
 
@@ -16,6 +16,12 @@ export interface TaskInit {
   label: string;
   consoleId?: string;
   detail?: string;
+  payload?: TaskPayload;
+  /** It has been running this long already (found, not started here). */
+  startedAgoMs?: number;
+  /** A task that is this very work, marked interrupted when the page opened: it runs again
+   *  instead of a new one beside it (#954). */
+  reopen?: string;
 }
 
 export interface TaskHandle {
@@ -26,8 +32,10 @@ export interface TaskHandle {
   fail: (error: unknown) => void;
 }
 
-export function beginTask(init: TaskInit): TaskHandle {
-  const id = useTaskStore.getState().registerTask({ ...init, consoleId: init.consoleId ?? "" });
+export function beginTask({ reopen, ...init }: TaskInit): TaskHandle {
+  const store = useTaskStore.getState();
+  const id =
+    reopen && store.reopenTask(reopen) ? reopen : store.registerTask({ ...init, consoleId: init.consoleId ?? "" });
   let settled = false;
   return {
     id,
