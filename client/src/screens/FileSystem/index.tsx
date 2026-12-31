@@ -227,7 +227,6 @@ import {
 import { pollFsDownload } from "../../state/fsDownloadPoll";
 import { useElapsed } from "../../lib/useElapsed";
 import {
-  cancelFsUpload,
   fsUploadForHost,
   runFsUpload,
   clearFsUploadUnreadable,
@@ -236,7 +235,7 @@ import {
   useFsUploadStore,
   type FsUploadActive,
 } from "../../state/fsUpload";
-import { enqueueFsUpload, fsUploadReservations, pauseFsUpload, pauseFsUploadQueue, resumeFsUploadItem, resumeFsUploadQueue, removeFsUploadQueued, sendFsUploadNow, useFsUploadQueue } from "../../state/fsUploadQueue";
+import { enqueueFsUpload, fsUploadReservations, pauseFsUpload, resumeFsUploadItem, resumeFsUploadQueue, removeFsUploadQueued, sendFsUploadNow, stopFsUpload, useFsUploadQueue } from "../../state/fsUploadQueue";
 import { nameKey, type FsExistingEntry } from "../../state/fsUploadPlan";
 import { fsUploadDeps } from "../../state/fsUploadRuntime";
 import { refreshVolumes, refreshVolumesAfterChange, useConsoleVolumes } from "../../state/volumes";
@@ -1774,7 +1773,7 @@ export default function FileSystemScreen() {
 
   /** Stops an "Add files" upload: the engine ends the transfer job, and the batch stops
    *  before the next file. What already landed stays; the half-written file does not. */
-  const cancelUpload = () => { pauseFsUploadQueue(host); return cancelFsUpload(host, fsUploadDeps); };
+  const cancelUpload = () => stopFsUpload(host, fsUploadDeps);
 
   /** Toolbar: pick one or more local files and copy them into this folder. */
   const addFilesHere = async () => {
