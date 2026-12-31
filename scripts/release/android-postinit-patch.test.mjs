@@ -191,6 +191,93 @@ test("a real mouse goes to the page while it is the PS5's touchpad (#1200)", () 
   }
 });
 
+// #1435: nobody on the project has every Android device, so a bug report asks the app itself.
+test("a bug report can ask the app what controllers the device has, and the app tells nothing that names it (#1435)", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    patch(root);
+    const kt = readFileSync(activity, "utf8");
+    // One bridge, with the three calls the page makes (client/src/lib/androidControllers.ts).
+    assert.equal(count(kt, '}, "PS5UploadControllers")'), 1);
+    for (const call of [
+      "fun start() = ControllerInventory.start(applicationContext)",
+      "fun state(): String = ControllerInventory.state()",
+      "fun take(): String = ControllerInventory.take()",
+    ]) {
+      assert.equal(count(kt, `@android.webkit.JavascriptInterface\n      ${call}\n`), 1, call);
+    }
+    const inv = readFileSync(join(dirname(activity), "ControllerInventory.kt"), "utf8");
+    assert.match(inv, /^package com\.phantomptr\.ps5upload\n/);
+    // Read on a thread of its own, every part tried by itself, the answer capped.
+    assert.ok(inv.includes('HandlerThread("ps5upload-controllers")'));
+    assert.equal(count(inv, "part(mine, "), 7, "seven parts, each tried by itself");
+    assert.match(inv, /private fun part\(mine: Int, name: String, read: \(\) -> Any\) \{[^}]+\}\n    val value = tryOrError\(read\)/);
+    assert.match(inv, /if \(text\.length <= MOST_CHARS\) break/);
+    // What Android added after its version 7 is asked only where it exists, by checks lint can follow.
+    for (const [call, guard] of [
+      ["d.isExternal", "if (Build.VERSION.SDK_INT >= 29) d.isExternal else null"],
+      ["d.isEnabled", 'if (Build.VERSION.SDK_INT >= 27) o.put("enabled", d.isEnabled)'],
+      ["v.id", 'if (Build.VERSION.SDK_INT >= 31) o.put("id", v.id)'],
+      ["v.hasAmplitudeControl()", 'if (Build.VERSION.SDK_INT >= 26) o.put("amplitude_control", v.hasAmplitudeControl())'],
+      ["v.getPrimitiveDurations(", "if (Build.VERSION.SDK_INT >= 31) v.getPrimitiveDurations(*ids) else null"],
+      ["AudioManager.isHapticPlaybackSupported()", "if (Build.VERSION.SDK_INT >= 29) tryOr<Any>(JSONObject.NULL) { AudioManager.isHapticPlaybackSupported() }"],
+    ]) {
+      assert.equal(count(inv, call), 1, `${call} once`);
+      assert.ok(inv.includes(guard), guard);
+    }
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 30\) \{\n[^}]*areEffectsSupported/);
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 34\) \{\n\s+o\.put\("q_factor", num\(v\.qFactor\)\)\n\s+o\.put\("resonant_frequency_hz", num\(v\.resonantFrequency\)\)\n\s+\}/);
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 36\) \{\n\s+o\.put\("envelope_effects", v\.areEnvelopeEffectsSupported\(\)\)/);
+    for (const since12 of ["d.vibratorManager", "d.lightsManager", "d.sensorManager"]) {
+      const at = inv.indexOf(since12);
+      const before = inv.slice(inv.lastIndexOf("private fun ", at), at);
+      assert.ok(before.includes("if (Build.VERSION.SDK_INT < 31) return out"), `${since12} only from Android 12`);
+    }
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 31\) \{\n\s+o\.put\("vibrators", tryOrError \{ deviceVibrators\(d\) \}\)\n\s+o\.put\("lights"[^\n]+\n\s+o\.put\("sensors"[^\n]+\n\s+o\.put\("battery_present", tryOr<Any>\(JSONObject\.NULL\) \{ d\.batteryState\.isPresent \}\)/);
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 31\) \{\n\s+val manager = ctx\.getSystemService\(Context\.VIBRATOR_MANAGER_SERVICE\)/);
+    assert.match(inv, /if \(Build\.VERSION\.SDK_INT >= 31\) \{\n\s+o\.put\("soc_manufacturer"/);
+    // A number JSON cannot hold (a vibrator with no resonant frequency says NaN) never ends the report.
+    assert.ok(inv.includes("if (f.isNaN() || f.isInfinite()) JSONObject.NULL"));
+    // Names people give their own things stay out; so does what a device calls its own.
+    assert.ok(inv.includes("val named = pad || d.vendorId == SONY || d.isVirtual || external == false"));
+    assert.ok(inv.includes('.put("product_name", if (wireless) JSONObject.NULL else text(d.productName))'));
+    assert.ok(inv.includes('OWN_ID.replace(line, "\\$1=<removed>")'));
+    assert.ok(inv.includes('.replace("KEY=", "KEYBITS=")'), "a key list the report's own cleaning would take for a secret");
+    // Nothing in the manifest for it: only what any app may read.
+    const manifest = readFileSync(join(root, "client/src-tauri/gen/android/app/src/main/AndroidManifest.xml"), "utf8");
+    for (const p of ["BLUETOOTH", "BLUETOOTH_CONNECT", "BLUETOOTH_SCAN", "READ_PHONE_STATE", "GET_ACCOUNTS", "QUERY_ALL_PACKAGES", "BODY_SENSORS", "HIGH_SAMPLING_RATE_SENSORS", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]) {
+      assert.ok(!manifest.includes(`android.permission.${p}"`), p);
+    }
+    assert.ok(!manifest.includes("usb.action.USB_DEVICE_ATTACHED"), "no USB device filter");
+  } finally {
+    done();
+  }
+});
+
+test("the build stops when the inventory would read what names a device or a person (#1435)", () => {
+  const [root, , done] = project();
+  try {
+    const script = join(root, "scripts/release/android-postinit-patch.sh");
+    const original = readFileSync(script, "utf8");
+    const line = '            .put("product", text(d.productName))\n';
+    assert.equal(count(original, line), 1);
+    for (const [added, named] of [
+      ['            .put("number", text(d.serialNumber))\n', "serialNumber"],
+      ['            .put("where", text(d.deviceName))\n', "deviceName"],
+      ['            .put("id", android.provider.Settings.Secure.getString(null, "android_id"))\n', "Settings"],
+      ['            .put("ok", manager.hasPermission(d))\n', "hasPermission"],
+    ]) {
+      writeFileSync(script, original.replace(line, line + added));
+      assert.throws(() => patch(root), (e) => String(e.stderr).includes("may not read what names a device or a person") && String(e.stderr).includes(named), named);
+    }
+    writeFileSync(script, original);
+    patch(root);
+  } finally {
+    done();
+  }
+});
+
 test("patching twice changes nothing, and an older patch starts again from the template", () => {
   const [root, activity, done] = project();
   try {

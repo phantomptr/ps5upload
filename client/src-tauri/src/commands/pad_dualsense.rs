@@ -182,6 +182,12 @@ pub fn set_output_ok(ok: bool) {
     OUTPUT_OK.store(ok, Ordering::Relaxed);
 }
 
+/// Whether output reports reach a DualSense the reader has open now, for a bug report
+/// (pad_report.rs).
+pub fn output_ok() -> bool {
+    OUTPUT_OK.load(Ordering::Relaxed)
+}
+
 /// A haptics frame was handed over; `played`: the pad's audio device took it.
 pub fn count_haptics(played: bool) {
     if played {

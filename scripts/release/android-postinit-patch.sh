@@ -78,6 +78,8 @@
 # 19) A check that the FileProvider Captures › Share uses is there. See step (19) below.
 # 20) Gradle and its packages checked by SHA-256 (android-gradle-checksums.mjs). See step (20) below.
 # 21) The native code compressed in the APK. See step (21) below.
+# 22) What controllers the device has and what they can do, for a bug report (#1435):
+#     ControllerInventory.kt and PS5UploadControllers. See step (22) below.
 #
 # A WebView renderer crash is handled in wry's generated RustWebViewClient, which this script
 # cannot patch (it is written during the Rust build): see client/.cargo/config.toml.
@@ -3155,6 +3157,785 @@ brace = src.index("{", src.index("class MainActivity"))
 src = src[:brace + 1] + "\n  // Remote Play decoded by the device itself (step 18).\n  private var nativeVideo: NativeVideo? = null\n" + src[brace + 1:]
 open(path, "w", encoding="utf-8").write(src)
 print("patched MainActivity.kt to expose PS5UploadVideo")
+PY
+fi
+
+# --- (22) controllers and what they can do, for a bug report (#1435) ------
+# Nobody on the project has every Android device (a PlayStation Portal, say), so a bug report made
+# on one has to show how its controls appear to an app. ControllerInventory.kt reads, when the page
+# asks for a report (window.PS5UploadControllers, client/src/lib/androidControllers.ts): every input
+# device (ids, sources, axes, gamepad keys, and from Android 12 its vibrators, lights, sensors and
+# whether it has a battery), the device's own vibrator, the sound outputs (haptics can travel as
+# extra sound channels), the USB devices by id and class, what an app may see of the kernel's HID
+# files, and the build facts and system features that tell one device from another.
+#
+# Only what any app may read: no new permission, nothing asked of the person, nothing written.
+# Never what names a device or a person (see the check below the class). It reads on a thread of
+# its own and the page takes what is there after a short wait, so a system call that hangs on one
+# device costs that part only. The class is rewritten on every run, like TransferService.
+#
+# Calls newer than the app's oldest Android (minSdk 24) stand behind Build.VERSION.SDK_INT checks
+# written so that Android's lint can follow them: `lint --check NewApi` on the class finds nothing
+# (a check through a variable, or a call moved out of its check, it does find). The bridge needs
+# no keep rule of its own: a release build keeps every @JavascriptInterface method, the rule all
+# the bridges here rely on (R8's seeds.txt lists its start(), state() and take()).
+if [ -n "$mainactivity" ]; then
+  cat >"$(dirname "$mainactivity")/ControllerInventory.kt" <<'KT'
+package com.phantomptr.ps5upload
+
+// Written by scripts/release/android-postinit-patch.sh (step 22); edit it there.
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * What this device has for controllers and what they can do, as JSON for a bug report the person
+ * makes (#1435). Read on a thread of its own: `start`, then `state` until it says "done", then
+ * `take` (which also gives what was read so far, when one part hangs).
+ *
+ * Every part is bounded and no call may end the app: each is tried, and a refusal is written down
+ * as the answer. Calls newer than Android 7 (the app's oldest) stand behind a version check.
+ *
+ * Nothing here names a device or a person: no factory number, no hardware or network identifier,
+ * no user, no list of apps. A name people give their own things (a keyboard's, a headset's) is
+ * left out too. Nothing is asked of the person and nothing is written anywhere.
+ */
+object ControllerInventory {
+  private const val MOST_DEVICES = 32
+  private const val MOST_RANGES = 48
+  private const val MOST_PARTS = 32
+  private const val MOST_NODES = 32
+  private const val MOST_LINES = 240
+  private const val MOST_TEXT = 160
+  private const val MOST_FEATURES = 240
+  private const val MOST_CHARS = 200_000
+  private const val STALE_MS = 15_000L
+  private const val SONY = 0x054c
+  // Newer than the app's oldest Android, so by their numbers: SOURCE_MOUSE_RELATIVE and
+  // SOURCE_ROTARY_ENCODER (Android 8), SOURCE_SENSOR (Android 12).
+  private const val SOURCE_MOUSE_RELATIVE = 0x00020004
+  private const val SOURCE_ROTARY_ENCODER = 0x00400000
+  private const val SOURCE_SENSOR = 0x04000000
+
+  private val lock = Any()
+  private var report = JSONObject()
+  private var run = 0
+  private var began = 0L
+  @Volatile private var state = "idle"
+
+  /** Starts reading; a call while one reads changes nothing. */
+  fun start(ctx: Context) {
+    val app = ctx.applicationContext
+    val mine: Int
+    synchronized(lock) {
+      val now = SystemClock.elapsedRealtime()
+      // One that hangs in a system call is left behind after a while: a later report starts anew.
+      if (state.startsWith("running") && now - began < STALE_MS) return
+      run += 1
+      mine = run
+      began = now
+      report = JSONObject()
+      state = "running:build"
+    }
+    try {
+      // A thread with a looper: some of the system's managers want one where they are asked.
+      val t = HandlerThread("ps5upload-controllers")
+      t.start()
+      Handler(t.looper).post {
+        part(mine, "build") { build() }
+        part(mine, "system_features") { features(app) }
+        part(mine, "input_devices") { inputDevices() }
+        part(mine, "system_vibrator") { systemVibrator(app) }
+        part(mine, "audio") { audio(app) }
+        part(mine, "usb") { usb(app) }
+        part(mine, "files") { files() }
+        synchronized(lock) {
+          if (mine == run) {
+            report.put("took_ms", SystemClock.elapsedRealtime() - began)
+            state = "done"
+          }
+        }
+        t.quitSafely()
+      }
+    } catch (e: Throwable) {
+      synchronized(lock) {
+        if (mine == run) {
+          report.put("error", why(e))
+          state = "done"
+        }
+      }
+    }
+  }
+
+  /** "idle", "running:<part>" or "done". */
+  fun state(): String = state
+
+  /** What was read so far, as JSON: all of it once the state is "done". Never more than
+   *  MOST_CHARS: the parts that say least about controllers go first. */
+  fun take(): String = synchronized(lock) {
+    try {
+      report.put("schema", 1)
+      report.put("complete", state == "done")
+      report.put("state", state)
+      var text = report.toString()
+      val left = JSONArray()
+      for (name in arrayOf("files", "system_features", "usb", "audio", "input_devices")) {
+        if (text.length <= MOST_CHARS) break
+        report.remove(name)
+        left.put(name)
+        report.put("left_out_to_fit", left)
+        text = report.toString()
+      }
+      text
+    } catch (e: Throwable) {
+      "{\"error\":" + JSONObject.quote(why(e)) + "}"
+    }
+  }
+
+  private fun part(mine: Int, name: String, read: () -> Any) {
+    synchronized(lock) {
+      if (mine != run) return
+      state = "running:$name"
+    }
+    val value = tryOrError(read)
+    synchronized(lock) {
+      if (mine == run) report.put(name, value)
+    }
+  }
+
+  // ---- small helpers ----
+
+  private fun why(e: Throwable): String =
+    (e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "")).take(MOST_TEXT)
+
+  private fun <T> tryOr(or: T, read: () -> T): T = try {
+    read()
+  } catch (e: Throwable) {
+    or
+  }
+
+  /** `read`'s answer, or what went wrong, so one refusal never costs the rest. */
+  private fun tryOrError(read: () -> Any): Any = try {
+    read()
+  } catch (e: Throwable) {
+    JSONObject().put("error", why(e))
+  }
+
+  private fun text(s: CharSequence?): Any = s?.toString()?.take(MOST_TEXT) ?: JSONObject.NULL
+
+  /** A number JSON can hold (neither NaN nor infinite), in its shortest form. */
+  private fun num(f: Float): Any = if (f.isNaN() || f.isInfinite()) JSONObject.NULL else f.toString().toDouble()
+
+  private fun hex4(v: Int): String = Integer.toHexString(v and 0xffff).padStart(4, '0')
+
+  private fun hex(v: Int): String = "0x" + Integer.toHexString(v)
+
+  private fun has(mask: Int, bits: Int) = (mask and bits) == bits
+
+  // ---- the device itself ----
+
+  private fun build(): JSONObject {
+    val o = JSONObject()
+      .put("manufacturer", text(Build.MANUFACTURER))
+      .put("brand", text(Build.BRAND))
+      .put("model", text(Build.MODEL))
+      .put("device", text(Build.DEVICE))
+      .put("product", text(Build.PRODUCT))
+      .put("hardware", text(Build.HARDWARE))
+      .put("board", text(Build.BOARD))
+      .put("build_id", text(Build.ID))
+      .put("build_type", text(Build.TYPE))
+      .put("sdk_int", Build.VERSION.SDK_INT)
+      .put("release", text(Build.VERSION.RELEASE))
+      .put("security_patch", text(Build.VERSION.SECURITY_PATCH))
+      .put("abis", JSONArray(Build.SUPPORTED_ABIS))
+    if (Build.VERSION.SDK_INT >= 31) {
+      o.put("soc_manufacturer", text(Build.SOC_MANUFACTURER))
+      o.put("soc_model", text(Build.SOC_MODEL))
+    }
+    return o
+  }
+
+  private val FEATURES = arrayOf(
+    "android.hardware.gamepad",
+    "android.hardware.touchscreen",
+    "android.hardware.touchscreen.multitouch",
+    "android.hardware.faketouch",
+    "android.hardware.usb.host",
+    "android.hardware.usb.accessory",
+    "android.hardware.bluetooth",
+    "android.hardware.bluetooth_le",
+    "android.hardware.sensor.gyroscope",
+    "android.hardware.sensor.accelerometer",
+    "android.hardware.audio.output",
+    "android.hardware.audio.pro",
+    "android.hardware.audio.low_latency",
+    "android.hardware.microphone",
+    "android.hardware.telephony",
+    "android.hardware.wifi",
+    "android.software.leanback",
+    "android.hardware.type.television",
+    "android.hardware.type.pc",
+    "android.hardware.type.embedded",
+    "android.hardware.type.automotive",
+    "android.hardware.type.watch",
+  )
+
+  private fun features(ctx: Context): JSONObject {
+    val pm = ctx.packageManager
+    val named = JSONObject()
+    for (f in FEATURES) named.put(f, tryOr(false) { pm.hasSystemFeature(f) })
+    val o = JSONObject().put("has", named)
+    // Every feature the system declares, by name: a device's maker adds its own.
+    val all = tryOr(emptyList<String>()) { pm.systemAvailableFeatures.mapNotNull { it.name }.sorted() }
+    o.put("all", JSONArray(all.take(MOST_FEATURES).map { it.take(MOST_TEXT) }))
+    if (all.size > MOST_FEATURES) o.put("more", all.size - MOST_FEATURES)
+    return o
+  }
+
+  // ---- input devices ----
+
+  private fun inputDevices(): JSONArray {
+    val out = JSONArray()
+    val ids = InputDevice.getDeviceIds()
+    for (id in ids.take(MOST_DEVICES)) {
+      val d = tryOr<InputDevice?>(null) { InputDevice.getDevice(id) } ?: continue
+      out.put(
+        try {
+          inputDevice(d)
+        } catch (e: Throwable) {
+          JSONObject().put("id", id).put("error", why(e))
+        },
+      )
+    }
+    if (ids.size > MOST_DEVICES) out.put(JSONObject().put("more", ids.size - MOST_DEVICES))
+    return out
+  }
+
+  private fun inputDevice(d: InputDevice): JSONObject {
+    val o = JSONObject()
+    val sources = d.sources
+    val pad = has(sources, InputDevice.SOURCE_GAMEPAD) || has(sources, InputDevice.SOURCE_JOYSTICK)
+    val external: Boolean? = if (Build.VERSION.SDK_INT >= 29) d.isExternal else null
+    // People name their own things (a keyboard, a headset), so the name of something plugged in or
+    // paired is left out. A controller's, a built-in device's and anything of Sony's is kept: that
+    // is what this is for.
+    val named = pad || d.vendorId == SONY || d.isVirtual || external == false
+    o.put("id", d.id)
+    o.put("name", if (named) text(d.name) else JSONObject.NULL)
+    if (!named) o.put("name_left_out", true)
+    o.put("vendor_id", hex4(d.vendorId))
+    o.put("product_id", hex4(d.productId))
+    o.put("sources", hex(sources))
+    o.put("source_names", sourceNames(sources))
+    o.put("external", external ?: JSONObject.NULL)
+    o.put("virtual", d.isVirtual)
+    if (Build.VERSION.SDK_INT >= 27) o.put("enabled", d.isEnabled)
+    o.put(
+      "keyboard_type",
+      when (d.keyboardType) {
+        InputDevice.KEYBOARD_TYPE_ALPHABETIC -> "alphabetic"
+        InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC -> "non_alphabetic"
+        else -> "none"
+      },
+    )
+    o.put("controller_number", d.controllerNumber)
+    o.put("microphone", tryOr<Any>(JSONObject.NULL) { d.hasMicrophone() })
+    o.put("motion_ranges", tryOrError { ranges(d) })
+    o.put("gamepad_keys", tryOrError { keys(d) })
+    if (Build.VERSION.SDK_INT >= 31) {
+      o.put("vibrators", tryOrError { deviceVibrators(d) })
+      o.put("lights", tryOrError { lights(d) })
+      o.put("sensors", tryOrError { sensors(d) })
+      o.put("battery_present", tryOr<Any>(JSONObject.NULL) { d.batteryState.isPresent })
+    } else {
+      // Before Android 12 an input device has one vibrator at most.
+      @Suppress("DEPRECATION")
+      o.put("vibrators", tryOrError { JSONArray().put(vibrator(d.vibrator)) })
+    }
+    return o
+  }
+
+  private val SOURCES = arrayOf(
+    InputDevice.SOURCE_KEYBOARD to "keyboard",
+    InputDevice.SOURCE_DPAD to "dpad",
+    InputDevice.SOURCE_GAMEPAD to "gamepad",
+    InputDevice.SOURCE_JOYSTICK to "joystick",
+    InputDevice.SOURCE_TOUCHSCREEN to "touchscreen",
+    InputDevice.SOURCE_MOUSE to "mouse",
+    InputDevice.SOURCE_STYLUS to "stylus",
+    InputDevice.SOURCE_BLUETOOTH_STYLUS to "bluetooth_stylus",
+    InputDevice.SOURCE_TRACKBALL to "trackball",
+    SOURCE_MOUSE_RELATIVE to "mouse_relative",
+    InputDevice.SOURCE_TOUCHPAD to "touchpad",
+    InputDevice.SOURCE_TOUCH_NAVIGATION to "touch_navigation",
+    SOURCE_ROTARY_ENCODER to "rotary_encoder",
+    InputDevice.SOURCE_HDMI to "hdmi",
+    SOURCE_SENSOR to "sensor",
+  )
+
+  private fun sourceNames(sources: Int): JSONArray {
+    val out = JSONArray()
+    for ((bits, name) in SOURCES) if (has(sources, bits)) out.put(name)
+    return out
+  }
+
+  private fun ranges(d: InputDevice): JSONArray {
+    val out = JSONArray()
+    val all = d.motionRanges
+    for (r in all.take(MOST_RANGES)) {
+      out.put(
+        JSONObject()
+          .put("axis", MotionEvent.axisToString(r.axis))
+          .put("source", hex(r.source))
+          .put("min", num(r.min))
+          .put("max", num(r.max))
+          .put("flat", num(r.flat))
+          .put("fuzz", num(r.fuzz))
+          .put("resolution", num(r.resolution)),
+      )
+    }
+    if (all.size > MOST_RANGES) out.put(JSONObject().put("more", all.size - MOST_RANGES))
+    return out
+  }
+
+  private val KEYS = intArrayOf(
+    KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_C,
+    KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_Z,
+    KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+    KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2,
+    KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR,
+    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE,
+    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER,
+    KeyEvent.KEYCODE_BUTTON_1, KeyEvent.KEYCODE_BUTTON_2, KeyEvent.KEYCODE_BUTTON_3,
+    KeyEvent.KEYCODE_BUTTON_4, KeyEvent.KEYCODE_BUTTON_5, KeyEvent.KEYCODE_BUTTON_6,
+    KeyEvent.KEYCODE_BUTTON_7, KeyEvent.KEYCODE_BUTTON_8, KeyEvent.KEYCODE_BUTTON_9,
+    KeyEvent.KEYCODE_BUTTON_10, KeyEvent.KEYCODE_BUTTON_11, KeyEvent.KEYCODE_BUTTON_12,
+    KeyEvent.KEYCODE_BUTTON_13, KeyEvent.KEYCODE_BUTTON_14, KeyEvent.KEYCODE_BUTTON_15,
+    KeyEvent.KEYCODE_BUTTON_16,
+    KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_MENU,
+  )
+
+  /** The gamepad keys the device says it has, by name. */
+  private fun keys(d: InputDevice): JSONArray {
+    val out = JSONArray()
+    val there = d.hasKeys(*KEYS)
+    for (i in KEYS.indices) {
+      if (i < there.size && there[i]) out.put(KeyEvent.keyCodeToString(KEYS[i]).removePrefix("KEYCODE_"))
+    }
+    return out
+  }
+
+  // ---- vibrators, lights, sensors ----
+
+  /** An input device's own vibrators (Android 12 and later). */
+  private fun deviceVibrators(d: InputDevice): JSONArray {
+    val out = JSONArray()
+    if (Build.VERSION.SDK_INT < 31) return out
+    val manager = d.vibratorManager
+    for (id in manager.vibratorIds.take(MOST_PARTS)) out.put(tryOrError { vibrator(manager.getVibrator(id)) })
+    return out
+  }
+
+  private val PRIMITIVES = arrayOf("click", "thud", "spin", "quick_rise", "slow_rise", "quick_fall", "tick", "low_tick")
+
+  /** What one vibrator says it can do, as far as this Android version lets an app ask. */
+  private fun vibrator(v: Vibrator): JSONObject {
+    val o = JSONObject()
+    if (Build.VERSION.SDK_INT >= 31) o.put("id", v.id)
+    o.put("has_vibrator", v.hasVibrator())
+    if (Build.VERSION.SDK_INT >= 26) o.put("amplitude_control", v.hasAmplitudeControl())
+    if (Build.VERSION.SDK_INT >= 30) {
+      // The ready-made effects, by their numbers: click 0, double click 1, tick 2, heavy click 5.
+      val names = arrayOf("click", "double_click", "tick", "heavy_click")
+      val supported = v.areEffectsSupported(0, 1, 2, 5)
+      val effects = JSONObject()
+      for (i in names.indices) {
+        effects.put(
+          names[i],
+          when (supported.getOrNull(i)) {
+            Vibrator.VIBRATION_EFFECT_SUPPORT_YES -> "yes"
+            Vibrator.VIBRATION_EFFECT_SUPPORT_NO -> "no"
+            else -> "unknown"
+          },
+        )
+      }
+      o.put("effects", effects)
+      // The composition primitives 1 to 8, each with how long it lasts (Android 12) where it has it.
+      val ids = IntArray(PRIMITIVES.size) { it + 1 }
+      val has = v.arePrimitivesSupported(*ids)
+      val lasts = if (Build.VERSION.SDK_INT >= 31) v.getPrimitiveDurations(*ids) else null
+      val primitives = JSONObject()
+      for (i in PRIMITIVES.indices) {
+        if (has.getOrNull(i) == true) primitives.put(PRIMITIVES[i], lasts?.getOrNull(i) ?: -1)
+      }
+      o.put("primitives_ms", primitives)
+    }
+    if (Build.VERSION.SDK_INT >= 34) {
+      o.put("q_factor", num(v.qFactor))
+      o.put("resonant_frequency_hz", num(v.resonantFrequency))
+    }
+    if (Build.VERSION.SDK_INT >= 36) {
+      o.put("envelope_effects", v.areEnvelopeEffectsSupported())
+      val profile = v.frequencyProfile
+      o.put("frequency_control", profile != null)
+      if (profile != null) {
+        o.put(
+          "frequency_profile",
+          JSONObject()
+            .put("min_hz", num(profile.minFrequencyHz))
+            .put("max_hz", num(profile.maxFrequencyHz))
+            .put("max_output_acceleration_gs", num(profile.maxOutputAccelerationGs)),
+        )
+      }
+    }
+    return o
+  }
+
+  private fun systemVibrator(ctx: Context): JSONObject {
+    if (Build.VERSION.SDK_INT >= 31) {
+      val manager = ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        ?: return JSONObject().put("error", "no vibrator manager")
+      // A handheld may have one in each grip: every one is listed.
+      val all = JSONArray()
+      for (id in manager.vibratorIds.take(MOST_PARTS)) all.put(tryOrError { vibrator(manager.getVibrator(id)) })
+      return JSONObject().put("default", tryOrError { vibrator(manager.defaultVibrator) }).put("vibrators", all)
+    }
+    @Suppress("DEPRECATION")
+    val v = ctx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+      ?: return JSONObject().put("error", "no vibrator service")
+    return JSONObject().put("default", vibrator(v))
+  }
+
+  /** An input device's lights: a light bar, player lights (Android 12 and later). */
+  private fun lights(d: InputDevice): JSONArray {
+    val out = JSONArray()
+    if (Build.VERSION.SDK_INT < 31) return out
+    for (l in d.lightsManager.lights.take(MOST_PARTS)) {
+      out.put(
+        JSONObject()
+          .put("id", l.id)
+          .put("name", text(l.name))
+          .put("ordinal", l.ordinal)
+          .put("type", l.type)
+          .put(
+            "type_name",
+            when (l.type) {
+              8 -> "microphone"
+              10001 -> "input"
+              10002 -> "player_id"
+              10003 -> "keyboard_backlight"
+              else -> "other"
+            },
+          )
+          .put("brightness_control", l.hasBrightnessControl())
+          .put("rgb_control", l.hasRgbControl()),
+      )
+    }
+    return out
+  }
+
+  /** An input device's motion sensors: a gyroscope, an accelerometer (Android 12 and later). */
+  private fun sensors(d: InputDevice): JSONArray {
+    val out = JSONArray()
+    if (Build.VERSION.SDK_INT < 31) return out
+    for (s in d.sensorManager.getSensorList(Sensor.TYPE_ALL).take(MOST_PARTS)) {
+      out.put(
+        JSONObject()
+          .put("type", s.type)
+          .put("type_name", text(s.stringType))
+          .put("name", text(s.name))
+          .put("vendor", text(s.vendor)),
+      )
+    }
+    return out
+  }
+
+  // ---- sound outputs ----
+
+  private val SOUND_TYPES = mapOf(
+    1 to "builtin_earpiece", 2 to "builtin_speaker", 3 to "wired_headset", 4 to "wired_headphones",
+    5 to "line_analog", 6 to "line_digital", 7 to "bluetooth_sco", 8 to "bluetooth_a2dp", 9 to "hdmi",
+    10 to "hdmi_arc", 11 to "usb_device", 12 to "usb_accessory", 13 to "dock", 14 to "fm",
+    15 to "builtin_mic", 16 to "fm_tuner", 17 to "tv_tuner", 18 to "telephony", 19 to "aux_line",
+    20 to "ip", 21 to "bus", 22 to "usb_headset", 23 to "hearing_aid", 24 to "builtin_speaker_safe",
+    25 to "remote_submix", 26 to "ble_headset", 27 to "ble_speaker", 29 to "hdmi_earc",
+    30 to "ble_broadcast", 31 to "dock_analog", 32 to "multichannel_group",
+  )
+
+  /** Haptics can travel as extra channels of a sound output (a controller's own sound device). */
+  private fun audio(ctx: Context): JSONObject {
+    val o = JSONObject()
+    o.put(
+      "haptic_playback_supported",
+      if (Build.VERSION.SDK_INT >= 29) tryOr<Any>(JSONObject.NULL) { AudioManager.isHapticPlaybackSupported() } else JSONObject.NULL,
+    )
+    val manager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+      ?: return o.put("error", "no audio service")
+    val devices = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    val out = JSONArray()
+    for (d in devices.take(MOST_PARTS)) out.put(tryOrError { output(d) })
+    o.put("outputs", out)
+    if (devices.size > MOST_PARTS) o.put("more", devices.size - MOST_PARTS)
+    return o
+  }
+
+  private fun output(d: AudioDeviceInfo): JSONObject {
+    val type = d.type
+    // A wireless headset or speaker carries the name its owner gave it: left out.
+    val wireless = type == 7 || type == 8 || type == 23 || type == 26 || type == 27 || type == 30
+    val masks = d.channelMasks
+    val o = JSONObject()
+      .put("type", type)
+      .put("type_name", SOUND_TYPES[type] ?: "other")
+      .put("product_name", if (wireless) JSONObject.NULL else text(d.productName))
+      .put("channel_counts", JSONArray(d.channelCounts))
+      .put("channel_masks", JSONArray(masks.map { hex(it) }))
+      .put("channel_index_masks", JSONArray(d.channelIndexMasks.map { hex(it) }))
+      // CHANNEL_OUT_HAPTIC_A and _B (0x20000000, 0x10000000): a mask with one carries haptics.
+      .put("haptic_channels", masks.any { (it and 0x30000000) != 0 })
+      .put("sample_rates", JSONArray(d.sampleRates))
+      .put("encodings", JSONArray(d.encodings))
+    if (wireless) o.put("product_name_left_out", true)
+    return o
+  }
+
+  // ---- USB ----
+
+  private fun usbClass(c: Int): String = when (c) {
+    0 -> "per_interface"
+    1 -> "audio"
+    2 -> "communications"
+    3 -> "hid"
+    5 -> "physical"
+    6 -> "still_image"
+    7 -> "printer"
+    8 -> "mass_storage"
+    9 -> "hub"
+    10 -> "cdc_data"
+    11 -> "smart_card"
+    13 -> "content_security"
+    14 -> "video"
+    224 -> "wireless_controller"
+    239 -> "miscellaneous"
+    254 -> "application_specific"
+    255 -> "vendor_specific"
+    else -> "other"
+  }
+
+  /** What is plugged in, as the system lists it to any app: ids, maker's names and classes. */
+  private fun usb(ctx: Context): JSONObject {
+    val o = JSONObject()
+    val manager = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager
+      ?: return o.put("error", "no usb service")
+    val devices = manager.deviceList.values.toList()
+    val out = JSONArray()
+    for (d in devices.take(MOST_PARTS)) {
+      out.put(
+        tryOrError {
+          val interfaces = JSONArray()
+          for (i in 0 until minOf(d.interfaceCount, MOST_PARTS)) {
+            val f = d.getInterface(i)
+            interfaces.put(
+              JSONObject()
+                .put("class", f.interfaceClass)
+                .put("class_name", usbClass(f.interfaceClass))
+                .put("subclass", f.interfaceSubclass)
+                .put("protocol", f.interfaceProtocol)
+                .put("endpoints", f.endpointCount),
+            )
+          }
+          JSONObject()
+            .put("vendor_id", hex4(d.vendorId))
+            .put("product_id", hex4(d.productId))
+            .put("manufacturer", text(d.manufacturerName))
+            .put("product", text(d.productName))
+            .put("device_class", d.deviceClass)
+            .put("device_class_name", usbClass(d.deviceClass))
+            .put("device_subclass", d.deviceSubclass)
+            .put("device_protocol", d.deviceProtocol)
+            .put("interfaces", interfaces)
+        },
+      )
+    }
+    o.put("devices", out)
+    if (devices.size > MOST_PARTS) o.put("more", devices.size - MOST_PARTS)
+    return o
+  }
+
+  // ---- what an app may see of the kernel's HID files ----
+
+  private fun files(): JSONObject = JSONObject()
+    .put("dev_hidraw", nodes(File("/dev"), "hidraw"))
+    .put("dev_input_event", nodes(File("/dev/input"), "event"))
+    .put("dev_uhid", node(File("/dev/uhid")))
+    .put("dev_uinput", node(File("/dev/uinput")))
+    .put("proc_bus_input_devices", textFile(File("/proc/bus/input/devices"), MOST_LINES))
+    .put("sys_class_hidraw", hidraw())
+    .put("sys_class_leds", names(File("/sys/class/leds")))
+
+  /** One file: whether an app sees it, and may read or write it. Asked, never opened. */
+  private fun node(f: File): JSONObject = JSONObject()
+    .put("path", f.path)
+    .put("there", tryOr(false) { f.exists() })
+    .put("readable", tryOr(false) { f.canRead() })
+    .put("writable", tryOr(false) { f.canWrite() })
+
+  /** The numbered files `prefix`0, `prefix`1… in `dir`. Where an app may not list the folder, the
+   *  first numbers are asked for one by one. */
+  private fun nodes(dir: File, prefix: String): JSONObject {
+    val o = JSONObject().put("folder", node(dir))
+    val listed = tryOr<Array<String>?>(null) { dir.list() }
+    o.put("listable", listed != null)
+    val found = listed?.filter { it.startsWith(prefix) }?.sortedBy { it.removePrefix(prefix).toIntOrNull() ?: Int.MAX_VALUE }
+      ?: (0 until MOST_NODES).map { prefix + it }.filter { tryOr(false) { File(dir, it).exists() } }
+    val out = JSONArray()
+    for (n in found.take(MOST_NODES)) out.put(node(File(dir, n)))
+    o.put("nodes", out)
+    if (found.size > MOST_NODES) o.put("more", found.size - MOST_NODES)
+    return o
+  }
+
+  /** A text file's first lines, where an app may read it. */
+  private fun textFile(f: File, most: Int): JSONObject {
+    val o = node(f)
+    if (!o.optBoolean("readable")) return o
+    try {
+      val lines = ArrayList<String>()
+      var chars = 0
+      f.bufferedReader().use { r ->
+        while (lines.size < most && chars < 24_000) {
+          val line = r.readLine() ?: break
+          lines.add(line.take(300))
+          chars += line.length
+        }
+      }
+      o.put("lines", JSONArray(clean(lines)))
+    } catch (e: Throwable) {
+      o.put("read_error", why(e))
+    }
+    return o
+  }
+
+  private val HARDWARE_ID = Regex("(?i)\\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\\b")
+  private val OWN_ID = Regex("(?i)\\b(Uniq|HID_UNIQ)=(.+)")
+  private val NAME = Regex("(?i)\\b(Name|HID_NAME)=(.+)")
+  // "I: Bus=0005 Vendor=054c …" in /proc/bus/input/devices, "HID_ID=0005:0000054C:…" in a uevent.
+  private val WIRELESS = Regex("(?i)\\bBus=0005\\b|\\bHID_ID=0005:")
+  private val SONYS = Regex("(?i)\\bVendor=054c\\b|\\bHID_ID=[0-9a-f]{4}:0000054c:")
+  private val JOYSTICK = Regex("Handlers=.*\\bjs\\d")
+
+  /** Kernel text as it may be kept, one block per device (a blank line between them). What a
+   *  device calls its own (the id it was made or paired with) is taken out, and any such id found
+   *  elsewhere. A wireless device that is neither a controller nor Sony's loses its name as well:
+   *  people name those. `KEY=` is spelled KEYBITS=, or the report's own cleaning would take a
+   *  device's key list for a secret. */
+  private fun clean(lines: List<String>): List<String> {
+    val out = ArrayList<String>()
+    var from = 0
+    while (from < lines.size) {
+      var to = from
+      while (to < lines.size && lines[to].isNotBlank()) to++
+      val block = lines.subList(from, to)
+      val all = block.joinToString("\n")
+      val nameless = WIRELESS.containsMatchIn(all) && !SONYS.containsMatchIn(all) && !JOYSTICK.containsMatchIn(all)
+      for (line in block) {
+        var s = OWN_ID.replace(line, "\$1=<removed>")
+        if (nameless) s = NAME.replace(s, "\$1=<left out>")
+        out.add(HARDWARE_ID.replace(s, "<mac>").replace("KEY=", "KEYBITS="))
+      }
+      if (to < lines.size) out.add("")
+      from = to + 1
+    }
+    return out
+  }
+
+  /** Each HID device the kernel lists, with its `uevent` (ids, name, driver) where an app may read it. */
+  private fun hidraw(): JSONObject {
+    val dir = File("/sys/class/hidraw")
+    val o = JSONObject().put("folder", node(dir))
+    val listed = tryOr<Array<String>?>(null) { dir.list() }
+    o.put("listable", listed != null)
+    val found = listed?.sorted() ?: (0 until 16).map { "hidraw$it" }.filter { tryOr(false) { File(dir, it).exists() } }
+    val out = JSONArray()
+    for (n in found.take(16)) out.put(textFile(File(dir, "$n/device/uevent"), 16))
+    o.put("devices", out)
+    return o
+  }
+
+  /** The names in a folder, where an app may list it. */
+  private fun names(dir: File): JSONObject {
+    val o = node(dir)
+    val listed = tryOr<Array<String>?>(null) { dir.list() }
+    o.put("listable", listed != null)
+    if (listed != null) {
+      o.put("names", JSONArray(listed.sorted().take(64).map { HARDWARE_ID.replace(it.take(80), "<mac>") }))
+      if (listed.size > 64) o.put("more", listed.size - 64)
+    }
+    return o
+  }
+}
+KT
+  echo "wrote ControllerInventory.kt"
+
+  # The inventory must never read what names a device or a person, whatever a later change adds:
+  # a factory number, a hardware or network identifier, an account, the installed apps, or anything
+  # that needs a permission or asks the person. Checked here, so such a line stops the build.
+  python3 - "$(dirname "$mainactivity")/ControllerInventory.kt" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+banned = [
+    r"getSerial", r"serialNumber", r"Build\.SERIAL", r"ANDROID_ID", r"Settings\.Secure",
+    r"getAddress", r"\.address\b", r"[mM]acAddress", r"getHardwareAddress", r"WifiInfo",
+    r"BluetoothAdapter", r"BluetoothDevice", r"getDescriptor", r"\.descriptor\b",
+    r"\.deviceName\b", r"getDeviceName", r"AccountManager", r"getAccounts", r"TelephonyManager",
+    r"getInstalled", r"queryIntentActivities", r"requestPermission", r"checkSelfPermission",
+    r"hasPermission", r"FileOutputStream", r"\.writeText\b", r"openDevice",
+]
+found = [b for b in banned if re.search(b, src)]
+if found:
+    sys.exit("::error::ControllerInventory.kt may not read what names a device or a person, ask for a permission or write: " + ", ".join(found))
+print("ControllerInventory.kt reads nothing that names a device or a person")
+PY
+
+  python3 - "$mainactivity" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "PS5UploadControllers" in src:
+    print("MainActivity.kt already exposes PS5UploadControllers — skipping")
+    sys.exit(0)
+anchor = "    super.onWebViewCreate(webView)\n"
+if anchor not in src:
+    sys.exit("::error::onWebViewCreate not found in MainActivity.kt (step 3 must run first)")
+src = src.replace(anchor, anchor + """    // What controllers the device has and can do, for a bug report (step 22, ControllerInventory.kt).
+    webView.addJavascriptInterface(object {
+      @android.webkit.JavascriptInterface
+      fun start() = ControllerInventory.start(applicationContext)
+      @android.webkit.JavascriptInterface
+      fun state(): String = ControllerInventory.state()
+      @android.webkit.JavascriptInterface
+      fun take(): String = ControllerInventory.take()
+    }, "PS5UploadControllers")
+""", 1)
+open(path, "w", encoding="utf-8").write(src)
+print("patched MainActivity.kt to expose PS5UploadControllers")
 PY
 fi
 

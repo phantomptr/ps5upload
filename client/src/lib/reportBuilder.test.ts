@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const snapshot = vi.fn();
 const engineDiag = vi.fn();
@@ -275,6 +275,88 @@ describe("bounded logs and the new sections", () => {
     expect(Array.isArray(report.remote_play_client)).toBe(true);
     // The browser build: what the page itself can see.
     expect(report.system).toMatchObject({ source: "browser" });
+  });
+});
+
+// #1435, #1358: a report from a device nobody on the project has must show its controllers.
+describe("the controllers section", () => {
+  beforeEach(async () => {
+    vi.useRealTimers();
+    timeline.mockResolvedValue({ events: [], engineDropped: 0, appDropped: 0, engineError: null });
+    (await import("./controllersReport")).resetControllersSeen();
+  });
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    (await import("./controllersReport")).resetControllersSeen();
+  });
+
+  const files = (r: { entries: { path: string; text?: string }[] }) => ({
+    report: JSON.parse(r.entries.find((e) => e.path === "report.json")?.text ?? "{}"),
+    md: r.entries.find((e) => e.path === "report.md")?.text ?? "",
+    readme: r.entries.find((e) => e.path === "README.txt")?.text ?? "",
+  });
+
+  it("is one of the report's sources, and every report made on the page asks for it", async () => {
+    const { SOURCE_IDS } = await import("./reportBuilder");
+    expect(SOURCE_IDS).toContain("controllers");
+  });
+
+  it("says none was seen yet when no controller was touched", async () => {
+    const { report, md, readme } = files(await buildReport(opts({ sources: new Set<SourceId>(["controllers"]) })));
+    expect(report.controllers).toMatchObject({ seen: "none seen yet", pads: [], more: 0, ps5_feedback: [], desktop_app: null, android_app: null });
+    expect(report.controllers.note).toContain("after one of its buttons is pressed");
+    expect(md).toContain("- Controllers: none seen yet");
+    expect(md).toContain("- Controller access in this web view: Gamepad API");
+    // The zip says what the section is.
+    expect(readme).toContain("controllers: each controller as the web view's Gamepad API shows it");
+  });
+
+  it("lists a controller with what it can do, in report.json and in report.md", async () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
+      usb: {},
+      getGamepads: () => [
+        null,
+        {
+          id: "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)",
+          index: 1,
+          connected: true,
+          mapping: "standard",
+          axes: [0, 0, 0, 0],
+          buttons: Array.from({ length: 18 }, () => ({ pressed: false, touched: false, value: 0 })),
+          vibrationActuator: { type: "dual-rumble", effects: ["dual-rumble", "trigger-rumble"] },
+        },
+      ],
+    });
+    const { report, md } = files(await buildReport(opts({ sources: new Set<SourceId>(["controllers"]) })));
+    expect(report.controllers.seen).toBe("now");
+    expect(report.controllers.web_view).toMatchObject({ gamepad_api: true, web_hid: false, web_usb: true });
+    expect(report.controllers.pads).toEqual([
+      {
+        id: "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)",
+        index: 1,
+        connected: true,
+        mapping: "standard",
+        axes: 4,
+        buttons: 18,
+        vibration: { type: "dual-rumble", effects: ["dual-rumble", "trigger-rumble"] },
+        haptic_actuators: null,
+        input_path: "gamepad_api",
+        in_use: true,
+        now: true,
+        last_seen_s: 0,
+      },
+    ]);
+    expect(md).toContain(
+      '- Controllers (listed now): "DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)" standard layout, 4 axes, 18 buttons, vibration dual-rumble (dual-rumble, trigger-rumble), read through gamepad_api',
+    );
+    expect(md).toContain("WebHID no, WebUSB yes");
+  });
+
+  it("is left out of a report that does not ask for it", async () => {
+    const { report, md } = files(await buildReport(opts({ sources: new Set<SourceId>(["system"]) })));
+    expect(report.controllers).toBeNull();
+    expect(md).not.toContain("Controllers");
   });
 });
 

@@ -768,6 +768,8 @@ pub fn run() {
             commands::pad_dualsense_player,
             commands::pad_dualsense_reset,
             commands::pad_dualsense_stats,
+            // A bug report: what the app's own controller path sees.
+            commands::pad_controllers_report,
             commands::pad_haptics_set,
             commands::pad_haptics_push,
             // Linux: controllers read natively (WebKitGTK without libmanette sees none).

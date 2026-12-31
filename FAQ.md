@@ -5980,6 +5980,14 @@ A single `.zip` with diagnostics only (never your games or app data):
   connected, its version), phone controllers and watch parties, Go live, Hush, the cheats engine,
   the USB Ethernet adapter, `ps5upload://` links (counts and states only, never chat, names or
   addresses), and how the last Remote Play start ended.
+- Your controllers (14.0.21), under `controllers` in `report.json`: each controller as this
+  device shows it (its name and model numbers, its buttons and sticks, what vibration it offers)
+  and the other devices connected to it, by model number. It also says how many vibration,
+  trigger-effect and light-bar signals the PS5 sent in your last Remote Play sessions, and where
+  each went. The Android app adds what the device itself says about its controls, vibrators and
+  sound outputs. Never a serial number or a Bluetooth address. With this, one report from a
+  device we don't own, like a PlayStation Portal, shows us how its controls work. Press a button
+  on the controller before you make the report: an app only sees a controller after that.
 - `timeline.txt`: what the app and the engine recorded in the time you picked, in order.
 - `logs/`: the app's and the engine's logs; the PS5 helper's log and the console's kernel log
   when a console was connected; crash reports (desktop app).

@@ -442,6 +442,11 @@ pub(crate) mod reader {
         }
     }
 
+    /// The reader runs now (a stream plays), for a bug report (pad_report.rs).
+    pub fn running() -> bool {
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
     /// The app is quitting: stop reading and give the reader a moment to let the triggers go.
     pub fn stop_on_exit() {
         let cur = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();

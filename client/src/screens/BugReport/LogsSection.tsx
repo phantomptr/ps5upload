@@ -59,6 +59,12 @@ export default function LogsSection({
           "br_logs_hint",
           undefined,
           "Everything the app, the engine and the PS5 recorded in that time goes in: connections, the helper's log, installs, transfers, errors and crashes. IP addresses, serials, home folders and keys are removed.",
+        )}{" "}
+        {/* Not from the time range: what this device is and shows as controllers (#1435). */}
+        {tr(
+          "br_logs_hint_devices",
+          undefined,
+          "The report also lists the controllers and other devices connected to this one and what they can do, never their serial numbers.",
         )}
       </p>
       <ReproduceHelper />

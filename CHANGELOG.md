@@ -31,6 +31,7 @@ What's new in ps5upload, written for humans.
 - **Uninstall never removes more than its question says.** For a game added from a folder, the question says that its files stay. If that game is also installed from a package the app could not see at that moment, the PS5 now refuses and says so, instead of removing the package. Not tried on a real PS5.
 - **A server you added can't send PS5Upload into your home network.** A WebDAV server may point a download at another address, and OpenList and AList do. PS5Upload now refuses when that address is this computer itself, or when a server out on the internet points at a device at home.
 - **Build PS5Upload yourself.** The README and the FAQ have the steps for Windows, macOS and Linux, and how to check one of our downloads against this source. The Linux steps were followed on a fresh Ubuntu 24.04. The Mac and Windows steps were not tried on a clean machine.
+- **A bug report now shows how your controllers appear to the app (#1435, #1358).** It lists each controller and what it can do, and how many vibration, trigger-effect and light-bar signals the PS5 sent in Remote Play and where they went. On Android it also has what the device itself says about its controls and vibrators. It never holds a serial number. This is for devices we don't own: on a PlayStation Portal, play in Remote Play for a moment, then send a report (**More › Bug report**). Tried on an Android emulator. Not tested on a PlayStation Portal, an iPhone or a real PS5 yet.
 
 
 ## 14.0.20
