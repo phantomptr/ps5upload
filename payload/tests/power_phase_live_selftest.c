@@ -261,6 +261,27 @@ static void drive_check(void) {
     }
     g_flags_ok = 1, g_flag_info = 1000;
     power_phase_look();
+    /* Three false alarms in a row (one above was called off, two ran out): not listened to any more. */
+    power_phase_poll(5, 5);
+    g_flag_info = 500;
+    power_phase_look();
+    was = disk();
+    busy("not listened to");
+    r[k++] = !untouched(&was) && !power_phase_quiet();
+    /* A real wake starts afresh. */
+    g_flag_info = 1000;
+    power_phase_look();
+    power_phase_poll(1800, 5);
+    power_phase_assume_wake(0);
+    power_phase_look();
+    g_flag_info = 500;
+    power_phase_look();
+    was = disk();
+    busy("listened to again");
+    r[k++] = untouched(&was) && power_phase_quiet();
+    g_flag_info = 1000;
+    power_phase_look();
+    power_phase_poll(5, 5);
 
     /* A rest nothing announced: the phase says NORMAL and the poll is seconds away. */
     power_phase_note_clocks(g_real, g_mono);
@@ -324,6 +345,7 @@ static void drive_check(void) {
         "the flags say awake: held until the console has settled", "then the lines come out",
         "unreadable flags do not end the hold", "a rest that was called off: the next poll writes the lines",
         "flags that stick: the hold ends, and none begins again", "flags that can no longer be read: the same",
+         "three false alarms in a row: the flags are not listened to", "a real wake: listened to again",
         "an ordinary second between two polls: not a wake", "a rest nobody announced: a look at the clocks holds the writes",
         "the poll that says so writes nothing either", "its lines come out once settled",
         "no rest after all: nothing stays held", "our standby request is on the drive before the console is asked",

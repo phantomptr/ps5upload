@@ -338,6 +338,9 @@ static inline const char *pp_why_name(int why) {
 #define PP_FLAG_LEAVING 0x200700ULL
 /* An announcement that no wake and no "awake" ends is dropped after this long. */
 #define PP_ANNOUNCED_MAX_S 180
+/* After this many announcements in a row with no rest behind them, the flags mean something else on this
+ * firmware: they are not listened to until a real wake. Cheats and more wait while one lasts. */
+#define PP_FALSE_ALARMS 3
 static inline int pp_flags_awake(uint64_t info, uint64_t status) {
     return (info & 0xffff) == PP_FLAG_AWAKE && (status & PP_FLAG_LEAVING) == 0;
 }

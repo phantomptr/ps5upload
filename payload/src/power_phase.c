@@ -7,6 +7,10 @@
 #include "power_phase.h"
 
 #include <arpa/inet.h>
+#ifdef __PROSPERO__
+#include <dlfcn.h>
+#include <ps5/kernel.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -173,10 +177,27 @@ static void release_writes_locked(void) {
 static atomic_int g_announced;
 static int g_flags_armed;     /* under g_mu: the flags have said "awake" since the start or the last expiry */
 static int64_t g_announced_s; /* under g_mu: monotonic second of the announcement */
+static int g_false_alarms;    /* under g_mu: announcements in a row that no rest followed (PP_FALSE_ALARMS) */
+static int g_flags_said;      /* under g_mu: what the flags read first is in the log */
 
 #ifdef __PROSPERO__
-int sceKernelOpenEventFlag(intptr_t *ef, const char *name);
-int sceKernelPollEventFlag(intptr_t ef, uint64_t bits, uint32_t mode, uint64_t *out);
+/* Looked up, not linked: a firmware without them must still start the helper. dlsym first (it answers in
+ * focus_probe.c), then the kernel's own table as in indicator.c. */
+typedef int (*evf_open_fn)(intptr_t *ef, const char *name);
+typedef int (*evf_poll_fn)(intptr_t ef, uint64_t bits, uint32_t mode, uint64_t *out);
+/* NULL: not there. *busy: the kernel lock is taken (never waited for under g_mu), ask again later. */
+static void *evf_symbol(const char *name, int *busy) {
+    void *p = dlsym(RTLD_DEFAULT, name);
+    if (p) return p;
+    (void)dlerror();
+    if (pthread_mutex_trylock(&kernel_rw_lock) != 0) {
+        *busy = 1;
+        return NULL;
+    }
+    intptr_t k = kernel_dynlib_dlsym(getpid(), 1, name); /* 1: libkernel's handle */
+    pthread_mutex_unlock(&kernel_rw_lock);
+    return k <= 0x10000 || (uint64_t)k >= 0x0000800000000000ull ? NULL : (void *)k;
+}
 #define ANNOUNCED_MAX_S PP_ANNOUNCED_MAX_S
 #define EVF_ANY_BIT 2u
 #define EVF_NO_BIT_SET 0x80020010u /* a poll of a flag that is 0 */
@@ -185,15 +206,22 @@ int sceKernelPollEventFlag(intptr_t ef, uint64_t bits, uint32_t mode, uint64_t *
 static int pp_read_flags(uint64_t *info, uint64_t *status) {
     static intptr_t ef_info, ef_status;
     static int opened; /* 1: yes, -1: this firmware has no such flags */
-    if (opened == 0)
-        opened = sceKernelOpenEventFlag(&ef_info, "SceSystemStateMgrInfo") == 0 &&
-                         sceKernelOpenEventFlag(&ef_status, "SceSystemStateMgrStatus") == 0
+    static evf_poll_fn poll_flag;
+    if (opened == 0) {
+        int busy = 0;
+        evf_open_fn open_flag = (evf_open_fn)evf_symbol("sceKernelOpenEventFlag", &busy);
+        poll_flag = (evf_poll_fn)evf_symbol("sceKernelPollEventFlag", &busy);
+        if (busy) return 0;
+        opened = open_flag && poll_flag && open_flag(&ef_info, "SceSystemStateMgrInfo") == 0 &&
+                         open_flag(&ef_status, "SceSystemStateMgrStatus") == 0
                      ? 1
                      : -1;
+        if (opened < 0) pp_log(0, "the PS5's own rest flags cannot be opened here: the other signs decide");
+    }
     if (opened < 0) return 0;
     *info = *status = 0;
-    if (sceKernelPollEventFlag(ef_info, ~0ULL, EVF_ANY_BIT, info) != 0) return 0;
-    int rc = sceKernelPollEventFlag(ef_status, ~0ULL, EVF_ANY_BIT, status);
+    if (poll_flag(ef_info, ~0ULL, EVF_ANY_BIT, info) != 0) return 0;
+    int rc = poll_flag(ef_status, ~0ULL, EVF_ANY_BIT, status);
     if ((uint32_t)rc == EVF_NO_BIT_SET) *status = 0;
     return rc == 0 || (uint32_t)rc == EVF_NO_BIT_SET;
 }
@@ -208,8 +236,15 @@ int pp_read_flags(uint64_t *info, uint64_t *status);
 static void look_at_flags_locked(void) {
     uint64_t info = 0, status = 0;
     int ok = pp_read_flags(&info, &status);
+    if (ok && !g_flags_said) {
+        /* For a bug report from a firmware nobody has measured. */
+        g_flags_said = 1;
+        pp_log(0, "the PS5's own rest flags: info %u, status 0x%llx%s", (unsigned)(info & 0xffff),
+               (unsigned long long)status, pp_flags_awake(info, status) ? "" : " (not read as awake)");
+    }
     if (ok && pp_flags_awake(info, status)) {
         g_flags_armed = 1;
+        if (atomic_load(&g_announced)) g_false_alarms++; /* a wake, seen by the next poll, takes it back */
         atomic_store(&g_announced, 0); /* a rest that was called off: the next poll writes the lines */
     } else if (atomic_load(&g_announced)) {
         /* Flags that stick, can no longer be read, or mean something else on another firmware must not
@@ -217,7 +252,8 @@ static void look_at_flags_locked(void) {
         if (mono_s() - g_announced_s < ANNOUNCED_MAX_S) return;
         atomic_store(&g_announced, 0);
         g_flags_armed = 0;
-    } else if (ok && g_flags_armed) {
+        g_false_alarms++;
+    } else if (ok && g_flags_armed && g_false_alarms < PP_FALSE_ALARMS) {
         g_announced_s = mono_s();
         /* The last line on the drive before the rest, while the drive still takes it. */
         pp_log(1, "the PS5 says it is going down (info %u, status 0x%llx)", (unsigned)(info & 0xffff),
@@ -403,6 +439,7 @@ int power_phase_poll(int64_t real_elapsed_s, int64_t mono_elapsed_s) {
         atomic_store(&g_wakes, g_pp.wakes);
         g_fail_logged_step = NULL;
         g_fail_count = 0;
+        g_false_alarms = 0;
     }
     int changed = pp_on_probe(&g_pp, ok, err, now) | tn_changed;
     atomic_store(&g_phase, g_pp.phase);
