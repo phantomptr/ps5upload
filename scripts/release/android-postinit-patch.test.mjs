@@ -322,7 +322,8 @@ test("a DualSense on USB is asked for, opened for Rust alone and given back as t
     assert.match(usb, /DUALSENSE = 0x0ce6\n/);
     assert.match(usb, /DUALSENSE_EDGE = 0x0df2\n/);
     assert.match(usb, /PORTAL = 0x0e45\n/);
-    assert.ok(usb.includes("(portal && it == PORTAL)"));
+    // A Portal's own controller names itself with a plain DualSense's number.
+    assert.ok(usb.includes("(portal && (it == PORTAL || it == DUALSENSE))"));
     // Android's own dialog, once per controller, never again after a "no" until asked for.
     assert.equal(count(usb, "manager.requestPermission("), 1);
     assert.ok(usb.indexOf("if (refusedFor == device.deviceName) return answer(REFUSED)") < usb.indexOf("manager.requestPermission("));

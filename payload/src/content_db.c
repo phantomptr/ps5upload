@@ -604,6 +604,17 @@ static void cdb_table_label(const char *t, char users[][24], int *nusers, char *
     else snprintf(out, cap, "%.*s_<user>", (int)(tail - t), t);
 }
 
+/* Adds to the query in `sql`; 0 when it does not fit (the query is then not to be used). */
+__attribute__((format(printf, 3, 4)))
+static int cdb_sql_add(char *sql, size_t cap, const char *fmt, ...) {
+    size_t at = strlen(sql);
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(sql + at, cap - at, fmt, ap);
+    va_end(ap);
+    return n >= 0 && (size_t)n < cap - at;
+}
+
 static void cdb_records_table(cdb_out_t *o, sqlite3 *db, const char *table, const char *label,
                               const char *title_id, int *first) {
     char id[64], cols[CDB_REC_COLS][64], other[64], sql[1600];
@@ -645,11 +656,12 @@ static void cdb_records_table(cdb_out_t *o, sqlite3 *db, const char *table, cons
         cdb_put(o, ",\"rows\":%lld,\"blank\":%lld,\"match\":%lld,\"list\":[", rows, blank, match);
         /* Blank ones, then the title's: neither can take the other's room. */
         for (int own = 0; own < 2 && !o->full; own++) {
-            int i, k = snprintf(sql, sizeof sql, "SELECT rowid, \"%s\"", id);
-            for (i = 0; i < ncols; i++) k += snprintf(sql + k, sizeof sql - (size_t)k, ", \"%s\"", cols[i]);
-            if (kv) k += snprintf(sql + k, sizeof sql - (size_t)k, ", CASE WHEN key IN (" CDB_REC_VAL_KEYS ") THEN val END");
-            if (own) snprintf(sql + k, sizeof sql - (size_t)k, " FROM \"%s\" WHERE \"%s\" = ?1 LIMIT %d", table, id, kv ? CDB_REC_KEYS : CDB_REC_ROWS);
-            else snprintf(sql + k, sizeof sql - (size_t)k, " FROM \"%s\" WHERE \"%s\" IS NULL OR TRIM(\"%s\") = '' LIMIT %d", table, id, id, CDB_REC_ROWS);
+            int i, ok = snprintf(sql, sizeof sql, "SELECT rowid, \"%s\"", id) < (int)sizeof sql;
+            for (i = 0; i < ncols; i++) ok = ok && cdb_sql_add(sql, sizeof sql, ", \"%s\"", cols[i]);
+            if (kv) ok = ok && cdb_sql_add(sql, sizeof sql, ", CASE WHEN key IN (" CDB_REC_VAL_KEYS ") THEN val END");
+            if (own) ok = ok && cdb_sql_add(sql, sizeof sql, " FROM \"%s\" WHERE \"%s\" = ?1 LIMIT %d", table, id, kv ? CDB_REC_KEYS : CDB_REC_ROWS);
+            else ok = ok && cdb_sql_add(sql, sizeof sql, " FROM \"%s\" WHERE \"%s\" IS NULL OR TRIM(\"%s\") = '' LIMIT %d", table, id, id, CDB_REC_ROWS);
+            if (!ok) continue; /* names too long for the query: the counts alone */
             /* (a table without rowids has its counts alone) */
             if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
                 if (own) sqlite3_bind_text(st, 1, title_id, -1, SQLITE_STATIC);
