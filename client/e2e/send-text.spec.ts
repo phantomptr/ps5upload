@@ -148,6 +148,8 @@ test("the command search opens it for the PS5 on show", async ({ page }) => {
   await open(page, { ps5Layout: "us" });
   await expect(page.getByTestId("play-send-text")).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("Control+k");
+  // Typed sooner, the letters go nowhere.
+  await expect(page.getByRole("dialog").getByRole("textbox")).toBeFocused();
   await page.keyboard.type("send text");
   await page.getByText("Send text to the PS5").click();
   await expect(page.getByTestId("send-text")).toBeVisible();

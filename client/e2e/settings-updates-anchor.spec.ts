@@ -23,6 +23,8 @@ test("Update from, in the search, brings the Updates section into view each time
   const choice = page.getByTestId("update-from");
   const viaSearch = async (words: string) => {
     await page.keyboard.press("Control+k");
+    // Typed sooner, the letters go nowhere.
+    await expect(page.getByRole("dialog").getByRole("textbox")).toBeFocused();
     await page.keyboard.type(words);
     await page.getByRole("dialog").getByText("Update from", { exact: true }).click({ timeout: 10_000 });
   };
