@@ -7926,6 +7926,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "fs_device_empty_folder": "Boş klasörler tarayıcıdan gönderilmez",
 "collection.send_free_space": "Yer aç",
 "game_show_in_files": "Dosyalar'da göster",
+"game_location_unknown": "Uygulama, yüklü oyunun nerede saklandığını bulamadı.",
 "game_search_files": "Bu oyunun dosyalarında ara",
 "installed_uninstall_no_copy": "Bu bilgisayardaki Koleksiyonunuzda bu oyunun kopyası yok: kaldırmadan önce paketini bir yerde saklayın.",
 "connection_send_payload_moved": "Başka bir payload (kstuff, etaHEN, herhangi bir .elf) mı göndereceksiniz? Bu, Payload'lar → Payload gönder altında. Bu ekran yalnızca PS5Upload yardımcısını gönderir.",

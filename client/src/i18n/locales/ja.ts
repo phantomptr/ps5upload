@@ -7937,6 +7937,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "fs_device_empty_folder": "空のフォルダーはブラウザーから送信されません",
 "collection.send_free_space": "空き容量を確保",
 "game_show_in_files": "ファイルで表示",
+"game_location_unknown": "インストール済みのゲームの保存場所を確認できませんでした。",
 "game_search_files": "このゲームのファイルを検索",
 "installed_uninstall_no_copy": "このコンピューター上のコレクションにこのゲームのコピーがありません。アンインストールする前にパッケージをどこかに保管してください。",
 "connection_send_payload_moved": "別のペイロード（kstuff、etaHEN、任意の .elf）を送りますか？それは「ペイロード」→「ペイロード送信」にあります。この画面が送るのは PS5Upload ヘルパーだけです。",

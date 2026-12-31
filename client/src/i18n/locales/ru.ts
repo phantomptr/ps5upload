@@ -7873,6 +7873,7 @@ library_compressed_hint: "Для запуска сжатых образов ну
 "fs_device_empty_folder": "Пустые папки не отправляются из браузера",
 "collection.send_free_space": "Освободить место",
 "game_show_in_files": "Показать в разделе «Файлы»",
+"game_location_unknown": "Приложению не удалось узнать, где хранится установленная игра.",
 "game_search_files": "Искать в файлах этой игры",
 "installed_uninstall_no_copy": "В вашей Коллекции на этом компьютере нет копии этой игры: сохраните её пакет где-нибудь, прежде чем удалять.",
 "connection_send_payload_moved": "Нужно отправить другой payload (kstuff, etaHEN, любой .elf)? Это в разделе «Пейлоады» → «Отправить payload». Этот экран отправляет только помощника PS5Upload.",

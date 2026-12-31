@@ -54,10 +54,12 @@ import { DisplacedInstallNotice } from "./DisplacedInstallNotice";
 import { DumpThisGame, isDumpable, useTitleDumpJobs } from "./DumpThisGame";
 import { GameLibsCrashHint, gameLibsChoices, gameLibsLabel, gameLibsState } from "./gameLibraries";
 import { useCollectionItems, useCollectionLoaded } from "./collectionLink";
+import { GameLocations, useConsoleInstall } from "./GameLocations";
 import { InstalledKindBadge, installedKindOf } from "./installedKind";
 import { readRunningApps } from "./runningAppsRead";
 import { SmpNeededWarning, useSmpState } from "./SmpNeeded";
 import { asksAboutSource, uninstallChoices } from "./uninstallChoice";
+import { gameLocations } from "./whereStored";
 
 /** A game installed from a package is gone once uninstalled: say so when the Collection on
  *  this computer (once read) has no copy of it to install again. */
@@ -113,6 +115,26 @@ export function OnThisPs5Card({
   const smpStatus = smp.status === "checking" ? null : smp.status;
   const krakenTitle = !title.system && krakenTitleIds(smpStatus).has(title.titleId.toUpperCase());
   const krakenGame = krakenTitle ? krakenGameFor(smpStatus, title.titleId) : null;
+  // Where it is stored (#1445): its package on the PS5, and its folders and images on the drives.
+  const installRead = useConsoleInstall(
+    host,
+    title.titleId,
+    `${title.origin}|${title.source}|${title.installedAt ?? ""}`,
+    !title.system,
+  );
+  const drives = useLibraryStore((s) => libraryForHost(s, host));
+  const located = useMemo(
+    () =>
+      title.system
+        ? null
+        : gameLocations(title, drives, { pkg: installRead.install?.pkg, kraken: krakenGame?.path }),
+    [title, drives, installRead.install, krakenGame?.path],
+  );
+  // "Not found" only once everything that could say it has answered.
+  const allRead =
+    installRead.done &&
+    smp.status !== "checking" &&
+    (!title.source || (drives.entries !== null && !drives.loading));
   const ps5Kernel = useConnectionStore((s) => s.ps5Kernel);
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ title: string; detail: string } | null>(null);
@@ -641,10 +663,8 @@ export function OnThisPs5Card({
           </span>
         )}
       </div>
-      {title.source && (
-        <p className="mb-3 truncate font-mono text-xs text-[var(--color-muted)]" title={title.source}>
-          {title.source}
-        </p>
+      {located && (
+        <GameLocations places={located.places} unknown={located.unknown && allRead} volumes={drives.volumes} />
       )}
       {kind === "disc" && smp.absent && (
         <div className="mb-3">
@@ -652,7 +672,7 @@ export function OnThisPs5Card({
         </div>
       )}
       {!title.system && (
-        <DisplacedInstallNotice host={host} titleId={title.titleId} name={title.titleName} />
+        <DisplacedInstallNotice found={installRead.displaced} name={title.titleName} />
       )}
       {actionError && (
         <div className="mb-3">

@@ -7919,6 +7919,7 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "fs_device_empty_folder": "لا تُرسَل المجلدات الفارغة من المتصفح",
 "collection.send_free_space": "تحرير مساحة",
 "game_show_in_files": "إظهار في الملفات",
+"game_location_unknown": "تعذّر على التطبيق معرفة مكان تخزين اللعبة المثبّتة.",
 "game_search_files": "البحث في ملفات هذه اللعبة",
 "installed_uninstall_no_copy": "لا توجد في مجموعتك على هذا الكمبيوتر نسخة من هذه اللعبة: احتفظ بحزمتها في مكان ما قبل إلغاء التثبيت.",
 "connection_send_payload_moved": "هل تريد إرسال حمولة أخرى (kstuff أو etaHEN أو أي ملف ‎.elf)؟ ستجد ذلك في الحمولات ← إرسال حمولة. هذه الشاشة ترسل مساعد PS5Upload فقط.",

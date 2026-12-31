@@ -51,6 +51,8 @@ import {
   Info,
   ExternalLink,
   Boxes,
+  Copy,
+  FolderOpen,
   PackageOpen,
   Sparkles,
   type LucideIcon,
@@ -155,6 +157,9 @@ import {
 } from "../../components";
 import { useTr } from "../../state/lang";
 import { useSmpState } from "./SmpNeeded";
+import { useCopyPath } from "./GameLocations";
+import { driveWords, folderOf } from "./whereStored";
+import { openInFileSystem } from "../../state/fsNavigation";
 import { krakenRuns, useMounterFor } from "../../lib/mounter";
 import { formatDuration } from "../../lib/formatDate";
 import { isSmpMountSource } from "../../lib/mountPaths";
@@ -495,6 +500,8 @@ function LibraryRowImpl({
   const fromImageBasename = fromImagePath
     ? (fromImagePath.split("/").pop() ?? fromImagePath)
     : null;
+  const drive = driveWords(fromImagePath ?? entry.path, volumes, tr);
+  const copyPath = useCopyPath();
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [localBusy, setBusy] = useState<BusyState>(null);
   // A download of this entry belongs to the console and the entry, not to this row (see
@@ -2129,6 +2136,7 @@ function LibraryRowImpl({
             ) : null}
             {entry.path}
           </div>
+          {drive && <div className="mt-0.5 truncate text-xs text-[var(--color-muted)]">{drive}</div>}
         </div>
         <div className="shrink-0 text-end text-xs text-[var(--color-muted)]">
           <div>{kindLabel}</div>
@@ -2563,6 +2571,17 @@ function LibraryRowImpl({
                 undefined,
                 "Save a copy of this entry to a folder on this computer",
               ),
+            });
+            items.push({
+              label: tr("collection.copy_path", undefined, "Copy path"),
+              icon: <Copy size={12} />,
+              onSelect: () => void copyPath(entry.path),
+            });
+            items.push({
+              label: tr("game_show_in_files", undefined, "Show in Files"),
+              icon: <FolderOpen size={12} />,
+              onSelect: () =>
+                openInFileSystem(navigate, folderOf({ kind: entry.kind === "image" ? "image" : "folder", path: entry.path })),
             });
             items.push({
               label: tr("library_move", undefined, "Move"),

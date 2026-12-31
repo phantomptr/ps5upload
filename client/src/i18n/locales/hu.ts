@@ -8211,6 +8211,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "fs_device_empty_folder": "Üres mappák nem küldhetők böngészőből",
 "collection.send_free_space": "Hely felszabadítása",
 "game_show_in_files": "Megjelenítés a Fájlokban",
+"game_location_unknown": "Az alkalmazás nem tudta megállapítani, hol van tárolva a telepített játék.",
 "game_search_files": "Keresés a játék fájljai között",
 "installed_uninstall_no_copy": "A számítógépen lévő Gyűjteményedben nincs másolat erről a játékról: az eltávolítás előtt mentsd el valahová a csomagját.",
 "connection_send_payload_moved": "Másik payloadot küldenél (kstuff, etaHEN, bármilyen .elf)? Ez a Payloadok → Payload küldése alatt van. Ez a képernyő csak a PS5Upload segédprogramot küldi.",
