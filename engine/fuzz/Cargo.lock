@@ -867,14 +867,14 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-patch"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "crc32fast",
 ]
 
 [[package]]
 name = "ps5-dump-forge-pfs"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "flate2",
  "ps5-dump-forge-patch",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-ufs2"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "ps5-dump-forge-patch",
  "ps5upload-fpkg",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "ps5-dump-forge-zstd"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "crc32fast",
  "getrandom 0.4.4",
@@ -904,7 +904,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-archive"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-core"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-fpkg"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "aes",
  "crc32fast",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "ps5upload-pkg"
-version = "14.0.21"
+version = "14.0.22"
 dependencies = [
  "aes",
  "blake3",
