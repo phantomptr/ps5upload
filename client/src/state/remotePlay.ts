@@ -350,6 +350,10 @@ interface RpState {
   sessionQuality: SessionQuality | null;
   /** What the last start asked for (kept after it ends): "Restart with the same settings". */
   lastQuality: SessionQuality | null;
+  /** Compare (Settings › Picture tools): left of this part of the picture (0-1) it shows as the PS5
+   *  sent it. Null: not comparing. Never saved, and over with the session. */
+  compare: number | null;
+  setCompare: (at: number | null) => void;
   /** This session's picture on this device: off, nothing is decoded or played here. */
   pictureHere: boolean;
   /** Turn it off or back on for this session (Settings keep what the next one starts with). */
@@ -517,6 +521,11 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
   pipWindow: null,
   sessionQuality: null,
   lastQuality: null,
+  compare: null,
+  setCompare(at) {
+    set({ compare: at });
+    get().stream?.setCompare(at);
+  },
   pictureHere: true,
   setPictureHere(on) {
     const stream = get().stream;
@@ -690,7 +699,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
           dualSense?.stop();
           padRumble?.stop();
           rpInput.held.clear();
-          set({ stream: null, light: null, keyboard: null, passcode: null, sessionQuality: null });
+          set({ stream: null, compare: null, light: null, keyboard: null, passcode: null, sessionQuality: null });
         }
       },
       onStats: (st) => get().stream === stream && set({ stats: st }),

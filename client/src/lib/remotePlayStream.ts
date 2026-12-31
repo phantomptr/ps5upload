@@ -9,7 +9,7 @@
 
 import { isPasscode } from "./passcode";
 import { friendsRecentlyConfirmed } from "./friendsGuard";
-import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
+import { DEFAULT_PICTURE, PADDED_STRIDE_ALIGN, PicturePass, PlaneReader, chromaBlank, paddingChangesStride, cropRect, debands, isPlaneFormat, needsPass, sharpens, upscaleSize, upscales, type PictureTools } from "./rpPicture";
 import { isLinuxDesktop } from "./platform";
 import { gstDecoderFor, gstHardwareFor, linuxCompositingOff, linuxVideoProbe } from "./linuxGraphics";
 import { decoderStarting, linuxSoftwareVideo, noteHardwarePicture, withDecoderStart, type DecoderStart } from "./videoDecoderGuard";
@@ -1812,6 +1812,15 @@ export class RemotePlayStream {
     this.watchBox(upscales(p));
   }
 
+  /** Compare: left of this part of the picture's width (0-1) it is drawn as it came. Never saved. */
+  private compareAt: number | null = null;
+
+  /** Show the picture as it came beside the one with the tools (null: not any more). A picture that
+   *  stands still changes with the next frame: the PS5 sends them all the time. */
+  setCompare(at: number | null): void {
+    this.compareAt = at === null ? null : Math.min(1, Math.max(0, at));
+  }
+
   /** Why the picture tools are off this session, or null. */
   get pictureOff(): "failed" | "slow" | "linux" | null {
     return this.passOff;
@@ -1825,7 +1834,7 @@ export class RemotePlayStream {
 
   /** The drawer for the next frame, made on first use. */
   private pickDrawer(): NonNullable<RemotePlayStream["drawer"]> {
-    if (linuxApp() && sharpens(this.tools)) this.picturePassOff("linux");
+    if (linuxApp() && (sharpens(this.tools) || debands(this.tools))) this.picturePassOff("linux");
     if (this.hdr && !this.hdr.lost && this.hdr.canvas === this.cv) {
       this.diag?.set({ draw_path: "hdr" });
       return (this.drawer = { kind: "hdr", hdr: this.hdr });
@@ -3455,7 +3464,7 @@ export class RemotePlayStream {
           const band = cropRect(fw, fh, tools.crop219).h;
           shape = fw / band;
           const to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
-          out = d.pass.render(frame, fw, fh, tools, to);
+          out = d.pass.render(frame, fw, fh, tools, to, this.compareAt);
           this.input = "frame";
         } catch (e) {
           if (d.pass.lost) {
@@ -3555,7 +3564,7 @@ export class RemotePlayStream {
         const to = upscales(tools) ? upscaleSize({ w: fw, h: band }, this.boxPx()) : null;
         let out: { w: number; h: number };
         try {
-          out = d.pass.render(planes, fw, fh, tools, to);
+          out = d.pass.render(planes, fw, fh, tools, to, this.compareAt);
         } catch (e) {
           frame.close();
           if (d.pass.lost) return;

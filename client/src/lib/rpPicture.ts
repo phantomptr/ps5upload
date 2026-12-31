@@ -24,6 +24,8 @@ export interface PictureTools {
   crop219: boolean;
   /** Scale with hard edges (retro games): CSS only. */
   pixelated: boolean;
+  /** Soft, dark backgrounds without the steps the video's few shades leave in them. */
+  deband: boolean;
 }
 
 export const DEFAULT_PICTURE: PictureTools = {
@@ -34,18 +36,24 @@ export const DEFAULT_PICTURE: PictureTools = {
   saturation: 0,
   crop219: false,
   pixelated: false,
+  deband: false,
 };
 
 /** Whether any tool changes the picture (pixelated is CSS): with none, the plain pass. */
 export function needsPass(p: PictureTools): boolean {
   return (
-    sharpens(p) || p.brightness !== 0 || p.contrast !== 0 || p.saturation !== 0 || p.crop219
+    sharpens(p) || debands(p) || p.brightness !== 0 || p.contrast !== 0 || p.saturation !== 0 || p.crop219
   );
 }
 
 /** Sharpen or FSR is on (sharp pixels wants the pixels as they are). */
 export function sharpens(p: PictureTools): boolean {
   return p.enhance !== "off" && !p.pixelated;
+}
+
+/** Debanding is on (sharp pixels wants the pixels as they are). */
+export function debands(p: PictureTools): boolean {
+  return p.deband && !p.pixelated;
 }
 
 /** Upscaling is asked for and can apply. */
@@ -115,6 +123,7 @@ export function readPicture(v: unknown): PictureTools {
     saturation: n(o.saturation, -50, 50),
     crop219: o.crop219 === true,
     pixelated: o.pixelated === true,
+    deband: o.deband === true,
   };
 }
 
@@ -550,6 +559,67 @@ void main() {
   o = vec4(clamp(aC / aW, mn, mx), 1.0);
 }`;
 
+/** Half a step of still noise where a value lies between two of the screen's 256 shades, so that a
+ *  soft slope kept in finer shades does not get steps again on the canvas. What already is one of
+ *  the 256 stays exactly that. */
+const DITHER = `
+vec3 dither(vec3 c) {
+  vec3 v = c * 255.0;
+  vec3 near = floor(v + 0.5);
+  float n = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+  return mix(floor(v + n), near, step(abs(v - near), vec3(0.15))) / 255.0;
+}`;
+
+/** Debanding, with the colour tools after it (they would make the steps larger). A video has few
+ *  shades for the dark: a soft night sky comes in wide, flat steps. Each step is flat close by, and
+ *  one or two shades from the next one farther off. Only there a point becomes the middle of points
+ *  around it, up to 24 away. Film grain and text differ close by, edges differ by more: they stay
+ *  as they are. */
+const FS_DEBAND = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform sampler2D t;
+uniform ivec2 maxp;
+uniform vec3 tone; // brightness, contrast, saturation, as in the colour pass
+uniform float onCanvas; // 1: the last pass
+${DITHER}
+vec3 at(ivec2 q) { return texelFetch(t, clamp(q, ivec2(0), maxp), 0).rgb; }
+float most(vec3 c) { return max(c.r, max(c.g, c.b)); }
+float chance(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  vec3 c = at(q);
+  // How much differs close by: grain, text, any drawing.
+  vec3 lo = c, hi = c;
+  for (int i = 0; i < 8; i++) {
+    ivec2 d = ivec2(i < 3 ? i - 1 : i < 5 ? (i - 3) * 2 - 1 : i - 6, i < 3 ? -1 : i < 5 ? 0 : 1) * 2;
+    vec3 n = at(q + d);
+    lo = min(lo, n);
+    hi = max(hi, n);
+  }
+  float flat_ = 1.0 - smoothstep(2.2 / 255.0, 3.6 / 255.0, most(hi - lo));
+  // All of it in the dark, less and less toward the light, where the steps do not show.
+  flat_ *= 1.0 - smoothstep(0.35, 0.75, most(c));
+  if (flat_ > 0.0) {
+    vec3 was = c;
+    float turn = 6.2831853 * chance(floor(gl_FragCoord.xy));
+    for (int n = 1; n <= 3; n++) {
+      float far = float(n) * 8.0 * (0.4 + 0.6 * chance(floor(gl_FragCoord.yx) + float(n) * 17.0));
+      ivec2 d = ivec2(round(far * vec2(cos(turn), sin(turn))));
+      ivec2 e = ivec2(-d.y, d.x);
+      vec3 p0 = at(q + d), p1 = at(q - d), p2 = at(q + e), p3 = at(q - e);
+      // All four within a step or two of it, or something begins there.
+      float off = max(max(most(abs(p0 - was)), most(abs(p1 - was))), max(most(abs(p2 - was)), most(abs(p3 - was))));
+      c = mix((p0 + p1 + p2 + p3 + c) * 0.2, c, smoothstep(2.6 / 255.0, 5.0 / 255.0, off));
+      turn += 2.4;
+    }
+    c = mix(was, c, flat_);
+  }
+  c = (c - 0.5) * tone.y + 0.5 + tone.x;
+  c = clamp(mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, tone.z), 0.0, 1.0);
+  o = vec4(onCanvas > 0.5 ? dither(c) : c, 1.0);
+}`;
+
 /** FSR 1 RCAS (robust contrast-adaptive sharpening), ported from ffx_fsr1.h FsrRcasF with its
  *  noise damping (compressed video): sharpens as far as it can without clipping. */
 const FS_RCAS = `#version 300 es
@@ -558,6 +628,8 @@ out vec4 o;
 uniform sampler2D t;
 uniform ivec2 maxp;
 uniform float sharp; // exp2(-stops)
+uniform float fine; // 1: what comes in has more than 256 shades
+${DITHER}
 
 vec3 at(ivec2 q) { return texelFetch(t, clamp(q, ivec2(0), maxp), 0).rgb; }
 float luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
@@ -582,7 +654,8 @@ void main() {
   float lobe = max(-(0.25 - 1.0 / 16.0), min(max(max(lobeRGB.r, lobeRGB.g), lobeRGB.b), 0.0)) * sharp;
   lobe *= nz;
   float rcpL = 1.0 / (4.0 * lobe + 1.0);
-  o = vec4(clamp((lobe * (b + d + f + h) + e) * rcpL, 0.0, 1.0), 1.0);
+  vec3 c = clamp((lobe * (b + d + f + h) + e) * rcpL, 0.0, 1.0);
+  o = vec4(fine > 0.5 ? dither(c) : c, 1.0);
 }`;
 
 function isPlanes(f: TexImageSource | Planes): f is Planes {
@@ -591,6 +664,8 @@ function isPlanes(f: TexImageSource | Planes): f is Planes {
 
 /** A texture to render into and read back from, at a size. */
 interface Target {
+  /** 1024 shades in place of 256 (the same memory). */
+  fine: boolean;
   tex: WebGLTexture;
   fb: WebGLFramebuffer;
   w: number;
@@ -604,16 +679,14 @@ export class PicturePass {
   private prog: WebGLProgram;
   private tex: WebGLTexture;
   private u: Record<string, WebGLUniformLocation | null> = {};
-  /** RCAS (Sharpen and FSR) and EASU (FSR), made when first used. */
-  private rcas: { prog: WebGLProgram; t: WebGLUniformLocation | null; max: WebGLUniformLocation | null; sharp: WebGLUniformLocation | null } | null = null;
-  private easu: { prog: WebGLProgram; t: WebGLUniformLocation | null; scale: WebGLUniformLocation | null; max: WebGLUniformLocation | null } | null = null;
+  /** The passes after the colour pass (deband, EASU, RCAS), made when first used. */
+  private passes = new Map<string, { prog: WebGLProgram; u: (name: string) => WebGLUniformLocation | null }>();
   /** The colour pass for YUV planes (NV12 or I420), made when first used, and the planes'
    *  textures (Y, then UV or U and V) with the size each holds. */
   private yuv: Partial<Record<PlaneFormat, { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }>> = {};
   private planeTex: Array<{ tex: WebGLTexture; w: number; h: number; fmt: number }> = [];
-  /** The textures between the passes: the colour pass's output (a), EASU's (b). */
-  private a: Target | null = null;
-  private b: Target | null = null;
+  /** The textures between the passes, by the name of the pass that writes them. */
+  private targets = new Map<string, Target>();
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
     // preserveDrawingBuffer: a screenshot (toBlob) and a clip (captureStream) read the canvas
@@ -667,31 +740,33 @@ export class PicturePass {
     return prog;
   }
 
-  private target(): Target {
+  /** The texture `name`, sized `w`×`h`, bound for drawing into. */
+  private drawInto(name: string, w: number, h: number, fine = false): Target {
     const gl = this.gl;
-    const tex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const fb = gl.createFramebuffer()!;
-    return { tex, fb, w: 0, h: 0 };
-  }
-
-  /** `t` sized `w`×`h` and bound for drawing into. */
-  private drawInto(t: Target, w: number, h: number): void {
-    const gl = this.gl;
-    if (t.w !== w || t.h !== h) {
+    let t = this.targets.get(name);
+    if (!t) {
+      const tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      t = { tex, fb: gl.createFramebuffer()!, w: 0, h: 0, fine };
+      this.targets.set(name, t);
+    }
+    if (t.w !== w || t.h !== h || t.fine !== fine) {
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      if (fine) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB10_A2, w, h, 0, gl.RGBA, gl.UNSIGNED_INT_2_10_10_10_REV, null);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
       t.w = w;
       t.h = h;
+      t.fine = fine;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
     gl.viewport(0, 0, w, h);
+    return t;
   }
 
   /** Draw onto the canvas itself. */
@@ -700,32 +775,28 @@ export class PicturePass {
     this.gl.viewport(0, 0, w, h);
   }
 
-  private rcasProgram(): NonNullable<PicturePass["rcas"]> {
-    if (!this.rcas) {
-      const gl = this.gl;
-      const prog = this.program(VS_PX, FS_RCAS);
-      this.rcas = {
+  /** One of the passes between textures, in use and reading `from`. */
+  private use(name: string, fs: string, from: Target): (uniform: string) => WebGLUniformLocation | null {
+    const gl = this.gl;
+    let p = this.passes.get(name);
+    if (!p) {
+      const prog = this.program(VS_PX, fs);
+      const at = new Map<string, WebGLUniformLocation | null>();
+      p = {
         prog,
-        t: gl.getUniformLocation(prog, "t"),
-        max: gl.getUniformLocation(prog, "maxp"),
-        sharp: gl.getUniformLocation(prog, "sharp"),
+        u: (n) => {
+          if (!at.has(n)) at.set(n, gl.getUniformLocation(prog, n));
+          return at.get(n)!;
+        },
       };
+      this.passes.set(name, p);
     }
-    return this.rcas;
-  }
-
-  private easuProgram(): NonNullable<PicturePass["easu"]> {
-    if (!this.easu) {
-      const gl = this.gl;
-      const prog = this.program(VS_PX, FS_EASU);
-      this.easu = {
-        prog,
-        t: gl.getUniformLocation(prog, "t"),
-        scale: gl.getUniformLocation(prog, "scale"),
-        max: gl.getUniformLocation(prog, "maxp"),
-      };
-    }
-    return this.easu;
+    gl.useProgram(p.prog);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    gl.uniform1i(p.u("t"), 0);
+    gl.uniform2i(p.u("maxp"), from.w - 1, from.h - 1);
+    return p.u;
   }
 
   private yuvProgram(format: PlaneFormat): { prog: WebGLProgram; u: Record<string, WebGLUniformLocation | null> } {
@@ -782,77 +853,119 @@ export class PicturePass {
   }
 
   /** Draw `frame` (w×h) with `p` onto the canvas, which is sized to the result (returned).
-   *  `to`: the size to upscale to (upscaleSize), or null for the picture's own size. */
+   *  `to`: the size to upscale to (upscaleSize), or null for the picture's own size.
+   *  `compare`: left of this part of the width (0-1) the picture stays as it came. */
   render(
     frame: TexImageSource | Planes,
     w: number,
     h: number,
     p: PictureTools,
     to: { w: number; h: number } | null = null,
+    compare: number | null = null,
   ): { w: number; h: number } {
     const gl = this.gl;
     const crop = cropRect(w, h, p.crop219);
     const up = !!to && upscales(p);
     const sharp = sharpens(p);
+    const deband = debands(p);
     const out = up && to ? to : { w, h: crop.h };
     if (this.canvas.width !== out.w || this.canvas.height !== out.h) {
       this.canvas.width = out.w;
       this.canvas.height = out.h;
     }
     // The colour pass, at the picture's own size: onto the canvas, or into the first texture
-    // for the sharpening and upscaling passes.
-    if (sharp) this.drawInto((this.a ??= this.target()), w, crop.h);
+    // for the passes after it.
+    let from: Target | null = null;
+    if (sharp || deband) from = this.drawInto("colour", w, crop.h);
     else this.drawToCanvas(w, crop.h);
-    let u = this.u;
-    if (isPlanes(frame)) {
-      const y = this.yuvProgram(frame.format);
-      u = y.u;
-      gl.useProgram(y.prog);
-      this.uploadPlanes(frame);
-      const c = yuvToRgb(frame.colorSpace);
-      gl.uniformMatrix3fv(u.yuvM, false, c.m);
-      gl.uniform3f(u.yuvOff, c.off[0], c.off[1], c.off[2]);
-      gl.uniform1i(u.t1, 1);
-      gl.uniform1i(u.t2, 2);
-    } else {
+    const u = this.input(frame);
+    const src = srcRect(frame, h, crop);
+    gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
+    this.colours(u, deband ? null : p);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    if (from && deband) {
+      const to = sharp ? this.drawInto("deband", w, crop.h, true) : null;
+      if (!to) this.drawToCanvas(w, crop.h);
+      const at = this.use("deband", FS_DEBAND, from);
+      gl.uniform3f(at("tone"), p.brightness / 100, 1 + p.contrast / 100, 1 + p.saturation / 50);
+      gl.uniform1f(at("onCanvas"), to ? 0 : 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    }
+    if (from && up) {
+      // EASU: to the screen's size.
+      const to = this.drawInto("easu", out.w, out.h, from.fine);
+      const at = this.use("easu", FS_EASU, from);
+      gl.uniform2f(at("scale"), w / out.w, crop.h / out.h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      from = to;
+    }
+    if (from) {
+      // RCAS: sharpened onto the canvas.
+      this.drawToCanvas(out.w, out.h);
+      const at = this.use("rcas", FS_RCAS, from);
+      gl.uniform1f(at("sharp"), Math.pow(2, -rcasStops(p.sharpen)));
+      gl.uniform1f(at("fine"), from.fine ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    if (compare !== null) this.asItCame(frame, src, out, compare);
+    return out;
+  }
+
+  /** The colour pass's program in use, with `frame` as its input (uploaded, unless `again`). */
+  private input(frame: TexImageSource | Planes, again = false): Record<string, WebGLUniformLocation | null> {
+    const gl = this.gl;
+    if (!isPlanes(frame)) {
       gl.useProgram(this.prog);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      if (!again) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame);
+      gl.uniform1i(this.u.t, 0);
+      return this.u;
     }
-    const src = srcRect(frame, h, crop);
-    gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
-    gl.uniform1f(u.bright, p.brightness / 100);
-    gl.uniform1f(u.contr, 1 + p.contrast / 100);
-    gl.uniform1f(u.satur, 1 + p.saturation / 50);
-    gl.uniform1i(u.t, 0);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    if (!sharp || !this.a) return out;
+    const y = this.yuvProgram(frame.format);
+    gl.useProgram(y.prog);
+    if (again) this.planeTex.forEach((t, i) => (gl.activeTexture(gl.TEXTURE0 + i), gl.bindTexture(gl.TEXTURE_2D, t.tex)));
+    else this.uploadPlanes(frame);
+    gl.activeTexture(gl.TEXTURE0);
+    const c = yuvToRgb(frame.colorSpace);
+    gl.uniformMatrix3fv(y.u.yuvM, false, c.m);
+    gl.uniform3f(y.u.yuvOff, c.off[0], c.off[1], c.off[2]);
+    gl.uniform1i(y.u.t, 0);
+    gl.uniform1i(y.u.t1, 1);
+    gl.uniform1i(y.u.t2, 2);
+    return y.u;
+  }
 
-    let from = this.a;
-    if (up) {
-      // EASU: to the screen's size, into the second texture.
-      const easu = this.easuProgram();
-      this.drawInto((this.b ??= this.target()), out.w, out.h);
-      gl.useProgram(easu.prog);
-      gl.bindTexture(gl.TEXTURE_2D, this.a.tex);
-      gl.uniform1i(easu.t, 0);
-      gl.uniform2f(easu.scale, w / out.w, crop.h / out.h);
-      gl.uniform2i(easu.max, w - 1, crop.h - 1);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      from = this.b;
-    }
+  /** The colour tools of the colour pass; null leaves the colours as they are. */
+  private colours(u: Record<string, WebGLUniformLocation | null>, p: PictureTools | null): void {
+    const gl = this.gl;
+    gl.uniform1f(u.bright, p ? p.brightness / 100 : 0);
+    gl.uniform1f(u.contr, p ? 1 + p.contrast / 100 : 1);
+    gl.uniform1f(u.satur, p ? 1 + p.saturation / 50 : 1);
+  }
 
-    // RCAS: sharpened onto the canvas.
-    const rcas = this.rcasProgram();
+  /** Compare: the left part of the canvas once more, as the picture came (made larger the way the
+   *  page does it), and a line beside it. */
+  private asItCame(frame: TexImageSource | Planes, src: [number, number, number, number], out: { w: number; h: number }, part: number): void {
+    const gl = this.gl;
+    const x = Math.round(Math.min(1, Math.max(0, part)) * out.w);
+    const line = Math.max(2, Math.round(out.w / 960));
     this.drawToCanvas(out.w, out.h);
-    gl.useProgram(rcas.prog);
-    gl.bindTexture(gl.TEXTURE_2D, from.tex);
-    gl.uniform1i(rcas.t, 0);
-    gl.uniform2i(rcas.max, out.w - 1, out.h - 1);
-    gl.uniform1f(rcas.sharp, Math.pow(2, -rcasStops(p.sharpen)));
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return out;
+    gl.enable(gl.SCISSOR_TEST);
+    try {
+      gl.scissor(0, 0, x, out.h);
+      const u = this.input(frame, true);
+      gl.uniform4f(u.src, src[0], src[1], src[2], src[3]);
+      this.colours(u, null);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.scissor(Math.max(0, x - (line >> 1)), 0, line, out.h);
+      gl.clearColor(1, 1, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    } finally {
+      gl.disable(gl.SCISSOR_TEST);
+    }
   }
 
   /** Free the GPU objects and give the context back at once (the stream ended, or the canvas
@@ -874,13 +987,11 @@ export class PicturePass {
     gl.deleteTexture(this.tex);
     for (const t of this.planeTex) gl.deleteTexture(t.tex);
     for (const y of Object.values(this.yuv)) if (y) gl.deleteProgram(y.prog);
-    for (const t of [this.a, this.b]) {
-      if (!t) continue;
+    for (const t of this.targets.values()) {
       gl.deleteTexture(t.tex);
       gl.deleteFramebuffer(t.fb);
     }
     gl.deleteProgram(this.prog);
-    if (this.rcas) gl.deleteProgram(this.rcas.prog);
-    if (this.easu) gl.deleteProgram(this.easu.prog);
+    for (const p of this.passes.values()) gl.deleteProgram(p.prog);
   }
 }

@@ -71,11 +71,13 @@ export function EnhanceSetting() {
 /** Settings › Picture: sharpening and upscaling, colour, a 21:9 crop and sharp pixels
  *  (lib/rpPicture.ts). They apply at once; with all of them off the picture is drawn exactly as
  *  the console sends it. */
-function PictureToolsSetting() {
+function PictureToolsSetting({ running }: { running: boolean }) {
   const tr = useTr();
   const pic = useRemotePlayStore((s) => s.prefs.picture);
   const hdr = useRemotePlayStore((s) => s.prefs.codec === "hdr");
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
+  const compare = useRemotePlayStore((s) => s.compare);
+  const setCompare = useRemotePlayStore((s) => s.setCompare);
   const set = (p: Partial<PictureTools>) => setPrefs({ picture: { ...pic, ...p } });
   const slider = (key: "sharpen" | "brightness" | "contrast" | "saturation", label: string, min: number) => (
     <label className="flex items-center gap-3 text-sm">
@@ -102,6 +104,16 @@ function PictureToolsSetting() {
       {slider("contrast", tr("rp_picture_contrast", undefined, "Contrast"), -50)}
       {slider("saturation", tr("rp_picture_saturation", undefined, "Colour"), -50)}
       <Toggle
+        checked={pic.deband}
+        onChange={(v) => set({ deband: v })}
+        label={tr("rp_picture_deband", undefined, "Smooth dark backgrounds")}
+        hint={tr(
+          "rp_picture_deband_hint",
+          undefined,
+          "Takes the visible steps out of dark, soft areas such as a night sky. Film grain and text stay as they are.",
+        )}
+      />
+      <Toggle
         checked={pic.crop219}
         onChange={(v) => set({ crop219: v })}
         label={tr("rp_picture_crop", undefined, "Crop to 21:9")}
@@ -117,6 +129,18 @@ function PictureToolsSetting() {
         label={tr("rp_picture_pixelated", undefined, "Sharp pixels")}
         hint={tr("rp_picture_pixelated_hint", undefined, "Scales with hard edges instead of smoothing: for retro games.")}
       />
+      {running && !hdr && (
+        <Toggle
+          checked={compare !== null}
+          onChange={(v) => setCompare(v ? 0.5 : null)}
+          label={tr("rp_compare", undefined, "Compare")}
+          hint={tr(
+            "rp_compare_hint",
+            undefined,
+            "Draws a line on the picture you can move: left of it as the PS5 sent it, right of it with these tools.",
+          )}
+        />
+      )}
       {hdr && (
         <p className="text-xs text-[var(--color-muted)]">
           {tr(
@@ -548,7 +572,7 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
           <RpNetworkSettings />
           <RpBlockerSetting />
         </Section>
-        <PictureToolsSetting />
+        <PictureToolsSetting running={running} />
       </div>
     );
   }

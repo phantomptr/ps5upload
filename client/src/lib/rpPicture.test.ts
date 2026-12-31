@@ -37,6 +37,14 @@ describe("picture tools", () => {
     expect(needsPass({ ...DEFAULT_PICTURE, crop219: true })).toBe(true);
   });
 
+  it("smooths dark backgrounds only when asked, and not with sharp pixels", () => {
+    expect(DEFAULT_PICTURE.deband).toBe(false);
+    expect(readPicture({ enhance: "fsr", sharpen: 20 }).deband).toBe(false);
+    expect(readPicture({ deband: true }).deband).toBe(true);
+    expect(needsPass({ ...DEFAULT_PICTURE, deband: true })).toBe(true);
+    expect(needsPass({ ...DEFAULT_PICTURE, deband: true, pixelated: true })).toBe(false);
+  });
+
   it("reads a stored setting safely", () => {
     expect(readPicture(undefined)).toEqual(DEFAULT_PICTURE);
     expect(readPicture({ enhance: "sharpen", sharpen: 500, brightness: -99, contrast: "x", crop219: 1 })).toEqual({

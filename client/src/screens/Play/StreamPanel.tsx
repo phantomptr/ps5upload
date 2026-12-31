@@ -186,6 +186,7 @@ import { hostOf } from "../../lib/addr";
 import { safeGetItem, safeSetItem } from "../../lib/safeStorage";
 import { closePip, openPip, pipPadsInBackground, pipSupport } from "./pip";
 import { PictureOffPlaceholder } from "./PictureHere";
+import { CompareBar } from "./CompareBar";
 import { CaptureBarButtons, CaptureOverlay } from "./CaptureControls";
 import { LatencyLine, QualityNotice } from "./NetworkExtras";
 import { sameUserEndMessage, streamErrorFor, streamErrorMessage } from "./streamErrors";
@@ -1550,6 +1551,7 @@ export function StreamPanel({
               </Button>
             </div>
           )}
+          {playing && pictureHere && !pip && <CompareBar />}
           {homeTip && !settingsOpen && !pip && (
             <div
               className="absolute bottom-3 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-2xl bg-black/80 px-3 py-2 text-xs text-white/90"

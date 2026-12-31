@@ -11,6 +11,12 @@ What's new in ps5upload, written for humans.
 - **Send text to the PS5 (#1446).** Type or paste an address, a path or a search word in the app and it is typed into the text field that is open on the TV, without a stream. **Send text** is on the PS5's card, in **Play** and in the search. Pick the keyboard type your PS5 is set to; characters it can't type are shown before anything is sent. The text isn't saved or logged. Not tried on a real PS5 yet.
 - **Adaptive triggers on Android, with a DualSense on a USB cable (#1435).** Turn on **Play › Settings › Controls › DualSense on a USB cable**, and Play also uses the controller's light bar, vibration, touchpad and motion. It is off until you turn it on, and Android asks you first. Not tried with a real controller yet.
 
+### Play
+
+- **The picture can follow a 120 Hz screen in the Mac and Linux apps.** They drew at most 60 times a second, also on a faster screen, so each picture waited longer than it had to. Not tried on a Mac or on a faster Linux screen yet.
+- **Compare what the picture tools do.** Turn on **Compare** in **Play › Settings › Picture**: left of the line is what the PS5 sent, right of it is your picture. Move the line where you like.
+- **Smooth dark backgrounds.** A new switch in the picture tools takes the visible steps out of a night sky or a dark wall. Film grain and text stay. Off until you turn it on.
+
 ### Saves
 
 - **A backup to a WebDAV server goes on when the server drops the connection.** It ended as "the backup stopped on an internal error". No save was lost, but you had to press Continue yourself.
