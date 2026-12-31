@@ -47,6 +47,7 @@ const probes = (n: Navigator | undefined, over: Partial<ControllerProbes> = {}):
   sessions: () => [],
   desktop: async () => null,
   android: async () => null,
+  usb: async () => null,
   desktopApp: false,
   now: () => 1_000_000,
   ...over,
@@ -370,6 +371,32 @@ describe("collectControllers", () => {
     // An inventory the app could not finish says where it stopped.
     const cut = await collectControllers(probes(nav([]), { android: async () => ({ complete: false, state: "running:audio", build: {} }) }));
     expect(controllerLines(cut).join("\n")).toContain("cut short at running:audio");
+  });
+});
+
+describe("the Android app and a DualSense on a USB cable (#1435)", () => {
+  const state = {
+    supported: true, state: "off", model: "DualSense", portal_here: false, asked: 1, allowed: 1, refused: 0, taken: 2, given_back: 1, unplugged: 1,
+    system_has_it_again: true, last_reason: "the app left the foreground", healed: 0, reports_read: 5000, reports_unknown: 0, reports_written: 40,
+    read_errors: 1, write_errors: 0, last_error: { step: "read", error: "ENODEV" }, effects: { triggers_written: 12 },
+  };
+
+  it("says whether it was asked for, taken and given back, with the error's own name", async () => {
+    const c = await collectControllers(probes(nav([]), { usb: async () => state }));
+    expect(c.android_usb).toEqual(state);
+    expect(controllerLines(c).join("\n")).toContain(
+      "Controller on USB: off (DualSense); asked 1, allowed 1, refused 0; taken 2, given back 1, unplugged 1, left behind and given back at the next start 0; Android had it again yes (the app left the foreground); reports read 5000, written 40, errors 1 and 0, the last ENODEV (read)",
+    );
+  });
+
+  it("adds no line for someone who never used it, and nothing that names the controller", async () => {
+    const never = { ...state, asked: 0, taken: 0, serial: SERIAL, last_reason: ADDRESS };
+    const c = await collectControllers(probes(nav([]), { usb: async () => never }));
+    expect(controllerLines(c).join("\n")).not.toContain("Controller on USB");
+    expect(JSON.stringify(c)).not.toContain(SERIAL);
+    expect(JSON.stringify(c)).not.toContain(ADDRESS);
+    const none = await collectControllers(probes(nav([]), { usb: async () => { throw new Error("no"); } }));
+    expect(none.android_usb).toBeNull();
   });
 });
 

@@ -36,6 +36,7 @@ import { setPadForwardReason } from "../lib/androidPadBridge";
 import "../lib/padTouchpadNative";
 import { installPadTouchReceiver, padMotion, padPsHeld, padTouchState, setPadTouchpad } from "../lib/padTouchpad";
 import { DualSenseEffects, dualSenseCapable, dualSenseHinted, findDualSenseAtStart, nativePadStats, onDualSenseSeen, PadLight, PadRumble } from "../lib/dualSense";
+import { holdUsbPad, onUsbPadTrouble, usbPadAtStart, usbPadChoice, usbPadHeld, usbPadWanted, withUsbPad, type UsbPadChoice } from "../lib/padUsb";
 import { applyControls } from "../lib/gameControls";
 import { DEFAULT_PICTURE, readPicture, type PictureTools } from "../lib/rpPicture";
 import { SwipePlayer } from "../lib/padSwipe";
@@ -82,6 +83,11 @@ export interface RpPrefs {
   /** A DualSense on this computer gets the console's adaptive triggers and haptics (sessions
    *  start in DualSense mode, lib/dualSense.ts). Off, sessions start as before. */
   dualSense: boolean;
+  /** Android app: take a DualSense on a USB cable for its triggers, light bar, touchpad and motion
+   *  (lib/padUsb.ts). Android gets it back when the stream ends or the app leaves the front. */
+  padUsb: boolean;
+  /** The same with the controller inside a PlayStation Portal: never tried on one. */
+  padUsbPortal: boolean;
   /** Least delay: the smallest sound buffer and short picture queues (more dropped frames on a
    *  busy network). */
   lowLatency: boolean;
@@ -164,6 +170,8 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   touchSize: "m",
   motion: false,
   dualSense: true,
+  padUsb: false,
+  padUsbPortal: false,
   lowLatency: false,
   autoQuality: true,
   mic: false,
@@ -269,6 +277,8 @@ export function loadRpPrefs(): RpPrefs {
       buttonMap: readButtonMap(p.buttonMap),
       psCombo: p.psCombo === true,
       padInBackground: p.padInBackground === true,
+      padUsb: p.padUsb === true,
+      padUsbPortal: p.padUsbPortal === true,
       pipOnTop: p.pipOnTop !== false,
       pipKeepShape: p.pipKeepShape !== false,
     };
@@ -288,6 +298,9 @@ export interface RpTarget {
   accountId?: string;
   userName?: string;
 }
+
+/** The controllers on USB the running stream may take, as its start had them (Android app). */
+let usbAtStart: UsbPadChoice = { dualsense: false, portal: false };
 
 /** The capture device's sound plays in place of Remote Play's (state/capturePicture.ts). */
 let captureSound = false;
@@ -377,7 +390,7 @@ export function rpGamepads(): Array<Gamepad | null> {
   };
   if (typeof window !== "undefined") add(window);
   add(pip);
-  return dedupeAppPads(out);
+  return withUsbPad(dedupeAppPads(out));
 }
 
 /** Settings › Controls › "Controller keeps playing when PS5Upload is not in front" is on, where
@@ -403,6 +416,8 @@ export function padsCannotVibrate(
   pads: ReadonlyArray<Gamepad | null> = rpGamepads(),
   browserPads: ReadonlyArray<Gamepad | null> = globalThis.navigator?.getGamepads?.() ?? [],
 ): boolean {
+  // The app itself writes the rumble to a controller it has on USB.
+  if (usbPadHeld()) return false;
   const motors = (g: Gamepad | null) => !!(g as (Gamepad & { vibrationActuator?: unknown }) | null)?.vibrationActuator;
   return pads.some((g) => !!g?.connected) && !pads.some(motors) && !browserPads.some(motors);
 }
@@ -531,9 +546,12 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     }
     const [width, height] = (quality?.res ?? prefs.res).split("x").map(Number);
     // A DualSense here: the session starts in DualSense mode (triggers and haptics). Only the
-    // desktop app looks (and only it waits for the answer).
-    const wantsDs = prefs.dualSense && dualSenseCapable();
-    const found = wantsDs ? await findDualSenseAtStart(() => dualSenseHinted(rpGamepads())) : null;
+    // desktop app looks (and only it waits for the answer), and the Android app for one on USB when
+    // Settings says so: Android may ask the person first.
+    const onUsb = usbPadChoice(prefs);
+    const wantsUsb = usbPadWanted(onUsb);
+    const wantsDs = wantsUsb || (prefs.dualSense && dualSenseCapable());
+    const found = wantsUsb ? await usbPadAtStart(onUsb) : wantsDs ? await findDualSenseAtStart(() => dualSenseHinted(rpGamepads())) : null;
     const ds = found?.info ?? null;
     // Why a session has controller effects or has none is the first thing a report about them
     // needs (#1009, #1013).
@@ -542,17 +560,20 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     // Started meanwhile (a second tap while the controller was looked for).
     const now = get().stream;
     if (now && now.currentPhase !== "ended") return;
+    usbAtStart = onUsb;
+    /** The app writes to a DualSense itself in this stream. */
+    const writes = wantsUsb || dualSenseCapable();
     const dualSense = ds
       ? new DualSenseEffects(ds, (strong, weak) => get().stream?.vibrate(strong, weak))
       : undefined;
     // Without DualSense mode the desktop app still writes the console's rumble to a DualSense it
     // has open (#1009): one found only after the start (the session began with none, so the PS5
     // was told the controller is a plain one) vibrates without a stop and a new start.
-    const padRumble = !dualSense && dualSenseCapable() ? new PadRumble() : undefined;
+    const padRumble = !dualSense && writes ? new PadRumble() : undefined;
     // The console's light-bar colour goes to a DualSense the app has open in every desktop
     // stream (#1013); the pad gets its own light back with the reset `dualSense.stop()` or
     // `padRumble.stop()` sends at the end.
-    const padLight = dualSenseCapable() ? new PadLight() : undefined;
+    const padLight = writes ? new PadLight() : undefined;
     // A page joining a running session takes what the session has (the engine says).
     const pictureHere = opts?.attach ? undefined : (quality?.pictureHere ?? prefs.pictureHere);
     // A page joining a running session asks for nothing: the session has its bitrate.
@@ -651,7 +672,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
         );
       },
       rumble: () => get().prefs.rumble,
-      padStats: dualSenseCapable()
+      padStats: writes
         ? async () => {
             const st = await nativePadStats();
             if (st) log.info("remote-play", `controller effects at the end: ${JSON.stringify(st)}`);
@@ -797,6 +818,28 @@ useRemotePlayStore.subscribe((s) => setPadForwardReason("remote-play", !!s.strea
 setPadTouchpad(false, () => useRemotePlayStore.getState().stream?.sendPad());
 installPadTouchReceiver();
 useRemotePlayStore.subscribe((s) => setPadTouchpad(!!s.stream && s.phase === "playing" && s.pictureHere));
+
+// The Android app's DualSense on a USB cable (lib/padUsb.ts): the app's while the stream plays,
+// Android's again at its end or when the setting goes off (and whenever the app leaves the front:
+// the app itself sees to that). What a stream did not start with waits for the next one.
+useRemotePlayStore.subscribe((s) => {
+  const now = usbPadChoice(s.prefs);
+  holdUsbPad(!!s.stream && s.phase === "playing" && s.pictureHere, {
+    dualsense: now.dualsense && usbAtStart.dualsense,
+    portal: now.portal && usbAtStart.portal,
+  });
+});
+holdUsbPad(false, usbAtStart);
+onUsbPadTrouble((state) =>
+  pushNotification(
+    "warning",
+    state === "refused"
+      ? trStatic("rp_usb_pad_refused", "Android did not let the app use the controller, so it plays without trigger effects.")
+      : state === "busy"
+        ? trStatic("rp_usb_pad_busy", "Another app is using the controller. Close that app, then start the stream again.")
+        : trStatic("rp_usb_pad_failed", "The controller could not be used over USB, so it plays without trigger effects."),
+  ),
+);
 
 /** The session the engine is running, if any (it outlives a reload of this page). */
 export async function fetchRunningSession(): Promise<{
