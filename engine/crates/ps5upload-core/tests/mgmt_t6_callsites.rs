@@ -252,6 +252,22 @@ fn appinfo_failures_decode_as_results_not_as_errors() {
 }
 
 #[test]
+fn a_helper_that_does_not_know_title_records_is_not_a_failure() {
+    let old = br#"{"ok":true,"title_id":"PPSA99078","rows":[],"source":"sqlite"}"#;
+    let (_t, _g) = fake(move |_, _| reply(old));
+    let r = ps5upload_core::diagnostics::title_records(A, "PPSA99078").unwrap();
+    assert!(r.is_none());
+    let (_t, _g2) = fake(|_, _| {
+        reply(br#"{"ok":true,"title_id":"PPSA99078","records":[{"db":"app.db","error":"missing"}],"truncated":true}"#)
+    });
+    let r = ps5upload_core::diagnostics::title_records(A, "PPSA99078")
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.records[0]["db"], "app.db");
+    assert!(r.truncated);
+}
+
+#[test]
 fn processes_focus_database_and_modules_read_their_replies() {
     let (t, _g) = fake(|method, _| {
         match method.id {

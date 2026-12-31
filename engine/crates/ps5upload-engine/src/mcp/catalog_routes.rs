@@ -856,6 +856,7 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/ps5/tailnet"),
     ("GET", "/api/ps5/time/get"),
     ("POST", "/api/ps5/time/sync"),
+    ("GET", "/api/ps5/title-records"),
     ("GET", "/api/ps5/title-sdk-pair"),
     ("POST", "/api/ps5/toast"),
     ("GET", "/api/ps5/trophies"),

@@ -21,6 +21,7 @@ import { invoke } from "./invokeLogged";
 import { collectMedia, collectPayloads, collectRpClientSessions, collectSystem } from "./reportExtras";
 import { collectControllers, controllerLines, type ControllersReport } from "./controllersReport";
 import { rpRefusals } from "./rpRefusals";
+import { collectTitleRecords, titleRecordsLine } from "./titleRecords";
 
 export type SourceId =
   | "app_journal"
@@ -260,6 +261,10 @@ report.json       The same, machine-readable, plus engine and console state, and
                   sessions the app keeps for the play time card, the first and last day, how
                   many games and users they name, how many had a day that could not be read,
                   and the firmware. Numbers and two days: no game, no user, no session.
+                  title_records: for the title ID named in the report, or the game whose
+                  uninstall failed last: its rows in the PS5's app.db and appinfo.db and the
+                  rows that name no title (ids and states only, no names, paths or accounts),
+                  and what the PS5's uninstall answered.
 drives.txt        Each drive's numbers as the PS5 helper reads them, in bytes (and in GiB and
                   GB): total, free (what a writer can take), what an upload may use, what is
                   likely to fit; and for internal storage what the PS5 holds back. For telling
@@ -458,6 +463,10 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
       ? await run("payloads", TIMEOUTS.engine, () => collectPayloads(o.consoles[0]))
       : null;
 
+  // A game that would not be removed: what the PS5's databases say of it (#1368).
+  const titleRecords =
+    want("console_logs") && o.consoles[0] ? await collectTitleRecords(o.consoles[0], o.form, TIMEOUTS.probe) : null;
+
   // Every log is capped, the newest part kept; what was cut is said in MISSING.txt.
   const truncated: string[] = [];
   for (const e of entries) {
@@ -495,13 +504,14 @@ export async function buildReport(o: BuildOptions): Promise<BuiltReport> {
     // the saved console's id (#1016).
     remote_play_refusals: rpRefusals(),
     payloads,
+    title_records: titleRecords,
     diagnostic,
     engine,
     ps5,
   };
   entries.unshift(
     { path: "README.txt", text: README },
-    { path: "report.md", text: reportMarkdown(o.form, problemLines, envLines(manifest.log_levels, system, controllers)) },
+    { path: "report.md", text: reportMarkdown(o.form, problemLines, [...envLines(manifest.log_levels, system, controllers), ...titleRecordsLine(titleRecords)]) },
     { path: "report.json", text: JSON.stringify(manifest, null, 2) },
   );
   const missingLines = [

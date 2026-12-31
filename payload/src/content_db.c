@@ -1,6 +1,8 @@
 #include "content_db.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -476,6 +478,269 @@ int content_db_has_title(const char *title_id) {
     content_db_presence_t p;
     if (content_db_title_presence(title_id, &p) != 0) return -1;
     return p.any;
+}
+
+/* ── what the databases record of one title (#1368) ──────────────────── */
+
+#define CDB_REC_ROWS 12      /* blank rows shown per table, and as many of the title's */
+#define CDB_REC_KEYS 48      /* the title's in appinfo.db's key/val table */
+#define CDB_REC_COLS 10
+#define CDB_REC_USERS 16
+#define CDB_REC_BUSY_MS 300
+#define CDB_REC_TAIL 160     /* room kept for the end of the answer */
+
+/* Strictly read-only: never creates a file beside the database. A connection to a database in WAL
+ * mode makes its -shm (and -wal) even when read-only, so that one is read as it is on the disk
+ * (immutable), and so is one the shell holds locked. */
+static int cdb_open_strict(const char *path, sqlite3 **out, const char **how) {
+    unsigned char h[20];
+    *out = NULL;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        *how = errno == ENOENT ? "missing" : "unreadable";
+        return -1;
+    }
+    ssize_t got = read(fd, h, sizeof h);
+    close(fd);
+    int wal = got == (ssize_t)sizeof h && (h[18] == 2 || h[19] == 2);
+    for (int immutable = wal; immutable < 2; immutable++) {
+        sqlite3 *db = NULL;
+        sqlite3_stmt *st = NULL;
+        char uri[640];
+        int n = snprintf(uri, sizeof uri, "file:%s?mode=ro%s", path, immutable ? "&immutable=1" : "");
+        if (n < 0 || (size_t)n >= sizeof uri) break;
+        if (sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, NULL) == SQLITE_OK && db) {
+            sqlite3_busy_timeout(db, CDB_REC_BUSY_MS);
+            (void)sqlite3_exec(db, "PRAGMA query_only = 1", NULL, NULL, NULL);
+            if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM sqlite_master", -1, &st, NULL) == SQLITE_OK) {
+                int step = sqlite3_step(st);
+                sqlite3_finalize(st);
+                if (step == SQLITE_ROW) {
+                    *how = immutable ? "sqlite-immutable" : "sqlite";
+                    *out = db;
+                    return 0;
+                }
+            }
+        }
+        if (db) sqlite3_close(db);
+    }
+    *how = "unreadable";
+    return -1;
+}
+
+/* `buf` filled piece by piece; a piece that does not fit sets `full` and changes nothing. */
+typedef struct {
+    char *buf;
+    size_t cap, at;
+    int full;
+} cdb_out_t;
+
+__attribute__((format(printf, 2, 3))) static void cdb_put(cdb_out_t *o, const char *fmt, ...) {
+    va_list ap;
+    if (o->full) return;
+    va_start(ap, fmt);
+    int n = vsnprintf(o->buf + o->at, o->cap - o->at, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= o->cap - o->at) {
+        o->buf[o->at] = '\0';
+        o->full = 1;
+        return;
+    }
+    o->at += (size_t)n;
+}
+
+/* Letters, digits and _ . - only, up to 48: an id or a state, never a path or a sentence. */
+static int cdb_plain_word(const char *s) {
+    size_t n = strlen(s);
+    if (n > 48) return 0;
+    for (; *s; s++)
+        if (!((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_' ||
+              *s == '.' || *s == '-'))
+            return 0;
+    return 1;
+}
+
+static int cdb_name_has(const char *name, const char *part) {
+    for (; *name; name++)
+        if (strncasecmp(name, part, strlen(part)) == 0) return 1;
+    return 0;
+}
+
+static int cdb_harmless_column(const char *c) {
+    static const char *const exact[] = {"contentId", "conceptId", "category", "platform", "visible", "key"};
+    if (!cdb_plain_word(c) || cdb_name_has(c, "user") || cdb_name_has(c, "account") || cdb_name_has(c, "path")) return 0;
+    for (size_t i = 0; i < sizeof exact / sizeof exact[0]; i++)
+        if (strcasecmp(c, exact[i]) == 0) return 1;
+    return cdb_name_has(c, "state") || cdb_name_has(c, "status");
+}
+
+/* The appinfo.db keys whose value is an id or a version (others are paths, addresses, times). */
+#define CDB_REC_VAL_KEYS "'TITLE_ID','CONTENT_ID','CATEGORY','APP_VER','VERSION','CONTENT_VERSION'"
+
+static void cdb_put_value(cdb_out_t *o, sqlite3_stmt *st, int i) {
+    int type = sqlite3_column_type(st, i);
+    if (type == SQLITE_NULL) cdb_put(o, "null");
+    else if (type == SQLITE_INTEGER) cdb_put(o, "%lld", (long long)sqlite3_column_int64(st, i));
+    else {
+        const char *v = type == SQLITE_TEXT ? (const char *)sqlite3_column_text(st, i) : NULL;
+        /* By bytes too: a text with a NUL in it is not what it looks like. */
+        if (v && cdb_plain_word(v) && strlen(v) == (size_t)sqlite3_column_bytes(st, i)) cdb_put(o, "\"%s\"", v);
+        else cdb_put(o, "\"<%d bytes>\"", sqlite3_column_bytes(st, i));
+    }
+}
+
+/* `t` with a user id at its end as <user1>, <user2>…: the same one everywhere in the answer. */
+static void cdb_table_label(const char *t, char users[][24], int *nusers, char *out, size_t cap) {
+    const char *tail = strrchr(t, '_');
+    size_t n = tail ? strlen(tail + 1) : 0;
+    if (!tail || n < 4 || n >= 24 || strspn(tail + 1, "0123456789abcdefABCDEFx") != n) {
+        snprintf(out, cap, "%s", t);
+        return;
+    }
+    int i = 0;
+    while (i < *nusers && strcmp(users[i], tail + 1) != 0) i++;
+    if (i == *nusers && i < CDB_REC_USERS) snprintf(users[(*nusers)++], 24, "%s", tail + 1);
+    if (i < CDB_REC_USERS) snprintf(out, cap, "%.*s_<user%d>", (int)(tail - t), t, i + 1);
+    else snprintf(out, cap, "%.*s_<user>", (int)(tail - t), t);
+}
+
+static void cdb_records_table(cdb_out_t *o, sqlite3 *db, const char *table, const char *label,
+                              const char *title_id, int *first) {
+    char id[64], cols[CDB_REC_COLS][64], other[64], sql[1600];
+    int ncols = 0;
+    sqlite3_stmt *st = NULL;
+    if (!cdb_has_column(db, table, "titleId", id, sizeof id)) return;
+    int kv = cdb_has_column(db, table, "key", other, sizeof other) && cdb_has_column(db, table, "val", other, sizeof other);
+    snprintf(sql, sizeof sql, "PRAGMA table_info(\"%s\")", table);
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK)
+        while (ncols < CDB_REC_COLS && sqlite3_step(st) == SQLITE_ROW) {
+            const char *c = (const char *)sqlite3_column_text(st, 1);
+            if (c && strlen(c) < sizeof cols[0] && cdb_harmless_column(c)) snprintf(cols[ncols++], sizeof cols[0], "%s", c);
+        }
+    sqlite3_finalize(st);
+    st = NULL;
+
+    /* Names come from sqlite_master and table_info; the title is bound. */
+    long long rows = -1, blank = 0, match = 0;
+    snprintf(sql, sizeof sql,
+             "SELECT COUNT(*), COALESCE(SUM(\"%s\" IS NULL OR TRIM(\"%s\") = ''), 0), COALESCE(SUM(\"%s\" = ?1), 0) "
+             "FROM \"%s\"", id, id, id, table);
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, title_id, -1, SQLITE_STATIC);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            rows = sqlite3_column_int64(st, 0);
+            blank = sqlite3_column_int64(st, 1);
+            match = sqlite3_column_int64(st, 2);
+        }
+    }
+    sqlite3_finalize(st);
+    st = NULL;
+    if (rows >= 0 && blank == 0 && match == 0) return;
+
+    size_t start = o->at;
+    cdb_put(o, "%s{\"table\":\"%s\"", *first ? "" : ",", label);
+    if (rows < 0) cdb_put(o, ",\"error\":\"unreadable\"}");
+    else {
+        int n = 0;
+        cdb_put(o, ",\"rows\":%lld,\"blank\":%lld,\"match\":%lld,\"list\":[", rows, blank, match);
+        /* Blank ones, then the title's: neither can take the other's room. */
+        for (int own = 0; own < 2 && !o->full; own++) {
+            int i, k = snprintf(sql, sizeof sql, "SELECT rowid, \"%s\"", id);
+            for (i = 0; i < ncols; i++) k += snprintf(sql + k, sizeof sql - (size_t)k, ", \"%s\"", cols[i]);
+            if (kv) k += snprintf(sql + k, sizeof sql - (size_t)k, ", CASE WHEN key IN (" CDB_REC_VAL_KEYS ") THEN val END");
+            if (own) snprintf(sql + k, sizeof sql - (size_t)k, " FROM \"%s\" WHERE \"%s\" = ?1 LIMIT %d", table, id, kv ? CDB_REC_KEYS : CDB_REC_ROWS);
+            else snprintf(sql + k, sizeof sql - (size_t)k, " FROM \"%s\" WHERE \"%s\" IS NULL OR TRIM(\"%s\") = '' LIMIT %d", table, id, id, CDB_REC_ROWS);
+            /* (a table without rowids has its counts alone) */
+            if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK) {
+                if (own) sqlite3_bind_text(st, 1, title_id, -1, SQLITE_STATIC);
+                while (!o->full && sqlite3_step(st) == SQLITE_ROW) {
+                    size_t row = o->at;
+                    cdb_put(o, "%s{\"rowid\":%lld,\"titleId\":", n ? "," : "", (long long)sqlite3_column_int64(st, 0));
+                    cdb_put_value(o, st, 1);
+                    for (i = 0; i < ncols; i++) {
+                        cdb_put(o, ",\"%s\":", cols[i]);
+                        cdb_put_value(o, st, 2 + i);
+                    }
+                    if (kv && sqlite3_column_type(st, 2 + ncols) != SQLITE_NULL) {
+                        cdb_put(o, ",\"val\":");
+                        cdb_put_value(o, st, 2 + ncols);
+                    }
+                    cdb_put(o, "}");
+                    if (o->full) o->at = row; /* whole rows only */
+                    else n++;
+                }
+            }
+            sqlite3_finalize(st);
+            st = NULL;
+        }
+        /* The end of this table always fits: a tail is kept beyond `cap`. */
+        if (o->full && n > 0) {
+            o->cap += 8;
+            o->full = 0;
+            cdb_put(o, "]}");
+            o->cap -= 8;
+            o->full = 1;
+            *first = 0;
+            return;
+        }
+        cdb_put(o, "]}");
+    }
+    if (o->full) o->at = start;
+    else *first = 0;
+}
+
+static void cdb_records_db(cdb_out_t *o, const char *path, const char *name, const char *title_id,
+                           char users[][24], int *nusers) {
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    const char *how = "unreadable";
+    if (cdb_open_strict(path, &db, &how) != 0) {
+        cdb_put(o, "{\"db\":\"%s\",\"error\":\"%s\"}", name, how);
+        return;
+    }
+    int first = 1, step = SQLITE_ERROR;
+    cdb_put(o, "{\"db\":\"%s\",\"source\":\"%s\",\"tables\":[", name, how);
+    if (sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name", -1, &st, NULL) == SQLITE_OK)
+        while ((step = sqlite3_step(st)) == SQLITE_ROW && !o->full) {
+            const char *t = (const char *)sqlite3_column_text(st, 0);
+            char table[96], label[128];
+            if (!t || strlen(t) >= sizeof table || !cdb_plain_word(t)) continue;
+            snprintf(table, sizeof table, "%s", t);
+            cdb_table_label(table, users, nusers, label, sizeof label);
+            cdb_records_table(o, db, table, label, title_id, &first);
+        }
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    int full = o->full;
+    o->cap += 40;
+    o->full = 0;
+    cdb_put(o, "]%s}", step == SQLITE_DONE || full ? "" : ",\"error\":\"cut\"");
+    o->cap -= 40;
+    o->full = full;
+}
+
+int content_db_title_records_json(const char *title_id, char *buf, size_t cap, size_t *written) {
+    char users[CDB_REC_USERS][24];
+    int nusers = 0;
+    if (!buf || cap < 1024 || !cdb_valid_title_id(title_id)) return -1;
+    cdb_out_t o = {buf, cap - CDB_REC_TAIL, 0, 0};
+    cdb_put(&o, "{\"ok\":true,\"title_id\":\"%s\",\"records\":[", title_id);
+    cdb_records_db(&o, CONTENT_DB_APP, "app.db", title_id, users, &nusers);
+    int cut = o.full;
+    if (!cut) {
+        size_t at = o.at;
+        cdb_put(&o, ",");
+        cdb_records_db(&o, CONTENT_DB_APPINFO, "appinfo.db", title_id, users, &nusers);
+        /* Not even its name fitted: as if it had not been asked. */
+        if (o.full && strncmp(buf + at, ",{\"db\"", 6) != 0) o.at = at;
+        cut = o.full;
+    }
+    o.cap = cap;
+    o.full = 0;
+    cdb_put(&o, "],\"truncated\":%s}", cut ? "true" : "false");
+    if (o.full) return -1;
+    if (written) *written = o.at;
+    return 0;
 }
 
 int content_db_select_text(const char *db_path, const char *sql, int max_rows,

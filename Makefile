@@ -2040,6 +2040,16 @@ test-payload: payload check-elfldr
 		$(PAYLOAD_DIR)/tests/content_db_selftest.c \
 		$(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-content-db-selftest
+	@$(SELFTEST_CC) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror \
+		-I$(PAYLOAD_DIR)/include -I$(PAYLOAD_DIR)/third_party/sqlite3 \
+		-DCONTENT_DB_APP='"$(SELFTEST_DIR)/ps5upload-cdb/app.db"' \
+		-DCONTENT_DB_APPINFO='"$(SELFTEST_DIR)/ps5upload-cdb/appinfo.db"' \
+		-DCONTENT_DB_APP_BACKUP='"$(SELFTEST_DIR)/ps5upload-cdb/app.db.before-hide"' \
+		-o $(SELFTEST_DIR)/ps5upload-content-db-selftest-asan \
+		$(PAYLOAD_DIR)/src/content_db.c \
+		$(PAYLOAD_DIR)/tests/content_db_selftest.c \
+		$(SELFTEST_DIR)/ps5upload-cdb/sqlite3.o
+	@$(SELFTEST_DIR)/ps5upload-content-db-selftest-asan >/dev/null
 	@echo "✓ content databases read via SQL, with guarded writes"
 	@echo "Running Game Activity JSON self-test (host build)..."
 	@mkdir -p $(SELFTEST_DIR)/ps5upload-actjson

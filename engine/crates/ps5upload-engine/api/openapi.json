@@ -5485,6 +5485,36 @@
         ],
         "type": "string"
       },
+      "FailedUninstall": {
+        "description": "An uninstall that did not remove the game.",
+        "properties": {
+          "at_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "description": "`refused`, `still_present`, `unverified`, or the error it ended with.",
+            "type": "string"
+          },
+          "sony_rc": {
+            "description": "What the PS5's own uninstall answered (`0x80B21B02`); null when it was not reached.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "sony_rc",
+          "outcome",
+          "at_ms"
+        ],
+        "type": "object"
+      },
       "FanThresholdReq": {
         "properties": {
           "addr": {
@@ -19744,6 +19774,53 @@
           "target_unix",
           "source",
           "ntp_server"
+        ],
+        "type": "object"
+      },
+      "TitleRecordsReply": {
+        "properties": {
+          "available": {
+            "description": "False: `why` says what there is no answer for (`no_title`, `helper_old`, or the error).",
+            "type": "boolean"
+          },
+          "last_uninstall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailedUninstall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "records": {
+            "description": "One entry a database (`app.db`, `appinfo.db`): its `tables` that have the title or a row\nwithout a title ID, or its `error`.",
+            "items": {},
+            "type": "array"
+          },
+          "title_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "why": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title_id",
+          "last_uninstall",
+          "available",
+          "why",
+          "records",
+          "truncated"
         ],
         "type": "object"
       },
@@ -60899,6 +60976,81 @@
             "in": "body",
             "name": "addr",
             "required": true
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/title-records": {
+      "get": {
+        "description": "GET /api/ps5/title-records: the records the PS5's databases have of a title, and those that\nname no title, with ids and states only. An older helper or a PS5 that does not answer is\n`available: false`, not an error.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "Left out: the game whose uninstall failed last on this PS5.",
+            "in": "query",
+            "name": "title_id",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleRecordsReply"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The records the PS5's databases have of a title, and those that name no title, with ids and states only",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
           },
           "response_schema": "struct"
         }
