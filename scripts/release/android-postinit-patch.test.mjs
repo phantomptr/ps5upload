@@ -191,6 +191,22 @@ test("a real mouse goes to the page while it is the PS5's touchpad (#1200)", () 
   }
 });
 
+// phantomptr/ps4upload#228: a white layer over the whole app once a controller had the focus.
+test("Android lays no focus highlight over the page", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    patch(root);
+    const kt = readFileSync(activity, "utf8");
+    const line = "    if (android.os.Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false\n";
+    assert.equal(count(kt, line), 1);
+    const create = kt.slice(kt.indexOf("override fun onWebViewCreate("));
+    assert.ok(create.indexOf(line) > 0 && create.indexOf(line) < create.indexOf("\n  }\n"), "in onWebViewCreate");
+  } finally {
+    done();
+  }
+});
+
 // #1435: nobody on the project has every Android device, so a bug report asks the app itself.
 test("a bug report can ask the app what controllers the device has, and the app tells nothing that names it (#1435)", () => {
   const [root, activity, done] = project();

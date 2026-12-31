@@ -36,6 +36,8 @@
 #    (client/src/state/uiScale.ts), which rescales the rem root and so resizes
 #    the entire UI. The two fixes are complementary.
 #
+# 3c) No Android focus highlight (a white layer) over the whole page. See step (3c) below.
+#
 # Also: the launcher icons, copied from client/src-tauri/icons/android, and <uses-permission>
 # injection: all-files storage access for the in-app picker, and Wi-Fi multicast/state
 # permissions so mDNS console discovery can receive 224.0.0.251:5353 (see the perms list below).
@@ -232,7 +234,7 @@ else
   # the template and is patched again.
   python3 - "$mainactivity" <<'PY'
 import sys
-REV = "// ps5upload-patch-rev: 7\n"
+REV = "// ps5upload-patch-rev: 8\n"
 TEMPLATE = """package com.phantomptr.ps5upload
 
 import android.os.Bundle
@@ -321,6 +323,34 @@ idx = src.rstrip().rfind("}")
 src = src[:idx] + members + src[idx:]
 open(path, "w", encoding="utf-8").write(src)
 print("patched MainActivity.kt with PS5UploadTheme")
+PY
+fi
+
+# --- (3c) no focus highlight over the whole page -----------------------
+# When a controller's D-pad or a key gives the WebView the focus (the app started with no touch
+# since), Android lays its default focus highlight over the focused view: here the whole app, and
+# the Remote Play picture with it. In dark mode that is a white layer that a later touch does not
+# take away; only starting the app again did (phantomptr/ps4upload#228, on a PlayStation Portal).
+# Measured on an Android 13 emulator with a virtual DualSense: the page's #1e1e20 read 98,98,99
+# without this line (a 30 % white layer, as in that report) and 30,30,32 with it. The page draws
+# its own focus rings. Android 8 and later have the highlight. Idempotent via the property's name.
+if [ -n "$mainactivity" ]; then
+  python3 - "$mainactivity" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "defaultFocusHighlightEnabled" in src:
+    print("MainActivity.kt already has no focus highlight — skipping")
+    sys.exit(0)
+anchor = "    super.onWebViewCreate(webView)\n"
+if anchor not in src:
+    sys.exit("::error::onWebViewCreate not found in MainActivity.kt (step 3 must run first)")
+src = src.replace(anchor, anchor + """    // The page draws its own focus rings. Without this Android lays its focus highlight over the
+    // whole page once a D-pad or controller key gives the WebView the focus (step 3c).
+    if (android.os.Build.VERSION.SDK_INT >= 26) webView.defaultFocusHighlightEnabled = false
+""", 1)
+open(path, "w", encoding="utf-8").write(src)
+print("patched MainActivity.kt with no focus highlight over the page")
 PY
 fi
 
