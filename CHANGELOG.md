@@ -16,6 +16,13 @@ What's new in ps5upload, written for humans.
 - **Add a system library to one game.** Some games ask for a system library that an older firmware doesn't have, such as the one for a newer upscaler. On the page of a PS5 game that plays from a folder, **Add a system library…** takes your own .prx or .sprx file, says whether the game asks for it, and gives it to that game only. **Remove** puts back exactly what was there. PS5Upload includes no such files. Not tried on a real PS5.
 - **A running dump stays in view after your phone or laptop slept.** After more than 10 minutes of sleep, one failed request on waking was enough to show the dump as failed, although it went on.
 
+### Transfers
+
+- **Interrupted transfers are safer.** We checked the whole transfer code for what happens when a connection breaks, a drive is pulled out or fills up, or the PS5 stops in the middle. In rare cases a transfer that was started again could leave a wrong, old or missing file and still say "done". Those cases are fixed. Update the app and send the helper again for the full effect.
+- **Folders with many small files download faster**, two to seven times in our tests, and a single small file finishes sooner.
+- **Moving a folder on the PS5 deletes the original only when everything is surely in the new place.** Cancelling a copy or move also works while the files are still being listed.
+- Not tried on a real PS5 yet.
+
 ### Cloud drives
 
 - **A cloud drive stays signed in even when the disk is full at the wrong moment.** Baidu renews its sign-in with a key that works once. If the new one couldn't be saved, you had to sign in again.

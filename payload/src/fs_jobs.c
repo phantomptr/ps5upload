@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "ava1_data.h"
+#include "ava1_recv.h"
 #include "ava1_app_gen.h"
 #include "ava1_op.h"
 #include "ava1_platform.h"
@@ -797,6 +798,8 @@ static int op_delete_run(void *arg, ava1_op_ctx_t *c, const uint8_t *args, size_
         ava1_op_message(c, "fs_delete_path_not_allowed");
         return AVA1_ERR_PATH;
     }
+    /* An upload's small files that are not durable in their place yet would be made again there. */
+    if (ava1_recv_settle(path, 1) != 0) fprintf(stderr, "fs_delete: files of an upload were not settled before the delete\n");
     parent_of(path, parent, sizeof parent);
     /* Already gone: nothing to do. BEFORE the device question, because the real same_device hook
      * (ava1_glue.c) lstat()s the path to answer it and can only say "unknown" for one that is not

@@ -397,6 +397,7 @@ impl ava1::router::JobHost for MappedHost {
                         let _ = link
                             .control
                             .send(&gen::JobOpenAck {
+                                run: open.run,
                                 job_id: open.job_id,
                                 status: gen::ERR_PATH,
                                 credit: 0,
