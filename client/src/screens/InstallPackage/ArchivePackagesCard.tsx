@@ -39,6 +39,7 @@ import type { ArchiveTarget } from "../../state/rarPackages";
 import { RarPasswordPrompt } from "../Upload/RarPasswordPrompt";
 import { ArchiveLinkLists } from "./ArchiveLinkLists";
 import { SavedArchivePasswords } from "./SavedArchivePasswords";
+import { Aria2RpcCard } from "../../components/Aria2RpcCard";
 
 /** Example addresses, not words: nothing to translate. */
 const LINKS_PLACEHOLDER =
@@ -278,6 +279,7 @@ export function ArchivePackagesCard({ host }: { host: string }) {
           )}
         </div>
       </details>
+      <Aria2RpcCard host={host} collapsible />
       <ArchiveLinkLists host={host} onOpen={(path) => void chooseArchive(host, path)} />
       {!noRar && <SavedArchivePasswords />}
       {st?.inspecting && (
