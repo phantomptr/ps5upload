@@ -882,3 +882,236 @@ async fn a_json_body_takes_the_options_of_the_query() {
     assert_eq!(installs.payload_waits.rows().len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+impl PayloadWaits {
+    /// As if a job had waited for nothing it can see for long enough.
+    pub(crate) fn tests_age_work(&self) {
+        for job in lock(&self.jobs).values_mut() {
+            job.work_until = Instant::now();
+        }
+    }
+}
+
+/// Waits in real time: the send runs on its own thread, and the paused clock stands still.
+async fn until(what: &str, mut is: impl FnMut() -> bool) {
+    for _ in 0..5_000 {
+        if is() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        tokio::task::yield_now().await;
+    }
+    panic!("never: {what}");
+}
+
+fn waits_for(installs: &PkgInstallStateHandle, id: Uuid) -> Value {
+    installs.payload_waits.get(id).unwrap()["waiting_for"].clone()
+}
+
+/// The loader's own port, closed: the send tries it again for seconds.
+fn closed_loader(host: &str) -> Option<Order> {
+    // macOS has only 127.0.0.1 on the loopback.
+    TcpListener::bind((host, 0)).ok()?;
+    let mut order = order(host, 9021);
+    order.checks.loader = |_, _| healthy(Health::Absent);
+    Some(order)
+}
+
+fn count_on(host: &str) -> Arc<AtomicUsize> {
+    let l = TcpListener::bind((host, 9021)).unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let into = count.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let _ = std::io::copy(&mut c.unwrap(), &mut std::io::sink());
+            into.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    count
+}
+
+/// An install that begins while a closed loader is tried again does not get the payload.
+#[tokio::test(start_paused = true)]
+async fn an_install_that_starts_between_two_connects_is_waited_for() {
+    let host = "127.0.14.24";
+    let Some(order) = closed_loader(host) else {
+        return;
+    };
+    let installs = PkgInstallStateHandle::default();
+    let (id, _) = start(&installs, order).unwrap();
+    until("a refused connect", || waits_for(&installs, id) == "loader").await;
+    let install = installs.jobs.begin(host).unwrap();
+    until("seen", || waits_for(&installs, id) == "install").await;
+    let connections = count_on(host);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(connections.load(Ordering::SeqCst), 0);
+    installs.jobs.finish(&install);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+    until("one send", || connections.load(Ordering::SeqCst) == 1).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_between_two_connects_holds() {
+    let host = "127.0.14.25";
+    let Some(order) = closed_loader(host) else {
+        return;
+    };
+    let installs = PkgInstallStateHandle::default();
+    let (id, _) = start(&installs, order).unwrap();
+    until("a refused connect", || waits_for(&installs, id) == "loader").await;
+    until("a cancel that is taken", || {
+        installs.payload_waits.cancel(id) == Some(true)
+    })
+    .await;
+    let connections = count_on(host);
+    // The closed loader is tried every half second.
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(connections.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        installs.payload_waits.get(id).unwrap()["state"],
+        "cancelled"
+    );
+}
+
+/// An install that ended without this engine knowing whether the PS5 is done may go on there. The
+/// last one of the console decides.
+#[tokio::test(start_paused = true)]
+async fn an_install_with_an_unknown_end_sends_nothing() {
+    use crate::install::status::{FailReason, Phase, Verdict};
+    let Some(loader) = Loader::start("127.0.14.26") else {
+        return;
+    };
+    let end = |installs: &PkgInstallStateHandle, job: &str, verdict, reason| {
+        installs.jobs.update(job, |st| {
+            st.phase = Phase::Failed;
+            st.verdict = Some(verdict);
+            st.reason = reason;
+        });
+        installs.jobs.finish(job);
+    };
+    for (verdict, reason, state) in [
+        (Verdict::Failed, Some(FailReason::ReplyLost), "failed"),
+        (Verdict::Failed, Some(FailReason::Stalled), "failed"),
+        (Verdict::Unverified, None, "failed"),
+        (Verdict::Failed, Some(FailReason::SonyRefused), "sent"),
+    ] {
+        let (installs, install, id) = begin(loader.order());
+        end(&installs, &install, verdict, reason);
+        let job = over(&installs, id).await;
+        assert_eq!(job["state"], state, "{reason:?}: {job}");
+        if state == "failed" {
+            assert_eq!(job["error_reason"], "install_lost");
+        }
+    }
+    assert_eq!(loader.payloads(1).len(), 1);
+
+    let (installs, install, id) = begin(loader.order());
+    end(
+        &installs,
+        &install,
+        Verdict::Failed,
+        Some(FailReason::ReplyLost),
+    );
+    // Begun before the job looks again, and newer by its time.
+    let again = installs.jobs.begin(loader.host).unwrap();
+    installs.jobs.update(&again, |st| {
+        st.phase = Phase::Done;
+        st.verdict = Some(Verdict::Installed);
+    });
+    installs.jobs.update(&install, |st| st.hint = None);
+    installs.jobs.tests_date(&install, 1);
+    installs.jobs.finish(&again);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+}
+
+/// An install the slots don't show: one still being checked, or one the helper makes by itself.
+#[tokio::test(start_paused = true)]
+async fn an_install_without_a_slot_is_waited_for() {
+    let Some(loader) = Loader::start("127.0.14.27") else {
+        return;
+    };
+    let installs = PkgInstallStateHandle::default();
+    // A transfer there is no reason to wait.
+    let _transfer = crate::helper_stop::enter(loader.host);
+    let checking = crate::helper_stop::try_enter_installing(loader.host).unwrap();
+    let (id, _) = start(&installs, loader.order()).unwrap();
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(waits_for(&installs, id), "install");
+    assert!(loader.payloads(0).is_empty());
+    drop(checking);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+}
+
+/// While it is sent the console counts as in use: no automation rests it, no helper is stopped.
+#[tokio::test(start_paused = true)]
+async fn the_console_is_in_use_during_the_send() {
+    static BUSY: AtomicUsize = AtomicUsize::new(0);
+    let Some(loader) = Loader::start("127.0.14.28") else {
+        return;
+    };
+    let mut order = loader.order();
+    order.checks.loader = |host, _| {
+        BUSY.fetch_add(
+            usize::from(crate::helper_stop::jobs_running(host)),
+            Ordering::SeqCst,
+        );
+        healthy(Health::Healthy)
+    };
+    let installs = PkgInstallStateHandle::default();
+    // Nor does it go while the helper is being stopped.
+    let stopping = crate::helper_stop::begin_stopping(loader.host).unwrap();
+    let (id, _) = start(&installs, order).unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(waits_for(&installs, id), "loader");
+    drop(stopping);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+    assert_eq!(BUSY.load(Ordering::SeqCst), 1);
+    assert!(!crate::helper_stop::is_busy(loader.host));
+}
+
+/// A name is the same in any capitals.
+#[tokio::test(start_paused = true)]
+async fn a_name_with_capitals_is_the_same_console() {
+    let mut order = order("PS5-Wait.Invalid", 1);
+    order.checks.same = |_, _| panic!("nothing to ask");
+    let installs = PkgInstallStateHandle::default();
+    installs.jobs.begin("ps5-wait.INVALID:9120").unwrap();
+    let (id, job) = start(&installs, order).unwrap();
+    assert_eq!(job["waiting_for"], "install");
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(installs.payload_waits.get(id).unwrap()["state"], "waiting");
+}
+
+/// It keeps the computer awake while its console installs, and a while after.
+#[tokio::test(start_paused = true)]
+async fn it_is_work_only_while_something_installs() {
+    let (installs, _, id) = begin(order("192.0.2.28", 1));
+    let waits = &installs.payload_waits;
+    waits.tests_age_work();
+    assert!(waits.activity().is_empty());
+    tokio::time::sleep(LOOK * 2).await;
+    assert_eq!(waits.activity().len(), 1, "an install runs");
+    assert_eq!(waits.get(id).unwrap()["state"], "waiting");
+}
+
+/// The install route checks for seconds before its install has a slot.
+#[tokio::test]
+async fn an_install_request_counts_from_its_start() {
+    let installs = PkgInstallStateHandle::default();
+    let host = "192.0.2.29";
+    let request = json!({"ps5_addr": host, "source": {"console_path": "/data/one.pkg"}});
+    let request = serde_json::from_value(request).unwrap();
+    let handler = crate::install::install_handler(
+        axum::extract::State(installs.clone()),
+        axum::Json(request),
+    );
+    // Kept after the look: dropping the request ends what it marks.
+    tokio::pin!(handler);
+    tokio::select! {
+        biased;
+        _ = &mut handler => panic!("it answers after its checks"),
+        _ = std::future::ready(()) => {}
+    }
+    assert!(!installs.jobs.active_for(host));
+    assert!(crate::helper_stop::installing().contains(&host.to_string()));
+}

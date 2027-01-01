@@ -929,6 +929,21 @@ fn resolve_within(host: &str, addr: &str) -> Result<Vec<std::net::SocketAddr>, S
     }
 }
 
+/// What a send tells its gate. A refused loader is tried again for seconds, and what was true when
+/// the send began may not be at the connect that is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dial {
+    /// A connect follows at once. False holds the send back.
+    Now,
+    /// It did not get through. Another may follow.
+    Failed,
+}
+
+/// The gate of a send nothing holds back.
+fn open_gate(_: Dial) -> bool {
+    true
+}
+
 /// Connect, run `before`, stream `image`, half-close. A failure to reach the loader starts with
 /// `connect `, and then `before` has not run: stopping the running helper and only then finding the
 /// loader closed left the console with neither. A refused connect is tried again for
@@ -940,8 +955,17 @@ fn stream_to_port(
     image: &[u8],
     retry_refused: Duration,
     before: impl FnOnce() -> Result<(), String>,
+    gate: &mut dyn FnMut(Dial) -> bool,
 ) -> Result<u64, SendFailure> {
-    stream_to_port_within(host, port, image, retry_refused, before, LOADER_IDLE_SAFE)
+    stream_to_port_within(
+        host,
+        port,
+        image,
+        retry_refused,
+        before,
+        LOADER_IDLE_SAFE,
+        gate,
+    )
 }
 
 /// [`stream_to_port`]; when `before` ran longer than `idle_safe` (waiting for the old helper to be
@@ -954,10 +978,11 @@ fn stream_to_port_within(
     retry_refused: Duration,
     before: impl FnOnce() -> Result<(), String>,
     idle_safe: Duration,
+    gate: &mut dyn FnMut(Dial) -> bool,
 ) -> Result<u64, SendFailure> {
     let addr = join_host_port(host, port);
     let targets = resolve_within(host, &addr).map_err(SendFailure::Unreached)?;
-    let connect = |retry_refused: Duration, why: &str| -> Result<TcpStream, SendFailure> {
+    let mut connect = |retry_refused: Duration, why: &str| -> Result<TcpStream, SendFailure> {
         let give_up = std::time::Instant::now() + retry_refused;
         let mut stream = None;
         while stream.is_none() {
@@ -965,7 +990,14 @@ fn stream_to_port_within(
             let mut last = format!("connect {addr}: no addresses to try");
             let mut was_refused = false;
             for sa in &targets {
-                match TcpStream::connect_timeout(sa, PAYLOAD_CONNECT_TIMEOUT) {
+                if !gate(Dial::Now) {
+                    return Err(SendFailure::Held);
+                }
+                let dialled = TcpStream::connect_timeout(sa, PAYLOAD_CONNECT_TIMEOUT);
+                if dialled.is_err() {
+                    gate(Dial::Failed);
+                }
+                match dialled {
                     Ok(s) => {
                         stream = Some(s);
                         break;
@@ -1038,6 +1070,8 @@ pub enum SendFailure {
     /// was sent, and nothing goes through Payload Manager instead. Replacing a running helper that
     /// way took a PS5 Pro down two times out of three (#903).
     LoaderClosed(String),
+    /// The caller's [`Dial`] gate said no right before a connect: nothing was sent.
+    Held,
     /// The send broke after the connection was up: the console may have some of it, or all.
     Broke(String),
 }
@@ -1050,6 +1084,7 @@ impl SendFailure {
             | SendFailure::Unreached(m)
             | SendFailure::LoaderClosed(m)
             | SendFailure::Broke(m) => m,
+            SendFailure::Held => "held back: nothing was sent",
         }
     }
 
@@ -1151,6 +1186,31 @@ pub fn send_payload_image_with(
     evict: Evict,
     payload_manager: bool,
 ) -> Result<SentPayload, SendFailure> {
+    send_payload_image_gated(
+        host,
+        port,
+        label,
+        image,
+        stamp,
+        evict,
+        payload_manager,
+        &mut open_gate,
+    )
+}
+
+/// [`send_payload_image_with`] that asks `gate` right before each connect to the loader, and tells it
+/// of one that did not get through.
+#[allow(clippy::too_many_arguments)]
+pub fn send_payload_image_gated(
+    host: &str,
+    port: u16,
+    label: &str,
+    image: &[u8],
+    stamp: &mut dyn FnMut(&mut Vec<u8>),
+    evict: Evict,
+    payload_manager: bool,
+    gate: &mut dyn FnMut(Dial) -> bool,
+) -> Result<SentPayload, SendFailure> {
     let size = image.len() as u64;
     if size > PAYLOAD_FILE_MAX_BYTES {
         return Err(SendFailure::Invalid(format!(
@@ -1210,13 +1270,14 @@ pub fn send_payload_image_with(
         Duration::ZERO
     };
     let should_evict = should_evict_running_payload(port, image_kind);
-    let sent = stream_to_port(host, port, to_send, retry_refused, || {
+    let before = || {
         if should_evict {
             evict_running_helper_with(host, evict)
         } else {
             Ok(())
         }
-    });
+    };
+    let sent = stream_to_port(host, port, to_send, retry_refused, before, gate);
     match sent {
         Ok(n) => Ok(SentPayload {
             bytes: n,
@@ -1392,10 +1453,17 @@ mod tests {
             .unwrap();
         let port = closed.local_addr().unwrap().as_socket().unwrap().port();
         let mut ran = false;
-        let e = stream_to_port("127.0.0.1", port, b"x", Duration::ZERO, || {
-            ran = true;
-            Ok(())
-        })
+        let e = stream_to_port(
+            "127.0.0.1",
+            port,
+            b"x",
+            Duration::ZERO,
+            || {
+                ran = true;
+                Ok(())
+            },
+            &mut open_gate,
+        )
         .unwrap_err();
         assert!(matches!(e, SendFailure::Unreached(_)), "{e:?}");
         assert!(e.message().starts_with("connect "), "{e}");
@@ -1415,10 +1483,17 @@ mod tests {
             got
         });
         let mut ran = false;
-        let sent = stream_to_port("127.0.0.1", port, b"abc", Duration::from_secs(5), || {
-            ran = true;
-            Ok(())
-        });
+        let sent = stream_to_port(
+            "127.0.0.1",
+            port,
+            b"abc",
+            Duration::from_secs(5),
+            || {
+                ran = true;
+                Ok(())
+            },
+            &mut open_gate,
+        );
         assert_eq!(sent, Ok(3));
         assert!(ran);
         assert_eq!(opens.join().unwrap(), b"abc");
@@ -1437,9 +1512,14 @@ mod tests {
             let r = s.read_to_end(&mut got);
             (got, r.map(|_| ()).map_err(|e| e.kind()))
         });
-        let e = stream_to_port("127.0.0.1", port, b"\x7FELFimage", Duration::ZERO, || {
-            Err("helper_busy: installing".into())
-        })
+        let e = stream_to_port(
+            "127.0.0.1",
+            port,
+            b"\x7FELFimage",
+            Duration::ZERO,
+            || Err("helper_busy: installing".into()),
+            &mut open_gate,
+        )
         .unwrap_err();
         assert_eq!(e, SendFailure::Refused("helper_busy: installing".into()));
         assert!(!e.past_connect());
@@ -1739,6 +1819,7 @@ mod tests {
                 Ok(())
             },
             Duration::from_millis(10),
+            &mut open_gate,
         )
         .unwrap_err();
         assert!(matches!(e, SendFailure::LoaderClosed(_)), "{e:?}");
@@ -1768,6 +1849,7 @@ mod tests {
                 Ok(())
             },
             Duration::from_millis(10),
+            &mut open_gate,
         )
         .expect("send");
         assert_eq!(sent, image.len() as u64);

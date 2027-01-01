@@ -4372,7 +4372,8 @@ open, because the agent talks to its engine. Setup for each client is in
 **Q: Can a script or agent send a payload when an install has finished?**
 Yes. While an install runs, a send is refused and nothing goes out. Add `wait_for_install` and the
 engine sends the payload once, when its installs on that PS5, the queued ones too, are over, whether
-they worked or not. You can cancel it until then,
+they worked or not. If PS5Upload can't tell whether the PS5 is done with an install, it sends
+nothing and says so. You can cancel it until then,
 limit the wait, and ask for it to go only while a certain game runs. It waits in memory: if you close
 or update PS5Upload, it is not sent. The PS5Upload helper itself can't wait this way.
 [API.md](https://github.com/phantomptr/ps5upload/blob/main/API.md) has the details.

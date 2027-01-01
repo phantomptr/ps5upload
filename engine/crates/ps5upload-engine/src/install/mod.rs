@@ -203,6 +203,14 @@ impl JobStore {
             .is_none_or(|st| st.console_source || st.route != Some(Route::Stream))
     }
 
+    /// Test seam: as if `job` last changed at `unix`.
+    #[cfg(test)]
+    pub(crate) fn tests_date(&self, job: &str, unix: u64) {
+        if let Some(st) = lock(&self.jobs).get_mut(job) {
+            st.updated_at = unix;
+        }
+    }
+
     /// Whether any console has an install running.
     pub fn any_active(&self) -> bool {
         !lock(&self.active).is_empty()
@@ -1640,6 +1648,9 @@ pub async fn install_handler(
         )
             .into_response();
     }
+    // The checks below take seconds, and only then is the install in its slot. None while the helper
+    // is being stopped: the install goes on as it always did.
+    let _checking = crate::helper_stop::try_enter_installing(&req.ps5_addr);
     if let Source::OtherConsole { console, path } = &req.source {
         let bad = |error: &str| {
             (

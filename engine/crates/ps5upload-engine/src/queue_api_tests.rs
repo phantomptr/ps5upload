@@ -1621,3 +1621,37 @@ async fn a_paused_or_failed_install_holds_no_payload_up() {
     payload.sent(&engine).await;
     assert_eq!(engine.item(&second).await["status"], "paused");
 }
+
+/// A queued install whose console is off keeps the payload waiting, and not the computer awake.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payload_for_a_console_that_is_off_is_no_work() {
+    let fake = Fake::default();
+    let engine = engine_on(None, Some(&fake));
+    let console = "127.0.14.32";
+    engine.answers.store(false, Ordering::SeqCst);
+    add_install(&engine, console, "one.pkg").await;
+    engine.wait_waiting_for(console, "console").await;
+    let Some(payload) = payload_waits(&engine, console).await else {
+        return;
+    };
+    let is_work = || async {
+        let (_, work) = engine.send(Method::GET, "/api/at-work", None).await;
+        let why = work["why"].as_array().unwrap().clone();
+        why.contains(&json!("payload"))
+    };
+    assert!(is_work().await, "it was only just asked for");
+    engine.installs.payload_waits.tests_age_work();
+    // Longer than its own look.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!is_work().await);
+    assert_eq!(payload.state(&engine).await, "waiting");
+    engine.answers.store(true, Ordering::SeqCst);
+    wait_started(&fake, 1).await;
+    for _ in 0..300 {
+        if is_work().await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("an install runs, and it is no work");
+}

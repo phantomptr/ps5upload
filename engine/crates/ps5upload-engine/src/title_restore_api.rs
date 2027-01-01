@@ -693,6 +693,8 @@ async fn begin_one(
     addr: &str,
     id: &str,
 ) -> Result<(String, RestoreReply), Response> {
+    // Seen as an install from here: its slot is taken only after the check.
+    let _checking = crate::helper_stop::try_enter_installing(addr);
     let mgmt = crate::pkg_install::normalize_mgmt_addr(addr);
     let refused = |run_phase: &str, error: String, reply: Option<RestoreReply>| {
         let mut run = RestoreRun::new(addr, id, run_phase);

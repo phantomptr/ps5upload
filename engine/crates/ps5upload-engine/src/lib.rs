@@ -3490,7 +3490,7 @@ async fn pkg_install_parts(
         return missing_console_addr();
     };
     // Counted busy from here, before any await: a stop or removal of the helper would end the install.
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_installing(&addr) else {
         return helper_stop::stopping_refusal();
     };
     let (path, replace, op_id) = (req.path, req.replace, req.op_id);

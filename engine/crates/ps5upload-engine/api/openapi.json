@@ -25630,7 +25630,7 @@
     },
     "/api/at-work": {
       "get": {
-        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `payload` (one that waits for an install, or is being sent), `backup` (saves being backed\nup), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the computer\ndown (#1368).",
+        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `payload` (one that is being sent, or that waits while\nthe console installs and for five minutes after), `backup` (saves being backed\nup), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the computer\ndown (#1368).",
         "responses": {
           "200": {
             "content": {
