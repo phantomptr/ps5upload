@@ -12,6 +12,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::extract::ws::{
+    rejection::WebSocketUpgradeRejection, Message, WebSocket, WebSocketUpgrade,
+};
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -379,13 +382,30 @@ impl Aria2Manager {
         match tokio::net::TcpListener::bind(&bind).await {
             Ok(listener) => {
                 let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+                // Best-effort IPv6 loopback listener so `localhost:<port>` also works on Windows.
+                let v6_listener = tokio::net::TcpListener::bind(format!("[::1]:{port}"))
+                    .await
+                    .ok();
                 {
                     let mut rt = self.0.rt.lock().unwrap_or_else(|e| e.into_inner());
                     rt.running = true;
                     rt.last_error = None;
                     rt.stop_tx = Some(stop_tx);
                 }
-                crate::log_info!("aria2-rpc: listening on http://{bind}/jsonrpc");
+                crate::log_info!(
+                    "aria2-rpc: listening on http://{bind}/jsonrpc (HTTP + WebSocket)"
+                );
+                if let Some(l6) = v6_listener {
+                    let mgr6 = self.clone();
+                    let mut stop_rx6 = stop_rx.clone();
+                    tokio::spawn(async move {
+                        let _ = axum::serve(l6, rpc_router(mgr6))
+                            .with_graceful_shutdown(async move {
+                                let _ = stop_rx6.wait_for(|stopped| *stopped).await;
+                            })
+                            .await;
+                    });
+                }
                 let mgr = self.clone();
                 tokio::spawn(async move {
                     let app = rpc_router(mgr.clone());
@@ -686,10 +706,17 @@ impl Aria2Manager {
                 .verify_secret(&params)
                 .map_err(str::to_string)
                 .map(|_| json!([])),
-            "aria2.getGlobalOption" => self
+            "aria2.getGlobalOption" => self.verify_secret(&params).map_err(str::to_string).map(
+                |_| json!({ "dir": "ps5upload", "max-connection-per-server": "8", "split": "8" }),
+            ),
+            "aria2.changeGlobalOption" => self
                 .verify_secret(&params)
                 .map_err(str::to_string)
-                .map(|_| json!({ "dir": "ps5upload" })),
+                .map(|_| json!("OK")),
+            "aria2.getSessionInfo" => self
+                .verify_secret(&params)
+                .map_err(str::to_string)
+                .map(|_| json!({ "sessionId": "ps5upload-aria2" })),
             "aria2.tellStatus" => self
                 .verify_secret(&params)
                 .map_err(str::to_string)
@@ -829,11 +856,54 @@ async fn options_handler(headers: HeaderMap) -> Response {
     (StatusCode::NO_CONTENT, cors_headers(&headers)).into_response()
 }
 
+async fn handle_ws_rpc(mut socket: WebSocket, mgr: Aria2Manager) {
+    while let Some(Ok(msg)) = socket.recv().await {
+        let text = match msg {
+            Message::Text(t) => t.to_string(),
+            Message::Binary(b) => match String::from_utf8(b.to_vec()) {
+                Ok(s) => s,
+                Err(_) => continue,
+            },
+            Message::Ping(p) => {
+                let _ = socket.send(Message::Pong(p)).await;
+                continue;
+            }
+            Message::Close(_) => break,
+            Message::Pong(_) => continue,
+        };
+        let reply = match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Array(items)) => {
+                Value::Array(items.iter().map(|i| mgr.dispatch(i)).collect())
+            }
+            Ok(obj @ Value::Object(_)) => mgr.dispatch(&obj),
+            Ok(_) => json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32600, "message": "invalid JSON-RPC request" }
+            }),
+            Err(e) => json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": format!("invalid JSON: {e}") }
+            }),
+        };
+        if let Ok(out) = serde_json::to_string(&reply) {
+            if socket.send(Message::Text(out.into())).await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
 async fn get_rpc_handler(
     State(mgr): State<Aria2Manager>,
     headers: HeaderMap,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
     Query(q): Query<GetRpcQuery>,
 ) -> Response {
+    if let Ok(ws) = ws {
+        return ws.on_upgrade(move |socket| handle_ws_rpc(socket, mgr));
+    }
     let cors = cors_headers(&headers);
     let params: Value = if q.params.is_empty() {
         json!([])
