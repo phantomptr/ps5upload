@@ -5307,8 +5307,10 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Convert**: make a game image or a plain folder on the PS5 itself (see "Can I convert a game
   on the PS5 itself, without a computer?").
 - **Cheats** for the running game, including **Find cheats** to download them to the console.
-- **System**, with three views. **Fan**: temperatures, fan speed and the fan target.
+- **System**, with four views. **Fan**: temperatures, fan speed and the fan target.
   **Processes**: what runs now; stop a game or a payload (system processes cannot be stopped).
+  **Payloads**: the payloads on this PS5 and its drives in one list, to start one (see "Where does
+  Minion look for payloads?").
   **Clean Up**: get space back from updates of removed games, leftover packages, temp files and
   leftovers of removed games (the same as the desktop's Clean Up screen).
 - **Settings**: theme, language, full screen, the tips, the USB Ethernet adapter, Thanks &
@@ -5325,6 +5327,19 @@ the app on your PC or from your payload loader; the page notices and opens by it
 **Try again**). It is the browser's saved copy of the page saying the helper didn't answer;
 nothing is wrong with your files. If you see the browser's own error page instead, the browser
 had no saved copy: load the helper the same way and pick the tile again.
+
+**Q: Where does Minion look for payloads?**
+**System → Payloads** lists the `.elf` and `.bin` files in these places:
+
+- Payload Manager's storage: `/data/pldmgr/payloads`, with its `local` folder and the folders in it;
+- `/data/ps5_autoloader` and `/data/etaHEN/payloads`;
+- each USB, M.2 or extended drive: the files at its top, and its `ps5_autoloader` folder.
+
+It doesn't search other folders. For a payload somewhere else, use **Files → ⋯ → Load payload**.
+Each row shows the drive, folder, size and date, so you can tell two copies of the same file apart.
+Picking one asks first, then sends it to the payload loader, the same as in Files: a PS5Upload helper,
+a file that isn't an ELF or is over 64 MiB, and anything while a package installs are refused.
+Nothing in this list starts by itself. After plugging in a drive, press **Refresh**.
 
 **Q: How do I use it with the controller?**
 ✕ selects what is highlighted, ○ goes back one step (out of a dialog, up a folder, back to

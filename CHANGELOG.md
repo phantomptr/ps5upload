@@ -14,6 +14,11 @@ What's new in ps5upload, written for humans.
 
 - **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)".
 
+### Minion on the PS5
+
+- **Start a payload without walking through folders.** **System › Payloads** lists the .elf and .bin files in the usual payload folders and at the top of each USB or extended drive, with their place, size and date. Pick one and confirm, as with Load payload in Files. Not tried on a real PS5.
+- **System: the controller keeps its place when you switch between Fan, Processes, Payloads and Clean Up.** The highlight was lost after each switch.
+
 ## 14.0.25
 
 ### Play
