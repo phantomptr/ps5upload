@@ -28,8 +28,9 @@ export interface AndroidVideoBridge {
   black(on: boolean): void;
   close(): void;
   /** From 14.0.26 (lib/androidVideoTools.ts). */
-  tools?(plan: string, shaders: string): void;
+  tools?(plan: string): void;
   shoot?(): void;
+  /** "": not there yet, "-": it failed; else a piece of the PNG (base64), and "." after the last. */
   shotTaken?(): string;
 }
 
@@ -45,6 +46,8 @@ export interface DeviceReport {
   e?: string;
   /** The error came with the picture tools on. */
   f?: boolean;
+  /** The picture tools are still being made ready: no picture can come yet. */
+  b?: boolean;
   /** With the picture tools: pictures drawn, pictures skipped, ms the last timed one took. */
   g?: [number, number, number];
 }
@@ -286,6 +289,8 @@ export function deviceVideoForGuests(): DeviceVideo | null {
       shape = w / h;
       place ??= new PictureWindow(() => canvas, () => shape);
       place.start();
+      // A friend's game has no picture tools, whatever a stream before it had.
+      androidVideoBridge()?.tools?.("");
       return new AndroidVideoDecoder(init, { width: w, height: h, fps: 60 }) as unknown as VideoDecoder;
     },
     chunk: deviceChunk,

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { colour, GREEN, seen, split, videoBridge } from "./fixtures/android-video";
 import { routeEngine, seedConsole } from "./fixtures/engine";
@@ -88,7 +89,9 @@ test("the app draws with the picture tools and takes the screenshot (#1435)", as
   expect(await seen(page)).toMatchObject({ plans: [""], opened: { length: 1 } });
   const saved = page.waitForEvent("download");
   await page.getByTestId("rp-screenshot").click();
-  expect((await saved).suggestedFilename()).toMatch(/\.png$/);
+  const file = await saved;
+  expect(file.suggestedFilename()).toMatch(/\.png$/);
+  expect(readFileSync((await file.path())!, "utf8")).toBe("a picture");
   expect((await seen(page)).shots).toBe(1);
   await expect(page.getByTestId("rp-record")).toHaveCount(0);
 
@@ -104,6 +107,25 @@ test("the app draws with the picture tools and takes the screenshot (#1435)", as
   expect(closed).toBe(1);
   expect(JSON.parse(plans[1])).toMatchObject({ sharp: 0.25, crop: false });
 });
+
+for (const [saved, shown, sharp] of [
+  [{ enhance: "fsr", sharpen: 40 }, "sharpen", true],
+  [{ enhance: "smart", sharpen: 40 }, "sharpen", true],
+  [{ enhance: "smart", sharpen: 0 }, "off", false],
+] as const) {
+  test(`Settings shows what ${saved.enhance} with sharpening ${saved.sharpen} comes to on the device's picture (#1435)`, async ({ page }) => {
+    await page.addInitScript((picture) => localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ picture })), saved);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await start(page, { webCodecs: true, tools: true });
+    await expect.poll(async () => (await seen(page)).plans.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const plan = (await seen(page)).plans[0];
+    expect(plan ? JSON.parse(plan).sharp !== null : false).toBe(sharp);
+    await page.getByTestId("rp-settings-button").click();
+    await page.getByTestId("rp-picture-more").locator("summary").click();
+    await expect(page.getByTestId("rp-picture-enhance")).toHaveValue(shown);
+    await expect(page.getByTestId("rp-picture-sharpen")).toHaveCount(sharp ? 1 : 0);
+  });
+}
 
 test("the page is as it was once the stream ended", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

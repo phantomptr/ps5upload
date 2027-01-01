@@ -1,8 +1,8 @@
 /**
  * The picture tools and screenshots for a picture the Android device decodes itself (#1435,
  * lib/androidVideo.ts). The page never has its pixels, so the app does the work: with a tool on, its
- * decoder draws into a texture and the page's own shaders (rpPicture.ts `DEVICE_SHADERS`) bring it
- * onto the surface (NativeVideoGl.kt). With every tool off it decodes straight onto the surface,
+ * decoder draws into a texture and the page's own shaders (pictureShaders.ts, built into the app)
+ * bring it onto the surface (NativeVideoGl.kt). With every tool off it decodes straight onto the surface,
  * the shortest way there is, and nothing here runs.
  *
  * Upscaling is not offered here: what asks for it gets its sharpening at the picture's own size, as
@@ -10,7 +10,7 @@
  */
 
 import { androidVideoBridge, type AndroidVideoBridge } from "./androidVideo";
-import { DEVICE_SHADERS, debands, rcasStops, sharpens, type Enhance, type PictureTools } from "./rpPicture";
+import { debands, rcasStops, sharpens, type Enhance, type PictureTools } from "./rpPicture";
 
 /** What the app draws: the numbers the shaders take. */
 export interface DevicePlan {
@@ -63,7 +63,7 @@ export function deviceHasShots(bridge: AndroidVideoBridge | null = androidVideoB
 /** Tell the app what to draw with: at once while it draws with tools, else from its next start. */
 export function sendPlan(plan: DevicePlan | null, bridge: AndroidVideoBridge | null = androidVideoBridge()): void {
   try {
-    bridge?.tools?.(plan ? JSON.stringify(plan) : "", plan ? JSON.stringify(DEVICE_SHADERS) : "");
+    bridge?.tools?.(plan ? JSON.stringify(plan) : "");
   } catch {
     // Gone with its activity.
   }
@@ -76,14 +76,25 @@ const SHOT_MS = 6000;
 export async function deviceShot(bridge: AndroidVideoBridge | null = androidVideoBridge()): Promise<Blob | null> {
   if (!bridge?.shoot || !bridge.shotTaken) return null;
   bridge.shoot();
+  const parts: Uint8Array<ArrayBuffer>[] = [];
   for (const end = Date.now() + SHOT_MS; Date.now() < end; ) {
-    await new Promise((r) => setTimeout(r, 50));
+    // Between two pieces the page does what else it has to: a picture, the sticks.
+    await new Promise((r) => setTimeout(r, parts.length ? 0 : 50));
     const got = bridge.shotTaken();
     if (!got) continue;
     if (got === "-") return null;
-    return new Blob([Uint8Array.from(atob(got), (c) => c.charCodeAt(0))], { type: "image/png" });
+    if (got === ".") return new Blob(parts, { type: "image/png" });
+    parts.push(fromBase64(got));
   }
   return null;
+}
+
+/** A plain loop: `Uint8Array.from` with a function takes ten times as long. */
+function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const s = atob(text);
+  const b = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+  return b;
 }
 
 /** What a bug report says about the device's picture: from a device nobody here has, this is how we
@@ -107,6 +118,9 @@ export interface DeviceVideoFacts {
 /** Timed pictures in a row over the limit before the tools go: about two seconds at 60 a second. */
 const SLOW_IN_A_ROW = 12;
 const KEPT = 120;
+const FRESH_MS = 3000;
+
+const middle = (of: number[]): number | null => (of.length ? [...of].sort((a, b) => a - b)[of.length >> 1] : null);
 
 /** Keeps count of the device's picture, and says when the tools take too long for it. */
 export class DeviceVideoMeter {
@@ -121,6 +135,7 @@ export class DeviceVideoMeter {
   private timed = 0;
   private longest: number | null = null;
   private slow = 0;
+  private startedAt = -Infinity;
   /** The most a picture may take: three quarters of the time until the next one. */
   readonly budget: number;
 
@@ -132,6 +147,7 @@ export class DeviceVideoMeter {
   start(path: DeviceVideoFacts["path"]): void {
     if (this.started && path !== this.path) this.switches++;
     this.started = true;
+    this.startedAt = Date.now();
     this.path = path;
     this.before = { drawn: this.before.drawn + this.now.drawn, skipped: this.before.skipped + this.now.skipped };
     this.now = { drawn: 0, skipped: 0 };
@@ -149,14 +165,23 @@ export class DeviceVideoMeter {
     return this.slow >= SLOW_IN_A_ROW;
   }
 
+  /** What `add` went by: the middle one of the last pictures timed, not of all that are kept. */
+  get lately(): number | null {
+    return middle(this.ms.slice(-SLOW_IN_A_ROW));
+  }
+
+  /** The decoder started a moment ago: there may be no picture to take yet. */
+  get fresh(): boolean {
+    return Date.now() - this.startedAt < FRESH_MS;
+  }
+
   facts(): DeviceVideoFacts {
-    const sorted = [...this.ms].sort((a, b) => a - b);
     return {
       path: this.path,
       switches: this.switches,
       drawn: this.before.drawn + this.now.drawn,
       skipped: this.before.skipped + this.now.skipped,
-      ms: { timed: this.timed, median: sorted.length ? sorted[sorted.length >> 1] : null, longest: this.longest, budget: this.budget },
+      ms: { timed: this.timed, median: middle(this.ms), longest: this.longest, budget: this.budget },
       off: this.off,
       shots: { ...this.shots },
     };

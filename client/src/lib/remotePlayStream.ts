@@ -1434,6 +1434,8 @@ export class RemotePlayStream {
   private deviceVideo: DeviceVideoMeter | null = null;
   /** The tools went off: the decoder gets the surface back in a moment. */
   private deviceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The app is making its picture tools ready: no frame is handed over until it has. */
+  private deviceBuilds = false;
   private shooting: Promise<Blob | null> | null = null;
   /** The decoder is being made (videoDecoderGuard): ended by its first picture or the stream's end. */
   private decoderStart: DecoderStart | null = null;
@@ -2104,9 +2106,18 @@ export class RemotePlayStream {
   private fromDevice(r: DeviceReport): void {
     const meter = this.deviceVideo;
     if (!meter) return;
+    if (r.b) {
+      // Its shaders are being built: that is no decoder that gives no pictures (the app has its own
+      // limit for it), and what comes meanwhile would only be old when it can be shown.
+      this.deviceBuilds = true;
+      this.waitingSince = performance.now();
+    } else if (this.deviceBuilds && r.s === "ok") {
+      this.deviceBuilds = false;
+      this.sawKey = false;
+      this.ws?.send(JSON.stringify({ keyframe: true }));
+    }
     if (r.g && meter.add(r.g)) {
-      const { median, budget } = meter.facts().ms;
-      this.deviceToolsOff("slow", `${median} ms a picture, more than the ${budget} ms there are`);
+      this.deviceToolsOff("slow", `${meter.lately} ms a picture, more than the ${meter.budget} ms there are`);
     } else if (r.s === "error" && r.f) this.deviceToolsOff("device", r.e || "no reason given");
   }
 
@@ -3115,7 +3126,13 @@ export class RemotePlayStream {
   private async shootDevice(): Promise<Blob | null> {
     const shots = this.deviceVideo?.shots;
     try {
-      const shot = await deviceShot();
+      const fresh = this.deviceVideo?.fresh;
+      let shot = await deviceShot();
+      if (!shot && fresh) {
+        // The decoder had just started and had nothing to show yet.
+        await new Promise((r) => setTimeout(r, 500));
+        if (!this.ended) shot = await deviceShot();
+      }
       if (shots) shots[shot ? "taken" : "failed"]++;
       if (!shot) log.warn("remote-play", "a screenshot of the Android device's picture did not work");
       return shot;
@@ -3615,6 +3632,7 @@ export class RemotePlayStream {
     this.received++;
     // No WebCodecs, and the media player not started yet (see `openVideo`): nothing takes frames.
     if (typeof EncodedVideoChunk === "undefined" && !this.device) return;
+    if (this.deviceBuilds) return;
     const key = isKeyframe(payload, this.hevc);
     // Behind, and staying behind (BacklogGate): old pictures are no use to someone playing.
     // Skip to a keyframe, and ask the console for one now.
@@ -4211,6 +4229,7 @@ export class RemotePlayStream {
         if (this.deviceVideo) {
           const plan = this.devicePlan();
           sendPlan(plan);
+          this.deviceBuilds = false;
           this.deviceVideo.start(plan ? "shaders" : "direct");
         }
         video.configure(cfg);
