@@ -1112,7 +1112,12 @@ mod tests {
         r2.insert(0, 500);
         durable.partial.insert(2, r2);
         let groups = verify::groups(size);
-        let mut ob = Outboard::open(&dir.join("1.ob"), groups).unwrap();
+        // Kept under the file's path, as the sender does.
+        let ob_of = |path: &str| {
+            let name = blake3::hash(path.as_bytes()).to_hex();
+            dir.join(format!("{}.ob", &name.as_str()[..32]))
+        };
+        let mut ob = Outboard::open(&ob_of("partial_large"), groups).unwrap();
         ob.put(0, &[7u8; 32]).unwrap();
         ob.sync().unwrap();
         // A done file's outboard is irrelevant to the skip; a missing one is fine.
@@ -1128,8 +1133,7 @@ mod tests {
             } else if e.size < gen::LARGE_CUTOFF as u64 {
                 read.insert(0, e.size);
             } else {
-                let have =
-                    Outboard::open(&dir.join(format!("{id}.ob")), verify::groups(e.size)).unwrap();
+                let have = Outboard::open(&ob_of(&e.path), verify::groups(e.size)).unwrap();
                 let d = durable.partial.get(&id).cloned().unwrap_or_default();
                 for p in ava1::send::pieces(e.size, &d, &|g| have.get(g).is_some(), 1 << 20) {
                     read.insert(p.offset, p.offset + p.len);

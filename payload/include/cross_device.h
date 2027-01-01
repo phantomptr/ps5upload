@@ -91,11 +91,12 @@
  *                                   (the trash .info and the organize journal: <file>.tmp -> file)
  *   src/ava1_ends.c       1  dir    the AVA1 connection-end ring: ava1_ends.log.tmp -> ava1_ends.log (#986)
  *   ava1/ava1_events.c    1  dir    ava1_events.log -> ava1_events.log.old
- *   ava1/ava1_apply.c     3  guard  file and folder commit (same_device hook, only a definite 1 renames);
- *                                   held param.json/param.sfo: name.ava-hold -> name, same dir
+ *   ava1/ava1_apply.c     5  guard  file and folder commit (same_device hook, only a definite 1 renames);
+ *                                   held param.json/param.sfo: name.ava-hold -> name, same dir;
+ *                                   small files over an old one (2): a name beside it -> it, same dir
  *   ava1/ava1_journal.c   1  dir    journal: tmp -> final
  *   ava1/ava1_store.c     1  dir    key and trust stores: tmp -> final
- *   ava1/ava1_recv.c      2  dir    outboard renames inside the job folder
+ *   ava1/ava1_recv.c      3  dir    outboard renames and the drive's note, inside the job folder
  *   installer/log_rotate.c 1 dir    the installer daemon's log at its start: installer.log -> installer.log.old
  *                                   (the second name is made from the first; same folder)
  *   (the extractor payload, not counted by the test: extractor/src/xsink.c 1 dir, an extracted file's

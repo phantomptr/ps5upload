@@ -6947,9 +6947,9 @@ async fn fetch_icon(
         .and_then(|inner| inner)
 }
 
-/// The largest cover read from a console: far above the largest seen (2.7 MB), and it is held in
-/// memory.
-const MAX_PICTURE: u64 = 16 << 20;
+/// The largest picture read from a console: above the largest seen (a cover of 2.7 MB, a 4K
+/// background of 14.4 MB), and it is held in memory.
+const MAX_PICTURE: u64 = 32 << 20;
 
 /// A whole picture through `read(offset, length)`. The helper answers at most 2 MiB at once, and a
 /// larger cover came back cut off there: no program could open it, so the game had none (#1372).

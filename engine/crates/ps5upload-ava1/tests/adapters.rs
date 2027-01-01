@@ -969,9 +969,9 @@ impl ava1::router::JobHost for HoldHost {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_open_for_a_job_still_registered_is_answered_busy_not_swallowed() {
-    // The job id is still registered on the session (its old run is closing). The new JobOpen must be
-    // answered BUSY by the server at once: routed to the old job it would be dropped, unanswered.
+async fn an_open_for_a_job_still_registered_reaches_the_host_and_is_not_swallowed() {
+    // The job id is still registered on the session (its old run is closing). The new JobOpen takes its
+    // place and reaches the host (SPEC.md 11.5): routed to the old job it would be dropped, unanswered.
     let d = temp_dir("hold-busy");
     let src = d.join("src");
     tree(&src, 2, |_| 512);
@@ -1011,13 +1011,11 @@ async fn an_open_for_a_job_still_registered_is_answered_busy_not_swallowed() {
     let f = e
         .downcast_ref::<upload::UploadFailure>()
         .unwrap_or_else(|| panic!("not a classified failure: {e:#}"));
-    assert_eq!(f.reason, "ava1_busy", "{f:?}");
+    // This host answers none of them.
+    assert_eq!(f.reason, "ava1_open_timeout", "{f:?}");
     assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
-    assert_eq!(
-        h.seen.load(Ordering::SeqCst),
-        1,
-        "only the first open reached the host"
-    );
+    let seen = h.seen.load(Ordering::SeqCst);
+    assert!(seen >= 2, "each new open reaches the host: {seen}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
