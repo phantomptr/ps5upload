@@ -53,6 +53,27 @@ export async function portalPadHere(): Promise<boolean> {
   }
 }
 
+/** A PlayStation Portal with its own controller there: the one device whose controller the app may
+ *  vibrate finely (src-tauri commands/pad_haptics_fine.rs). */
+export async function fineVibrationHere(): Promise<boolean> {
+  if (!usbPadAvailable()) return false;
+  try {
+    return (await invoke<{ fine?: { offered?: boolean } }>("pad_usb_state"))?.fine?.offered === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this stream's haptics may be played finely: the app looks for the controller's sound
+ *  card. Asked with the switch off too, so a bug report says that it was. */
+async function fineAtStart(on: boolean): Promise<boolean> {
+  try {
+    return (await invoke<boolean>("pad_haptics_look", { on })) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** What asking for the controller came to. "waiting": no answer to Android's question yet. */
 export type UsbPadAnswer = "ready" | "not_found" | "refused" | "waiting" | "failed";
 
@@ -66,11 +87,12 @@ export async function askUsbPad(c: UsbPadChoice): Promise<UsbPadAnswer> {
 }
 
 /** Ask at the start of a stream: whether the session may start in DualSense mode, and the line the
- *  log gets. */
-export async function usbPadAtStart(c: UsbPadChoice): Promise<{ info: DualSenseInfo | null; line: string }> {
+ *  log gets. `fine`: the switch for fine vibration. */
+export async function usbPadAtStart(c: UsbPadChoice, fine = false): Promise<{ info: DualSenseInfo | null; line: string }> {
   const answer = await askUsbPad(c);
+  const haptics = await fineAtStart(fine && answer === "ready");
   return answer === "ready"
-    ? { info: { connected: true, usb: true, haptics: false }, line: "controller effects: DualSense mode (USB on Android, haptics as rumble)" }
+    ? { info: { connected: true, usb: true, haptics }, line: `controller effects: DualSense mode (USB on Android, haptics ${haptics ? "on its sound card" : "as rumble"})` }
     : { info: null, line: `controller effects: no DualSense mode, the controller on USB: ${answer}` };
 }
 

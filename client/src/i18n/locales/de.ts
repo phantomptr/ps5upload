@@ -9147,6 +9147,8 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_usb_pad_refused": "Android hat der App den Controller nicht erlaubt, deshalb spielt er ohne Triggereffekte.",
 "rp_usb_portal": "Eigene Steuerung des Portal (experimentell)",
 "rp_usb_portal_hint": "Dasselbe für die im PlayStation Portal eingebaute Steuerung. Das hat noch niemand ausprobiert. Wenn sie nicht mehr reagiert, starte das Portal neu.",
+"rp_usb_fine": "Feine Vibration (neu)",
+"rp_usb_fine_hint": "Die detaillierte Vibration des Spiels in der eigenen Steuerung des Portal statt der einfachen. Wir haben das nicht selbst ausprobiert. Schalte es vor dem Start ein. Wenn du nichts spürst oder ein Brummen hörst, schalte es aus.",
 "rp_view_only": "Hier nur zum Ansehen. Tippe auf Vollbild, um mit dem Bildschirm-Controller zu spielen. Ein an dieses Gerät angeschlossener Controller oder eine Tastatur spielt auch hier.",
 "rp_touch_hint": "Dreh das Telefon quer oder tippe auf „Vollbild“, um den Bildschirm zu füllen. Dort öffnet das kleine ⋯ oben das Menü; Tippen auf das Bild ist Spieleingabe und verlässt das Vollbild nie. „Zurück“ verlässt das Vollbild.",
 "rp_fit": "Bildgröße",

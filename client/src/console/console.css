@@ -3099,6 +3099,12 @@ button {
   color: var(--color-bad);
   vertical-align: -0.2rem;
 }
+/* Filled and red wherever it leads to the page (Home, Settings), and on it. */
+.cw-thanks-heart,
+[data-action="open-thanks"] > svg {
+  color: var(--color-bad);
+  fill: currentColor;
+}
 .cw-thanks-codes {
   display: flex;
   flex-wrap: wrap;

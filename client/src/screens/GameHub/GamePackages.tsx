@@ -43,6 +43,7 @@ import { judgePicked, type PickedHeader } from "./pickedPackage";
 import type { InstalledAddon } from "./installedAddons";
 import { deletePackageFile } from "./deletePackageFile";
 import { verifiedInstallKeys, versionWithVerified, withVerifiedAddons } from "./verifiedInstalls";
+import { gameVersion } from "../../lib/versionNumbers";
 
 type Tr = ReturnType<typeof useTr>;
 
@@ -438,7 +439,7 @@ export function GamePackages({
         ? tr("game_pkgs_reinstall_from", { where }, "Reinstall from {where}")
         : tr("game_pkgs_install_from", { where }, "Install from {where}");
       return {
-        label: showVersion && s.version ? `${label} · v${s.version}` : label,
+        label: showVersion && s.version ? `${label} · v${gameVersion(s.version)}` : label,
         description: s.path,
         disabled: sourceBusy(s),
         loading: busy.has(s.path),
@@ -539,7 +540,7 @@ export function GamePackages({
         setPickNote(
           tr(
             "game_pkgs_pick_not_newer",
-            { version: picked.version, have: picked.have },
+            { version: gameVersion(picked.version), have: gameVersion(picked.have) },
             "That file is update v{version}, and this PS5 has v{have}. Nothing was queued.",
           ),
         );
@@ -644,7 +645,7 @@ export function GamePackages({
         {dialog}
         <p className="mb-2 text-xs text-[var(--color-muted)]">
           {have
-            ? tr("game_pkgs_console_version", { version: have }, "On this PS5: v{version}")
+            ? tr("game_pkgs_console_version", { version: gameVersion(have) }, "On this PS5: v{version}")
             : !consoleEntry
               ? null
               : !consoleEntry.installed
@@ -670,7 +671,7 @@ export function GamePackages({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-sm font-medium">
                     <span className="font-mono">
-                      {u.version ? `v${u.version}` : u.sources[0].path.split("/").pop()}
+                      {u.version ? `v${gameVersion(u.version)}` : u.sources[0].path.split("/").pop()}
                     </span>
                     {u.state === "installed" && (
                       <Badge tone="good" variant="soft">

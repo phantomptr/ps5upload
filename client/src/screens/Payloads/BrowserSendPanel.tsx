@@ -8,6 +8,7 @@ import { hostOf } from "../../lib/addr";
 import { useTr } from "../../state/lang";
 import { PayloadSendRefused } from "../../api/ps5";
 import { payloadSendRefusalText } from "../../lib/payloadSendRefusal";
+import { acceptFiles } from "../../lib/platform";
 
 /** An explicit send gesture forwards ELF bytes; no browser filesystem paths or TCP sockets. */
 export default function BrowserSendPanel() {
@@ -44,7 +45,7 @@ export default function BrowserSendPanel() {
   return <div className="space-y-4">
     <label className="block text-sm">{tr("browserPayload.file", "Payload file")}
       {/* .bin payloads are ELF files under another name (the engine checks the bytes). */}
-      <input type="file" accept=".elf,.bin" disabled={busy} className="block mt-2" onChange={(e) => {
+      <input type="file" accept={acceptFiles(".elf,.bin")} disabled={busy} className="block mt-2" onChange={(e) => {
         setFile(e.currentTarget.files?.[0] ?? null); setSent(null); setError(null);
       }} />
     </label>

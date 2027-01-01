@@ -19,6 +19,7 @@ import {
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
 import { installOffers } from "./collectionInstall";
+import { gameVersion } from "../../lib/versionNumbers";
 
 /** Where the game is, in one line, and the one thing most worth doing next with the connected
  *  console: install the newer update this computer has, send the game it lacks, add missing
@@ -76,12 +77,12 @@ export function NextStep({
     step = {
       text: tr(
         "game_next_update",
-        { v: update.version, name: consoleName },
+        { v: gameVersion(update.version), name: consoleName },
         "Update {v} is on this computer; {name} does not have it yet.",
       ),
       action: tr(
         "collection.install_update",
-        { v: update.version },
+        { v: gameVersion(update.version) },
         "Install update {v}",
       ),
       icon: <Download size={13} />,

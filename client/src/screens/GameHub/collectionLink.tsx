@@ -12,6 +12,7 @@ import { loadCollection, useCollectionStore } from "../../state/collection";
 import { useTr } from "../../state/lang";
 import { pushNotification } from "../../state/notifications";
 import { installOffers } from "./collectionInstall";
+import { gameVersion } from "../../lib/versionNumbers";
 
 /** Reads the Collection once, when nothing has yet: whether it already has a game decides
  *  whether "Copy to Collection" is offered. */
@@ -59,7 +60,7 @@ export function useCollectionItems(
     items.push({
       label: tr(
         "collection.install_update",
-        { v: update.version },
+        { v: gameVersion(update.version) },
         "Install update {v}",
       ),
       icon: <Download size={12} />,

@@ -14,7 +14,8 @@
 // so a DualSense found only after the start still vibrates; its triggers and haptics need a new
 // start. The console's light-bar colour goes to the pad over HID in every desktop stream
 // (`PadLight`, #1013). Browsers never start DualSense mode. The Android app does only with a
-// DualSense on a USB cable and its own setting on (lib/padUsb.ts, #1435).
+// DualSense on a USB cable and its own setting on (lib/padUsb.ts, #1435); haptics are rumble there,
+// except on a PlayStation Portal's own controller with the switch for fine vibration on.
 
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -324,6 +325,10 @@ export class PadLight {
   }
 }
 
+/** What may be done with haptics frames just now: played on the pad where that works ("fine"), made
+ *  rumble of ("plain", for the rest of the stream), or nothing ("none"). */
+export type HapticsChoice = "fine" | "plain" | "none";
+
 /** The app side of one DualSense-mode stream. `vibrate` plays a rumble level on the pads (the
  *  stream's own rumble path, which honours Settings › Controller vibration). */
 export class DualSenseEffects implements DualSenseSink {
@@ -336,6 +341,7 @@ export class DualSenseEffects implements DualSenseSink {
   constructor(
     info: DualSenseInfo,
     private vibrate: (strong: number, weak: number) => void,
+    private choice: () => HapticsChoice = () => "fine",
   ) {
     this.native = info.usb && info.haptics;
     if (this.native) void invoke("pad_haptics_set", { on: true }).catch(() => (this.native = false));
@@ -352,6 +358,15 @@ export class DualSenseEffects implements DualSenseSink {
   }
 
   haptics(pcm: Uint8Array): void {
+    if (this.native) {
+      const choice = this.choice();
+      if (choice === "none") return;
+      if (choice === "plain") {
+        // Closed before the first level is written: the two are never felt together.
+        this.native = false;
+        void invoke("pad_haptics_set", { on: false }).catch(() => {});
+      }
+    }
     if (this.native) {
       // Not logged: a hundred a second. False: no stream opened on the pad, so rumble instead.
       void rawInvoke<boolean>("pad_haptics_push", { pcm: Array.from(pcm) })

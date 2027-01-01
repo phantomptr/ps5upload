@@ -9121,6 +9121,8 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_usb_pad_refused": "O Android não deixou o app usar o controle, por isso ele funciona sem efeitos nos gatilhos.",
 "rp_usb_portal": "Os controles do próprio Portal (experimental)",
 "rp_usb_portal_hint": "O mesmo para os controles embutidos no PlayStation Portal. Ninguém testou isso ainda. Se eles pararem de responder, reinicie o Portal.",
+"rp_usb_fine": "Vibração detalhada (novo)",
+"rp_usb_fine_hint": "A vibração detalhada do jogo nos controles do próprio Portal, em vez da vibração simples. Nós mesmos não testamos isso. Ative antes de começar. Se você não sentir nada ou ouvir um zumbido, desative.",
 "rp_view_only": "Aqui é só visualização. Toque em Tela cheia para jogar com o controle na tela. Um controle ou teclado conectado a este dispositivo também joga aqui.",
 "rp_touch_hint": "Vire o celular de lado, ou toque em “Tela cheia”, para preencher a tela. Lá, o pequeno ⋯ no topo abre o menu; toques na imagem são jogadas e nunca saem da tela cheia. Voltar sai da tela cheia.",
 "rp_fit": "Tamanho da imagem",

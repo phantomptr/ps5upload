@@ -43,3 +43,10 @@ export function sameVersion(a: string | null | undefined, b: string | null | und
   if (versionParts(a).length === 0 || versionParts(b).length === 0) return false;
   return compareVersions(a, b) === 0;
 }
+
+/** A game's version as the PS5 writes it: `1.2.1`, as the library keeps it, is `01.002.001`. A version
+ *  in two parts (a PS4 game's `1.06`) and anything else stays as it is. */
+export function gameVersion(v: string): string {
+  const m = /^(\d{1,2})\.(\d{1,3})\.(\d{1,3})$/.exec(v);
+  return m ? `${m[1].padStart(2, "0")}.${m[2].padStart(3, "0")}.${m[3].padStart(3, "0")}` : v;
+}

@@ -9344,6 +9344,8 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_usb_pad_refused": "Android nie pozwolił aplikacji użyć kontrolera, więc działa on bez efektów triggerów.",
 "rp_usb_portal": "Własne przyciski Portala (eksperymentalne)",
 "rp_usb_portal_hint": "To samo dla przycisków wbudowanych w PlayStation Portal. Nikt tego jeszcze nie sprawdził. Jeśli przestaną reagować, uruchom Portal ponownie.",
+"rp_usb_fine": "Precyzyjne wibracje (nowość)",
+"rp_usb_fine_hint": "Szczegółowe wibracje z gry we własnych przyciskach Portala zamiast zwykłych. Sami tego nie sprawdziliśmy. Włącz przed rozpoczęciem. Jeśli nic nie czujesz albo słyszysz brzęczenie, wyłącz tę opcję.",
 "rp_view_only": "Tutaj tylko podgląd. Stuknij Pełny ekran, aby grać kontrolerem na ekranie. Kontroler lub klawiatura podłączone do tego urządzenia grają też tutaj.",
 "rp_touch_hint": "Obróć telefon poziomo albo dotknij „Pełny ekran”, aby wypełnić ekran. Tam małe ⋯ u góry otwiera menu; dotknięcia obrazu to sterowanie grą i nigdy nie opuszczają pełnego ekranu. Wstecz opuszcza pełny ekran.",
 "rp_fit": "Rozmiar obrazu",

@@ -340,6 +340,11 @@ test("a DualSense on USB is asked for, opened for Rust alone and given back as t
     }
     assert.ok(rust.includes('"(ZZZ)[I"') && usb.includes("fun open(dualsense: Boolean, portal: Boolean, open: Boolean): IntArray"));
     assert.ok(rust.includes('"about", "()[I"') && usb.includes("fun about(): IntArray"));
+    // Fine vibration: what Rust decides by, and the words the two agree on.
+    assert.ok(rust.includes('"sound", "()Ljava/lang/String;"') && usb.includes("fun sound(): String"));
+    assert.ok(usb.includes('Build.BRAND.equals("playstation", ignoreCase = true), pad, haptics)'));
+    assert.ok(usb.includes("Build.VERSION.SDK_INT >= 29 && AudioManager.isHapticPlaybackSupported()"));
+    assert.ok(usb.includes("append('\\t')"));
     for (const [name, value] of [["NONE", 0], ["ASKING", 1], ["REFUSED", 2], ["ALLOWED", 4]]) {
       assert.ok(usb.includes(`const val ${name} = ${value}\n`) && rust.includes(`const ${name}: jint = ${value};`), name);
     }

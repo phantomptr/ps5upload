@@ -108,7 +108,7 @@ mod tests {
 
     /// The opener is waited for once it ends: no zombie is left behind per click. (A zombie
     /// still answers `kill(pid, 0)`; a reaped process does not.)
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_os = "android")))]
     #[test]
     fn an_opener_that_ended_is_reaped() {
         let child = std::process::Command::new("true").spawn().unwrap();

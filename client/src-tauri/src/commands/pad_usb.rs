@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::commands::pad_dualsense::{self, PadStats, Transport};
+use crate::commands::pad_haptics::fine::FineReport;
 use crate::commands::pad_native::{dualsense_standard, NativePadEvent, Standard};
 use crate::commands::pad_report::model_of;
 use crate::commands::pad_touchpad::{
@@ -132,6 +133,8 @@ pub struct UsbPadState {
     pub last_error: Option<Failure>,
     /// The effects for the stream now playing or the last one (pad_dualsense.rs).
     pub effects: PadStats,
+    /// The fine vibration of a Portal's own controller (pad_haptics_fine.rs).
+    pub fine: FineReport,
 }
 
 /// The state, shared by the reader, the commands and the app's activity.
@@ -651,6 +654,8 @@ static BOOK: Book = Book::new();
 #[cfg(target_os = "android")]
 #[path = "pad_usb_android.rs"]
 mod android;
+#[cfg(target_os = "android")]
+pub(crate) use android::{link, runs, sound};
 
 /// Ask the person, through Android, to let the app use the controller, and wait for the answer:
 /// "ready", "not_found", "refused", "waiting" or "failed". "unsupported" outside the Android app.
@@ -694,6 +699,7 @@ pub fn pad_usb_state() -> UsbPadState {
     android::look_again();
     UsbPadState {
         effects: pad_dualsense::stats(),
+        fine: crate::commands::pad_haptics::fine::report(),
         ..BOOK.read()
     }
 }

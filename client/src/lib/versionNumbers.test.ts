@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPINFO_VERSION_KEYS, compareVersions, installedAppVersion, sameVersion } from "./versionNumbers";
+import { APPINFO_VERSION_KEYS, compareVersions, installedAppVersion, sameVersion, gameVersion } from "./versionNumbers";
 
 const from = (rows: Record<string, string>) => (k: string) => rows[k];
 
@@ -33,4 +33,20 @@ describe("compareVersions / sameVersion", () => {
     expect(sameVersion("01.000.016", "1.0.16")).toBe(true);
     expect(sameVersion("01.32", null)).toBe(false);
   });
+});
+
+it("writes a game's version as the PS5 does", () => {
+  for (const [kept, shown] of [
+    ["1.2.1", "01.002.001"],
+    ["1.0.0", "01.000.000"],
+    ["4.40.100", "04.040.100"],
+    ["01.002.001", "01.002.001"],
+    ["1.06", "1.06"],
+    ["01.32", "01.32"],
+    ["?", "?"],
+    ["", ""],
+    ["1.2.1b", "1.2.1b"],
+  ]) {
+    expect(gameVersion(kept)).toBe(shown);
+  }
 });

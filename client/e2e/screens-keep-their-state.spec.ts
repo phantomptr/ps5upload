@@ -46,7 +46,11 @@ test("each screen scrolls by itself and comes back where it was left", async ({
 
   const primary = page.getByRole("navigation", { name: "Primary" });
   await primary.getByRole("link", { name: "Activity & Logs", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Activity & Logs" })).toBeVisible();
+  // The other screen is on show. Not told by its title: What's New has a heading of that name too.
+  await expect(page.locator('[data-scroll-root]:visible:not([data-screen="/faq"])')).toHaveCount(1);
+  await expect(page
+    .locator('[data-scroll-root]:visible:not([data-screen="/faq"])')
+    .getByRole("heading", { name: "Activity & Logs" }).first()).toBeVisible();
   // One scroll root is on show (a hidden screen may carry the marker a moment longer; the
   // scroll lock takes the visible one).
   await expect(page.locator("[data-scroll-root]:visible")).toHaveCount(1);

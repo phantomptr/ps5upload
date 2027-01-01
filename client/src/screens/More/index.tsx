@@ -55,6 +55,7 @@ import NotificationInbox from "../../layout/NotificationInbox";
 import { UpdateCheckButton } from "../../layout/UpdateCheckButton";
 import {
   BUG_REPORT_NAV_ITEM,
+  THANKS_NAV_ITEM,
   PLAY_NAV_ITEM,
   ROOMS_NAV_ITEM,
   isFixedNav,
@@ -97,7 +98,7 @@ export default function MoreScreen() {
     [betaEnabled],
   );
   const matches = useMemo(
-    () => filterNavItems([PLAY_NAV_ITEM, ROOMS_NAV_ITEM, BUG_REPORT_NAV_ITEM, ...visible], query, tr),
+    () => filterNavItems([PLAY_NAV_ITEM, ROOMS_NAV_ITEM, BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM, ...visible], query, tr),
     [visible, query, tr],
   );
   const groups = useMemo(() => groupNavItems(visible), [visible]);
@@ -235,12 +236,9 @@ export default function MoreScreen() {
             </section>
           )}
           <ul className="surface-panel mt-6 overflow-hidden p-1.5">
-            <MoreRow
-              item={BUG_REPORT_NAV_ITEM}
-              errorCount={errorCount}
-              updateAvailable={updateAvailable}
-              fixed
-            />
+            {[BUG_REPORT_NAV_ITEM, THANKS_NAV_ITEM].map((item) => (
+              <MoreRow key={item.to} item={item} errorCount={errorCount} updateAvailable={updateAvailable} fixed />
+            ))}
           </ul>
           {groups.map((group) => (
             <section key={group.section.key} className="mt-6 first:mt-1">

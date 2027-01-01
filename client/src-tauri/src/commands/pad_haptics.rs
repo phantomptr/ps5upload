@@ -11,13 +11,27 @@
 //! documented), and a Mac shows the USB device as stereo until it is set to 4 channels in
 //! Audio MIDI Setup; then no stream opens here, `pad_haptics_push` answers false, and the page
 //! turns the haptics into rumble instead (lib/dualSense.ts).
+//!
+//! In the Android app only a PlayStation Portal's own controller is played this way, when its switch
+//! is on and everything says the sound gets there (`fine`, #1435): the same frames, brought to
+//! 48 kHz the same way, through a player of its own (`sles`).
 
-// The HID and audio sides are desktop-only; on a phone only the commands' answers remain.
+// The HID and desktop audio sides are not built for phones.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
+
+#[cfg(target_os = "android")]
+#[path = "pad_haptics_android.rs"]
+mod android;
+#[path = "pad_haptics_fine.rs"]
+pub(crate) mod fine;
+#[path = "pad_haptics_sles.rs"]
+mod sles;
+#[cfg(target_os = "android")]
+pub(crate) use android::{look_again, sounding, wake};
 
 /// The rate the console sends haptics at, and the rate they are played at.
 pub const IN_RATE: u32 = 3000;
@@ -33,6 +47,27 @@ const PREFILL: usize = OUT_RATE as usize / 25;
 /// them that far behind until the stream next ran dry.
 const MAX_QUEUED: usize = OUT_RATE as usize * 3 / 20;
 const AFTER_CUT: usize = PREFILL * 2;
+
+/// How much a [`Queue`] holds.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    prefill: usize,
+    max: usize,
+    after_cut: usize,
+}
+const DESKTOP_LIMITS: Limits = Limits {
+    prefill: PREFILL,
+    max: MAX_QUEUED,
+    after_cut: AFTER_CUT,
+};
+/// The Portal's player has 15 ms of its own on top, and its own controls are held in the hand that
+/// feels them: 20 ms before playing, 40 ms at most.
+#[cfg(any(target_os = "android", test))]
+const FINE_LIMITS: Limits = Limits {
+    prefill: OUT_RATE as usize / 50,
+    max: OUT_RATE as usize / 25,
+    after_cut: OUT_RATE as usize / 50,
+};
 
 /// Names the controller's audio device goes by: "DualSense Wireless Controller" on macOS and
 /// Windows, "Wireless Controller" (ALSA's card) on Linux.
@@ -69,35 +104,48 @@ impl Upsampler {
 }
 
 /// What the audio callback plays from.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Queue {
     frames: VecDeque<[f32; 2]>,
     up: Upsampler,
-    /// Waiting for PREFILL frames before playing (at the start, and after running dry).
+    limits: Limits,
+    /// Waiting for `prefill` frames before playing (at the start, and after running dry).
     filling: bool,
 }
 
 impl Queue {
-    fn new() -> Self {
+    fn new(limits: Limits) -> Self {
         Queue {
+            frames: VecDeque::new(),
+            up: Upsampler::default(),
+            limits,
             filling: true,
-            ..Default::default()
         }
     }
 
-    pub fn push(&mut self, pcm: &[u8]) {
+    /// Queue a frame; how many played frames were dropped for it.
+    pub fn push(&mut self, pcm: &[u8]) -> usize {
         self.up.push(pcm, &mut self.frames);
-        if self.frames.len() > MAX_QUEUED {
-            let over = self.frames.len() - AFTER_CUT;
-            self.frames.drain(..over);
+        if self.frames.len() <= self.limits.max {
+            return 0;
         }
+        let over = self.frames.len() - self.limits.after_cut;
+        self.frames.drain(..over);
+        over
     }
 
-    /// Fill `out` (interleaved, `channels` per frame) with the haptics on channels 3 and 4.
-    pub fn fill<T>(&mut self, out: &mut [T], channels: usize, conv: impl Fn(f32) -> T) {
-        if self.filling && self.frames.len() >= PREFILL {
+    /// Forget what waits: something else has the actuators.
+    fn clear(&mut self) {
+        *self = Queue::new(self.limits);
+    }
+
+    /// Fill `out` (interleaved, `channels` per frame) with the haptics on channels 3 and 4; how
+    /// many frames of it are haptics and not silence.
+    pub fn fill<T>(&mut self, out: &mut [T], channels: usize, conv: impl Fn(f32) -> T) -> usize {
+        if self.filling && self.frames.len() >= self.limits.prefill {
             self.filling = false;
         }
+        let mut played = 0;
         for f in out.chunks_mut(channels) {
             let v = if self.filling {
                 None
@@ -106,6 +154,8 @@ impl Queue {
             };
             if v.is_none() {
                 self.filling = true;
+            } else {
+                played += 1;
             }
             let [l, r] = v.unwrap_or([0.0, 0.0]);
             for (c, s) in f.iter_mut().enumerate() {
@@ -116,7 +166,22 @@ impl Queue {
                 });
             }
         }
+        played
     }
+}
+
+/// The next piece for the Portal's player: 16-bit, four channels, silence where nothing waits.
+#[cfg(target_os = "android")]
+fn play_into(out: &mut [i16]) {
+    match QUEUE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        Some(q) => fine::count_played(q.fill(out, sles::CHANNELS, to_i16)),
+        None => out.fill(0),
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+fn to_i16(v: f32) -> i16 {
+    (v * 32767.0) as i16
 }
 
 static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
@@ -223,7 +288,9 @@ mod output {
             move |out: &mut [T], _| {
                 let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
                 match g.as_mut() {
-                    Some(q) => q.fill(out, ch, T::from_sample),
+                    Some(q) => {
+                        q.fill(out, ch, T::from_sample);
+                    }
                     None => out.fill(T::EQUILIBRIUM),
                 }
             }
@@ -272,7 +339,7 @@ mod output {
             if cur.as_ref().is_some_and(|s| !s.load(Ordering::Relaxed)) {
                 return;
             }
-            *QUEUE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Queue::new());
+            *QUEUE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Queue::new(DESKTOP_LIMITS));
             STATE.store(OPENING, Ordering::Relaxed);
             let stop = Arc::new(AtomicBool::new(false));
             *cur = Some(stop.clone());
@@ -318,7 +385,32 @@ pub fn pad_haptics_set(on: bool) -> bool {
         }
         true
     }
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        android::set(on);
+        if !on {
+            STRENGTH.store(1, Ordering::Relaxed);
+        }
+        true
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = on;
+        false
+    }
+}
+
+/// The Android app: a stream with a controller on USB starts, and the switch for fine vibration is
+/// `on` or not. True: its haptics can be played on the controller (`pad_haptics_set` starts it).
+#[tauri::command]
+pub async fn pad_haptics_look(on: bool) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        tauri::async_runtime::spawn_blocking(move || android::look_at_start(on))
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
     {
         let _ = on;
         false
@@ -329,25 +421,45 @@ pub fn pad_haptics_set(on: bool) -> bool {
 /// pad's stream is still opening); false tells the page to make rumble of it instead.
 #[tauri::command]
 pub fn pad_haptics_push(pcm: Vec<u8>) -> bool {
-    let played = push(&pcm);
-    crate::commands::pad_dualsense::count_haptics(played);
-    played
+    // On the Portal the console's plain rumble has the actuators while it lasts; a computer's pad
+    // sorts that out by itself.
+    let motors = cfg!(target_os = "android") && crate::commands::pad_dualsense::motors_on();
+    let taken = push(&pcm, motors);
+    match taken {
+        Taken::LeftOut => fine::count_left_out(),
+        t => crate::commands::pad_dualsense::count_haptics(t == Taken::Queued),
+    }
+    taken != Taken::No
 }
 
-fn push(pcm: &[u8]) -> bool {
+/// What became of a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    Queued,
+    /// Not played, and nothing else should play for it.
+    LeftOut,
+    /// Rumble instead.
+    No,
+}
+
+fn push(pcm: &[u8], motors: bool) -> Taken {
     match STATE.load(Ordering::Relaxed) {
         PLAYING => {}
-        OPENING => return true,
-        _ => return false,
+        OPENING => return Taken::LeftOut,
+        _ => return Taken::No,
     }
     // The console's settings turned vibration off: nothing to play, and nothing to rumble.
     if STRENGTH.load(Ordering::Relaxed) == 0 {
-        return true;
+        return Taken::LeftOut;
     }
     if let Some(q) = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        q.push(pcm);
+        if motors {
+            q.clear();
+            return Taken::LeftOut;
+        }
+        fine::count_dropped(q.push(pcm));
     }
-    true
+    Taken::Queued
 }
 
 #[cfg(test)]
@@ -383,7 +495,7 @@ mod tests {
 
     #[test]
     fn haptics_go_to_channels_3_and_4_after_a_prefill() {
-        let mut q = Queue::new();
+        let mut q = Queue::new(DESKTOP_LIMITS);
         q.push(&frame(&[(32767, -32768); 30]));
         // 480 frames queued, under the 1920-frame prefill: silence.
         let mut out = vec![1.0f32; 4 * 8];
@@ -407,7 +519,7 @@ mod tests {
 
     #[test]
     fn the_queue_never_lags_more_than_its_cap() {
-        let mut q = Queue::new();
+        let mut q = Queue::new(DESKTOP_LIMITS);
         // 15 frames of 10 ms fill it to the cap; the 16th goes over and it is cut back.
         for _ in 0..16 {
             q.push(&[0u8; 120]);
@@ -424,5 +536,73 @@ mod tests {
         assert!(is_dualsense_audio("DualSense Wireless Controller"));
         assert!(is_dualsense_audio("Wireless Controller, USB Audio"));
         assert!(!is_dualsense_audio("MacBook Pro Speakers"));
+    }
+
+    /// Four 16-bit channels as the Portal's player gets them: silence for the speaker, then the
+    /// left and the right actuator.
+    #[test]
+    fn the_portals_sound_is_silent_on_the_speakers_channels() {
+        let mut q = Queue::new(FINE_LIMITS);
+        assert_eq!(q.push(&frame(&[(16384, -16384); 30])), 0);
+        let mut out = vec![7i16; 4 * sles::BUFFER_FRAMES];
+        assert_eq!(q.fill(&mut out, sles::CHANNELS, to_i16), 0);
+        assert!(out.iter().all(|&s| s == 0), "silence until 20 ms wait");
+        q.push(&frame(&[(16384, -16384); 30]));
+        for _ in 0..4 {
+            assert_eq!(
+                q.fill(&mut out, sles::CHANNELS, to_i16),
+                sles::BUFFER_FRAMES
+            );
+            for f in out.as_chunks::<4>().0 {
+                assert_eq!((f[0], f[1]), (0, 0));
+                assert!(f[2] > 0 && f[3] < 0);
+            }
+        }
+        assert_eq!(out[out.len() - 2..], [16383, -16383]);
+        // Nothing more comes: silence, never the last level held.
+        assert_eq!(q.fill(&mut out, sles::CHANNELS, to_i16), 0);
+        assert!(out.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn the_portals_haptics_are_at_most_40_ms_behind_and_the_oldest_go() {
+        let mut q = Queue::new(FINE_LIMITS);
+        for n in 1..=4i16 {
+            assert_eq!(q.push(&frame(&[(n * 1000, 0); 30])), 0, "{n}");
+        }
+        // The fifth 10 ms frame: 30 ms go, the newest two frames stay.
+        assert_eq!(q.push(&frame(&[(5000, 0); 30])), 3 * 480);
+        assert_eq!(q.frames.len(), 2 * 480);
+        assert!((q.frames[479][0] - 4000.0 / 32768.0).abs() < 1e-6);
+        assert!((q.frames[959][0] - 5000.0 / 32768.0).abs() < 1e-6);
+        for _ in 0..50 {
+            q.push(&[0u8; 120]);
+            assert!(q.frames.len() <= 4 * 480);
+        }
+    }
+
+    /// The shared stream, by its state: what the page is told of each frame.
+    #[test]
+    fn a_frame_is_played_left_out_or_made_rumble_of() {
+        let pcm = frame(&[(9000, 9000); 30]);
+        let waiting = || QUEUE.lock().unwrap().as_ref().unwrap().frames.len();
+        *QUEUE.lock().unwrap() = Some(Queue::new(FINE_LIMITS));
+        assert_eq!(
+            push(&pcm, false),
+            Taken::No,
+            "closed: the page makes rumble"
+        );
+        STATE.store(OPENING, Ordering::Relaxed);
+        assert_eq!(push(&pcm, false), Taken::LeftOut);
+        assert_eq!(waiting(), 0);
+        STATE.store(PLAYING, Ordering::Relaxed);
+        assert_eq!(push(&pcm, false), Taken::Queued);
+        assert_eq!(waiting(), 480);
+        // Plain rumble starts: what waits goes, so the two are never felt together.
+        assert_eq!(push(&pcm, true), Taken::LeftOut);
+        assert_eq!(waiting(), 0);
+        assert_eq!(push(&pcm, false), Taken::Queued);
+        STATE.store(CLOSED, Ordering::Relaxed);
+        *QUEUE.lock().unwrap() = None;
     }
 }

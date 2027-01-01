@@ -3999,6 +3999,8 @@ import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
@@ -4104,6 +4106,35 @@ object PadUsb {
       val manager = app?.getSystemService(Context.USB_SERVICE) as? UsbManager
       val portal = manager != null && find(manager) { it == PORTAL } != null
       return intArrayOf(if (portal) 1 else 0, asked, allowed, refused)
+    }
+  }
+
+  /**
+   * What pad_haptics_fine.rs decides by whether a Portal's own controller can vibrate finely. First
+   * line, 1 or 0 each: the device is a PlayStation, a DualSense is on USB, Android plays haptic
+   * channels. Then a line for each sound output on USB: channel counts, rates, name. It stays in
+   * the app.
+   */
+  @JvmStatic
+  fun sound(): String {
+    val ctx = synchronized(lock) { app } ?: return ""
+    try {
+      val usb = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager
+      val pad = usb != null && find(usb) { it == PORTAL || it == DUALSENSE } != null
+      val haptics = Build.VERSION.SDK_INT >= 29 && AudioManager.isHapticPlaybackSupported()
+      val out = StringBuilder()
+      out.append(listOf(Build.BRAND.equals("playstation", ignoreCase = true), pad, haptics).joinToString(" ") { if (it) "1" else "0" })
+      val audio = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return out.toString()
+      for (d in audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+        // TYPE_USB_HEADSET is newer than the app's oldest Android, so by its number.
+        if (d.type != AudioDeviceInfo.TYPE_USB_DEVICE && d.type != 22) continue
+        val name = d.productName.toString().replace(Regex("[\\t\\r\\n]"), " ")
+        out.append('\n').append(d.channelCounts.joinToString(",")).append('\t').append(d.sampleRates.joinToString(",")).append('\t').append(name)
+      }
+      return out.toString()
+    } catch (e: RuntimeException) {
+      Log.w(TAG, "the sound outputs cannot be read: ${e.javaClass.simpleName}")
+      return ""
     }
   }
 

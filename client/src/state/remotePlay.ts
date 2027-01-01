@@ -88,6 +88,9 @@ export interface RpPrefs {
   padUsb: boolean;
   /** The same with the controller inside a PlayStation Portal: never tried on one. */
   padUsbPortal: boolean;
+  /** Fine vibration on the Portal's own controller instead of plain (lib/padUsb.ts
+   *  `fineVibrationHere`): never tried by us. */
+  padUsbFine: boolean;
   /** Least delay: the smallest sound buffer and short picture queues (more dropped frames on a
    *  busy network). */
   lowLatency: boolean;
@@ -172,6 +175,7 @@ export const DEFAULT_RP_PREFS: RpPrefs = {
   dualSense: true,
   padUsb: false,
   padUsbPortal: false,
+  padUsbFine: false,
   lowLatency: false,
   autoQuality: true,
   mic: false,
@@ -288,6 +292,7 @@ export function loadRpPrefs(): RpPrefs {
       padInBackground: p.padInBackground === true,
       padUsb: p.padUsb === true,
       padUsbPortal: p.padUsbPortal === true,
+      padUsbFine: p.padUsbFine === true,
       pipOnTop: p.pipOnTop !== false,
       pipKeepShape: p.pipKeepShape !== false,
     };
@@ -569,7 +574,7 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     const onUsb = usbPadChoice(prefs);
     const wantsUsb = usbPadWanted(onUsb);
     const wantsDs = wantsUsb || (prefs.dualSense && dualSenseCapable());
-    const found = wantsUsb ? await usbPadAtStart(onUsb) : wantsDs ? await findDualSenseAtStart(() => dualSenseHinted(rpGamepads())) : null;
+    const found = wantsUsb ? await usbPadAtStart(onUsb, prefs.padUsbFine) : wantsDs ? await findDualSenseAtStart(() => dualSenseHinted(rpGamepads())) : null;
     const ds = found?.info ?? null;
     // Why a session has controller effects or has none is the first thing a report about them
     // needs (#1009, #1013).
@@ -582,7 +587,12 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
     /** The app writes to a DualSense itself in this stream. */
     const writes = wantsUsb || dualSenseCapable();
     const dualSense = ds
-      ? new DualSenseEffects(ds, (strong, weak) => get().stream?.vibrate(strong, weak))
+      ? new DualSenseEffects(
+          ds,
+          (strong, weak) => get().stream?.vibrate(strong, weak),
+          // The Portal's own switches work at once, in case it feels or sounds wrong there.
+          wantsUsb ? () => (!get().prefs.rumble ? "none" : get().prefs.padUsbFine ? "fine" : "plain") : undefined,
+        )
       : undefined;
     // Without DualSense mode the desktop app still writes the console's rumble to a DualSense it
     // has open (#1009): one found only after the start (the session began with none, so the PS5

@@ -11,6 +11,7 @@ import {
   type AmprEmuBuild,
 } from "../../state/convertPrefs";
 import { useTr, type Translator } from "../../state/lang";
+import { acceptFiles } from "../../lib/platform";
 
 // The options of a game image (③ Options when "A game image" is what Convert makes): its
 // filesystem, .ffpfsc compression, AMPR LZ4 or zstd asset packs, and how the read-back check
@@ -167,7 +168,7 @@ function ProfilePicker({ lz4, zstd }: { lz4: Lz4Choice; zstd?: boolean }) {
           {tr("fpkg.image.lz4_profile", undefined, "Use a profile (.toml)…")}
           <input
             type="file"
-            accept=".toml"
+            accept={acceptFiles(".toml")}
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];

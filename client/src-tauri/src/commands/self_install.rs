@@ -225,9 +225,9 @@ fn sh_marker_prelude(log: &Path) -> String {
     let dir = log.parent().unwrap_or_else(|| Path::new(""));
     format!(
         r#"marker={}
-echo "$$ $(date +%s)" > "$marker" 2>/dev/null
 trap 'rm -f "$marker"' EXIT
-trap 'exit 1' HUP INT TERM"#,
+trap 'exit 1' HUP INT TERM
+echo "$$ $(date +%s)" > "$marker" 2>/dev/null"#,
         sh_quote(&super::update_files::marker_path(dir).to_string_lossy())
     )
 }
@@ -2153,9 +2153,10 @@ mod tests {
                 let trap = s.find(r#"trap 'rm -f "$marker"' EXIT"#).unwrap();
                 let wait = s.find("while kill -0").unwrap();
                 let done = s.rfind(r#"rm -f "$marker""#).unwrap();
-                assert!(write < trap && trap < wait && wait < done, "{s}");
+                // The traps come first: a script ended right after it wrote the marker removes it too.
+                assert!(trap < write && write < wait && wait < done, "{s}");
                 // A signal ends it through the same trap.
-                assert!(s.contains("trap 'exit 1' HUP INT TERM"));
+                assert!(s.find("trap 'exit 1' HUP INT TERM").unwrap() < write, "{s}");
                 if relaunch {
                     let start = s
                         .rfind("open \"$app\"")

@@ -6,6 +6,33 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Play
+
+- **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
+
+### Transfers
+
+- **A file server that goes silent is named in the details.** When the source of an upload stopped sending, the technical line said that the PS5 refused the transfer. Now it says that the source sent no data.
+
+### Games
+
+- **A PS5 game's version is written as the PS5 writes it:** 01.002.001 instead of 1.2.1.
+
+### iPhone and iPad in Safari
+
+- **Files such as .elf, .pkg and .sprx can be picked.** Safari showed them greyed out when you opened PS5Upload in the browser, for example to send a payload.
+
+### Updates
+
+- **The update script sets up its clean-up before anything else** (Mac and Linux), so nothing is left behind if it is ended right at the start.
+
+### Look
+
+- **Thanks & Support has a red heart**, in the sidebar, in More and in Minion.
+- **Thanks & Support is in More on a phone too.** It was missing there; only the button on Home led to it.
+
+## 14.0.24
+
 ### Activity & Logs
 
 - **Play my year (#1433).** A new button next to your year in **Activity & Logs › Stats** opens full-screen slides: your top five games with their own art, the trophies you earned, your biggest month and day, longest session and most days in a row, and who played. **Save as HTML** keeps it all in one file that opens in any browser. The play times, trophies and art were read from a real PS5.

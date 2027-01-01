@@ -1228,6 +1228,9 @@ body {
   88% { transform: scale(1.14); }
 }
 :root[data-motion="none"] .support-heart { animation: none; }
+/* Thanks & Support in the sidebar, More and the phone's bar: a filled red heart. It stands still, and keeps
+ * its colour on the open screen's row, where the other icons take the accent. */
+a[href$="/thanks"] > .lucide-heart { color: var(--color-bad) !important; fill: currentColor; }
 
 /* Files: the folder just come back out of, for a moment (lib/revealChild.ts). Without motion it
  * stays lit until the class goes; with motion it fades out over the same time. */

@@ -64,6 +64,7 @@ const NATIVE_ONLY: Record<string, string> = {
   pad_usb_ask: "the Android app asks to use a DualSense on a USB cable; a browser has its own Gamepad API (lib/padUsb.ts)",
   pad_usb_set: "the Android app takes a DualSense on a USB cable for a stream and gives it back (lib/padUsb.ts)",
   pad_usb_state: "the Android app says how it stands with a DualSense on a USB cable, for a bug report (lib/controllersReport.ts)",
+  pad_haptics_look: "the Android app looks for a PlayStation Portal controller's sound card (lib/padUsb.ts)",
   pad_haptics_set: "the app opens a DualSense's USB audio device for haptics; browsers never start DualSense mode (lib/dualSense.ts)",
   pad_haptics_push: "the app plays a DualSense's haptics on its USB audio device; browsers never start DualSense mode",
   pad_native_start: "the Linux app reads controllers from /dev/input for a WebKitGTK that sees none; a browser has its own Gamepad API (lib/nativePadDesktop.ts)",

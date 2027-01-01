@@ -768,6 +768,23 @@ fn set_rumble(strong: u8, weak: u8, writable: bool, now: Instant) -> bool {
     true
 }
 
+/// The motors run, or are about to or about to stop: the console's plain rumble has the actuators,
+/// and the audio haptics are silent meanwhile.
+pub fn motors_on() -> bool {
+    let e = effects();
+    e.rumble != (0, 0) || e.rumble_on
+}
+
+/// Haptics are about to be played as sound: hand the actuators to them once (the system's own driver
+/// leaves them to the motors after it vibrated the pad), unless the motors run.
+#[cfg(any(target_os = "android", test))]
+pub fn free_actuators() {
+    let mut e = effects();
+    if e.rumble == (0, 0) {
+        e.rumble_dirty = true;
+    }
+}
+
 /// The console's light-bar colour for the DualSense (#1013). Kept whether or not a pad takes
 /// output reports now, so a pad opened later (or back from a drop-out) gets it; written only
 /// when it differs from the last one. True when a pad takes output reports now.
@@ -961,6 +978,42 @@ pub(crate) mod tests {
         assert_eq!(take_report(Transport::Usb).unwrap()[37], 0x60);
         // And the pad is still let go at the real end.
         assert!(take_reset(Transport::Usb).is_some());
+    }
+
+    /// Fine vibration is sound on the pad's actuators (#1435): a report with a vibration bit would
+    /// hand them to the motors and silence it.
+    #[test]
+    fn triggers_and_light_leave_the_actuators_to_the_audio_haptics() {
+        let _one = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        forget();
+        free_actuators();
+        let t0 = Instant::now();
+        // Once, as it starts: the motors off and the actuators handed over (0x01 without 0x02).
+        let r = take_report_at(Transport::Usb, t0).expect("handed over");
+        assert_eq!((r[1] & 0x03, r[3], r[4]), (0x01, 0, 0));
+        assert!(!motors_on());
+        set(sample());
+        set_light([1, 2, 3]);
+        set_player(0);
+        for ms in [10, 50, 100] {
+            if let Some(r) = take_report_at(Transport::Usb, t0 + Duration::from_millis(ms)) {
+                assert_eq!(r[1] & 0x03, 0, "no vibration bit");
+                assert!(!r.rumble);
+            }
+        }
+        // The console's plain rumble has them while it lasts, and gives them back.
+        assert!(set_rumble(90, 40, true, t0));
+        assert!(motors_on());
+        // Not taken from motors that run.
+        free_actuators();
+        let r = take_report_at(Transport::Usb, t0 + Duration::from_millis(200)).unwrap();
+        assert_eq!((r[1] & 0x03, r[3], r[4]), (0x03, 40, 90));
+        assert!(set_rumble(0, 0, true, t0));
+        assert!(motors_on(), "until the stop is written");
+        let r = take_report_at(Transport::Usb, t0 + Duration::from_millis(300)).unwrap();
+        assert_eq!(r[1] & 0x03, 0x01);
+        assert!(!motors_on());
+        forget();
     }
 
     #[test]
