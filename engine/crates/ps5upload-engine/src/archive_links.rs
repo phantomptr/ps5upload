@@ -73,6 +73,10 @@ const LIBRARY_ON_A_DRIVE: &str = "/ps5upload/pkg_library";
 const STEPS_KEPT: usize = 40;
 /// The longest line a step is written as.
 const STEP_CHARS: usize = 300;
+/// Default number of archive links downloaded concurrently in production.
+const DEFAULT_DOWNLOAD_CONCURRENCY: usize = 3;
+/// Upper bound for `PS5UPLOAD_ARCHIVE_LINK_CONCURRENCY`.
+const MAX_DOWNLOAD_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -269,8 +273,14 @@ impl List {
         if self.stopped {
             return Next::End;
         }
-        if let Some(l) = self.links.iter().find(|l| l.status == Status::Waiting) {
-            return Next::Link(l.id.clone());
+        let waiting_links: Vec<String> = self
+            .links
+            .iter()
+            .filter(|l| l.status == Status::Waiting)
+            .map(|l| l.id.clone())
+            .collect();
+        if !waiting_links.is_empty() {
+            return Next::Links(waiting_links);
         }
         // An archive with a part missing is not half unpacked: someone retries the part, or
         // cancels it.
@@ -424,7 +434,9 @@ impl List {
             .iter()
             .map(|l| {
                 json!({
-                    "id": l.id, "name": l.path.as_deref().map(leaf), "path": l.path,
+                    "id": l.id,
+                    "name": l.path.as_deref().map(leaf).or(l.filename.as_deref()),
+                    "path": l.path,
                     "status": l.status, "written": l.written, "total": l.total, "error": l.error,
                 })
             })
@@ -463,7 +475,7 @@ impl List {
 }
 
 enum Next {
-    Link(String),
+    Links(Vec<String>),
     Plan,
     Unit(String),
     End,
@@ -606,8 +618,9 @@ struct Inner {
     key: Option<[u8; 32]>,
     book: Mutex<Book>,
     queue: QueueState,
-    /// One download at a time, whoever's list it is.
-    download: tokio::sync::Mutex<()>,
+    /// Concurrent download slots across lists.
+    download: tokio::sync::Semaphore,
+    concurrency: usize,
     saving: Mutex<()>,
     /// The engine's downloads, which know when a file is being written.
     downloads: OnceLock<crate::remote_download::DownloadStateHandle>,
@@ -628,6 +641,15 @@ struct Stored {
 impl ArchiveLinks {
     /// `path`: where the lists are kept; `None` keeps them in memory only.
     pub(crate) fn new(path: Option<PathBuf>, queue: QueueState) -> Self {
+        Self::with_concurrency(path, queue, 1)
+    }
+
+    pub(crate) fn with_concurrency(
+        path: Option<PathBuf>,
+        queue: QueueState,
+        concurrency: usize,
+    ) -> Self {
+        let concurrency = concurrency.clamp(1, MAX_DOWNLOAD_CONCURRENCY);
         let key = path.as_ref().and_then(|p| {
             load_or_create_key(&p.with_file_name("connections.key"))
                 .map_err(|e| crate::log_warn!("archive links: not kept over a restart: {e}"))
@@ -715,7 +737,8 @@ impl ArchiveLinks {
                 ..Book::default()
             }),
             queue,
-            download: tokio::sync::Mutex::new(()),
+            download: tokio::sync::Semaphore::new(concurrency),
+            concurrency,
             saving: Mutex::new(()),
             downloads: OnceLock::new(),
             passwords: OnceLock::new(),
@@ -764,12 +787,15 @@ impl ArchiveLinks {
     /// The lists of the running engine.
     pub fn from_env(queue: QueueState) -> Self {
         // A test must never read or write the user's lists: tests name their own file.
-        let path = if cfg!(test) {
-            None
-        } else {
-            ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE))
-        };
-        Self::new(path, queue)
+        if cfg!(test) {
+            return Self::new(None, queue);
+        }
+        let path = ps5upload_core::state_dir::state_dir().map(|dir| dir.join(FILE));
+        let concurrency = std::env::var("PS5UPLOAD_ARCHIVE_LINK_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(DEFAULT_DOWNLOAD_CONCURRENCY);
+        Self::with_concurrency(path, queue, concurrency)
     }
 
     /// Goes on with every list that has something left to do.
@@ -955,7 +981,15 @@ impl Driver {
             };
             match next {
                 Next::End => break,
-                Next::Link(link) => self.download(&link).await,
+                Next::Links(mut ids) => {
+                    if self.links.0.concurrency <= 1 {
+                        ids.truncate(1);
+                        self.download(&ids[0]).await;
+                    } else {
+                        let futs = ids.iter().map(|id| self.download(id));
+                        futures_util::future::join_all(futs).await;
+                    }
+                }
                 Next::Plan => {
                     let sorted = self.with_list(|l| {
                         let before = l.units.len();
@@ -1046,7 +1080,9 @@ impl Driver {
     // ── Downloads ────────────────────────────────────────────────────────────
 
     async fn download(&self, link: &str) {
-        let _turn = self.links.0.download.lock().await;
+        let Ok(_turn) = self.links.0.download.acquire().await else {
+            return;
+        };
         let which = self.which(link);
         let mut error = String::new();
         for attempt in 0..TRIES {
