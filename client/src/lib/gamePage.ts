@@ -1,6 +1,7 @@
 // The game page's decisions, kept pure: how old a console's state is, what each console's row
 // offers, and the one-line summary of where the game is.
 
+import { gameVersion } from "./versionNumbers";
 import type { CollectionLocation, CollectionOffer } from "../api/collection";
 import type { ConsoleEntry, GameView } from "../api/games";
 import { hostOf } from "./addr";
@@ -77,7 +78,7 @@ export function summaryLine(view: GameView, names: Record<string, string>, tr: T
     const name = names[c.host] ?? c.host;
     if (!c.installed) return tr("game_summary_not_on", { name }, "not on {name}");
     return c.version
-      ? tr("game_summary_on_v", { name, v: c.version }, "Installed on {name} ({v})")
+      ? tr("game_summary_on_v", { name, v: gameVersion(c.version) }, "Installed on {name} ({v})")
       : tr("game_summary_on", { name }, "Installed on {name}");
   });
   // Full copies of the game, counted as the library counts them: the most of any one release.

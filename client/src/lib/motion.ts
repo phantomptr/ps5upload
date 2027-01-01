@@ -68,10 +68,20 @@ export async function askMotion(): Promise<boolean> {
   }
 }
 
+/** Whether an event carries anything measured. */
+function hasReading(e: DeviceMotionEvent): boolean {
+  const r = e.rotationRate;
+  const a = e.accelerationIncludingGravity;
+  return [r?.alpha, r?.beta, r?.gamma, a?.x, a?.y, a?.z].some((v) => v != null);
+}
+
 /** Send every reading to `onReading` until the returned stop is called. */
 export function startMotion(onReading: (m: MotionReading) => void): () => void {
   const ios = isIOS();
   const handler = (e: DeviceMotionEvent) => {
+    // A device without these sensors (a PlayStation Portal) still sends an event, with nothing in it:
+    // taken as a reading, it held the controller's own gyro still (#1435).
+    if (!hasReading(e)) return;
     const angle = typeof screen !== "undefined" && screen.orientation ? screen.orientation.angle : 0;
     onReading(toController(e.rotationRate, e.accelerationIncludingGravity, angle, e.timeStamp, ios));
   };

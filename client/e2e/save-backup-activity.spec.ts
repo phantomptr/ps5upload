@@ -109,7 +109,7 @@ for (const size of [
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/save-backup-progress-${size.name}.png` });
 
     await page.getByRole("dialog").getByRole("button", { name: "Cancel backup" }).click();
-    expect(e.cancels).toEqual(['{"which":"local"}']);
+    await expect.poll(() => e.cancels).toEqual(['{"which":"local"}']);
     await page.keyboard.press("Escape");
     await expect(view).toBeHidden();
     await expect(page.getByTestId("activity-primary-label")).toHaveCount(0);

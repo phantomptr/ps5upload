@@ -1350,7 +1350,9 @@ test-payload: payload check-elfldr
 	@$(RUN_LIMITED) $(SELFTEST_DIR)/ps5upload-davfs-selftest
 	@echo "✓ a read a WebDAV server sends on arrives whole and never reaches loopback or, from the internet, the home network; a folder that moved says where instead of listing as empty"
 	@echo "Checking the WebDAV client's stack frames (the PS5 build's compiler and flags)..."
-	@$(MAKE) --no-print-directory -C $(PAYLOAD_DIR)/smb frame-check
+	@if [ "$$(uname)" = Darwin ] && ! [ -d "$$("$(PS5_PAYLOAD_SDK)/bin/prospero-llvm-config" --bindir 2>/dev/null)" ]; then \
+		echo "note: no LLVM for the PS5 SDK on this Mac: stack frames not checked (Linux CI does)"; \
+	else $(MAKE) --no-print-directory -C $(PAYLOAD_DIR)/smb frame-check; fi
 	@echo "Running game library scan self-test (host build)..."
 	@$(SELFTEST_CC) -O2 -Wall -Wextra -Werror -I$(PAYLOAD_DIR)/smb -I$(PAYLOAD_DIR)/include \
 		-o $(SELFTEST_DIR)/ps5upload-smbd-library-selftest $(PAYLOAD_DIR)/tests/smbd_library_selftest.c \

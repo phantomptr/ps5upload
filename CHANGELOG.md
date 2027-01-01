@@ -8,6 +8,16 @@ What's new in ps5upload, written for humans.
 
 ### Play
 
+- **PlayStation Portal: gyro aiming works with Motion controls (experimental) on.** The Portal has no motion sensors of its own, and the app took that for "held still" instead of using the controller's gyro (#1435).
+
+### Games
+
+- **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)".
+
+## 14.0.25
+
+### Play
+
 - **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
 
 ### Transfers
