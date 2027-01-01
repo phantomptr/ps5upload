@@ -137,4 +137,57 @@ describe("the engine's lists of links, in Activity", () => {
     applyArchiveLists([list({ units: [{ ...unit, status: "failed" }] })]);
     expect(leftoverInUse(DEST, "10.0.0.5", [])).toBe(false);
   });
+
+  it("switches Activity kind and active archive name across download, unpack, and install stages", () => {
+    const doneLinks = [
+      { id: "a", name: "DLC.rar", path: "/dl/DLC.rar", status: "done" as const, written: 2, total: 2, error: null },
+      { id: "b", name: "Game.part01.rar", path: "/dl/Game.part01.rar", status: "done" as const, written: 9, total: 9, error: null },
+    ];
+    applyArchiveLists([
+      list({
+        links: doneLinks,
+        units: [
+          {
+            id: "u2",
+            name: "Game.part01.rar",
+            status: "running",
+            stage: "unpack",
+            dest: DEST,
+            done_bytes: 4,
+            total_bytes: 10,
+            packages: [],
+            error: null,
+            code: null,
+          },
+        ],
+      }),
+    ]);
+    expect(tasks()[0]).toMatchObject({
+      kind: "upload-archive",
+      label: "Packages from Game.part01.rar",
+    });
+    applyArchiveLists([
+      list({
+        links: doneLinks,
+        units: [
+          {
+            id: "u2",
+            name: "Game.part01.rar",
+            status: "running",
+            stage: "install",
+            dest: DEST,
+            done_bytes: 10,
+            total_bytes: 10,
+            packages: [{ name: "Game.pkg", status: "running", message: null }],
+            error: null,
+            code: null,
+          },
+        ],
+      }),
+    ]);
+    expect(tasks()[0]).toMatchObject({
+      kind: "pkg-install",
+      label: "Packages from Game.part01.rar",
+    });
+  });
 });
