@@ -448,7 +448,7 @@ mod tests {
 
     fn want(path: &str) -> Want {
         Want {
-            addr: "192.0.2.5:9114".into(),
+            addr: "192.0.2.5:9120".into(),
             path: path.into(),
             size: 10,
             mtime: 100,
@@ -661,7 +661,7 @@ mod tests {
         );
         assert_eq!(got, Found::Later);
 
-        let addr = "192.0.2.77:9114";
+        let addr = "192.0.2.77:9120";
         assert!(!console_busy(addr));
         let job = crate::helper_stop::enter(addr);
         assert!(console_busy(addr));
@@ -673,8 +673,8 @@ mod tests {
     fn remote_play_on_the_console_holds_previews_back() {
         let _lock = crate::rp_stream_api::LIVE_TEST_LOCK.blocking_lock();
         let session = crate::rp_stream_api::test_live::Session::start("192.0.2.78");
-        assert!(console_busy("192.0.2.78:9114"));
-        assert!(!console_busy("192.0.2.79:9114"));
+        assert!(console_busy("192.0.2.78:9120"));
+        assert!(!console_busy("192.0.2.79:9120"));
         drop(session);
     }
 
