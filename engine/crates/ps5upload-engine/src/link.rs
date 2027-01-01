@@ -418,11 +418,19 @@ pub fn valid_console_dir(dir: &str) -> Result<String, String> {
 /// gives: HEAD lies on plenty of hosts. Redirects are followed (ureq's default), and the final
 /// URL is read back from the response so a name can come from where the link ended up.
 pub fn probe(url: &str, insecure_tls: bool) -> Result<LinkClass, String> {
+    probe_with_headers(url, insecure_tls, &[])
+}
+
+/// As [`probe`], sending caller-supplied HTTP headers (such as `User-Agent`, `Referer`,
+/// `Cookie`) on the probe request.
+pub fn probe_with_headers(
+    url: &str,
+    insecure_tls: bool,
+    headers: &[(String, String)],
+) -> Result<LinkClass, String> {
     use ureq::ResponseExt;
     let agent = crate::remote_pkg::build_agent(1, insecure_tls);
-    let mut resp = agent
-        .get(url)
-        .header("User-Agent", "ps5upload")
+    let mut resp = crate::remote_pkg::apply_custom_headers(agent.get(url), headers)
         .header("Range", format!("bytes=0-{}", SNIFF_BYTES - 1))
         .call()
         .map_err(|e| format!("could not reach the link: {e}"))?;

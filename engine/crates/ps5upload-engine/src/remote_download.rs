@@ -210,6 +210,13 @@ pub struct DownloadStartRequest {
     /// `replace` deletes it and downloads afresh. Absent: refuse, as before.
     #[serde(default)]
     pub existing: Option<String>,
+    /// Optional local filename override (used when `keep_name` is true, e.g. from Aria2 `out`).
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Optional extra HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent on every
+    /// request for this download.
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -384,14 +391,24 @@ async fn start_handler(
         );
     }
 
+    let headers = match crate::remote_pkg::sanitize_custom_headers(&req.headers) {
+        Ok(h) => h,
+        Err(e) => return json_err(StatusCode::BAD_REQUEST, &e),
+    };
+
     let insecure = req.insecure_tls;
     let probe_url = url.clone();
+    let probe_headers = headers.clone();
     let probe = match tokio::task::spawn_blocking(move || {
-        let probe = crate::remote_pkg::RemoteSource::probe_any(&probe_url, insecure)?;
+        let probe = crate::remote_pkg::RemoteSource::probe_any_with_headers(
+            &probe_url,
+            insecure,
+            &probe_headers,
+        )?;
         // A 200 to the ranged request is the whole of whatever is there: a file, or a page
         // (a share link, a login, an error). Only a file is worth saving.
         if !probe.ranges {
-            let class = crate::link::probe(&probe_url, insecure)?;
+            let class = crate::link::probe_with_headers(&probe_url, insecure, &probe_headers)?;
             if class.kind == crate::link::LinkKind::Refused {
                 return Err(class
                     .message
@@ -418,7 +435,15 @@ async fn start_handler(
         .filter(|d| !d.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(default_download_dir);
-    let name = local_name_for(&probe.filename, req.keep_name);
+    let preferred = req
+        .filename
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name = match preferred {
+        Some(custom) if req.keep_name => safe_file_name(custom),
+        _ => local_name_for(&probe.filename, req.keep_name),
+    };
     let path = dir.join(name);
 
     let partial = partial_path(&path);
@@ -506,12 +531,13 @@ async fn start_handler(
             let copied = if ranges {
                 let stop = dl.clone();
                 let src = crate::remote_pkg::RemoteSource::new_with_options(url, total, insecure)
+                    .with_headers(headers)
                     .with_validators(validators)
                     // A cancel also ends a fetch that is waiting out the host's 429/503.
                     .with_stop(move || stop.cancelled.load(Ordering::Relaxed));
                 copy_to_file(&src, &dl, may_resume)
             } else {
-                crate::remote_pkg::RemoteSource::open_whole(&url, insecure)
+                crate::remote_pkg::RemoteSource::open_whole_with_headers(&url, insecure, &headers)
                     .and_then(|(body, len)| whole_to_file(body, len, &dl))
             };
             match copied {
@@ -1164,6 +1190,8 @@ mod tests {
             dest_dir: Some(dir.display().to_string()),
             keep_name: false,
             existing: None,
+            filename: None,
+            headers: Default::default(),
         };
         let resp = start_handler(State(state.clone()), Json(req())).await;
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1209,6 +1237,8 @@ mod tests {
             dest_dir: Some(dir.display().to_string()),
             keep_name: false,
             existing: existing.map(str::to_string),
+            filename: None,
+            headers: Default::default(),
         };
         let resp = start_handler(State(state.clone()), Json(req(None))).await;
         assert_eq!(resp.status(), StatusCode::CONFLICT);

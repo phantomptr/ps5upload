@@ -96,6 +96,14 @@ struct Link {
     sealed: Option<String>,
     #[serde(skip)]
     url: Option<String>,
+    /// Optional local filename override (e.g. from Aria2 `out`).
+    #[serde(default)]
+    filename: Option<String>,
+    /// Custom HTTP headers (JSON object), sealed on disk. Never shown.
+    #[serde(default)]
+    sealed_headers: Option<String>,
+    #[serde(skip)]
+    headers: std::collections::BTreeMap<String, String>,
     status: Status,
     /// The file on this computer, known once the download started.
     path: Option<String>,
@@ -645,6 +653,9 @@ impl ArchiveLinks {
             let (mut go_on, mut stay_stopped, mut taken_off, mut lost) = (0, 0, 0, 0);
             for link in &mut list.links {
                 link.url = open(&link.sealed);
+                link.headers = open(&link.sealed_headers)
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
+                    .unwrap_or_default();
                 if link.url.is_none() && link.status != Status::Done {
                     lost += 1;
                 }
@@ -1125,11 +1136,11 @@ impl Driver {
         attempt: u32,
     ) -> Result<Status, NotFetched> {
         let insecure = self.with_list(|l| l.insecure_tls).unwrap_or(false);
-        let url = self.with_link(link, |l| {
+        let link_data = self.with_link(link, |l| {
             l.status = Status::Running;
-            l.url.clone()
+            (l.url.clone(), l.filename.clone(), l.headers.clone())
         });
-        let Some(url) = url.flatten() else {
+        let Some((Some(url), filename, headers)) = link_data else {
             return Err(NotFetched {
                 said: "The link was not kept over a restart. Add it again.".to_string(),
                 again: false,
@@ -1141,7 +1152,13 @@ impl Driver {
         self.note(&format!(
             "{which}: starts from {host} (try {attempt} of {TRIES})"
         ));
-        let start = json!({ "url": url, "insecure_tls": insecure, "keep_name": true });
+        let mut start = json!({ "url": url, "insecure_tls": insecure, "keep_name": true });
+        if let Some(name) = filename.filter(|n| !n.trim().is_empty()) {
+            start["filename"] = json!(name);
+        }
+        if !headers.is_empty() {
+            start["headers"] = json!(headers);
+        }
         let id = loop {
             let begun = self.post("/api/pkg/remote/download/start", start.clone());
             let (status, reply) = begun.await;
@@ -2368,23 +2385,184 @@ async fn list_handler(
     Json(json!({ "lists": lists }))
 }
 
+/// One entry in `POST /api/archive-links`'s `links` array: either a plain URL string, or an
+/// object carrying a URL with optional custom HTTP headers and/or filename override.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum LinkInput {
+    /// A plain `http://` or `https://` download link.
+    Url(String),
+    /// A download link with optional custom HTTP headers and/or filename override.
+    Detailed {
+        url: String,
+        /// Optional local filename override (e.g. from an Aria2 `out` option).
+        #[serde(default)]
+        filename: Option<String>,
+        /// Optional HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent when fetching
+        /// this link. Sealed on disk and never returned in responses or logs.
+        #[serde(default)]
+        headers: std::collections::BTreeMap<String, String>,
+    },
+}
+
+impl LinkInput {
+    fn into_parts(
+        self,
+    ) -> (
+        String,
+        Option<String>,
+        std::collections::BTreeMap<String, String>,
+    ) {
+        match self {
+            Self::Url(u) => (
+                u.trim().to_string(),
+                None,
+                std::collections::BTreeMap::new(),
+            ),
+            Self::Detailed {
+                url,
+                filename,
+                headers,
+            } => (
+                url.trim().to_string(),
+                filename
+                    .map(|f| f.trim().to_string())
+                    .filter(|f| !f.is_empty()),
+                headers,
+            ),
+        }
+    }
+}
+
 #[derive(Deserialize)]
-struct AddBody {
+pub(crate) struct AddBody {
     #[serde(default, alias = "addr", alias = "host")]
-    console: Option<String>,
-    links: Vec<String>,
+    pub(crate) console: Option<String>,
+    pub(crate) links: Vec<LinkInput>,
     /// Unpack and install as well.
     #[serde(default)]
-    install: bool,
+    pub(crate) install: bool,
     #[serde(default)]
-    insecure_tls: bool,
+    pub(crate) insecure_tls: bool,
     /// A RAR's password.
     #[serde(default)]
-    password: Option<String>,
+    pub(crate) password: Option<String>,
     /// The drive of the console that archives are unpacked to, by its mount point (`/mnt/ext1`):
     /// the one a person uses for packages. Left out: internal storage.
     #[serde(default)]
-    drive: Option<String>,
+    pub(crate) drive: Option<String>,
+}
+
+impl ArchiveLinks {
+    /// Validates and enqueues a new archive-links list. Used by `POST /api/archive-links` and the
+    /// optional Aria2 JSON-RPC listener ([`crate::aria2_rpc`]).
+    pub(crate) async fn submit_list(
+        &self,
+        body: AddBody,
+    ) -> Result<String, (StatusCode, &'static str, String)> {
+        let Some((addr, console)) = named_console(body.console) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "no_console",
+                "no console is named and none is configured".to_string(),
+            ));
+        };
+        if body.links.is_empty() || body.links.len() > MAX_LINKS {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                format!("links must hold 1 to {MAX_LINKS} links"),
+            ));
+        }
+        let mut parsed = Vec::with_capacity(body.links.len());
+        for (idx, item) in body.links.into_iter().enumerate() {
+            let (url, filename, headers) = item.into_parts();
+            // Named by its place: the link itself may carry a token.
+            if !crate::valid_link_url(&url) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "bad_link",
+                    format!("link {} is not an http(s) link", idx + 1),
+                ));
+            }
+            let sanitized = crate::remote_pkg::sanitize_custom_headers(&headers).map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    format!("link {}: {e}", idx + 1),
+                )
+            })?;
+            let clean_headers: std::collections::BTreeMap<String, String> =
+                sanitized.into_iter().collect();
+            parsed.push((url, filename, clean_headers));
+        }
+        let drive =
+            drive_of(body.drive).map_err(|e| (StatusCode::BAD_REQUEST, "bad_request", e))?;
+        let password = body.password.filter(|p| !p.is_empty());
+        let list = List {
+            id: new_id(),
+            console: console.clone(),
+            addr,
+            added_at_ms: crate::now_ms(),
+            install: body.install,
+            insecure_tls: body.insecure_tls,
+            sealed_password: password.as_deref().and_then(|p| self.seal(p)),
+            password,
+            drive,
+            links: parsed
+                .into_iter()
+                .map(|(url, filename, headers)| {
+                    let sealed_headers = (!headers.is_empty())
+                        .then(|| serde_json::to_string(&headers).ok())
+                        .flatten()
+                        .and_then(|s| self.seal(&s));
+                    Link {
+                        id: new_id(),
+                        sealed: self.seal(&url),
+                        url: Some(url),
+                        filename,
+                        sealed_headers,
+                        headers,
+                        ..Link::default()
+                    }
+                })
+                .collect(),
+            ..List::default()
+        };
+        let id = list.id.clone();
+        let added = format!(
+            "added for {console}: {} link(s), install={}, unpacks to {}{}",
+            list.links.len(),
+            list.install,
+            list.drive.as_deref().unwrap_or("internal storage"),
+            if list.password.is_some() {
+                ", with a password"
+            } else {
+                ""
+            }
+        );
+        let gone = {
+            let mut book = self.book();
+            let ended: Vec<String> = book
+                .lists
+                .iter()
+                .filter(|l| l.console == console && !book.drivers.contains(&l.id))
+                .map(|l| l.id.clone())
+                .collect();
+            let over = ended.len().saturating_sub(MAX_ENDED);
+            let all = std::mem::take(&mut book.lists);
+            let (gone, kept): (Vec<List>, Vec<List>) =
+                all.into_iter().partition(|l| ended[..over].contains(&l.id));
+            book.lists = kept;
+            book.lists.push(list);
+            gone
+        };
+        self.note(&id, false, &added);
+        self.forget_unfinished(&gone).await;
+        self.kick(&id);
+        self.save().await;
+        Ok(id)
+    }
 }
 
 /// POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new
@@ -2392,80 +2570,14 @@ struct AddBody {
 /// unpacks and installs what they hold, waiting for the console when it is off. Archives are
 /// unpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is
 /// there and can be written, else to internal storage; packages that are only stored in a ZIP or
-/// RAR are installed from the archive and need neither.
+/// RAR are installed from the archive and need neither. Each entry in `links` is either a URL
+/// string or `{url, filename?, headers?}`.
 async fn add_handler(State(links): State<ArchiveLinks>, Json(body): Json<AddBody>) -> Response {
-    let Some((addr, console)) = named_console(body.console) else {
-        return no_console();
-    };
-    let urls: Vec<String> = body.links.iter().map(|l| l.trim().to_string()).collect();
-    if urls.is_empty() || urls.len() > MAX_LINKS {
-        let e = format!("links must hold 1 to {MAX_LINKS} links");
-        return fail(StatusCode::BAD_REQUEST, "bad_request", e);
+    match links.submit_list(body).await {
+        Ok(id) => answer(&links, &id, StatusCode::CREATED),
+        Err((_, "no_console", _)) => no_console(),
+        Err((status, code, msg)) => fail(status, code, msg),
     }
-    // Named by its place: the link itself may carry a token.
-    if let Some(at) = urls.iter().position(|u| !crate::valid_link_url(u)) {
-        let e = format!("link {} is not an http(s) link", at + 1);
-        return fail(StatusCode::BAD_REQUEST, "bad_link", e);
-    }
-    let drive = match drive_of(body.drive) {
-        Ok(drive) => drive,
-        Err(e) => return fail(StatusCode::BAD_REQUEST, "bad_request", e),
-    };
-    let password = body.password.filter(|p| !p.is_empty());
-    let list = List {
-        id: new_id(),
-        console: console.clone(),
-        addr,
-        added_at_ms: crate::now_ms(),
-        install: body.install,
-        insecure_tls: body.insecure_tls,
-        sealed_password: password.as_deref().and_then(|p| links.seal(p)),
-        password,
-        drive,
-        links: urls
-            .into_iter()
-            .map(|url| Link {
-                id: new_id(),
-                sealed: links.seal(&url),
-                url: Some(url),
-                ..Link::default()
-            })
-            .collect(),
-        ..List::default()
-    };
-    let id = list.id.clone();
-    let added = format!(
-        "added for {console}: {} link(s), install={}, unpacks to {}{}",
-        list.links.len(),
-        list.install,
-        list.drive.as_deref().unwrap_or("internal storage"),
-        if list.password.is_some() {
-            ", with a password"
-        } else {
-            ""
-        }
-    );
-    let gone = {
-        let mut book = links.book();
-        let ended: Vec<String> = book
-            .lists
-            .iter()
-            .filter(|l| l.console == console && !book.drivers.contains(&l.id))
-            .map(|l| l.id.clone())
-            .collect();
-        let over = ended.len().saturating_sub(MAX_ENDED);
-        let all = std::mem::take(&mut book.lists);
-        let (gone, kept): (Vec<List>, Vec<List>) =
-            all.into_iter().partition(|l| ended[..over].contains(&l.id));
-        book.lists = kept;
-        book.lists.push(list);
-        gone
-    };
-    links.note(&id, false, &added);
-    links.forget_unfinished(&gone).await;
-    links.kick(&id);
-    links.save().await;
-    answer(&links, &id, StatusCode::CREATED)
 }
 
 fn answer(links: &ArchiveLinks, id: &str, status: StatusCode) -> Response {
