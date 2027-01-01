@@ -10,6 +10,7 @@ What's new in ps5upload, written for humans.
 
 - **Play my year (#1433).** A new button next to your year in **Activity & Logs › Stats** opens full-screen slides: your top five games with their own art, the trophies you earned, your biggest month and day, longest session and most days in a row, and who played. **Save as HTML** keeps it all in one file that opens in any browser. Not tried on a real PS5.
 - **Deleted games keep their name and art in your play time (#1433).** The app now keeps each game's art with the play history. For a game that was already gone it looks up the name and art online. Not tried on a real PS5.
+
 ### Games
 
 - **Add a system library to one game.** Some games ask for a system library that an older firmware doesn't have, such as the one for a newer upscaler. On the page of a PS5 game that plays from a folder, **Add a system library…** takes your own .prx or .sprx file, says whether the game asks for it, and gives it to that game only. **Remove** puts back exactly what was there. PS5Upload includes no such files. Not tried on a real PS5.
