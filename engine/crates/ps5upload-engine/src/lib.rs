@@ -43,6 +43,7 @@ mod browser_payload;
 mod builtin_hub;
 mod bundled_payload;
 mod c2c_api;
+mod capture_thumbs;
 mod collection;
 mod collection_api;
 mod collection_check_api;
@@ -143,6 +144,7 @@ mod ops;
 mod own_library_api;
 mod pad_link;
 mod payload_updates_api;
+mod payload_wait;
 mod payloads_api;
 #[cfg(test)]
 mod perf_probe;
@@ -3173,7 +3175,11 @@ async fn ps5_fs_delete(
     match tokio::task::spawn_blocking(move || {
         // Marks the console busy for the job: a helper stop is refused meanwhile.
         let _busy = busy;
-        fs_delete_with_op_id(&addr, &path, op_id, Some(io_timeout))
+        let done = fs_delete_with_op_id(&addr, &path, op_id, Some(io_timeout));
+        if done.is_ok() {
+            capture_thumbs::deleted(&addr, &path);
+        }
+        done
     })
     .await
     .map_err(anyhow::Error::from)
@@ -3484,7 +3490,7 @@ async fn pkg_install_parts(
         return missing_console_addr();
     };
     // Counted busy from here, before any await: a stop or removal of the helper would end the install.
-    let Some(busy) = helper_stop::try_enter(&addr) else {
+    let Some(busy) = helper_stop::try_enter_installing(&addr) else {
         return helper_stop::stopping_refusal();
     };
     let (path, replace, op_id) = (req.path, req.replace, req.op_id);
@@ -5054,7 +5060,7 @@ fn console_log_reply(text: &str) -> serde_json::Value {
     serde_json::json!({ "text": ps5upload_core::secret_text::without_secrets(text) })
 }
 
-/// GET /api/cache/artwork — how much disk the artwork cache is using.
+/// GET /api/cache/artwork — how much disk the cached covers and capture previews take.
 ///
 /// Exposed because cached artwork outlives the game it came from: the
 /// files stay after a title is uninstalled. Small, and on the user's own
@@ -5062,9 +5068,12 @@ fn console_log_reply(text: &str) -> serde_json::Value {
 /// visible and removable rather than silently accumulating.
 async fn cache_artwork_stats() -> impl IntoResponse {
     // Walks the cache folder: off the async workers.
-    let (files, bytes) = tokio::task::spawn_blocking(icon_cache::stats)
-        .await
-        .unwrap_or((0, 0));
+    let (files, bytes) = tokio::task::spawn_blocking(|| {
+        let (covers, previews) = (icon_cache::stats(), capture_thumbs::stats());
+        (covers.0 + previews.0, covers.1 + previews.1)
+    })
+    .await
+    .unwrap_or((0, 0));
     (
         StatusCode::OK,
         Json(api_types::ArtworkCacheStats { bytes, files }),
@@ -5076,7 +5085,7 @@ async fn cache_artwork_stats() -> impl IntoResponse {
 /// Safe at any time: the cache is an optimisation, so the next render
 /// simply reads from the console again.
 async fn cache_artwork_clear() -> impl IntoResponse {
-    let freed = tokio::task::spawn_blocking(icon_cache::clear)
+    let freed = tokio::task::spawn_blocking(|| icon_cache::clear() + capture_thumbs::clear())
         .await
         .unwrap_or(0);
     (
@@ -13957,8 +13966,8 @@ async fn transfer_dir_reconcile_handler(
         .into_response()
 }
 
-/// GET /api/jobs/{id}: a transfer job, or an install by its own id (`<epoch>-<seq>`, the same
-/// status as `/api/pkg/install/status`).
+/// GET /api/jobs/{id}: a transfer job, an install by its own id (`<epoch>-<seq>`, the same
+/// status as `/api/pkg/install/status`), or a payload that waits for an install.
 async fn get_job(
     State(state): State<AppState>,
     installs: pkg_install::PkgInstallStateHandle,
@@ -13974,6 +13983,9 @@ async fn get_job(
         Ok(u) => u,
         Err(_) => return json_err(StatusCode::BAD_REQUEST, "invalid job id").into_response(),
     };
+    if let Some(job) = installs.payload_waits.get(uuid) {
+        return (StatusCode::OK, Json(job)).into_response();
+    }
     // Serialized under the lock rather than cloned: the snapshot carries the
     // file list's length only (`files_count`), so this stays cheap at 2 polls/s.
     let job = state
@@ -14020,7 +14032,8 @@ async fn get_job_files(State(state): State<AppState>, Path(id): Path<String>) ->
 /// `transfer_cancelled` and the partial tx is left interrupted/resumable (same
 /// as a dropped connection). Idempotent — cancelling an unknown/finished job is
 /// a no-op 200 (`cancelled:false`); the client may race the job ending. An install's id stops
-/// that install, as `/api/pkg/install/stop` does.
+/// that install, as `/api/pkg/install/stop` does. A payload that waits for an install is not sent
+/// any more; once its send began, `cancelled` is false.
 async fn cancel_job(
     installs: pkg_install::PkgInstallStateHandle,
     Path(id): Path<String>,
@@ -14038,7 +14051,11 @@ async fn cancel_job(
         Ok(u) => u,
         Err(_) => return json_err(StatusCode::BAD_REQUEST, "invalid job id").into_response(),
     };
-    let cancelled = signal_transfer_cancel(uuid);
+    let payload = installs.payload_waits.cancel(uuid);
+    let cancelled: bool = match payload {
+        Some(cancelled) => cancelled,
+        None => signal_transfer_cancel(uuid),
+    };
     crate::log_info!("cancel_job: job={uuid} cancelled={cancelled}");
     (
         StatusCode::OK,
@@ -14242,6 +14259,7 @@ async fn activity_handler(
             .collect()
     };
     active.extend(installs.jobs.running().iter().map(activity::install_active));
+    active.extend(installs.payload_waits.activity());
     active.extend(share::activity());
     active.extend(join::self_play::activity());
     // Off the async workers: the record's lock is held while a pass writes its file.
@@ -14262,8 +14280,9 @@ struct ListJobsQuery {
     limit: Option<usize>,
 }
 
-/// GET /api/jobs?since_seq=&limit= — transfers (`kind: "transfer"`) and installs (`kind: "install"`,
-/// whose `job` is the status `/api/pkg/install/status` gives), newest first; with `since_seq`, oldest
+/// GET /api/jobs?since_seq=&limit= — transfers (`kind: "transfer"`), installs (`kind: "install"`,
+/// whose `job` is the status `/api/pkg/install/status` gives) and payloads that wait for an install
+/// (`kind: "payload"`), newest first; with `since_seq`, oldest
 /// change first so a poller's cursor never skips a job. `GET /api/jobs/{id}` and its `cancel` take
 /// either id. The job map keeps the last 256 finished jobs.
 async fn list_jobs(
@@ -14302,6 +14321,17 @@ async fn list_jobs(
         // An install's `started_at` is in seconds.
         (seq, st.started_at.saturating_mul(1000), row)
     }));
+    rows.extend(
+        installs
+            .payload_waits
+            .rows()
+            .into_iter()
+            .map(|(id, started_at_ms, mut row)| {
+                let seq = bus.job_seq(&id);
+                row["seq"] = seq.into();
+                (seq, started_at_ms, row)
+            }),
+    );
     match q.since_seq {
         Some(after) => {
             rows.retain(|r| r.0 > after);
@@ -14923,6 +14953,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     let state_jobs_for_presence = state.jobs.clone();
     let jobs_at_stop = state.jobs.clone();
     let sweep_installs = pkg_state.clone();
+    let stop_installs = pkg_state.clone();
     // Packages the PS5's own page asks this engine to install (#1170; off unless turned on).
     install_help::spawn(pkg_state.clone());
     let (app, mcp_state) = build_app_and_mcp(
@@ -15020,6 +15051,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
             // Ports this engine holds open on the router (Play Rooms over the internet) are
             // given back now, while the connections drain.
             tokio::spawn(join_net::nat::release_all());
+            stop_installs.payload_waits.stop_all();
             // An open MCP subscription would hold the drain up for as long as its client stays.
             mcp_state.begin_shutdown();
             spawn_drain_ceiling();
@@ -15033,6 +15065,7 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
             shutdown_signal().await;
             let _ = https_stop.send(true);
             tokio::spawn(join_net::nat::release_all());
+            stop_installs.payload_waits.stop_all();
             mcp_state.begin_shutdown();
         })
         .await
@@ -15670,6 +15703,7 @@ fn build_app_and_mcp(
         .route("/api/pkg/install-parts", post(pkg_install_parts))
         .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/fs/get", get(console_file_get::handler))
+        .route("/api/ps5/captures/thumb", get(capture_thumbs::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
         .route("/api/ps5/dumps", get(app_dump_runs::list))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))

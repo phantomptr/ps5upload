@@ -182,14 +182,20 @@ async function playFull(page: Page, mode: "native" | "mixed" | "controller") {
   await page.getByTestId("rp-start").click();
   const stage = page.getByTestId("rp-stage").filter({ visible: true });
   await expect(stage).toBeVisible();
-  if (mode !== "controller") {
+  // The bar hides after a moment and takes no mouse then; hover() alone moves none until it does, and
+  // waited for ever on a busy computer. Moving over the picture brings it back, as for a person.
+  const overBar = async () => {
+    await stage.hover();
     await page.getByTestId("rp-toolbar").hover();
+  };
+  if (mode !== "controller") {
+    await overBar();
     await page.getByTestId("rp-settings-button").click();
     await page.getByTestId("rp-settings-tab-controls").click();
     await page.getByTestId(`rp-kbm-mode-${mode}`).click();
     await page.getByTestId("rp-settings-close").click();
   }
-  await page.getByTestId("rp-toolbar").hover();
+  await overBar();
   await page.getByTestId("rp-fullscreen").click();
   await expect(stage).toHaveAttribute("data-full", "bar");
   await clickPicture(page);

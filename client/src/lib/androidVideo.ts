@@ -7,8 +7,8 @@
  * keeps everything else (the session, sound, controls), and is see-through where the picture is.
  *
  * `AndroidVideoDecoder` has the shape of a WebCodecs VideoDecoder, so the stream feeds, watches and
- * restarts it as it does the browser's. Its frames carry a time and a size and no pixels: whatever
- * reads the picture (filters, snapshot, clips) has nothing to read here.
+ * restarts it as it does the browser's. Its frames carry a time and a size and no pixels: what the
+ * page does with pixels, the app does for it (lib/androidVideoTools.ts: picture tools, screenshots).
  */
 
 import type { DeviceVideo } from "../pad/watchPlayer";
@@ -27,9 +27,14 @@ export interface AndroidVideoBridge {
   /** What is around the picture where the page is see-through: black, or the page's own colour. */
   black(on: boolean): void;
   close(): void;
+  /** From 14.0.26 (lib/androidVideoTools.ts). */
+  tools?(plan: string): void;
+  shoot?(): void;
+  /** "": not there yet, "-": it failed; else a piece of the PNG (base64), and "." after the last. */
+  shotTaken?(): string;
 }
 
-interface Report {
+export interface DeviceReport {
   /** "ok" (also while it is being made), "restart" (the surface came back: start over), "error". */
   s?: string;
   /** Access units waiting for the decoder. */
@@ -39,6 +44,12 @@ interface Report {
   w?: number;
   h?: number;
   e?: string;
+  /** The error came with the picture tools on. */
+  f?: boolean;
+  /** The picture tools are still being made ready: no picture can come yet. */
+  b?: boolean;
+  /** With the picture tools: pictures drawn, pictures skipped, ms the last timed one took. */
+  g?: [number, number, number];
 }
 
 /** Forces this path on a device whose WebView could decode the stream (for trying it out). */
@@ -67,9 +78,9 @@ export function toBase64(b: Uint8Array): string {
   return btoa(s);
 }
 
-function parse(text: string): Report {
+function parse(text: string): DeviceReport {
   try {
-    const r = JSON.parse(text) as Report | null;
+    const r = JSON.parse(text) as DeviceReport | null;
     return r && typeof r === "object" ? r : { s: "error", e: "no answer" };
   } catch {
     return { s: "error", e: `not an answer: ${String(text).slice(0, 80)}` };
@@ -99,6 +110,7 @@ export class AndroidVideoDecoder {
     private readonly init: VideoDecoderInit,
     private readonly size: { width: number; height: number; fps: number },
     private readonly bridge: AndroidVideoBridge | null = androidVideoBridge(),
+    private readonly heard?: (r: DeviceReport) => void,
   ) {}
 
   configure(_cfg?: VideoDecoderConfig): void {
@@ -134,6 +146,8 @@ export class AndroidVideoDecoder {
   private take(text: string): void {
     if (this.state !== "configured") return;
     const r = parse(text);
+    this.heard?.(r);
+    if (this.state !== "configured") return;
     this.decodeQueueSize = r.q ?? 0;
     if (r.w && r.h) {
       this.w = r.w;
@@ -275,6 +289,8 @@ export function deviceVideoForGuests(): DeviceVideo | null {
       shape = w / h;
       place ??= new PictureWindow(() => canvas, () => shape);
       place.start();
+      // A friend's game has no picture tools, whatever a stream before it had.
+      androidVideoBridge()?.tools?.("");
       return new AndroidVideoDecoder(init, { width: w, height: h, fps: 60 }) as unknown as VideoDecoder;
     },
     chunk: deviceChunk,

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import nodeTest from "node:test";
 import { fileURLToPath } from "node:url";
+import { DEVICE_SHADERS } from "../../client/src/lib/pictureShaders.ts";
 import { NATIVE_COMPRESSED } from "./android-gradle-checksums.mjs";
 
 // The patch is a bash script run by the Android build on Linux; on Windows, CI's `bash` is not
@@ -74,6 +75,8 @@ function project() {
   cpSync(join(repo, "client/src-tauri/icons/android"), join(root, "client/src-tauri/icons/android"), {
     recursive: true,
   });
+  mkdirSync(join(root, "client/src/lib"), { recursive: true });
+  cpSync(join(repo, "client/src/lib/pictureShaders.ts"), join(root, "client/src/lib/pictureShaders.ts"));
   const main = join(root, "client/src-tauri/gen/android/app/src/main");
   const pkg = join(main, "java/com/phantomptr/ps5upload");
   mkdirSync(pkg, { recursive: true });
@@ -202,6 +205,55 @@ test("Android lays no focus highlight over the page", () => {
     assert.equal(count(kt, line), 1);
     const create = kt.slice(kt.indexOf("override fun onWebViewCreate("));
     assert.ok(create.indexOf(line) > 0 && create.indexOf(line) < create.indexOf("\n  }\n"), "in onWebViewCreate");
+  } finally {
+    done();
+  }
+});
+
+test("the device's own picture takes the short way, and OpenGL only with a picture tool on (#1435)", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    const video = readFileSync(join(dirname(activity), "NativeVideo.kt"), "utf8");
+    const gl = readFileSync(join(dirname(activity), "NativeVideoGl.kt"), "utf8");
+    // Made in one place, for a stream that was opened with tools; an open without them has none.
+    assert.equal(count(video, "NativeVideoGl(to"), 1);
+    assert.match(video, /val plan = tooled \?: return decode\(to\)\s/);
+    assert.match(video, /opened = true\s+tooled = next\s+next = null\s/);
+    assert.ok(!/GLES|EGL|SurfaceTexture/.test(video));
+    // The short way: the decoder gets the surface itself, and a picture is shown as it comes out.
+    assert.match(video, /val to = surface \?: return\s+if \(codec != null\) return\s+val plan = tooled/);
+    assert.match(video, /c\.releaseOutputBuffer\(index, true\)\s+if \(gl == null && shown\.size < MOST_WAITING\) shown\.add/);
+    // The decoder goes before what it draws into.
+    const release = video.slice(video.indexOf("private fun release()"));
+    assert.ok(release.indexOf("c.release()") > 0 && release.indexOf("c.release()") < release.indexOf("gl?.release()"));
+    // The OpenGL thread calls nothing of NativeVideo's, whose lock is held while it is waited for;
+    // and every wait for it ends.
+    assert.ok(!/NativeVideo[.(]/.test(gl));
+    assert.ok(!/\.await\(\)|\.join\(\)/.test(gl));
+    // The app's main thread starts it and ends it. It never waits for the start, and for the end
+    // only when the surface is in use, well under the 5 s after which Android calls the app stuck.
+    assert.equal(count(gl + video, ".await("), 1);
+    assert.match(gl, /if \(wait && !done\.await\(MOST_WAIT_MS, TimeUnit\.MILLISECONDS\)\)/);
+    assert.ok(Number(gl.match(/MOST_WAIT_MS = (\d+)L/)[1]) < 500);
+    // The shaders are built before the surface is touched, and it is touched only if it is still there.
+    const made = gl.slice(gl.indexOf("private fun make()"), gl.indexOf("private fun show()"));
+    assert.ok(made.includes("NATIVE_VIDEO_SHADERS") && !/\bout\b/.test(made));
+    assert.match(gl, /make\(\)\s+val mine = synchronized\(hold\) \{\s+held = !let\s+held\s+\}\s+if \(mine\) \{\s+show\(\)/);
+    // Back on the decoder's thread everything is looked at again.
+    assert.match(video, /synchronized\(lock\) \{ if \(g === gl && opened && surface === to && codec == null && g\.error == null\) decode\(g\.input\) \}/);
+    // A tool changed before the surface is there is not lost, and nothing of it is left for a stream
+    // that asked for none.
+    assert.match(video, /      next = p\n      if \(opened && tooled != null && p != null\) \{[^}]*tooled = p\s+now\?\.plan = p\s+\}/);
+    assert.match(video, /fun close\(\) \{\s+synchronized\(lock\) \{\s+opened = false\s+next = null\s/);
+    // The shaders in the app are the page's, to the letter, and the page cannot send others.
+    const shaders = readFileSync(join(dirname(activity), "NativeVideoShaders.kt"), "utf8");
+    const written = Object.fromEntries([...shaders.matchAll(/^  "(\w+)" to """([\s\S]*?)""",$/gm)].map((m) => [m[1], m[2]]));
+    assert.deepEqual(written, { ...DEVICE_SHADERS });
+    for (const n of ["vs_video", "vs", "fs_colour", "fs_deband", "fs_rcas", "fs_copy"]) assert.ok(written[n], n);
+    assert.match(video, /fun tools\(plan: String\) \{/);
+    assert.equal(count(gl, "glShaderSource("), 1);
+    assert.match(gl, /glShaderSource\(s, NATIVE_VIDEO_SHADERS\.getValue\(key\)\)/);
   } finally {
     done();
   }

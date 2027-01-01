@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { toController } from "./motion";
+import { describe, expect, it, vi } from "vitest";
+import { startMotion, toController } from "./motion";
 
 const G = 9.80665;
 
@@ -27,4 +27,26 @@ describe("a phone's motion in the controller's axes", () => {
     expect(toController(null, null, 0, 1.5, false).t).toBe(1500);
     expect(toController(null, null, 0, 2 ** 32 / 1000 + 1, false).t).toBe(1000);
   });
+});
+
+it("an event with nothing measured is no reading: the controller's own gyro stays (#1435)", () => {
+  const page = new EventTarget();
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 13)", maxTouchPoints: 5 });
+  try {
+    const got = vi.fn();
+    const stop = startMotion(got);
+    const send = (rotationRate: unknown, accelerationIncludingGravity: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("devicemotion"), { rotationRate, accelerationIncludingGravity }));
+    send(null, null);
+    send({ alpha: null, beta: null, gamma: null }, { x: null, y: null, z: null });
+    expect(got).not.toHaveBeenCalled();
+    send({ alpha: 0, beta: 0, gamma: 0 }, { x: 0, y: 0, z: 9.8 });
+    expect(got).toHaveBeenCalledTimes(1);
+    stop();
+    send({ alpha: 1, beta: 0, gamma: 0 }, null);
+    expect(got).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -68,12 +68,21 @@ export async function askMotion(): Promise<boolean> {
   }
 }
 
-/** Send every reading to `onReading` until the returned stop is called. */
-export function startMotion(onReading: (m: MotionReading) => void): () => void {
+const measured = (...v: (number | null | undefined)[]) => v.some((x) => x != null);
+
+/** Send every reading to `onReading` until the returned stop is called. `turns`: the device measures
+ *  turning too; without a gyroscope it only knows its tilt. */
+export function startMotion(onReading: (m: MotionReading, turns: boolean) => void): () => void {
   const ios = isIOS();
   const handler = (e: DeviceMotionEvent) => {
+    // A device without these sensors (a PlayStation Portal) still sends an event, with nothing in it:
+    // taken as a reading, it held the controller's own gyro still (#1435).
+    const r = e.rotationRate;
+    const a = e.accelerationIncludingGravity;
+    const turns = measured(r?.alpha, r?.beta, r?.gamma);
+    if (!turns && !measured(a?.x, a?.y, a?.z)) return;
     const angle = typeof screen !== "undefined" && screen.orientation ? screen.orientation.angle : 0;
-    onReading(toController(e.rotationRate, e.accelerationIncludingGravity, angle, e.timeStamp, ios));
+    onReading(toController(r, a, angle, e.timeStamp, ios), turns);
   };
   window.addEventListener("devicemotion", handler);
   return () => window.removeEventListener("devicemotion", handler);

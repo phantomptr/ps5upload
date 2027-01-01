@@ -435,6 +435,13 @@ on another machine needs `PS5UPLOAD_ALLOW_AUTOMATION=1` as well as `PS5UPLOAD_AL
 with a time limit. `queue_add` lines work up instead, `queue_wait` follows it, and [the queue's
 known gaps](API.md#the-queue) apply.
 
+**A payload during an install.** `payloads_send` fails with `pkg_install_busy` while an install runs on
+that console, and nothing is sent. With `wait_for_install` it returns a job instead and sends the
+payload once when the install is over; `jobs_wait` follows it and `jobs_cancel` stops it until the send
+begins. Installs queued for that console count too, and a failed or stopped install releases the payload
+like a finished one (one whose end isn't known doesn't: the job ends unsent). Only the state `sent` means sent. `wait_s` limits the wait and `only_if_running` ties it to the
+running game. [The details](API.md#a-payload-that-waits-for-an-install).
+
 **Not reachable at all.** Schedules, play time, the notification inbox, a phone as a controller, and a
 friend's side of a Play Room live in the app or on that device. See
 [What the API can't do](API.md#what-the-api-cant-do).

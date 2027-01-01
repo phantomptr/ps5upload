@@ -1,13 +1,14 @@
 import type { CollectionGame, CollectionOffer } from "../../api/collection";
+import { gameVersion } from "../../lib/versionNumbers";
 import { enqueueInstall } from "../../state/consoleQueueBridge";
 import { loadConsoleStates } from "../../state/collection";
 
 /** What a queue row is called: the game, then what the package is. */
 export function offerLabel(game: Pick<CollectionGame, "title">, o: CollectionOffer): string {
-  if (o.category === "gp") return `${game.title} · Update ${o.version}`;
+  if (o.category === "gp") return `${game.title} · Update ${gameVersion(o.version)}`;
   if (o.category === "ac")
     return o.title ? `${game.title} · ${o.title}` : `${game.title} · DLC`;
-  return o.version ? `${game.title} ${o.version}` : game.title;
+  return o.version ? `${game.title} ${gameVersion(o.version)}` : game.title;
 }
 
 /** Queues packages from the collection on `host`, streamed from this computer. The queue

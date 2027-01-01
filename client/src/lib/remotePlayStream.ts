@@ -662,7 +662,8 @@ export function rumblePads(pads: ReadonlyArray<Gamepad | null>): { pads: number;
 export { avcCodecString, isKeyframe, supportedHevc } from "./rpCodec";
 import { avcCodecString, isKeyframe, noPictureStep, supportedHevc } from "./rpCodec";
 import { avcDescription, lengthPrefixed } from "./fmp4";
-import { AndroidVideoDecoder, FORCE_KEY, PictureWindow, androidDecodesAvc, deviceChunk } from "./androidVideo";
+import { AndroidVideoDecoder, FORCE_KEY, PictureWindow, androidDecodesAvc, deviceChunk, type DeviceReport } from "./androidVideo";
+import { AS_IT_CAME, DeviceVideoMeter, deviceHasShots, deviceHasTools, devicePlan, deviceShot, deviceVideoLine, sendPlan, type DevicePlan } from "./androidVideoTools";
 import { PressLatch } from "./psButton";
 import { HOST_MSE_EDGE, MsePlayer, MseSound, mseJumpsText, mseOpusSupported } from "../pad/watchPlayer";
 import {
@@ -1150,7 +1151,7 @@ export interface StreamOptions {
    *  engine's default for the resolution. */
   bitrateKbps?: number;
   /** The picture tools' GPU pass turned itself off (no WebGL, or the device lags). */
-  onPictureOff?: (why: "failed" | "slow" | "linux" | "lighter") => void;
+  onPictureOff?: (why: "failed" | "slow" | "linux" | "lighter" | "device") => void;
   /** HDR was asked for and did not work here (`started`: the session is in HDR, shown as SDR). */
   onHdrOff?: (why: string, started: boolean) => void;
   /** This device showed no picture from the console's HEVC, so the session ended: the next start
@@ -1213,6 +1214,9 @@ const LATENCY_LOG_MS = 60_000;
  *  keyframe rather than show old pictures. */
 const VIDEO_BACKLOG = 4;
 const VIDEO_BACKLOG_LOW_LATENCY = 2;
+/** The Android device goes on drawing with its (empty) picture tools this long after the last one
+ *  went off, before its decoder starts again without them. */
+const DEVICE_TOOLS_OFF_MS = 1500;
 
 /** Decides when a decoder's waiting frames mean it cannot keep up (#996).
  *
@@ -1426,6 +1430,13 @@ export class RemotePlayStream {
   /** The Android device decodes and shows the picture itself, behind the page (lib/androidVideo):
    *  its WebView has no H.264. The canvas then only holds the picture's place. */
   private device: PictureWindow | null = null;
+  /** With it: what the app does with the picture in the page's place (lib/androidVideoTools.ts). */
+  private deviceVideo: DeviceVideoMeter | null = null;
+  /** The tools went off: the decoder gets the surface back in a moment. */
+  private deviceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The app is making its picture tools ready: no frame is handed over until it has. */
+  private deviceBuilds = false;
+  private shooting: Promise<Blob | null> | null = null;
   /** The decoder is being made (videoDecoderGuard): ended by its first picture or the stream's end. */
   private decoderStart: DecoderStart | null = null;
   private header: Uint8Array | null = null;
@@ -1727,9 +1738,14 @@ export class RemotePlayStream {
     // The canvas gets its context at the first frame (drawFrame), or at the start for HDR.
   }
 
-  /** The Android device draws the picture itself, behind the page: no screenshots, clips or filters. */
+  /** The Android device draws the picture itself, behind the page: the page has no picture to record
+   *  or to enlarge. */
   get byDevice(): boolean {
     return !!this.device;
+  }
+  /** A screenshot can be taken of the picture: by the page, or by the app that draws it. */
+  get canShoot(): boolean {
+    return !this.device || deviceHasShots();
   }
   /** The picture's shape (width / height) as it is shown: 16:9 until a frame says otherwise. */
   get pictureShape(): number {
@@ -1767,7 +1783,7 @@ export class RemotePlayStream {
   private glLostTimer = 0;
   /** The picture tools stopped for good this session ("failed": no WebGL; "slow": the device
    *  lags). The picture is then drawn plain. */
-  private passOff: "failed" | "slow" | "linux" | null = null;
+  private passOff: "failed" | "slow" | "linux" | "device" | null = null;
   private slowFrames = 0;
   /** The Linux app's frames go to WebGL as their YUV planes (rpPicture.ts PlaneReader): handed
    *  over as frames, WebKitGTK converts each NV12 frame to RGB on the CPU in texImage2D (12 ms of
@@ -2058,6 +2074,77 @@ export class RemotePlayStream {
     }
     this.cv.style.imageRendering = p.pixelated ? "pixelated" : "";
     this.watchBox(upscales(p));
+    this.toDevice();
+  }
+
+  /** What the app draws the device's picture with; null: its decoder draws by itself. */
+  private devicePlan(): DevicePlan | null {
+    return this.passOff || !deviceHasTools() ? null : devicePlan(this.tools, this.compareAt);
+  }
+
+  /** The tools changed while the device draws the picture: the app is told. Where that takes the
+   *  other way onto the screen, its decoder starts again, with a new key frame. */
+  private toDevice(now = false): void {
+    clearTimeout(this.deviceTimer);
+    const meter = this.deviceVideo;
+    // Not decoding at the moment: the next start asks again.
+    if (!this.device || !meter || this.video?.state !== "configured") return;
+    const plan = this.devicePlan();
+    if (!plan && meter.path === "direct") return;
+    if (!plan && !now) {
+      // A slider on its way past the middle is no tool for a moment: that is not worth a start.
+      this.deviceTimer = setTimeout(() => this.toDevice(true), DEVICE_TOOLS_OFF_MS);
+      sendPlan(AS_IT_CAME);
+      return;
+    }
+    if (plan && meter.path === "shaders") return sendPlan(plan);
+    log.info("remote-play", `picture: the Android device draws it ${plan ? "with the picture tools" : "straight from the decoder"} now`);
+    this.startVideoAgain();
+  }
+
+  /** What the app's decoder says beside its pictures. */
+  private fromDevice(r: DeviceReport): void {
+    const meter = this.deviceVideo;
+    if (!meter) return;
+    if (r.b) {
+      // Its shaders are being built: that is no decoder that gives no pictures (the app has its own
+      // limit for it), and what comes meanwhile would only be old when it can be shown.
+      this.deviceBuilds = true;
+      this.waitingSince = performance.now();
+    } else if (this.deviceBuilds && r.s === "ok") {
+      this.deviceBuilds = false;
+      this.sawKey = false;
+      this.ws?.send(JSON.stringify({ keyframe: true }));
+    }
+    if (r.g && meter.add(r.g)) {
+      this.deviceToolsOff("slow", `${meter.lately} ms a picture, more than the ${meter.budget} ms there are`);
+    } else if (r.s === "error" && r.f) this.deviceToolsOff("device", r.e || "no reason given");
+  }
+
+  /** The device's tools do not work, or not fast enough: its decoder draws by itself again. */
+  private deviceToolsOff(why: "slow" | "device", reason: string): void {
+    if (this.passOff || !this.deviceVideo) return;
+    log.warn("remote-play", `picture: the tools are off, the Android device's decoder draws by itself again (${reason})`);
+    this.diag?.fallback(`picture tools off on the Android device's picture: ${reason}`);
+    this.deviceVideo.off = reason;
+    this.picturePassOff(why);
+    this.startVideoAgain();
+  }
+
+  /** A new decoder, and a key frame for it. */
+  private startVideoAgain(): void {
+    const old = this.video;
+    this.video = null;
+    try {
+      old?.close();
+    } catch {
+      // Already closed.
+    }
+    this.sawKey = false;
+    this.queued = [];
+    this.waitingSince = 0;
+    if (this.header) this.openVideo();
+    this.ws?.send(JSON.stringify({ keyframe: true }));
   }
 
   /** Compare: left of this part of the picture's width (0-1) it is drawn as it came. Never saved. */
@@ -2067,14 +2154,15 @@ export class RemotePlayStream {
    *  stands still changes with the next frame: the PS5 sends them all the time. */
   setCompare(at: number | null): void {
     this.compareAt = at === null ? null : Math.min(1, Math.max(0, at));
+    this.toDevice();
   }
 
   /** Why the picture tools are off this session, or null. */
-  get pictureOff(): "failed" | "slow" | "linux" | null {
+  get pictureOff(): "failed" | "slow" | "linux" | "device" | null {
     return this.passOff;
   }
 
-  private picturePassOff(why: "failed" | "slow" | "linux"): void {
+  private picturePassOff(why: "failed" | "slow" | "linux" | "device"): void {
     if (this.passOff) return;
     this.passOff = why;
     this.o.onPictureOff?.(why);
@@ -2366,7 +2454,7 @@ export class RemotePlayStream {
     const pref = this.o.codec ?? "auto";
     this.diag = beginRpClientSession(pref);
     // A report made while the session runs has its controller effects so far.
-    this.diag.live(() => ({ pad_feedback: this.padFeedback() }));
+    this.diag.live(() => ({ pad_feedback: this.padFeedback(), ...(this.deviceVideo ? { device_video: this.deviceVideo.facts() } : {}) }));
     const [hevc, hdr] = await Promise.all([
       pref === "h264" ? Promise.resolve(false) : chooseCodec(width, height).then((c) => c === "h265"),
       pref === "hdr" ? hdrSupport(width, height) : Promise.resolve(null),
@@ -2406,6 +2494,8 @@ export class RemotePlayStream {
       log.info("remote-play", `the picture is decoded by the Android device itself (${forced ? "asked for" : "its WebView has no H.264"})`);
       this.diag?.fallback("Android's own decoder: the WebView has no H.264");
       this.annexB = true;
+      this.diag?.set({ draw_path: "device" });
+      this.deviceVideo = new DeviceVideoMeter(this.o.fps ?? 60);
       this.device = new PictureWindow(() => this.cv, () => this.shape);
       this.device.start();
     } else if (codec === "h264" && !(await canDecodeAvc(width, height))) {
@@ -2989,6 +3079,7 @@ export class RemotePlayStream {
       `${pageLogText({ received: this.received, decoded: this.decoded, behindSkips: this.behindSkips, behindFrames: this.behindFrames, behindAvoided: this.backlog.avoided, frameFormat: this.frameFormat, stalls: this.stalls })}; ` +
       `PS5 report ${this.quality ? JSON.stringify(this.quality) : "none yet"}; ` +
       drawLogText(this.drawCost.summary(), this.drawOnTick ? this.newest.superseded : null) +
+      (this.deviceVideo ? `; the Android device's picture: ${deviceVideoLine(this.deviceVideo.facts())}` : "") +
       (this.pace ? `; upscaling ${this.upscaled ?? "not needed"}, ${this.pace.middle?.toFixed(1) ?? "?"} ms a picture until the graphics chip is done, ${this.chipDrops} dropped for a newer one` : "") +
       this.mseLogText()
     );
@@ -3009,8 +3100,9 @@ export class RemotePlayStream {
   /** The picture as it is now, a PNG at the stream's own size (null before the first frame). */
   snapshot(): Promise<Blob | null> {
     const c = this.cv;
-    // The device shows the picture: the page has none to save.
-    if (!this.decoded || !this.pictureOn || this.device) return Promise.resolve(null);
+    if (!this.decoded || !this.pictureOn) return Promise.resolve(null);
+    // The device shows the picture: the page has none to save, the app takes it.
+    if (this.device) return (this.shooting ??= this.shootDevice());
     if (this.mse) {
       // The media player shows the picture and the canvas is never drawn: the shot comes from
       // its <video>. (The canvas gave a blank image, saved as if it had worked.)
@@ -3029,6 +3121,24 @@ export class RemotePlayStream {
       return new Promise((resolve) => shot.toBlob((b) => resolve(b), "image/png"));
     }
     return new Promise((resolve) => c.toBlob((b) => resolve(b), "image/png"));
+  }
+
+  private async shootDevice(): Promise<Blob | null> {
+    const shots = this.deviceVideo?.shots;
+    try {
+      const fresh = this.deviceVideo?.fresh;
+      let shot = await deviceShot();
+      if (!shot && fresh) {
+        // The decoder had just started and had nothing to show yet.
+        await new Promise((r) => setTimeout(r, 500));
+        if (!this.ended) shot = await deviceShot();
+      }
+      if (shots) shots[shot ? "taken" : "failed"]++;
+      if (!shot) log.warn("remote-play", "a screenshot of the Android device's picture did not work");
+      return shot;
+    } finally {
+      this.shooting = null;
+    }
   }
 
   /** The picture and the game's sound as one MediaStream, for a recording. The sound is tapped
@@ -3241,6 +3351,7 @@ export class RemotePlayStream {
 
   private finish(): void {
     this.device?.stop();
+    clearTimeout(this.deviceTimer);
     if (this.ended) return;
     this.ended = true;
     this.stopRumble();
@@ -3259,6 +3370,7 @@ export class RemotePlayStream {
           ? { decode_facts: { ...this.decodeFacts, ...(this.drawOnTick ? { frames_superseded: this.newest.superseded } : {}) } }
           : {}),
         picture_input: this.input || null,
+        ...(this.deviceVideo ? { device_video: this.deviceVideo.facts() } : {}),
         page_stalls: { over_ms: StallMeter.STALL_MS, count: this.stalls.stalls, longest_ms: Math.round(this.stalls.longestMs), total_ms: Math.round(this.stalls.totalMs) },
       });
       this.diag.end(this.endReason ?? (this.stopping ? "stopped" : this.engineEnded ? "ended" : "closed"));
@@ -3520,6 +3632,7 @@ export class RemotePlayStream {
     this.received++;
     // No WebCodecs, and the media player not started yet (see `openVideo`): nothing takes frames.
     if (typeof EncodedVideoChunk === "undefined" && !this.device) return;
+    if (this.deviceBuilds) return;
     const key = isKeyframe(payload, this.hevc);
     // Behind, and staying behind (BacklogGate): old pictures are no use to someone playing.
     // Skip to a keyframe, and ask the console for one now.
@@ -3620,6 +3733,8 @@ export class RemotePlayStream {
     );
     this.rebuilds++;
     this.decoderRestarts++;
+    // With the picture tools on they may be the reason: after a second time it goes on without.
+    if (this.deviceVideo?.path === "shaders" && this.rebuilds > 1) return this.deviceToolsOff("device", "no picture came");
     this.video = null;
     try {
       old?.close();
@@ -3681,7 +3796,8 @@ export class RemotePlayStream {
     if (this.device) {
       // On the screen already, behind the page: only its shape matters here.
       frame.close();
-      this.drawn(fw, fh, { w: fw, h: fh }, fw / fh);
+      const h = this.deviceVideo?.path === "shaders" ? cropRect(fw, fh, this.tools.crop219).h : fh;
+      this.drawn(fw, fh, { w: fw, h }, fw / h);
       return;
     }
     let out = { w: fw, h: fh };
@@ -4082,7 +4198,7 @@ export class RemotePlayStream {
       },
     };
     const video: VideoDecoder = this.device
-      ? (new AndroidVideoDecoder(init, { width: this.o.width, height: this.o.height, fps: this.o.fps ?? 60 }) as unknown as VideoDecoder)
+      ? (new AndroidVideoDecoder(init, { width: this.o.width, height: this.o.height, fps: this.o.fps ?? 60 }, undefined, (r) => video === this.video && this.fromDevice(r)) as unknown as VideoDecoder)
       : new VideoDecoder(init);
     this.video = video;
     const configure = async (codec: string, description?: Uint8Array) => {
@@ -4110,6 +4226,12 @@ export class RemotePlayStream {
       this.codec = codec;
       this.lastVideoCfg = cfg;
       try {
+        if (this.deviceVideo) {
+          const plan = this.devicePlan();
+          sendPlan(plan);
+          this.deviceBuilds = false;
+          this.deviceVideo.start(plan ? "shaders" : "direct");
+        }
         video.configure(cfg);
         this.noteVideoPath(cfg);
         this.videoDecoderEvent("configure");

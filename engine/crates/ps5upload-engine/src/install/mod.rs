@@ -186,6 +186,11 @@ impl JobStore {
         lock(&self.active).contains_key(&slot_key(ps5_addr))
     }
 
+    /// The consoles with an install running, as their slots name them.
+    pub fn consoles(&self) -> Vec<String> {
+        lock(&self.active).keys().cloned().collect()
+    }
+
     /// Whether an install running on `ps5_addr` may read its package from the console's own
     /// drives: any that is not known to come from this computer.
     pub fn reads_the_console(&self, ps5_addr: &str) -> bool {
@@ -196,6 +201,14 @@ impl JobStore {
         lock(&self.jobs)
             .get(&job)
             .is_none_or(|st| st.console_source || st.route != Some(Route::Stream))
+    }
+
+    /// Test seam: as if `job` last changed at `unix`.
+    #[cfg(test)]
+    pub(crate) fn tests_date(&self, job: &str, unix: u64) {
+        if let Some(st) = lock(&self.jobs).get_mut(job) {
+            st.updated_at = unix;
+        }
     }
 
     /// Whether any console has an install running.
@@ -1635,6 +1648,9 @@ pub async fn install_handler(
         )
             .into_response();
     }
+    // The checks below take seconds, and only then is the install in its slot. None while the helper
+    // is being stopped: the install goes on as it always did.
+    let _checking = crate::helper_stop::try_enter_installing(&req.ps5_addr);
     if let Source::OtherConsole { console, path } = &req.source {
         let bad = |error: &str| {
             (
@@ -1777,7 +1793,7 @@ pub async fn install_handler(
 
 /// Whether `a` and `b` are one PS5: by address, or by the key each was paired with (a console can
 /// have two addresses).
-async fn same_ps5(a: &str, b: &str) -> bool {
+pub(crate) async fn same_ps5(a: &str, b: &str) -> bool {
     let (a, b) = (console_id(a), console_id(b));
     if a.eq_ignore_ascii_case(&b) {
         return true;

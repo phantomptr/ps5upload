@@ -71,6 +71,11 @@ function candidates(cards: readonly HubCard[]): HubCard[] {
   );
 }
 
+/** The payload loader's card. */
+function isLoader(card: HubCard): boolean {
+  return card.processes.length > 0 && card.processes.every((p) => normProcName(p.comm || p.name) === "elfldr");
+}
+
 /** Pairs where each side has exactly one partner; ambiguity on either side pairs nothing. */
 function uniquePairs(pairs: ReadonlyArray<readonly [number, HubCard]>): Array<[number, HubCard]> {
   const perRow = new Map<number, number>();
@@ -90,6 +95,8 @@ function uniquePairs(pairs: ReadonlyArray<readonly [number, HubCard]>): Array<[n
  * - family: the file's name contains one of them ("kstuff-1.13-fpkg.elf" ↔ kstuff.elf,
  *   "kraken-mount.elf" ↔ Kraken Mount, which may run as payload.elf: the card's own pid
  *   evidence decides that), or a known short name as a whole word ("smp.elf" ↔ ShadowMount+).
+ *
+ * elfldr is paired with no file: whichever one runs, and whoever started it, is "elfldr.elf".
  *
  * Exact pairs are made first. A file or a card with two candidates at the same step is paired
  * with nothing, so a card is never claimed by a guess.
@@ -127,7 +134,7 @@ export function matchDetail(
     keys.forEach((key, r) => {
       if (!key || takenRows.has(r)) return;
       for (const { card, names } of pool) {
-        if (!takenCards.has(card) && test(key, names)) pairs.push([r, card]);
+        if (!takenCards.has(card) && !isLoader(card) && test(key, names)) pairs.push([r, card]);
       }
     });
     for (const [r, card] of uniquePairs(pairs)) {
@@ -235,7 +242,7 @@ export function originOf(card: HubCard, list: ListState, ourLoaderPid: number | 
   if (card.id === "payload-manager") return "manager";
   const procs = card.processes;
   if (procs.length > 0 && procs.every(isOurProcess)) return "ours";
-  if (procs.length > 0 && procs.every((p) => normProcName(p.comm || p.name) === "elfldr")) {
+  if (isLoader(card)) {
     return ourLoaderPid !== null && procs.some((p) => p.pid === ourLoaderPid) ? "loader-ours" : "loader";
   }
   if (list === "maybe") return "pm-maybe";

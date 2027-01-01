@@ -389,7 +389,7 @@ export type PipKind = "popup" | "document" | "video";
 // rpInput and pauseRpInput live in ./rpInput (kept small: the friend's and the phone's pages
 // read rpInput, and importing this store would carry all of Remote Play into them).
 export { isShortcutKey, pauseRpInput, releaseForCommand, rpInput } from "./rpInput";
-import { rpInput } from "./rpInput";
+import { chosenMotion, rpInput } from "./rpInput";
 
 /** Controllers as every window showing the stream sees them. A hidden page's list can be a
  *  stale snapshot (buttons stuck down), so only visible ones count. Read once each: the same
@@ -485,7 +485,7 @@ function readPad(): PadState {
     buttons: rpInput.ps ? both.buttons | PadButton.PS : both.buttons,
     touch: rpInput.touch ?? pt?.touch ?? rpInput.touchPad.touch ?? swipe,
     // A phone's motion, else a DualSense's (read with its touchpad, same rule).
-    motion: rpInput.motion ?? (live ? padMotion() : null),
+    motion: chosenMotion(live ? padMotion() : null),
   };
   // The running game's turbo, mouse aim and macros (Game panel › Controls).
   const out = applyControls(merged, controls, rpInput.held, rpControls, now);
@@ -671,6 +671,8 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
             ? trStatic("rp_picture_off_lighter", "Smart upscaling takes too long on this device, so the picture uses the lighter one (FSR 1).")
             : why === "slow"
             ? trStatic("rp_picture_off_slow", "Picture tools turned off: this device could not keep up.")
+            : why === "device"
+            ? trStatic("rp_picture_off_device", "Picture tools turned off: they don't work with this device's own video decoder.")
             : why === "linux"
               ? trStatic(
                   "rp_picture_off_linux",

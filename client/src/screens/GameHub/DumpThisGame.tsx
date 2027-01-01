@@ -546,11 +546,17 @@ export function DumpOptions({
             )}
             {decryptUnsupported(fw, toComputer) && (
               <p className="mt-1 font-medium">
-                {tr(
-                  "dump_decrypt_fw_over",
-                  { fw: fw ?? "" },
-                  "This PS5 is on {fw}: its dump will be a plain copy.",
-                )}
+                {decryptUnsupported(fw)
+                  ? tr(
+                      "dump_decrypt_fw_over",
+                      { fw: fw ?? "" },
+                      "This PS5 is on {fw}: its dump will be a plain copy.",
+                    )
+                  : tr(
+                      "dump_decrypt_not_to_computer",
+                      { fw: fw ?? "" },
+                      "On {fw}, a dump sent straight to the computer stays encrypted. To decrypt it, choose a drive on the PS5.",
+                    )}
               </p>
             )}
           </Callout>

@@ -45,7 +45,7 @@ export interface Section {
   acceptsParams?: boolean;
 }
 
-// Registry: Home, Games (installed titles, and the Library of games on shares and drives, #498), Saves (save backups on the console), Files, Convert, Cheats (the running game's), Fan, Processes, Clean up, Settings. Files opens at ctx.params.path
+// Registry: Home, Games (installed titles, and the Library of games on shares and drives, #498), Saves (save backups on the console), Files, Convert, Cheats (the running game's), System (Fan, Processes, Payloads, Clean up), Settings. Files opens at ctx.params.path
 // (acceptsParams), so Home's drive cards open it at a drive.
 export const SECTIONS: Section[] = [
   {
@@ -94,7 +94,7 @@ export const SECTIONS: Section[] = [
     render: () => <Cheats />,
   },
   {
-    // Fan, Processes and Clean up, one entry with a switch (system/SystemSection).
+    // Fan, Processes, Payloads and Clean up, one entry with a switch (system/SystemSection).
     id: "system",
     icon: Cpu,
     labelKey: "cw_system_title",

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { colour, GREEN, seen, split, videoBridge } from "./fixtures/android-video";
 import { routeEngine, seedConsole } from "./fixtures/engine";
@@ -7,9 +8,9 @@ import { routeEngine, seedConsole } from "./fixtures/engine";
 
 const record = (kind: number, payload: Buffer) => Buffer.concat([Buffer.from([kind]), payload]);
 
-async function start(page: Page, o: { webCodecs: boolean; bridge?: boolean }) {
+async function start(page: Page, o: { webCodecs: boolean; bridge?: boolean; tools?: boolean }) {
   await seedConsole(page, { wake_regist_key: "00112233", wake_rp_key: "00112233445566778899aabbccddeeff" } as never);
-  if (o.bridge !== false) await videoBridge(page);
+  if (o.bridge !== false) await videoBridge(page, o.tools);
   await page.addInitScript((webCodecs) => {
     const w = window as unknown as Record<string, unknown>;
     if (!webCodecs) for (const k of ["VideoDecoder", "EncodedVideoChunk", "MediaSource", "ManagedMediaSource"]) delete w[k];
@@ -63,7 +64,7 @@ for (const webCodecs of [true, false]) {
     expect(await colour(page, box.x + 5, box.y - 5)).not.toBe(GREEN);
 
     expect((await seen(page)).black).toBe(false);
-    // The page never has the picture, so it offers no screenshot and no clip of it.
+    // The page never has the picture, so with an older app it offers no screenshot and no clip of it.
     await expect(page.getByTestId("rp-screenshot")).toHaveCount(0);
     await expect(page.getByTestId("rp-record")).toHaveCount(0);
     // Over the whole window: only the picture and the player's own controls, black around it.
@@ -77,6 +78,52 @@ for (const webCodecs of [true, false]) {
       await expect.poll(() => colour(page, 1920 * x, 1080 * y), { message: `${x}, ${y}` }).toBe(GREEN);
     expect((await seen(page)).black).toBe(true);
     if (process.env.RP_SCREENS_SHOTS) await page.screenshot({ path: `${process.env.RP_SCREENS_SHOTS}/android-video-${webCodecs}.png` });
+  });
+}
+
+test("the app draws with the picture tools and takes the screenshot (#1435)", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await start(page, { webCodecs: true, tools: true });
+  await expect.poll(async () => (await seen(page)).fed.length, { timeout: 15_000 }).toBeGreaterThan(5);
+  // No tool is on: straight from its decoder.
+  expect(await seen(page)).toMatchObject({ plans: [""], opened: { length: 1 } });
+  const saved = page.waitForEvent("download");
+  await page.getByTestId("rp-screenshot").click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toMatch(/\.png$/);
+  expect(readFileSync((await file.path())!, "utf8")).toBe("a picture");
+  expect((await seen(page)).shots).toBe(1);
+  await expect(page.getByTestId("rp-record")).toHaveCount(0);
+
+  await page.getByTestId("rp-settings-button").click();
+  // Nothing is enlarged there, so nothing that enlarges is offered.
+  await expect(page.getByTestId("rp-picture-more")).toBeVisible();
+  await expect(page.getByTestId("rp-look-sharpest")).toHaveCount(0);
+  await page.getByTestId("rp-picture-more").locator("summary").click();
+  await expect(page.getByTestId("rp-picture-enhance").locator("option")).toHaveCount(2);
+  await page.getByTestId("rp-picture-enhance").selectOption("sharpen");
+  await expect.poll(async () => (await seen(page)).opened.length).toBe(2);
+  const { plans, closed } = await seen(page);
+  expect(closed).toBe(1);
+  expect(JSON.parse(plans[1])).toMatchObject({ sharp: 0.25, crop: false });
+});
+
+for (const [saved, shown, sharp] of [
+  [{ enhance: "fsr", sharpen: 40 }, "sharpen", true],
+  [{ enhance: "smart", sharpen: 40 }, "sharpen", true],
+  [{ enhance: "smart", sharpen: 0 }, "off", false],
+] as const) {
+  test(`Settings shows what ${saved.enhance} with sharpening ${saved.sharpen} comes to on the device's picture (#1435)`, async ({ page }) => {
+    await page.addInitScript((picture) => localStorage.setItem("ps5upload.rp_prefs.v1", JSON.stringify({ picture })), saved);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await start(page, { webCodecs: true, tools: true });
+    await expect.poll(async () => (await seen(page)).plans.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    const plan = (await seen(page)).plans[0];
+    expect(plan ? JSON.parse(plan).sharp !== null : false).toBe(sharp);
+    await page.getByTestId("rp-settings-button").click();
+    await page.getByTestId("rp-picture-more").locator("summary").click();
+    await expect(page.getByTestId("rp-picture-enhance")).toHaveValue(shown);
+    await expect(page.getByTestId("rp-picture-sharpen")).toHaveCount(sharp ? 1 : 0);
   });
 }
 

@@ -4,6 +4,8 @@
  *   /user/av_contents/photo/<app>/<title>/<n>/X.jxr   -> .../thumbnails/photo/.../X.jxr.jxr
  *   /user/av_contents/photo/<app>/<title>/<n>/X.jpg   -> .../thumbnails/photo/.../X.jpg.jpeg
  *   /user/av_contents/video/<app>/<title>/<n>/X.webm  -> .../thumbnails/video/.../X.webm.jxr
+ *   /user/av_contents/video/<app>/<title>/<n>/X.mp4   -> .../thumbnails/video/.../X.mp4.jpeg
+ *     (the last one on 2027-01-01: an SDR clip's preview is a JPEG, as an SDR picture's is)
  *
  * Null for a path outside those trees (a capture copied elsewhere has no thumbnail).
  */
@@ -12,8 +14,7 @@ export function captureThumbPath(fullPath: string): string | null {
     const marker = `/av_contents/${kind}/`;
     if (!fullPath.includes(marker)) continue;
     const thumb = fullPath.replace(marker, `/av_contents/thumbnails/${kind}/`);
-    if (kind === "video") return `${thumb}.jxr`;
-    return /\.(jpe?g|png)$/i.test(fullPath) ? `${thumb}.jpeg` : `${thumb}.jxr`;
+    return /\.(jpe?g|png|mp4)$/i.test(fullPath) ? `${thumb}.jpeg` : `${thumb}.jxr`;
   }
   return null;
 }

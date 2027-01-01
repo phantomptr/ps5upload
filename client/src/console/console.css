@@ -2038,6 +2038,27 @@ button {
   flex: none;
   margin-inline-start: 0.8rem;
 }
+/* What a load answered stays in sight with the list scrolled down to the payload that was picked. */
+.cw-payloads-section > .cw-msg {
+  position: -webkit-sticky;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+/* Its tint is see-through: the page's colour behind it, or the rows show in the text. */
+.cw-payloads-section > .cw-msg.is-info {
+  background: linear-gradient(var(--color-good-soft), var(--color-good-soft)), var(--atmosphere-base);
+}
+.cw-payloads-section > .cw-msg.is-error {
+  background: linear-gradient(var(--color-bad-soft), var(--color-bad-soft)), var(--atmosphere-base);
+}
+/* A payload's folder is what tells two copies apart: wrapped, never cut. */
+.cw-payloads .cw-task-title,
+.cw-payloads .cw-task-sub,
+.cw-payloads-note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 
 /* ---- Cheats: Find cheats (a modal list of the repos' files for the running game) ---- */
 .cw-finder {

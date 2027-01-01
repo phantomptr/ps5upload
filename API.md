@@ -183,8 +183,8 @@ curl -s http://127.0.0.1:19113/api/jobs/<job_id>
 ```
 
 - `GET /api/jobs/{id}`, and `POST /api/jobs/{id}/cancel`, `/pause`, `/resume`.
-- `GET /api/jobs` lists transfers and installs together, newest first, the last 256 finished. Each
-  row has `job_id`, `kind`, `status`, `seq` and `job`.
+- `GET /api/jobs` lists transfers, installs and payloads that wait for an install together, newest
+  first, the last 256 finished transfers. Each row has `job_id`, `kind`, `status`, `seq` and `job`.
 - **Following it without missing anything.** `?since_seq=<n>&limit=<m>` gives only what changed
   after `n`, oldest change first. The `x-ps5upload-last-seq` response header is the cursor for your
   next call, and the same numbers as `/api/events` ids. While nobody reads `/api/events`, running jobs report no progress ticks, so `since_seq` finds a job when its state changes; read `GET /api/jobs/{id}` for its bytes.
@@ -193,6 +193,67 @@ curl -s http://127.0.0.1:19113/api/jobs/<job_id>
   whose `cancellable` is true. A helper older than this feature answers `supported: false`.
   Each task has `elapsed_s` (seconds since it started on the console) when the helper knows it, and
   copies and installs waiting in the page's queue are listed with `state: "queued"` (read-only).
+
+### A payload that waits for an install
+
+`POST /api/payload/send` answers `409 pkg_install_busy` while an install runs on that console, and
+nothing is sent. With `wait_for_install` it answers `202` with a job at once. The job sends the
+payload one time, when that console is free of this engine's installs (see below):
+
+```sh
+curl -s -X POST http://127.0.0.1:19113/api/payload/send \
+  -H 'content-type: application/json' \
+  -d '{"host":"192.168.1.100","path":"/path/to/menu.elf","wait_for_install":true,
+       "wait_s":7200,"only_if_running":"PPSA01234"}'
+# {"job_id":"…","sent":false,"job":{"status":"running","state":"waiting","waiting_for":"install",…}}
+```
+
+- `wait_s` is how long it may wait: 1 to 43200 seconds, 3600 when left out.
+- `only_if_running` (optional) is a title id. When the time to send comes and that is not the running
+  game, the job ends as `cancelled`. It does not notice that the game was restarted in between.
+- All three may stand in the query instead of the JSON body. If both name one, they must agree (`400`).
+- The job has `kind: "payload"`. Its `state` says more than `status`:
+
+| `state` | `status` | Means |
+|---|---|---|
+| `waiting` | `running` | Nothing is sent yet. `waiting_for` is `install`, `another_send` (an earlier waiting payload) or `loader` (in use, or the console just started). |
+| `sending` | `running` | The send began. It can't be cancelled any more. A loader that refuses the connection is tried again for a few seconds, and between two tries the job is `waiting` again. |
+| `sent` | `done` | The connection to the console's loader took all of it. Whether the loader read it and the program started is for you to check. |
+| `failed` | `failed` | Nothing was sent. `error_reason` says why: `loader_unreachable`, `loader_stuck`, `console_resting`, `tailnet_away`, `payload_is_helper`, `install_lost`, … |
+| `cancelled` | `failed` | Nothing was sent: you cancelled it, or `game_not_running`. |
+| `expired` | `failed` | Nothing was sent within `wait_s`. |
+| `unknown` | `failed` | The connection broke during the send. The payload may run or not, and it is not sent again. Look at the PS5 first. |
+
+What it waits for:
+
+- an install this engine runs on that console, from the moment it is asked for;
+- a stopped or given up install whose call is still running on the PS5;
+- an install on the engine's queue for that console that runs or is going to, with everything in line
+  before it. A paused, failed or stopped item doesn't count.
+
+A failed or stopped install releases the payload just as a finished one does: look at the install if the
+payload needs it. But when the last install ended without the engine knowing whether the PS5 is done with
+it (the PS5 stopped answering or fetching, or the install could not be confirmed), it may still be going
+on there. The job then ends unsent, with `install_lost`. An install another device started is not seen. If a PS5 has two addresses, the engine
+knows them for one PS5 only where it can tell by the key it paired with, so use the same address for the
+install and the payload.
+
+Every check is made again right before the send. Payloads waiting for one console go one at a time. At
+most 8 wait in all, with files of 256 MiB together (128 MiB on a phone), else `409 too_many_waiting`.
+`expires_at_ms` holds by the clock too, so a payload doesn't go late after the computer slept. Restarting
+or updating the engine drops them.
+
+A waiting payload keeps the computer awake, and holds off "shut down when everything is done", while its
+console installs or the queue is about to, and for five minutes after. One that waits for a PS5 that is
+off does not: it only goes if the computer is still on by then. The
+file is read when you ask, except a `console_path`, which is read right before the send. PS5Upload's
+own helper can't wait (`409 helper_never_waits`): a running helper is never replaced while nobody is
+looking.
+
+`loader_stuck` means the loader took a connection and answered nothing. Some loaders never answer a
+check but do take a payload. The payload goes to one of those only when the PS5Upload helper says that no
+elfldr runs on the PS5; without that word it ends as `loader_stuck`, and a send without
+`wait_for_install` may still go.
 
 ### `Prefer: respond-async`
 
@@ -360,7 +421,7 @@ curl -N http://127.0.0.1:19113/api/events
 
 - Every event has an `id:`, a number that rises across restarts.
 - The default event (no `event:` line) is a job snapshot. Named events are `journal`, `install`,
-  `op` and `queue`.
+  `op`, `queue` and `payload`.
 - **Reconnecting.** Send the last id as the `Last-Event-ID` header and you get what you missed.
 - **`resync`.** If the engine no longer has what you missed (it keeps the last 1000), or you fell too
   far behind, you get `event: resync` with `{"resync": true, "dropped": <n>}`. Fetch `/api/jobs`

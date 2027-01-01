@@ -46,7 +46,7 @@ pub(crate) struct GetQuery {
 }
 
 /// A path the helper would refuse, or one that climbs out with `..`: refused with a 400.
-fn bad_path(path: &str) -> bool {
+pub(crate) fn bad_path(path: &str) -> bool {
     !path.starts_with('/')
         || path.len() >= 1024
         || path.contains('\0')
@@ -64,7 +64,7 @@ fn leaf(path: &str) -> &str {
 
 /// The media type of a screenshot or clip in the console's Capture Gallery; None for any other
 /// file, which a browser must never open as a page of the engine's own.
-fn capture_type(path: &str) -> Option<&'static str> {
+pub(crate) fn capture_type(path: &str) -> Option<&'static str> {
     if !path.starts_with("/user/av_contents/") {
         return None;
     }

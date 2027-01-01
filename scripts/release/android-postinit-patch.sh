@@ -2810,11 +2810,17 @@ PY
 # the page cannot decode the stream though the device can. NativeVideo.kt decodes it with MediaCodec
 # onto a surface BEHIND the WebView; the page is see-through where the picture is
 # (client/src/lib/androidVideo.ts) and keeps everything else. Used only where the WebView can't.
+#
+# NativeVideoGl.kt is its second way (#1435), used only while a picture tool is on
+# (client/src/lib/androidVideoTools.ts): the decoder's pictures go through the page's own shaders on
+# their way to the same surface. With the tools off none of it is made, and the decoder draws onto
+# the surface itself, which is the shortest way there is.
 if [ -n "$mainactivity" ]; then
   cat >"$(dirname "$mainactivity")/NativeVideo.kt" <<'KT'
 package com.phantomptr.ps5upload
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -2823,8 +2829,10 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
+import android.view.PixelCopy
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -2832,6 +2840,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -2867,6 +2876,16 @@ class NativeVideo(
   private var fps = 60
   private var shownW = 0
   private var shownH = 0
+  // The picture tools: what the next start draws with (null: the decoder draws by itself), whether
+  // the decoder that runs was started with them, and what draws them.
+  private var next: NativeVideoGl.Plan? = null
+  private var tooled: NativeVideoGl.Plan? = null
+  private var gl: NativeVideoGl? = null
+
+  // The last screenshot: null while it is taken, "" when it failed, else a PNG in base64, and how
+  // much of it the page has.
+  @Volatile private var shot: String? = ""
+  @Volatile private var given = 0
 
   // Main thread only.
   private var view: SurfaceView? = null
@@ -2887,6 +2906,8 @@ class NativeVideo(
       restart = false
       lost = false
       opened = true
+      tooled = next
+      next = null
       if (surface != null) start()
     }
     activity.runOnUiThread { attach() }
@@ -2901,8 +2922,9 @@ class NativeVideo(
       return poll()
     }
     synchronized(lock) {
-      // Without a surface nothing can be shown, and what is left out now is of no use later.
-      if (opened && error == null && !lost) {
+      // Without a surface nothing can be shown, and what is left out now is of no use later. Nor
+      // while the picture tools are made ready: the page starts from a new key frame then.
+      if (opened && error == null && !lost && gl?.ready != false) {
         waiting.addLast(Frame(bytes, at.toLong(), key))
         if (waiting.size > MOST_WAITING) {
           waiting.clear()
@@ -2917,9 +2939,18 @@ class NativeVideo(
   @JavascriptInterface
   fun poll(): String = synchronized(lock) {
     val o = JSONObject()
-    val e = error
+    val e = error ?: gl?.error
     o.put("s", if (e != null) "error" else if (restart) "restart" else "ok")
-    if (e != null) o.put("e", e)
+    if (e != null) {
+      o.put("e", e)
+      // It happened with the picture tools on: without them it may well work.
+      if (tooled != null) o.put("f", true)
+    }
+    gl?.let {
+      if (!it.ready) o.put("b", true)
+      it.take(shown)
+      it.sample()?.let { g -> o.put("g", JSONArray(g)) }
+    }
     o.put("q", waiting.size)
     if (shown.isNotEmpty()) {
       o.put("t", JSONArray(shown))
@@ -2930,6 +2961,87 @@ class NativeVideo(
       o.put("h", shownH)
     }
     o.toString()
+  }
+
+  /** The picture tools (androidVideoTools.ts `DevicePlan`): numbers and switches, the shaders are
+   *  the app's own. A stream that is drawn with them takes the new values at once; else they are for
+   *  the next `open`, and only for that one: without this call it decodes straight onto the surface. */
+  @JavascriptInterface
+  fun tools(plan: String) {
+    val p = try {
+      if (plan.isEmpty()) null else NativeVideoGl.Plan(JSONObject(plan))
+    } catch (e: org.json.JSONException) {
+      Log.w(TAG, "the picture tools' settings", e)
+      null
+    }
+    synchronized(lock) {
+      val now = gl
+      // For the next `open` in any case: a page that was loaded again never closed the stream before.
+      next = p
+      if (opened && tooled != null && p != null) {
+        // Also while it waits for its surface.
+        tooled = p
+        now?.plan = p
+      }
+    }
+  }
+
+  /** Takes a screenshot of the picture at its own size; `shotTaken` has it a moment later. */
+  @JavascriptInterface
+  fun shoot() {
+    shot = null
+    given = 0
+    val (w, h) = synchronized(lock) {
+      gl?.let {
+        it.shoot { picture -> keep(picture) }
+        return
+      }
+      if (shownW > 0) Pair(shownW, shownH) else Pair(width, height)
+    }
+    activity.runOnUiThread {
+      val v = view
+      if (v == null || w <= 0 || !v.holder.surface.isValid) return@runOnUiThread keep(null)
+      try {
+        val to = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(v, to, { result -> keep(if (result == PixelCopy.SUCCESS) to else null) }, Handler(Looper.getMainLooper()))
+      } catch (e: Exception) {
+        Log.w(TAG, "a screenshot", e)
+        keep(null)
+      }
+    }
+  }
+
+  /** "": not done yet. "-": it failed. Else the PNG in base64, a piece with each call (the page's
+   *  only thread waits for each of them), and "." after the last. */
+  @JavascriptInterface
+  fun shotTaken(): String {
+    val s = shot ?: return ""
+    if (s.isEmpty()) return "-"
+    val from = given
+    if (from >= s.length) {
+      shot = ""
+      return "."
+    }
+    given = minOf(s.length, from + PIECE)
+    return s.substring(from, given)
+  }
+
+  /** Writing a PNG takes a good part of a second: never on a thread the picture needs. */
+  private fun keep(picture: Bitmap?) {
+    if (picture == null) {
+      shot = ""
+      return
+    }
+    Thread({
+      shot = try {
+        val out = ByteArrayOutputStream()
+        if (picture.compress(Bitmap.CompressFormat.PNG, 100, out)) Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP) else ""
+      } catch (e: OutOfMemoryError) {
+        ""
+      } finally {
+        picture.recycle()
+      }
+    }, "ps5upload-shot").start()
   }
 
   /** Where the picture goes, in the WebView's pixels. Nothing: out of sight, kept for the next. */
@@ -2963,6 +3075,7 @@ class NativeVideo(
   fun close() {
     synchronized(lock) {
       opened = false
+      next = null
       release()
     }
     // A decoder started over opens again at once: the surface goes only when the page has let
@@ -3047,6 +3160,21 @@ class NativeVideo(
   private fun start() {
     val to = surface ?: return
     if (codec != null) return
+    val plan = tooled ?: return decode(to)
+    if (gl != null) return
+    // OpenGL can take its time, and this may be the app's main thread: nobody waits. Once it is
+    // ready, the decoder starts on its own thread, if it is still wanted then.
+    val t = decoderThread()
+    gl = NativeVideoGl(to, width, height, plan) { g ->
+      Handler(t.looper).post {
+        synchronized(lock) { if (g === gl && opened && surface === to && codec == null && g.error == null) decode(g.input) }
+      }
+    }
+  }
+
+  private fun decoderThread(): HandlerThread = worker ?: HandlerThread("ps5upload-video").also { it.start(); worker = it }
+
+  private fun decode(to: Surface) {
     val name = decoderFor(width, height) ?: return fail("this device has no H.264 decoder")
     if (!begin(name, to, true) && !begin(name, to, false)) fail("the decoder $name did not start")
   }
@@ -3064,7 +3192,7 @@ class NativeVideo(
           c.codecInfo.getCapabilitiesForType(MIME).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
         ) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
       }
-      val t = worker ?: HandlerThread("ps5upload-video").also { it.start(); worker = it }
+      val t = decoderThread()
       inputs.clear()
       c.setCallback(answers, Handler(t.looper))
       c.configure(f, to, null, 0)
@@ -3095,7 +3223,7 @@ class NativeVideo(
         try {
           // On the screen at the next refresh: the newest picture is the one to play by.
           c.releaseOutputBuffer(index, true)
-          if (shown.size < MOST_WAITING) shown.add(info.presentationTimeUs)
+          if (gl == null && shown.size < MOST_WAITING) shown.add(info.presentationTimeUs)
         } catch (e: IllegalStateException) {
           fail("showing a picture: ${e.message}")
         }
@@ -3111,6 +3239,7 @@ class NativeVideo(
         if (f.containsKey("crop-bottom") && f.containsKey("crop-top")) h = f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1
         shownW = w
         shownH = h
+        gl?.size(w, h)
       }
     }
 
@@ -3155,6 +3284,9 @@ class NativeVideo(
     }
     worker?.quitSafely()
     worker = null
+    // After the decoder that draws into it. It does not touch the surface any more then.
+    gl?.release()
+    gl = null
   }
 
   private companion object {
@@ -3162,10 +3294,565 @@ class NativeVideo(
     const val MIME = "video/avc"
     const val MOST_WAITING = 240
     const val MOST_INPUT = 4 * 1024 * 1024
+    /** Four letters of base64 are three whole bytes: each piece can be read by itself. */
+    const val PIECE = 32 * 1024 * 4
   }
 }
 KT
   echo "wrote NativeVideo.kt"
+  cat >"$(dirname "$mainactivity")/NativeVideoGl.kt" <<'KT'
+package com.phantomptr.ps5upload
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLExt
+import android.opengl.EGLSurface
+import android.opengl.GLES11Ext
+import android.opengl.GLES30
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import android.view.Surface
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+/**
+ * The picture tools for a picture the device decodes itself (#1435): the decoder draws into `input`,
+ * and each picture goes through the page's shaders (client/src/lib/pictureShaders.ts) onto the surface
+ * the decoder would have drawn on. Made only while a tool is on.
+ * Written by scripts/release/android-postinit-patch.sh (step 18); edit it there.
+ *
+ * Everything of OpenGL lives on one thread of its own, which never waits for a lock of NativeVideo:
+ * NativeVideo holds its lock while it waits for this thread to let go of the surface. The slow part,
+ * building the shaders, is done before the surface is touched; until then `release` waits for
+ * nothing. What goes wrong is left in `error`, where NativeVideo's next answer to the page finds it.
+ *
+ * `then` is called on the OpenGL thread once `input` is there and pictures can be drawn.
+ */
+class NativeVideoGl(
+  private val out: Surface,
+  width: Int,
+  height: Int,
+  @Volatile var plan: Plan,
+  private val then: (NativeVideoGl) -> Unit,
+) {
+  /** What is drawn (androidVideoTools.ts `DevicePlan`). */
+  class Plan(o: JSONObject) {
+    val brightness = o.getJSONArray("tone").getDouble(0).toFloat()
+    val contrast = o.getJSONArray("tone").getDouble(1).toFloat()
+    val saturation = o.getJSONArray("tone").getDouble(2).toFloat()
+    val deband = o.getBoolean("deband")
+    /** RCAS's `sharp`; null: not sharpened. */
+    val sharp: Float? = if (o.isNull("sharp")) null else o.getDouble("sharp").toFloat()
+    val crop = o.getBoolean("crop")
+    val nearest = o.getBoolean("nearest")
+    /** Left of this part of the width the picture stays as it came. */
+    val compare: Float? = if (o.isNull("compare")) null else o.getDouble("compare").toFloat()
+  }
+
+  private class Program(val id: Int) {
+    private val at = HashMap<String, Int>()
+    fun u(name: String): Int = at.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
+  }
+
+  private class Target(val tex: Int, val fb: Int) {
+    var w = 0
+    var h = 0
+    var fine = false
+  }
+
+  /** Where the decoder draws. */
+  lateinit var input: Surface
+    private set
+
+  /** Pictures can be drawn. */
+  @Volatile var ready = false
+    private set
+
+  private val asked = System.nanoTime()
+  @Volatile private var failure: String? = null
+
+  /** Why nothing is drawn, or not any more. */
+  val error: String?
+    get() = failure ?: if (!ready && System.nanoTime() - asked > MOST_START_NS) "the picture tools: the graphics chip did not answer" else null
+
+  // Whether the OpenGL thread may use the surface, and does: under `hold`.
+  private val hold = Any()
+  private var let = false
+  private var held = false
+
+  private val thread = HandlerThread("ps5upload-picture").also { it.start() }
+  private val handler = Handler(thread.looper)
+
+  @Volatile private var size = intArrayOf(width, height)
+
+  // Shared with NativeVideo's threads, under `said`.
+  private val said = Any()
+  private val times = ArrayList<Long>()
+  private var drawn = 0
+  private var skipped = 0
+  private var lastMs = -1.0
+
+  // The GL thread's own.
+  private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
+  private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+  private var config: EGLConfig? = null
+  private var window: EGLSurface = EGL14.EGL_NO_SURFACE
+  private var texture: SurfaceTexture? = null
+  private var external = 0
+  private var quad = 0
+  private val programs = HashMap<String, Program>()
+  private val targets = HashMap<String, Target>()
+  private val st = FloatArray(16)
+  private var last = -1L
+  private var timedAt = 0L
+  private var gone = false
+
+  init {
+    handler.post {
+      try {
+        make()
+        val mine = synchronized(hold) {
+          held = !let
+          held
+        }
+        if (mine) {
+          show()
+          ready = true
+          then(this)
+        }
+      } catch (e: Exception) {
+        stop(e.message ?: e.toString())
+      }
+    }
+  }
+
+  /** The size of the decoder's pictures. */
+  fun size(w: Int, h: Int) {
+    if (w > 0 && h > 0) size = intArrayOf(w, h)
+  }
+
+  /** Moves the times of the pictures drawn since the last call to `to`. */
+  fun take(to: MutableList<Long>) {
+    synchronized(said) {
+      to.addAll(times)
+      times.clear()
+    }
+  }
+
+  /** Pictures drawn, pictures skipped for a newer one, and how long the last one that was timed took
+   *  until the graphics chip was done with it, in ms. Null when none was timed since the last call. */
+  fun sample(): List<Any>? = synchronized(said) {
+    if (lastMs < 0) return null
+    val ms = lastMs
+    lastMs = -1.0
+    listOf(drawn, skipped, Math.round(ms * 10) / 10.0)
+  }
+
+  /** The picture as it is now, with the tools, at its own size. */
+  fun shoot(then: (Bitmap?) -> Unit) {
+    val asked = handler.post {
+      then(
+        try {
+          if (gone || last < 0 || error != null) null else picture()
+        } catch (e: Exception) {
+          Log.w(TAG, "a screenshot", e)
+          null
+        } catch (e: OutOfMemoryError) {
+          null
+        },
+      )
+    }
+    if (!asked) then(null)
+  }
+
+  /** Gives the surface back. The decoder that draws into `input` has to be gone. Called on the app's
+   *  main thread too: it waits only for a surface that is in use, and not for long. A driver that
+   *  hangs in the middle of a picture can then only get an error from a surface that is gone. */
+  fun release() {
+    val wait = synchronized(hold) {
+      let = true
+      held
+    }
+    val done = CountDownLatch(1)
+    handler.post {
+      try {
+        free()
+      } catch (e: Exception) {
+        Log.w(TAG, "letting go", e)
+      }
+      done.countDown()
+    }
+    thread.quitSafely()
+    if (wait && !done.await(MOST_WAIT_MS, TimeUnit.MILLISECONDS)) Log.w(TAG, "the graphics chip does not let go of the picture")
+  }
+
+  // ---- the GL thread ----
+
+  /** All but the surface. */
+  private fun make() {
+    display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    val version = IntArray(2)
+    check(EGL14.eglInitialize(display, version, 0, version, 1)) { "EGL does not start (${egl()})" }
+    val configs = arrayOfNulls<EGLConfig>(1)
+    val found = IntArray(1)
+    val want = intArrayOf(
+      EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+      EGL14.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+      EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+      EGL14.EGL_NONE,
+    )
+    check(EGL14.eglChooseConfig(display, want, 0, configs, 0, 1, found, 0) && found[0] > 0) { "no OpenGL ES 3 (${egl()})" }
+    context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0)
+    check(context != EGL14.EGL_NO_CONTEXT) { "no OpenGL ES 3 context (${egl()})" }
+    config = configs[0]
+    // A point of its own to start with: building the shaders needs no more.
+    window = EGL14.eglCreatePbufferSurface(display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+    check(window != EGL14.EGL_NO_SURFACE) { "nothing to draw on (${egl()})" }
+    check(EGL14.eglMakeCurrent(display, window, window, context)) { "nothing can be drawn on (${egl()})" }
+
+    val made = IntArray(1)
+    GLES30.glGenBuffers(1, made, 0)
+    quad = made[0]
+    val corners = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer()
+    corners.put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)).position(0)
+    GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, quad)
+    GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, 32, corners, GLES30.GL_STATIC_DRAW)
+    GLES30.glEnableVertexAttribArray(0)
+    GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 0, 0)
+
+    GLES30.glGenTextures(1, made, 0)
+    external = made[0]
+    GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, external)
+    GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+    GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+    val t = SurfaceTexture(external)
+    texture = t
+    input = Surface(t)
+
+    // All shaders now, each drawn with once (many drivers build one only then): no picture waits
+    // for that later, whichever tool is turned on.
+    val small = target("warm", 16, 16, false)
+    val to = target("warmed", 16, 16, false)
+    for (name in NATIVE_VIDEO_SHADERS.keys) {
+      if (!name.startsWith("fs_")) continue
+      if (name == "fs_colour") GLES30.glUseProgram(program("colour").id) else use(name.substring(3), small)
+      GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+    }
+    GLES30.glFinish()
+    forget("warm", small)
+    forget("warmed", to)
+    val e = GLES30.glGetError()
+    check(e == GLES30.GL_NO_ERROR) { "OpenGL error 0x${Integer.toHexString(e)}" }
+  }
+
+  /** From here on the surface is in use. */
+  private fun show() {
+    val before = window
+    try {
+      window = EGL14.eglCreateWindowSurface(display, config, out, intArrayOf(EGL14.EGL_NONE), 0)
+      check(window != EGL14.EGL_NO_SURFACE) { "no way onto the surface (${egl()})" }
+      check(EGL14.eglMakeCurrent(display, window, window, context)) { "the surface cannot be drawn on (${egl()})" }
+    } finally {
+      if (window !== before) EGL14.eglDestroySurface(display, before)
+    }
+    // A picture never waits for the screen: the newest one is shown at the next refresh.
+    EGL14.eglSwapInterval(display, 0)
+    texture?.setOnFrameAvailableListener({ arrived() }, handler)
+    Log.i(TAG, "drawing with the picture tools on ${GLES30.glGetString(GLES30.GL_RENDERER)}")
+  }
+
+  private fun egl(): String = "0x" + Integer.toHexString(EGL14.eglGetError())
+
+  private fun program(name: String): Program = programs.getOrPut(name) {
+    val id = GLES30.glCreateProgram()
+    for ((type, key) in listOf(GLES30.GL_VERTEX_SHADER to if (name == "colour") "vs_video" else "vs", GLES30.GL_FRAGMENT_SHADER to "fs_$name")) {
+      val s = GLES30.glCreateShader(type)
+      GLES30.glShaderSource(s, NATIVE_VIDEO_SHADERS.getValue(key))
+      GLES30.glCompileShader(s)
+      val ok = IntArray(1)
+      GLES30.glGetShaderiv(s, GLES30.GL_COMPILE_STATUS, ok, 0)
+      check(ok[0] != 0) { "the shader $key: ${GLES30.glGetShaderInfoLog(s).take(200)}" }
+      GLES30.glAttachShader(id, s)
+      GLES30.glDeleteShader(s)
+    }
+    GLES30.glBindAttribLocation(id, 0, "p")
+    GLES30.glLinkProgram(id)
+    val ok = IntArray(1)
+    GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, ok, 0)
+    check(ok[0] != 0) { "the shaders of $name: ${GLES30.glGetProgramInfoLog(id).take(200)}" }
+    Program(id)
+  }
+
+  /** The decoder drew a picture. Of several that wait, only the newest is worth drawing. */
+  private fun arrived() {
+    val t = texture ?: return
+    if (gone || error != null) return
+    try {
+      val from = System.nanoTime()
+      var new = 0
+      while (true) {
+        t.updateTexImage()
+        if (t.timestamp == last) break
+        last = t.timestamp
+        new++
+      }
+      if (new == 0) return
+      t.getTransformMatrix(st)
+      val w = measure(EGL14.EGL_WIDTH)
+      val h = measure(EGL14.EGL_HEIGHT)
+      draw(0, w, h)
+      // Now and then, how long it all took (by the clock too: with few pictures a second, one in ten
+      // would say it late). The chip is asked before the picture goes out, as
+      // that is what it waits for too.
+      if (timedAt == 0L) timedAt = from
+      val timed = drawn % TIME_EVERY == TIME_EVERY - 1 || from - timedAt > TIME_EVERY_NS
+      if (timed) timedAt = from
+      if (timed) GLES30.glFinish()
+      val ms = (System.nanoTime() - from) / 1e6
+      if (!EGL14.eglSwapBuffers(display, window)) {
+        // The surface is on its way out: NativeVideo hears of that by itself.
+        if (out.isValid) stop("the surface takes no picture (${egl()})")
+        return
+      }
+      val e = GLES30.glGetError()
+      if (e != GLES30.GL_NO_ERROR) return stop("OpenGL error 0x${Integer.toHexString(e)}")
+      synchronized(said) {
+        drawn++
+        skipped += new - 1
+        if (timed) lastMs = ms
+        if (times.size < MOST_TIMES) times.add(last / 1000)
+      }
+    } catch (e: Exception) {
+      stop(e.message ?: e.toString())
+    }
+  }
+
+  private fun stop(why: String) {
+    Log.w(TAG, why)
+    failure = "the picture tools: $why"
+  }
+
+  private fun measure(what: Int): Int {
+    val v = IntArray(1)
+    EGL14.eglQuerySurface(display, window, what, v, 0)
+    return maxOf(1, v[0])
+  }
+
+  /** The rows shown of a picture, as rpPicture.ts `cropRect`. */
+  private fun band(w: Int, h: Int, crop: Boolean): Int =
+    if (!crop) h else minOf(h, (Math.round(w * 9 / 21.0 / 2) * 2).toInt())
+
+  /** The picture with the tools into a framebuffer of `ow`x`oh` whose rows count from the bottom
+   *  (0: the surface). */
+  private fun draw(fb: Int, ow: Int, oh: Int) {
+    val p = plan
+    val (w, full) = size
+    val h = band(w, full, p.crop)
+    val top = Math.round((full - h) / 2.0).toFloat() / full
+    val part = h.toFloat() / full
+    if (!p.deband && p.sharp == null) {
+      // Colours alone: the decoder's picture straight to the size it is shown at.
+      into(fb, ow, oh)
+      colour(p, true, false, top, part)
+    } else {
+      // These read the points next to each other, so they work at the picture's own size.
+      val same = ow == w && oh == h
+      val first = target("colour", w, h, false)
+      colour(p, !p.deband, true, top, part)
+      var from = first
+      if (p.deband && p.sharp != null) {
+        from = target("deband", w, h, true)
+        deband(p, first, false)
+      }
+      val end = if (same) null else target("out", w, h, false)
+      if (same) into(fb, ow, oh)
+      if (p.sharp == null) deband(p, first, true)
+      else {
+        val u = use("rcas", from)
+        GLES30.glUniform1f(u.u("sharp"), p.sharp)
+        GLES30.glUniform1f(u.u("fine"), if (from.fine) 1f else 0f)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+      }
+      if (end != null) {
+        into(fb, ow, oh)
+        use("copy", end)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+      }
+    }
+    val at = p.compare ?: return
+    // Left of the line once more, as it came.
+    val x = Math.round(at.coerceIn(0f, 1f) * ow)
+    val line = maxOf(2, Math.round(ow / 960f))
+    GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+    GLES30.glScissor(0, 0, x, oh)
+    colour(p, false, false, top, part)
+    GLES30.glScissor(maxOf(0, x - line / 2), 0, line, oh)
+    GLES30.glClearColor(1f, 1f, 1f, 1f)
+    GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+    GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+  }
+
+  /** The colour pass, reading the decoder's picture. `down`: into a texture, its top row first. */
+  private fun colour(p: Plan, tone: Boolean, down: Boolean, top: Float, part: Float) {
+    val u = program("colour")
+    GLES30.glUseProgram(u.id)
+    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, external)
+    val filter = if (p.nearest) GLES30.GL_NEAREST else GLES30.GL_LINEAR
+    GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MIN_FILTER, filter)
+    GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MAG_FILTER, filter)
+    GLES30.glUniform1i(u.u("t"), 0)
+    GLES30.glUniformMatrix4fv(u.u("st"), 1, false, st, 0)
+    if (down) GLES30.glUniform4f(u.u("src"), 0f, top + part, 1f, -part)
+    else GLES30.glUniform4f(u.u("src"), 0f, top, 1f, part)
+    GLES30.glUniform1f(u.u("bright"), if (tone) p.brightness else 0f)
+    GLES30.glUniform1f(u.u("contr"), if (tone) p.contrast else 1f)
+    GLES30.glUniform1f(u.u("satur"), if (tone) p.saturation else 1f)
+    GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+  }
+
+  private fun deband(p: Plan, from: Target, end: Boolean) {
+    val u = use("deband", from)
+    GLES30.glUniform3f(u.u("tone"), p.brightness, p.contrast, p.saturation)
+    GLES30.glUniform1f(u.u("onCanvas"), if (end) 1f else 0f)
+    GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4)
+  }
+
+  private fun use(name: String, from: Target): Program {
+    val u = program(name)
+    GLES30.glUseProgram(u.id)
+    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, from.tex)
+    GLES30.glUniform1i(u.u("t"), 0)
+    GLES30.glUniform2i(u.u("maxp"), from.w - 1, from.h - 1)
+    return u
+  }
+
+  private fun into(fb: Int, w: Int, h: Int) {
+    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fb)
+    GLES30.glViewport(0, 0, w, h)
+  }
+
+  /** A texture between two passes, bound for drawing into. `fine`: 1024 shades. */
+  private fun target(name: String, w: Int, h: Int, fine: Boolean): Target {
+    val t = targets.getOrPut(name) {
+      val made = IntArray(2)
+      GLES30.glGenTextures(1, made, 0)
+      GLES30.glGenFramebuffers(1, made, 1)
+      GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, made[0])
+      GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+      GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+      GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+      GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+      Target(made[0], made[1])
+    }
+    if (t.w != w || t.h != h) {
+      GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t.tex)
+      if (fine) GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGB10_A2, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_INT_2_10_10_10_REV, null)
+      else GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, w, h, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
+      GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, t.fb)
+      GLES30.glFramebufferTexture2D(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, t.tex, 0)
+      check(GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) == GLES30.GL_FRAMEBUFFER_COMPLETE) { "no texture of ${w}x$h to draw into" }
+      t.w = w
+      t.h = h
+      t.fine = fine
+    }
+    into(t.fb, w, h)
+    return t
+  }
+
+  private fun forget(name: String, t: Target) {
+    GLES30.glDeleteFramebuffers(1, intArrayOf(t.fb), 0)
+    GLES30.glDeleteTextures(1, intArrayOf(t.tex), 0)
+    targets.remove(name)
+  }
+
+  private fun picture(): Bitmap {
+    val (w, full) = size
+    val h = band(w, full, plan.crop)
+    val to = target("shot", w, h, false)
+    draw(to.fb, w, h)
+    val pixels = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+    into(to.fb, w, h)
+    GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+    // Taken once in a while: its memory is not kept for the next one.
+    forget("shot", to)
+    val e = GLES30.glGetError()
+    check(e == GLES30.GL_NO_ERROR) { "OpenGL error 0x${Integer.toHexString(e)}" }
+    val upside = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    upside.copyPixelsFromBuffer(pixels)
+    val turned = Bitmap.createBitmap(upside, 0, 0, w, h, Matrix().apply { setScale(1f, -1f) }, false)
+    if (turned !== upside) upside.recycle()
+    return turned
+  }
+
+  private fun free() {
+    if (gone) return
+    gone = true
+    if (this::input.isInitialized) input.release()
+    texture?.setOnFrameAvailableListener(null)
+    texture?.release()
+    texture = null
+    if (display == EGL14.EGL_NO_DISPLAY) return
+    // The textures, buffers and programs are the context's alone: they go with it.
+    EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+    if (window != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, window)
+    if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
+    window = EGL14.EGL_NO_SURFACE
+    context = EGL14.EGL_NO_CONTEXT
+    EGL14.eglReleaseThread()
+    // Not eglTerminate: the display is the whole app's, and Android's own drawing uses it.
+    display = EGL14.EGL_NO_DISPLAY
+  }
+
+  private companion object {
+    const val TAG = "PS5UploadVideo"
+    /** One picture in so many is timed: waiting for the chip costs a little. */
+    const val TIME_EVERY = 10
+    const val TIME_EVERY_NS = 200_000_000L
+    const val MOST_TIMES = 240
+    /** The longest it may take until pictures can be drawn. */
+    const val MOST_START_NS = 3_000_000_000L
+    /** The longest the app waits for the surface. */
+    const val MOST_WAIT_MS = 400L
+  }
+}
+KT
+  echo "wrote NativeVideoGl.kt"
+  # The shaders are the page's (client/src/lib/pictureShaders.ts), written into the app: any page in
+  # the web view can call the bridge, so it takes numbers from there and no program text.
+  node --input-type=module - "$root/client/src/lib/pictureShaders.ts" "$(dirname "$mainactivity")/NativeVideoShaders.kt" <<'JS'
+import { writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const [from, to] = process.argv.slice(2);
+const { DEVICE_SHADERS } = await import(pathToFileURL(from).href);
+const all = Object.entries(DEVICE_SHADERS).map(([name, text]) => {
+  if (!/^\w+$/.test(name) || text.includes("$") || text.includes('"""')) {
+    console.error(`::error::the shader ${name} cannot be written as Kotlin text`);
+    process.exit(1);
+  }
+  return `  "${name}" to """${text}""",\n`;
+});
+writeFileSync(
+  to,
+  `package com.phantomptr.ps5upload
+
+// Written by scripts/release/android-postinit-patch.sh (step 18) from client/src/lib/pictureShaders.ts.
+internal val NATIVE_VIDEO_SHADERS: Map<String, String> = mapOf(
+${all.join("")})
+`,
+);
+JS
+  echo "wrote NativeVideoShaders.kt"
 
   python3 - "$mainactivity" <<'PY'
 import sys

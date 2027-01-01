@@ -8,6 +8,7 @@
  * Kept in memory only, the last RP_CLIENT_SESSIONS sessions; small and bounded per session.
  */
 
+import type { DeviceVideoFacts } from "./androidVideoTools";
 import type { DecodeFacts } from "./softwareDecode";
 
 /** Sessions kept. */
@@ -42,7 +43,7 @@ export interface RpClientSession {
   codec_asked: string | null;
   /** The decoder in use last: "webcodecs-hw", "webcodecs-sw", "webcodecs-default", "mse". */
   video_path: string | null;
-  /** How the picture is drawn: "gl", "2d", "hdr". */
+  /** How the picture is drawn: "gl", "2d", "hdr", "device" (the Android device, behind the page). */
   draw_path: string | null;
   hdr: boolean | null;
   /** The sound's path: "worker", "page", "scheduled" (no worklet), "mse", "wasm" (the WebAssembly decoder), "none". */
@@ -72,6 +73,9 @@ export interface RpClientSession {
   /** Which decoder really ran and on which GPU, with decode time against the frame budget
    *  (#996; lib/softwareDecode.ts). */
   decode_facts?: DecodeFacts | null;
+  /** The picture the Android device drew itself: with the picture tools or without, what they took,
+   *  and why they were turned off (#1435; lib/androidVideoTools.ts). */
+  device_video?: DeviceVideoFacts | null;
   events: (RpDecoderEvent & { t: number })[];
   fallbacks: string[];
   end_reason: string | null;
@@ -215,6 +219,7 @@ export type RpSessionFields = Partial<
     | "page_stalls"
     | "pad_feedback"
     | "decode_facts"
+    | "device_video"
   >
 >;
 

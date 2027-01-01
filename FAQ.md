@@ -3898,8 +3898,11 @@ Firmware notes:
 
 **Q: Where are my PS5 screenshots and video clips?**
 In **Screenshots & clips**: one screen with a tab for each. Preview and download them to your
-computer, and sort either tab by date (newest or oldest first) or by size; to delete one, use
-**Files**.
+computer, sort either tab by date (newest or oldest first) or by size, and select some to delete
+them. Each row has a small preview picture, on phones and in the browser too. There it is kept after
+the first look (at most 64 MB for all consoles; **Settings › Clear cached artwork** removes it). New
+ones wait while an upload, an install or Remote Play runs on that PS5, and a row whose picture the
+PS5 doesn't have shows a plain icon.
 
 **Q: Downloading a screenshot or folder under `/original_user` fails.**
 On some setups (kstuff with ShadowMount+, for example) the console's `/user` resolves to
@@ -4365,6 +4368,15 @@ built in, at `/mcp`, for Claude, Cursor, Codex, Gemini CLI and other agents. For
 open, because the agent talks to its engine. Setup for each client is in
 [MCP.md](https://github.com/phantomptr/ps5upload/blob/main/MCP.md), and the API's rules are in
 [API.md](https://github.com/phantomptr/ps5upload/blob/main/API.md).
+
+**Q: Can a script or agent send a payload when an install has finished?**
+Yes. While an install runs, a send is refused and nothing goes out. Add `wait_for_install` and the
+engine sends the payload once, when its installs on that PS5, the queued ones too, are over, whether
+they worked or not. If PS5Upload can't tell whether the PS5 is done with an install, it sends
+nothing and says so. You can cancel it until then,
+limit the wait, and ask for it to go only while a certain game runs. It waits in memory: if you close
+or update PS5Upload, it is not sent. The PS5Upload helper itself can't wait this way.
+[API.md](https://github.com/phantomptr/ps5upload/blob/main/API.md) has the details.
 
 **Q: Is it safe to connect an AI agent to my PS5?**
 It can do whatever you can, including delete files, and there is no password. By default only the
@@ -5307,8 +5319,10 @@ The PS5Upload helper serves it on port 9180. It has eight sections, on the left:
 - **Convert**: make a game image or a plain folder on the PS5 itself (see "Can I convert a game
   on the PS5 itself, without a computer?").
 - **Cheats** for the running game, including **Find cheats** to download them to the console.
-- **System**, with three views. **Fan**: temperatures, fan speed and the fan target.
+- **System**, with four views. **Fan**: temperatures, fan speed and the fan target.
   **Processes**: what runs now; stop a game or a payload (system processes cannot be stopped).
+  **Payloads**: the payloads on this PS5 and its drives in one list, to start one (see "Where does
+  Minion look for payloads?").
   **Clean Up**: get space back from updates of removed games, leftover packages, temp files and
   leftovers of removed games (the same as the desktop's Clean Up screen).
 - **Settings**: theme, language, full screen, the tips, the USB Ethernet adapter, Thanks &
@@ -5325,6 +5339,19 @@ the app on your PC or from your payload loader; the page notices and opens by it
 **Try again**). It is the browser's saved copy of the page saying the helper didn't answer;
 nothing is wrong with your files. If you see the browser's own error page instead, the browser
 had no saved copy: load the helper the same way and pick the tile again.
+
+**Q: Where does Minion look for payloads?**
+**System → Payloads** lists the `.elf` and `.bin` files in these places:
+
+- Payload Manager's storage: `/data/pldmgr/payloads`, with its `local` folder and the folders in it;
+- `/data/ps5_autoloader` and `/data/etaHEN/payloads`;
+- each USB, M.2 or extended drive: the files at its top, and its `ps5_autoloader` folder.
+
+It doesn't search other folders. For a payload somewhere else, use **Files → ⋯ → Load payload**.
+Each row shows the drive, folder, size and date, so you can tell two copies of the same file apart.
+Picking one asks first, then sends it to the payload loader, the same as in Files: a PS5Upload helper,
+a file that isn't an ELF or is over 64 MiB, and anything while a package installs are refused.
+Opening this list starts nothing. After plugging in a drive, press **Refresh**.
 
 **Q: How do I use it with the controller?**
 ✕ selects what is highlighted, ○ goes back one step (out of a dialog, up a folder, back to

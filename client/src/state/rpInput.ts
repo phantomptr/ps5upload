@@ -32,7 +32,16 @@ export const rpInput = {
   },
   /** The phone's latest motion reading, while motion controls are on. */
   motion: null as MotionReading | null,
+  /** That reading has turning in it. Without, a controller's own gyro comes first. */
+  motionTurns: true,
 };
+
+/** Whose motion the game gets: the phone's, except that a phone without a gyroscope leaves it to a
+ *  controller that has one (#1435). */
+export function chosenMotion(pad: MotionReading | null): MotionReading | null {
+  const phone = rpInput.motion;
+  return phone && (rpInput.motionTurns || !pad) ? phone : pad;
+}
 
 /** A key the stream should not take as a controller key: one pressed with Ctrl, Cmd or Alt held
  *  (a shortcut of this computer, as the Play Together guest page rules too). The modifier key

@@ -50,7 +50,11 @@ interface Rgba {
 }
 
 /** Decodes a .jxr in a worker of its own, ended with it: its memory (over 100 MB) goes too. */
-export function decodeJxr(bytes: ArrayBuffer, signal?: AbortSignal): Promise<Rgba> {
+export function decodeJxr(
+  bytes: ArrayBuffer,
+  signal?: AbortSignal,
+  deadline = DECODE_DEADLINE_MS,
+): Promise<Rgba> {
   return new Promise((resolve, reject) => {
     if (typeof Worker === "undefined" || typeof WebAssembly !== "object") {
       return reject(coded("screenshot_unsupported"));
@@ -63,7 +67,7 @@ export function decodeJxr(bytes: ArrayBuffer, signal?: AbortSignal): Promise<Rgb
       settle();
     };
     const aborted = () => end(() => reject(new DOMException("closed", "AbortError")));
-    const timer = setTimeout(() => end(() => reject(coded("screenshot_decoder_timeout"))), DECODE_DEADLINE_MS);
+    const timer = setTimeout(() => end(() => reject(coded("screenshot_decoder_timeout"))), deadline);
     signal?.addEventListener("abort", aborted);
     worker.onmessage = (e: MessageEvent<Rgba & { error?: string }>) => {
       if (e.data.error) console.warn("[screenshots] decode failed:", e.data.error);
@@ -78,7 +82,7 @@ export function decodeJxr(bytes: ArrayBuffer, signal?: AbortSignal): Promise<Rgb
   });
 }
 
-async function toJpeg({ width, height, rgba }: Rgba): Promise<Blob> {
+export async function toJpeg({ width, height, rgba }: Rgba): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;

@@ -26,7 +26,8 @@ function appKeys() {
   const source = fs.readFileSync(process.env.UPDATE_KEYS_SOURCE || APP, "utf8");
   const list = /const PUBLIC_KEYS: &\[&str\] = &\[([^\]]*)\]/.exec(source);
   if (!list) throw new Error("no PUBLIC_KEYS list in the app's update_sources.rs");
-  return [...list[1].replace(/\/\/.*/g, "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  // Strings before comments: a key (base64) can have // in it.
+  return [...list[1].matchAll(/"([^"]+)"|\/\/.*/g)].flatMap((m) => m[1] ?? []);
 }
 
 const publicOf = (key) => createPublicKey(key).export({ type: "spki", format: "der" }).subarray(DER_PREFIX.length).toString("base64");

@@ -731,8 +731,9 @@ export function StreamPanel({
   // The phone's motion sensors as the controller's, while it plays and motion controls are on.
   useEffect(() => {
     if (!running || !prefs.motion || !motionAvailable()) return;
-    const stop = startMotion((m) => {
+    const stop = startMotion((m, turns) => {
       rpInput.motion = m;
+      rpInput.motionTurns = turns;
     });
     return () => {
       stop();

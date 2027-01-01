@@ -25630,7 +25630,7 @@
     },
     "/api/at-work": {
       "get": {
-        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `backup` (saves being backed up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the\ncomputer down (#1368).",
+        "description": "GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever\nstarted it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are\npaused), `payload` (one that is being sent, or that waits while\nthe console installs and for five minutes after), `backup` (saves being backed\nup), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the computer\ndown (#1368).",
         "responses": {
           "200": {
             "content": {
@@ -26794,7 +26794,7 @@
         }
       },
       "get": {
-        "description": "GET /api/cache/artwork — how much disk the artwork cache is using.\n\nExposed because cached artwork outlives the game it came from: the\nfiles stay after a title is uninstalled. Small, and on the user's own\nmachine, but it is data that persists past its subject, so it should be\nvisible and removable rather than silently accumulating.",
+        "description": "GET /api/cache/artwork — how much disk the cached covers and capture previews take.\n\nExposed because cached artwork outlives the game it came from: the\nfiles stay after a title is uninstalled. Small, and on the user's own\nmachine, but it is data that persists past its subject, so it should be\nvisible and removable rather than silently accumulating.",
         "responses": {
           "200": {
             "content": {
@@ -26815,7 +26815,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "How much disk the artwork cache is using",
+        "summary": "How much disk the cached covers and capture previews take",
         "tags": [
           "engine"
         ],
@@ -32743,7 +32743,7 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "GET /api/jobs?since_seq=&limit= — transfers (`kind: \"transfer\"`) and installs (`kind: \"install\"`,\nwhose `job` is the status `/api/pkg/install/status` gives), newest first; with `since_seq`, oldest\nchange first so a poller's cursor never skips a job. `GET /api/jobs/{id}` and its `cancel` take\neither id. The job map keeps the last 256 finished jobs.",
+        "description": "GET /api/jobs?since_seq=&limit= — transfers (`kind: \"transfer\"`), installs (`kind: \"install\"`,\nwhose `job` is the status `/api/pkg/install/status` gives) and payloads that wait for an install\n(`kind: \"payload\"`), newest first; with `since_seq`, oldest\nchange first so a poller's cursor never skips a job. `GET /api/jobs/{id}` and its `cancel` take\neither id. The job map keeps the last 256 finished jobs.",
         "parameters": [
           {
             "description": "Only jobs that changed after this event number: a row's `seq`, the\n`x-ps5upload-last-seq` header of an earlier answer, or an `id:` from `/api/events`.",
@@ -32858,7 +32858,7 @@
     },
     "/api/jobs/{id}": {
       "get": {
-        "description": "GET /api/jobs/{id}: a transfer job, or an install by its own id (`<epoch>-<seq>`, the same\nstatus as `/api/pkg/install/status`).",
+        "description": "GET /api/jobs/{id}: a transfer job, an install by its own id (`<epoch>-<seq>`, the same\nstatus as `/api/pkg/install/status`), or a payload that waits for an install.",
         "parameters": [
           {
             "in": "path",
@@ -32895,7 +32895,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "A transfer job, or an install by its own id (`<epoch>-<seq>`, the same status as `/api/pkg/install/status`)",
+        "summary": "A transfer job, an install by its own id (`<epoch>-<seq>`, the same status as `/api/pkg/install/status`), or a payload that waits for an install",
         "tags": [
           "jobs"
         ],
@@ -32907,7 +32907,7 @@
     },
     "/api/jobs/{id}/cancel": {
       "post": {
-        "description": "POST /api/jobs/{id}/cancel — truly stop a running transfer. Flips the job's\nregistered cancel flag; the core aborts at its next shard boundary with\n`transfer_cancelled` and the partial tx is left interrupted/resumable (same\nas a dropped connection). Idempotent — cancelling an unknown/finished job is\na no-op 200 (`cancelled:false`); the client may race the job ending. An install's id stops\nthat install, as `/api/pkg/install/stop` does.",
+        "description": "POST /api/jobs/{id}/cancel — truly stop a running transfer. Flips the job's\nregistered cancel flag; the core aborts at its next shard boundary with\n`transfer_cancelled` and the partial tx is left interrupted/resumable (same\nas a dropped connection). Idempotent — cancelling an unknown/finished job is\na no-op 200 (`cancelled:false`); the client may race the job ending. An install's id stops\nthat install, as `/api/pkg/install/stop` does. A payload that waits for an install is not sent\nany more; once its send began, `cancelled` is false.",
         "parameters": [
           {
             "in": "path",
@@ -38945,6 +38945,43 @@
             }
           },
           {
+            "description": "Wait until no install of this engine runs or is queued on the console, then send once. Answers 202 with\na `job_id` right away (`/api/jobs/{id}`), instead of 409 `pkg_install_busy`. Not for\nPS5Upload's own helper. An engine restart drops what still waits.",
+            "in": "query",
+            "name": "wait_for_install",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "With `wait_for_install`: give up after this many seconds (default 3600, at most 43200).",
+            "in": "query",
+            "name": "wait_s",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "With `wait_for_install`: send only when this title (`PPSA01234`) is the running game then.",
+            "in": "query",
+            "name": "only_if_running",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "description": "`1`: go ahead even though friends are playing through Play Together. Without it (or `confirm_friends`), the route answers 409 `friends_playing` while anyone is in.",
             "in": "header",
             "name": "X-Confirm-Friends",
@@ -38956,6 +38993,89 @@
         ],
         "requestBody": {
           "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "app_version": {
+                    "description": "Helper sends only: the caller's app version.",
+                    "type": "string"
+                  },
+                  "bundled": {
+                    "description": "Send the helper this engine carries.",
+                    "type": "boolean"
+                  },
+                  "confirm_friends": {
+                    "description": "Replace the helper even though friends are playing through Play Together.",
+                    "type": "boolean"
+                  },
+                  "console_path": {
+                    "description": "A .elf or .bin file on the PS5.",
+                    "type": "string"
+                  },
+                  "force": {
+                    "description": "Helper sends only: go ahead where a person may say so.",
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "description": "The console's address.",
+                    "type": "string",
+                    "x-aliases": [
+                      "console",
+                      "addr"
+                    ]
+                  },
+                  "mode": {
+                    "description": "`auto` for a send nobody pressed a button for.",
+                    "enum": [
+                      "auto",
+                      "explicit"
+                    ],
+                    "type": "string"
+                  },
+                  "only_if_running": {
+                    "description": "With `wait_for_install`: send only when this title (`PPSA01234`) is the running game then.",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "A file on the engine's computer.",
+                    "type": "string"
+                  },
+                  "payload_id": {
+                    "description": "A payload of the library, by its local copy.",
+                    "type": "string"
+                  },
+                  "port": {
+                    "default": 9021,
+                    "maximum": 65535,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "release": {
+                    "description": "With `payload_id`: only this version of the local copy.",
+                    "type": "string"
+                  },
+                  "replace": {
+                    "description": "Helper sends only: with `mode` `auto`, replace a helper that answers.",
+                    "type": "boolean"
+                  },
+                  "wait_for_install": {
+                    "description": "Wait until no install of this engine runs on the console, then send once: 202 with a `job_id`. May stand in the query instead, as `wait_s` and `only_if_running` may; 400 when the two differ.",
+                    "type": "boolean"
+                  },
+                  "wait_s": {
+                    "default": 3600,
+                    "description": "With `wait_for_install`: give up after this many seconds.",
+                    "maximum": 43200,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "host"
+                ],
+                "type": "object"
+              }
+            },
             "application/octet-stream": {
               "schema": {
                 "contentEncoding": "binary",
@@ -38963,6 +39083,7 @@
               }
             }
           },
+          "description": "The payload's bytes, with `host` in the query, or JSON that names one of `path`, `payload_id`, `console_path` or `bundled`.",
           "required": true
         },
         "responses": {
@@ -38978,6 +39099,25 @@
                     },
                     "status": {},
                     "via_payload_manager": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job": {},
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "sent": {
+                      "type": "boolean"
+                    }
                   },
                   "type": "object"
                 }
@@ -39021,6 +39161,26 @@
                     },
                     {
                       "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {}
+                      },
+                      "type": "object"
                     }
                   ]
                 }
@@ -39113,7 +39273,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "Send payload bytes (the request body) to a console",
+        "summary": "Send a payload to a console",
         "tags": [
           "payloads"
         ],
@@ -39129,6 +39289,11 @@
             "required": false
           },
           "friends_guard": true,
+          "long_running": {
+            "cancel": "/api/jobs/{id}/cancel",
+            "id_field": "job_id",
+            "status": "/api/jobs/{id}"
+          },
           "response_schema": "literal"
         }
       }
@@ -46347,6 +46512,102 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/ps5/captures/thumb": {
+      "get": {
+        "description": "`GET /api/ps5/captures/thumb?addr=&path=&size=&mtime=`: the console's own small preview picture\nof a screenshot or clip (JPEG XR or JPEG), from this computer when it was read before. `path`,\n`size` and `mtime` are the capture's, as its list gives them. 204 when the console has none, 503\nwhile the console is busy or does not answer: ask again later. Only reads, and only captures.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "The screenshot or clip, as the list names it.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Its size in bytes, from the list.",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Its time (Unix seconds), from the list. Without one the picture is shown but not kept.",
+            "in": "query",
+            "name": "mtime",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "204": {
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "The console's own small preview picture of a screenshot or clip (JPEG XR or JPEG), from this computer when it was read before",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "none"
         }
       }
     },

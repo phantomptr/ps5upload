@@ -1,24 +1,19 @@
+import { captureThumbPath } from "../../lib/captureThumb";
 import { humanizeCaught } from "../../lib/humanizeError";
 /**
  * Deleting captures from the Captures screen.
  *
- * A screenshot can live in two trees: the full-size file under
- * /user/av_contents/photo and a thumbnail under
- * /user/av_contents/thumbnails/photo (`<name>.jxr` → `<name>.jxr.jxr`). The
- * payload lists the full-size one and falls back to the thumbnail when the
- * original is gone, so deleting only the listed file would leave the shot in
- * the list as its thumbnail. Both go; a missing thumbnail is not a failure.
+ * Besides the file itself the console keeps a small preview of it under
+ * /user/av_contents/thumbnails (lib/captureThumb.ts). The payload lists a
+ * screenshot's preview when the original is gone, so deleting only the listed
+ * file would leave the shot in the list. Both go, for clips as well; a missing
+ * preview is not a failure.
  */
 
-const PHOTO_ROOT = "/user/av_contents/photo/";
-const THUMB_ROOT = "/user/av_contents/thumbnails/photo/";
-
-/** The listed path first, then the thumbnail that would replace it, if any. */
+/** The listed path first, then its preview, if it has one. */
 export function captureDeletePaths(path: string): string[] {
-  if (path.startsWith(PHOTO_ROOT) && path.toLowerCase().endsWith(".jxr")) {
-    return [path, `${THUMB_ROOT}${path.slice(PHOTO_ROOT.length)}.jxr`];
-  }
-  return [path];
+  const thumb = path.startsWith("/user/av_contents/") ? captureThumbPath(path) : null;
+  return thumb ? [path, thumb] : [path];
 }
 
 export interface CaptureDeleteResult {

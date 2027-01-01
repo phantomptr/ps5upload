@@ -8,6 +8,38 @@ What's new in ps5upload, written for humans.
 
 ### Play
 
+- **PlayStation Portal: gyro aiming works with Motion controls (experimental) on.** The Portal has no motion sensors of its own, and the app took that for "held still" instead of using the controller's gyro (#1435).
+- **Picture tools and screenshots on a PlayStation Portal (#1435),** and on any Android device whose own decoder shows the stream. Sharpen, brightness, contrast, colour, Smooth dark backgrounds, Crop to 21:9, Sharp pixels and Compare now work there, and the screenshot button is back. With every tool off, the picture takes the same short way to the screen as before. If the device can't keep up, or a tool fails, the tools turn themselves off and the stream goes on. Upscaling and recording clips don't work there yet. We have never seen this on a real Portal: it was only tried on an Android emulator. Thanks to the tester who showed the way.
+
+### Games
+
+- **Dump this game says why a dump stays encrypted.** On firmware 14.xx a dump sent straight to the computer is not decrypted, only one on a drive of the PS5; the form blamed the firmware.
+- **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)". So do the installs you queue from a game's page.
+
+### Minion on the PS5
+
+- **Start a payload without walking through folders.** **System › Payloads** lists the .elf and .bin files in the usual payload folders and at the top of each USB or extended drive, with their place, size and date. Pick one and confirm, as with Load payload in Files. Not tried on a real PS5.
+- **System: the controller keeps its place when you switch between Fan, Processes, Payloads and Clean Up.** The highlight was lost after each switch.
+
+### Screenshots & clips
+
+- **Small preview pictures in the lists on phones and in the browser.** Until now only the computer app had them. They load for the rows you look at, stay on your phone (or on the computer running PS5Upload) so they come up at once the next time, and wait while an upload, an install or Remote Play runs on that PS5. Not tried on a real PS5 or a real phone.
+- **Clips recorded as MP4 show their preview picture,** in the computer app as well. The app looked for it under the wrong name.
+- **Deleting a clip or a JPEG screenshot also deletes its small preview on the PS5.** It stayed behind.
+
+### Payloads
+
+- **A helper that can't be updated: the message says what works (#1457).** When the PS5's payload loader takes nothing from other devices, stop the helper under **Connection** and send it again; it then goes through Payload Manager.
+- **The payload loader keeps its card under On your PS5.** It disappeared, with its Manage button, as soon as Payload Manager had an elfldr file saved.
+
+### For scripts and AI agents
+
+- **A payload can wait for an install to finish (#1464).** With `wait_for_install`, the API and the `payloads_send` tool return a job that sends the payload once when the installs on that PS5, queued ones included, are over, whether they worked or not. If it isn't known whether the PS5 is done with an install, nothing is sent. You can cancel it, limit the wait, and tie it to the running game. Without the option nothing changes. Not tried on a real PS5.
+
+## 14.0.25
+
+### Play
+
 - **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
 
 ### Transfers

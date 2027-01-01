@@ -11,11 +11,14 @@ import {
 } from "../../api/ps5";
 import { consoleAddr } from "../../lib/addr";
 import { captureIsItsOwnThumb, captureThumbPath } from "../../lib/captureThumb";
+import { viewsThroughEngine } from "../../lib/captureView";
+import { loadEngineThumb } from "../../lib/engineThumb";
 import { isJxrScreenshot, joinDir, pngNameForJxr } from "../../lib/screenshotConvert";
 import { basename } from "../../lib/uploadDest";
 
 // Inline thumbnails for Captures' screenshots and video clips: the console's own small
 // thumbnail (lib/captureThumb), downloaded once and decoded to a PNG when it is JPEG XR.
+// Phones and browsers get the same picture from the engine, which keeps it (lib/engineThumb).
 
 /** Shared, per-mount thumbnail cache + scratch dir, threaded into each row's
  *  <ScreenshotThumb> so a decoded thumbnail survives re-renders and re-scrolls
@@ -107,23 +110,85 @@ async function buildThumb(
   }
 }
 
-/** Inline lazy thumbnail: a generic glyph until the row scrolls near view, then
- *  the decoded shot. Desktop-only (`enabled`, gated on the JPEG XR codec); on
- *  mobile or decode failure it stays the glyph. */
-export function CaptureThumb({
-  item,
-  host,
-  enabled,
-  cache,
-  icon: Icon = ImageIcon,
-}: {
-  item: { path: string };
+interface ThumbProps {
+  item: { path: string; size: number; mtime: number };
   host: string;
-  enabled: boolean;
   cache: ThumbCache;
   /** Shown until the thumbnail is there (and when there is none). */
   icon?: LucideIcon;
-}) {
+}
+
+/** Inline lazy thumbnail: a generic glyph until the row is in view, then the picture. Without
+ *  one (none on the console, or damaged) it stays the glyph. */
+export function CaptureThumb(props: ThumbProps) {
+  return viewsThroughEngine() ? <EngineThumb {...props} /> : <DesktopThumb {...props} />;
+}
+
+const BOX =
+  "grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-[var(--radius-field)] bg-[var(--color-surface-3)]";
+
+/** When a row in view asks again while the PS5 is busy or does not answer. */
+const ASK_AGAIN_MS = 30_000;
+
+/** On phones and in a browser. Scrolled away, or with the screen closed, it asks for nothing. */
+function EngineThumb({ item, host, icon: Icon = ImageIcon }: ThumbProps) {
+  const [url, setUrl] = useState<string | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const { path, size, mtime } = item;
+  const ps5 = host.trim();
+
+  useEffect(() => {
+    if (!boxRef.current || !ps5) return;
+    let loading: AbortController | null = null;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    let made: string | null = null;
+    const stop = () => {
+      clearTimeout(again);
+      loading?.abort();
+      loading = null;
+    };
+    const load = async () => {
+      stop();
+      const mine = new AbortController();
+      loading = mine;
+      const got = await loadEngineThumb(ps5, { path, size, mtime }, mine.signal).catch(() => null);
+      if (loading !== mine || !got) return;
+      loading = null;
+      if (got === "later") {
+        again = setTimeout(() => void load(), ASK_AGAIN_MS);
+        return;
+      }
+      obs.disconnect();
+      if (got === "none") return;
+      made = URL.createObjectURL(got);
+      setUrl(made);
+    };
+    const obs = new IntersectionObserver(
+      (entries) => (entries[entries.length - 1].isIntersecting ? void load() : stop()),
+      { rootMargin: "100px" },
+    );
+    obs.observe(boxRef.current);
+    return () => {
+      obs.disconnect();
+      stop();
+      if (made) URL.revokeObjectURL(made);
+      setUrl(null);
+    };
+  }, [ps5, path, size, mtime]);
+
+  return (
+    <div ref={boxRef} className={BOX} data-testid="capture-thumb">
+      {url ? (
+        <img src={url} alt="" className="h-full w-full object-cover" onError={() => setUrl(null)} />
+      ) : (
+        <Icon size={14} className="text-[var(--color-muted)]" />
+      )}
+    </div>
+  );
+}
+
+/** In the desktop app, which downloads and converts it. */
+function DesktopThumb({ item, host, cache, icon: Icon = ImageIcon }: ThumbProps) {
   const [url, setUrl] = useState<string | null>(
     () => cache.urls.get(item.path) ?? null,
   );
@@ -147,7 +212,7 @@ export function CaptureThumb({
   }, [url, near]);
 
   useEffect(() => {
-    if (!near || url || !enabled || !host?.trim()) return;
+    if (!near || url || !host?.trim()) return;
     let cancelled = false;
     buildThumb(item, host, cache)
       .then((u) => {
@@ -157,7 +222,7 @@ export function CaptureThumb({
     return () => {
       cancelled = true;
     };
-  }, [near, url, enabled, host, item, cache]);
+  }, [near, url, host, item, cache]);
 
   // The file behind a URL can be gone: the scratch dir is deleted when this
   // console's screens are hidden (keep-alive), and this row keeps its state.
@@ -173,7 +238,7 @@ export function CaptureThumb({
   return (
     <div
       ref={boxRef}
-      className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-[var(--radius-field)] bg-[var(--color-surface-3)]"
+      className={BOX}
     >
       {url ? (
         <img

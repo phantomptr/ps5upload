@@ -784,6 +784,17 @@ impl ArchiveLinks {
             .any(|l| l.busy(book.drivers.contains(&l.id)))
     }
 
+    /// The consoles a list unpacks to and installs on now, also in the moments between two of its
+    /// packages. Not while it still downloads: that can take hours and touches no console.
+    pub(crate) fn installing_on(&self) -> Vec<String> {
+        let book = self.book();
+        let going = book.lists.iter().filter(|l| {
+            let loading = |k: &Link| matches!(k.status, Status::Waiting | Status::Running);
+            l.install && !l.links.iter().any(loading) && l.busy(book.drivers.contains(&l.id))
+        });
+        going.map(|l| l.console.clone()).collect()
+    }
+
     /// The downloaded files a list still needs.
     pub(crate) fn wanted_files(&self) -> Vec<String> {
         let book = self.book();
