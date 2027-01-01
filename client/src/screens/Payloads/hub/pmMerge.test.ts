@@ -179,6 +179,19 @@ describe("cards once the saved list is known", () => {
     expect(originOf(kstuff, "not-in-list", null)).toBe("console");
   });
 
+  it("never takes the running loader for a saved one: each is elfldr.elf, whoever started it", () => {
+    const cards = cardsFor([proc(81, "elfldr.elf"), proc(90, "pldmgr.elf")], false);
+    for (const files of [["ps5upload-elfldr.elf"], ["elfldr.elf"], ["elfldr-ps5.elf", "ps5upload-elfldr.elf"]]) {
+      const d = matchDetail(files.map(saved), cards, ENTRIES);
+      expect(d.matched.size, files.join()).toBe(0);
+      // Its card stays, and with it the button that switches the loader.
+      const g = groupCards(cards, d.matched, d.ambiguous);
+      expect(g.top.map((c) => c.id), files.join()).toContain("proc:elfldr");
+      const card = cards.find((c) => c.id === "proc:elfldr")!;
+      expect(originOf(card, "maybe", null)).toBe("loader");
+    }
+  });
+
   it("keeps a card two saved files could be at the top, naming both, not under Also running", () => {
     const cards = cardsFor([proc(102, "kstuff.elf"), proc(150, "elfldr.elf"), proc(90, "pldmgr.elf")], false);
     const two = [saved("kstuff-1.13.elf"), saved("kstuff-lite-fpkg.elf"), saved("AnyPad.elf")];
