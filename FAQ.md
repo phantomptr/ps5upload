@@ -4369,6 +4369,13 @@ open, because the agent talks to its engine. Setup for each client is in
 [MCP.md](https://github.com/phantomptr/ps5upload/blob/main/MCP.md), and the API's rules are in
 [API.md](https://github.com/phantomptr/ps5upload/blob/main/API.md).
 
+**Q: Can a script or agent send a payload when an install has finished?**
+Yes. While an install runs, a send is refused and nothing goes out. Add `wait_for_install` and the
+engine sends the payload once, when its installs on that PS5 are over. You can cancel it until then,
+limit the wait, and ask for it to go only while a certain game runs. It waits in memory: if you close
+or update PS5Upload, it is not sent. The PS5Upload helper itself can't wait this way.
+[API.md](https://github.com/phantomptr/ps5upload/blob/main/API.md) has the details.
+
 **Q: Is it safe to connect an AI agent to my PS5?**
 It can do whatever you can, including delete files, and there is no password. By default only the
 engine's own computer can reach it. Turn off "Agents can change things" under MCP & API (or set

@@ -417,6 +417,8 @@ pub struct PkgInstallState {
     pub abandoned: crate::install::reach::AbandonedCalls,
     /// Each session's last range responses and how they ended (#1060), for the install log.
     pub serve_log: crate::install::serve_log::ServeLogs,
+    /// Payloads that wait for a console's installs (payload_wait.rs).
+    pub payload_waits: crate::payload_wait::PayloadWaits,
 }
 
 pub type PkgInstallStateHandle = Arc<PkgInstallState>;
@@ -440,6 +442,7 @@ impl PkgInstallState {
             jobs: crate::install::JobStore::new(),
             abandoned: Default::default(),
             serve_log: Default::default(),
+            payload_waits: Default::default(),
         }
     }
 }

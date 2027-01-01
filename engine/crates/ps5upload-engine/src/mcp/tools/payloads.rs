@@ -11,7 +11,7 @@
 
 use serde_json::json;
 
-use super::route::{flag, route, text, whole};
+use super::route::{flag, route, run, text, whole, Route};
 use super::{console_required, object, Kind, ToolDef};
 
 pub(super) fn tools() -> Vec<ToolDef> {
@@ -174,7 +174,15 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           (`payload_id`: a catalogue id, or a payload source's id from \
                           payloads_sources). Nothing is downloaded: without a local copy it fails \
                           with `not_on_this_computer`. A payload is a program with full access to \
-                          the console: only one the user asked for.",
+                          the console: only one the user asked for. While an install runs on that \
+                          console it fails with `pkg_install_busy` and nothing is sent. With \
+                          `wait_for_install` it answers with a job at once instead, and the job \
+                          sends the payload one time when this engine's installs on that console \
+                          are over: jobs_wait follows it, jobs_cancel stops it until the send \
+                          begins. Its `state` is waiting, sending, sent, failed, cancelled, expired, \
+                          or unknown (the send broke midway: look at the PS5 before sending it \
+                          again). Only `sent` means sent. Waiting jobs end when the engine \
+                          restarts. PS5Upload's own helper can't wait.",
             kind: Kind::Destructive { idempotent: false },
             schema: object(
                 json!({
@@ -183,16 +191,39 @@ pub(super) fn tools() -> Vec<ToolDef> {
                     "payload_id": text("A payload of the library, from payloads_catalog."),
                     "release": text("With `payload_id`: only this version of the local copy."),
                     "port": whole("The loader's port. Default 9021."),
+                    "wait_for_install": flag(
+                        "Wait until no install runs on that console, then send once.",
+                    ),
+                    "wait_s": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": crate::payload_wait::MAX_WAIT_S,
+                        "description": "With `wait_for_install`: give up after this many seconds. \
+                                        Default 3600.",
+                    },
+                    "only_if_running": text(
+                        "With `wait_for_install`: a title id, like PPSA01234. When the time to \
+                         send comes and that is not the running game, the job ends as cancelled.",
+                    ),
                     "confirm_friends": super::confirm_friends(),
                 }),
                 &["console"],
             ),
-            run: route!(
-                method: "POST",
-                path: "/api/payload/send",
-                console: "host",
-                done: "Sent the payload.",
-            ),
+            run: |ctx, args| {
+                const NOW: Route = Route {
+                    method: "POST",
+                    path: "/api/payload/send",
+                    console: "host",
+                    done: "Sent the payload.",
+                    ..Route::DEFAULT
+                };
+                const LATER: Route = Route {
+                    done: "Nothing is sent yet: it goes when the console has no install running.",
+                    ..NOW
+                };
+                let waits = args.flag("wait_for_install") == Some(true);
+                Box::pin(run(ctx, args, if waits { &LATER } else { &NOW }))
+            },
         },
         ToolDef {
             name: "payloads_list",

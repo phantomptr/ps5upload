@@ -3696,6 +3696,17 @@ async fn the_payload_and_console_tools_reach_their_routes() {
     .await;
     assert_eq!(asked["path"], "/api/payload/send");
     assert_eq!(asked["body"], json!({"host": "c", "payload_id": "kstuff"}));
+    let result = server
+        .tool(
+            "payloads_send",
+            json!({"console": "c", "payload_id": "kstuff", "wait_for_install": true}),
+        )
+        .await;
+    assert!(text_of(&result).starts_with("Nothing is sent yet"));
+    assert_eq!(
+        result["structuredContent"]["body"],
+        json!({"host": "c", "payload_id": "kstuff", "wait_for_install": true})
+    );
     let asked = route_of(
         &server,
         "files_hash",

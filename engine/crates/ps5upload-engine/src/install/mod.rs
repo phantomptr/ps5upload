@@ -48,6 +48,8 @@ pub struct JobStore {
     stop_signal: tokio::sync::Notify,
     /// Jobs that ask again after a refusal "for now" ([`run_reserved_asking_again`]).
     asks_again: Mutex<std::collections::HashSet<String>>,
+    /// Wakes what waits for a console to have no install (see `free`).
+    slot_freed: tokio::sync::Notify,
 }
 
 /// Finished statuses kept for `/api/pkg/install/status` (the client reads a job's result
@@ -73,6 +75,7 @@ impl JobStore {
             cancelled: Mutex::new(std::collections::HashSet::new()),
             stop_signal: tokio::sync::Notify::new(),
             asks_again: Mutex::new(std::collections::HashSet::new()),
+            slot_freed: tokio::sync::Notify::new(),
         }
     }
 
@@ -132,6 +135,7 @@ impl JobStore {
             // only clear if this job still owns the slot
             if active.get(&cid).map(|j| j.as_str()) == Some(job) {
                 active.remove(&cid);
+                self.slot_freed.notify_waiters();
                 // Once per job: a second finish finds the slot already released.
                 crate::activity::install_ended(&st);
                 open_notice::install_ended(&st);
@@ -184,6 +188,20 @@ impl JobStore {
     /// Whether `ps5_addr` has an install running.
     pub fn active_for(&self, ps5_addr: &str) -> bool {
         lock(&self.active).contains_key(&slot_key(ps5_addr))
+    }
+
+    /// Resolves once `ps5_addr` has no install running. Another may begin right after.
+    pub async fn free(&self, ps5_addr: &str) {
+        loop {
+            let woken = self.slot_freed.notified();
+            tokio::pin!(woken);
+            // Armed before the slot is read: one freed in between still wakes this.
+            woken.as_mut().enable();
+            if !self.active_for(ps5_addr) {
+                return;
+            }
+            woken.await;
+        }
     }
 
     /// Whether an install running on `ps5_addr` may read its package from the console's own

@@ -4,8 +4,9 @@ import { savingHere, type SavingHere } from "./savingHere";
 import { engineRequest } from "./engineUnreachable";
 
 /**
- * The engine's own list of running jobs (`GET /api/jobs`). Only its transfers are used here: an
- * install (`kind: "install"`) has its own place in the app and its id is not a transfer's.
+ * The engine's own list of running jobs (`GET /api/jobs`): its transfers, and payloads that wait for
+ * an install (`kind: "payload"`). An install (`kind: "install"`) has its own place in the app and its
+ * id is not a transfer's.
  *
  * In the self-hosted web UI the engine outlives the browser tab: a transfer keeps running
  * after the tab closes (R15, #372). A reopened tab has no memory of it, so this list is how
@@ -23,11 +24,13 @@ export interface RunningEngineJob {
   /** A download whose files this computer is still making permanent. */
   saving?: SavingHere;
   startedAtMs: number;
+  /** The file's name, when this is a payload that waits to be sent and not a transfer. */
+  payload?: string;
 }
 
 interface RawJob {
   job_id?: unknown;
-  /** `install`, or absent/`transfer`. */
+  /** `install`, `payload`, or absent/`transfer`. */
   kind?: unknown;
   status?: unknown;
   job?: Record<string, unknown> | null;
@@ -52,6 +55,7 @@ export function parseRunningJobs(raw: unknown): RunningEngineJob[] {
       filesFinalizingTotal: num(j.files_finalizing_total),
       startedAtMs: num(j.started_at_ms),
       saving: savingHere(j),
+      ...(r.kind === "payload" ? { payload: String(j.payload ?? "") } : {}),
     });
   }
   return out;

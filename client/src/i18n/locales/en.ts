@@ -888,6 +888,7 @@ fs_bulk_cancel_copy_explainer: "Cancelling: the PS5 is stopping the copy and rem
 fs_bulk_cancel_move_explainer: "Cancelling: the PS5 is stopping the move. If it was almost done, it finishes instead. Wait for its answer.",
 fs_progress_eta: "about {time} left",
 engine_job_running_title: "A transfer is still running on the engine",
+engine_job_payload_title: "{name} waits to be sent to the PS5",
 engine_job_files_done: "{done} of {total} files",
 engine_job_cancel_failed: "Couldn't stop it: {msg}. It is still running; try again.",
 fs_finishing_files_left: "{left} files left",

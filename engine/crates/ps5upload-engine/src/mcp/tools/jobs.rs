@@ -1,4 +1,4 @@
-//! The engine's jobs (uploads, downloads, conversions): `jobs_list`, `jobs_get`, `jobs_cancel`,
+//! The engine's jobs (uploads, downloads, conversions, payloads that wait for an install): `jobs_list`, `jobs_get`, `jobs_cancel`,
 //! `jobs_pause`, `jobs_resume`, `jobs_wait`.
 
 use std::time::Duration;
@@ -53,8 +53,9 @@ pub(super) fn tools() -> Vec<ToolDef> {
             name: "jobs_cancel",
             title: "Cancel a job",
             description: "Stops a running transfer at its next safe point. What was sent stays, \
-                          so the same transfer can resume later. `cancelled: false` means it was \
-                          not running.",
+                          so the same transfer can resume later. A payload that waits for an \
+                          install is not sent any more. `cancelled: false` means it was not \
+                          running, or a payload's send had begun.",
             kind: Kind::Write { idempotent: true },
             schema: object(json!({ "job_id": job_id_argument() }), &["job_id"]),
             run: |ctx, args| Box::pin(cancel(ctx, args)),
@@ -144,7 +145,7 @@ async fn cancel(ctx: ToolCtx, args: Args) -> ToolResult {
     let summary = if answer.get("cancelled").and_then(Value::as_bool) == Some(true) {
         format!("Asked job {id} to stop. jobs_wait shows when it has.")
     } else {
-        format!("Job {id} is not running, so there was nothing to stop.")
+        format!("Job {id} is not running or can't be stopped any more.")
     };
     Ok(ToolOutput::ok(summary, answer))
 }
@@ -199,6 +200,26 @@ async fn wait(ctx: ToolCtx, args: Args) -> ToolResult {
 
 /// One line about a job.
 fn describe(id: &str, job: &Value) -> String {
+    let text = |name: &str| job.get(name).and_then(Value::as_str);
+    // A payload's job says more than running, done or failed.
+    match (text("state"), text("payload")) {
+        (Some("waiting"), Some(payload)) => {
+            return format!("Job {id} waits to send {payload}. Nothing is sent yet.")
+        }
+        (Some("sent"), Some(payload)) => return format!("Job {id} sent {payload}."),
+        (Some(state), Some(payload)) if status_of(job) == "failed" => {
+            let did = if state == "unknown" {
+                "may have sent"
+            } else {
+                "did not send"
+            };
+            return format!(
+                "Job {id} {did} {payload} ({state}): {}",
+                text("error").unwrap_or("no reason given")
+            );
+        }
+        _ => {}
+    }
     match status_of(job) {
         "failed" => format!(
             "Job {id} failed: {}",
@@ -240,6 +261,24 @@ mod tests {
         assert_eq!(
             describe("j", &json!({"status": "running"})),
             "Job j is running."
+        );
+        let payload = |state: &str, status: &str| {
+            let job = json!({"status": status, "state": state, "payload": "a.elf", "error": "why"});
+            describe("j", &job)
+        };
+        assert_eq!(
+            payload("waiting", "running"),
+            "Job j waits to send a.elf. Nothing is sent yet."
+        );
+        assert_eq!(payload("sending", "running"), "Job j is running.");
+        assert_eq!(payload("sent", "done"), "Job j sent a.elf.");
+        assert_eq!(
+            payload("expired", "failed"),
+            "Job j did not send a.elf (expired): why"
+        );
+        assert_eq!(
+            payload("unknown", "failed"),
+            "Job j may have sent a.elf (unknown): why"
         );
     }
 

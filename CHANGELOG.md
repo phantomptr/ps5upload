@@ -27,6 +27,10 @@ What's new in ps5upload, written for humans.
 
 - **The payload loader keeps its card under On your PS5.** It disappeared, with its Manage button, as soon as Payload Manager had an elfldr file saved.
 
+### For scripts and AI agents
+
+- **A payload can wait for an install to finish (#1464).** With `wait_for_install`, the API and the `payloads_send` tool return a job that sends the payload once when the install on that PS5 is over. You can cancel it, limit the wait, and tie it to the running game. Without the option nothing changes. Not tried on a real PS5.
+
 ## 14.0.25
 
 ### Play
