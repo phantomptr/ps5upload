@@ -19,6 +19,8 @@ struct Job {
     paths: Option<Vec<String>>,
     /// It only reads files there, for work on another console: other work there goes on beside it.
     reads_only: bool,
+    /// It installs there, or is about to ([`try_enter_installing`]).
+    installs: bool,
 }
 
 /// Jobs running per console and the consoles whose helper is being stopped or removed, under
@@ -118,6 +120,7 @@ fn add_job(c: &mut Consoles, k: &str, paths: Option<Vec<String>>, reads_only: bo
         id,
         paths,
         reads_only,
+        installs: false,
     });
     id
 }
@@ -158,6 +161,29 @@ pub(crate) fn try_enter_reading(addr: &str, paths: &[&str]) -> Option<BusyGuard>
         Some(paths.iter().map(|p| p.to_string()).collect()),
         true,
     )
+}
+
+/// [`try_enter`] for an install that the install slots don't show: one still being checked, or one
+/// the helper makes by itself. A payload that waits for the console's installs waits for it
+/// (payload_wait.rs).
+pub(crate) fn try_enter_installing(addr: &str) -> Option<BusyGuard> {
+    let guard = try_enter(addr)?;
+    if let Some(jobs) = consoles().busy.get_mut(&guard.0) {
+        jobs.iter_mut()
+            .filter(|j| j.id == guard.1)
+            .for_each(|j| j.installs = true);
+    }
+    Some(guard)
+}
+
+/// The consoles with such a job.
+pub(crate) fn installing() -> Vec<String> {
+    let c = consoles();
+    let installs = c
+        .busy
+        .iter()
+        .filter(|(_, jobs)| jobs.iter().any(|j| j.installs));
+    installs.map(|(k, _)| k.clone()).collect()
 }
 
 fn enter_with(addr: &str, paths: Option<Vec<String>>, reads_only: bool) -> Option<BusyGuard> {

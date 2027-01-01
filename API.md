@@ -217,29 +217,35 @@ curl -s -X POST http://127.0.0.1:19113/api/payload/send \
 | `state` | `status` | Means |
 |---|---|---|
 | `waiting` | `running` | Nothing is sent yet. `waiting_for` is `install`, `another_send` (an earlier waiting payload) or `loader` (in use, or the console just started). |
-| `sending` | `running` | The send began. It can't be cancelled any more. |
+| `sending` | `running` | The send began. It can't be cancelled any more. A loader that refuses the connection is tried again for a few seconds, and between two tries the job is `waiting` again. |
 | `sent` | `done` | The connection to the console's loader took all of it. Whether the loader read it and the program started is for you to check. |
-| `failed` | `failed` | Nothing was sent. `error_reason` says why: `loader_unreachable`, `loader_stuck`, `console_resting`, `tailnet_away`, `payload_is_helper`, … |
+| `failed` | `failed` | Nothing was sent. `error_reason` says why: `loader_unreachable`, `loader_stuck`, `console_resting`, `tailnet_away`, `payload_is_helper`, `install_lost`, … |
 | `cancelled` | `failed` | Nothing was sent: you cancelled it, or `game_not_running`. |
 | `expired` | `failed` | Nothing was sent within `wait_s`. |
 | `unknown` | `failed` | The connection broke during the send. The payload may run or not, and it is not sent again. Look at the PS5 first. |
 
 What it waits for:
 
-- an install this engine runs on that console;
+- an install this engine runs on that console, from the moment it is asked for;
 - a stopped or given up install whose call is still running on the PS5;
 - an install on the engine's queue for that console that runs or is going to, with everything in line
   before it. A paused, failed or stopped item doesn't count.
 
 A failed or stopped install releases the payload just as a finished one does: look at the install if the
-payload needs it. An install another device started is not seen. If a PS5 has two addresses, the engine
+payload needs it. But when the last install ended without the engine knowing whether the PS5 is done with
+it (the PS5 stopped answering or fetching, or the install could not be confirmed), it may still be going
+on there. The job then ends unsent, with `install_lost`. An install another device started is not seen. If a PS5 has two addresses, the engine
 knows them for one PS5 only where it can tell by the key it paired with, so use the same address for the
 install and the payload.
 
 Every check is made again right before the send. Payloads waiting for one console go one at a time. At
 most 8 wait in all, with files of 256 MiB together (128 MiB on a phone), else `409 too_many_waiting`.
 `expires_at_ms` holds by the clock too, so a payload doesn't go late after the computer slept. Restarting
-or updating the engine drops them. The
+or updating the engine drops them.
+
+A waiting payload keeps the computer awake, and holds off "shut down when everything is done", while its
+console installs or the queue is about to, and for five minutes after. One that waits for a PS5 that is
+off does not: it only goes if the computer is still on by then. The
 file is read when you ask, except a `console_path`, which is read right before the send. PS5Upload's
 own helper can't wait (`409 helper_never_waits`): a running helper is never replaced while nobody is
 looking.

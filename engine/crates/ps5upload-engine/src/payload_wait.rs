@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use ps5upload_core::payload_lifecycle::{self as pl, SendFailure};
+use ps5upload_core::payload_lifecycle::{self as pl, Dial, SendFailure};
 use serde_json::{json, Value};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -43,6 +43,10 @@ const LOOK: Duration = Duration::from_secs(1);
 const KEEP_ENDED: usize = 64;
 /// How soon a loader that was in use is looked at again (this engine's own record of it).
 const LOADER_AGAIN: Duration = Duration::from_secs(1);
+
+/// How long a job that waits for nothing it can see still counts as work ([`PayloadWaits::activity`]):
+/// longer than a loader that just started is left alone.
+const STILL_WORK: Duration = Duration::from_secs(5 * 60);
 
 const INSTALL: &str = "install";
 const ANOTHER_SEND: &str = "another_send";
@@ -167,6 +171,8 @@ struct Job {
     started_at_ms: u64,
     expires_at_ms: u64,
     deadline: Instant,
+    /// Until when it keeps the computer awake while it waits.
+    work_until: Instant,
     /// The bytes of its file in memory.
     kept: u64,
     ended_at_ms: Option<u64>,
@@ -284,20 +290,28 @@ fn plain(console: &str) -> String {
     ip.to_string()
 }
 
-/// The consoles that are not free, by this engine's own record: an install runs there, a stopped or
-/// given up one left Sony's call running, or one of the queue runs or is going to.
-fn installing(installs: &PkgInstallStateHandle) -> BTreeSet<String> {
+/// The consoles that are not free, by this engine's own record: an install runs there or is being
+/// checked, a stopped or given up one left Sony's call running, or one of the queue runs or is going
+/// to. `answering`: not one the queue only waits for because its console does not answer.
+fn installing(installs: &PkgInstallStateHandle, answering: bool) -> BTreeSet<String> {
     let waits = &installs.payload_waits;
     let queue = waits.queue.get().and_then(WeakQueue::upgrade);
     let mut all = installs.jobs.consoles();
     all.extend(installs.abandoned.consoles());
-    all.extend(queue.map(|q| q.installs_ahead()).unwrap_or_default());
+    all.extend(crate::helper_stop::installing());
+    all.extend(
+        queue
+            .map(|q| q.installs_ahead(answering))
+            .unwrap_or_default(),
+    );
     all.iter().map(|console| plain(console)).collect()
 }
 
 /// Whether one of those is the console of a job. An address it can't tell is asked about once.
 struct Addresses {
     console: String,
+    /// When the job began.
+    since_ms: u64,
     same: Mutex<HashMap<String, bool>>,
 }
 
@@ -309,18 +323,27 @@ enum Free {
 }
 
 impl Addresses {
-    fn of(console: &str) -> Self {
+    fn of(console: &str, since_ms: u64) -> Self {
         let console = plain(console);
         Self {
             same: Mutex::new(HashMap::from([(console.clone(), true)])),
             console,
+            since_ms,
         }
     }
 
     fn free(&self, installs: &PkgInstallStateHandle) -> Free {
+        self.look(installs, false)
+    }
+
+    fn look(&self, installs: &PkgInstallStateHandle, answering: bool) -> Free {
+        // A home-screen restore goes on after its install slot is free.
+        if crate::title_restore_api::console_busy(&self.console) {
+            return Free::No;
+        }
         let same = lock(&self.same);
         let mut ask = Vec::new();
-        for console in installing(installs) {
+        for console in installing(installs, answering) {
             match same.get(&console) {
                 Some(true) => return Free::No,
                 Some(false) => {}
@@ -332,6 +355,24 @@ impl Addresses {
         } else {
             Free::Ask(ask)
         }
+    }
+
+    /// Whether the last install that ended there since the job began ended without a word on whether the
+    /// PS5 is done with it: it may still be going on.
+    fn lost(&self, installs: &PkgInstallStateHandle) -> bool {
+        use crate::install::status::{FailReason, Phase, Verdict};
+        let same = lock(&self.same);
+        let all = installs.jobs.all();
+        let here = all.iter().filter(|st| {
+            matches!(st.phase, Phase::Done | Phase::Failed)
+                && st.updated_at >= self.since_ms / 1000
+                && same.get(&plain(&st.ps5_addr)) == Some(&true)
+        });
+        here.max_by_key(|st| (st.updated_at, st.started_at))
+            .is_some_and(|st| {
+                st.verdict == Some(Verdict::Unverified)
+                    || matches!(st.reason, Some(FailReason::ReplyLost | FailReason::Stalled))
+            })
     }
 
     async fn learn(&self, checks: &Checks, others: Vec<String>) {
@@ -348,10 +389,17 @@ impl PayloadWaits {
         let _ = self.queue.set(queue.downgrade());
     }
 
-    /// What waits or is being sent, for `/api/activity`.
+    /// What is being sent, and what waits while its console installs and a while after, for
+    /// `/api/activity` and `/api/at-work`. Not one that waits for a console that is off: it would
+    /// keep a computer or a phone awake for hours for nothing.
     pub(crate) fn activity(&self) -> Vec<crate::activity::Active> {
         let jobs = lock(&self.jobs);
-        let going = jobs.iter().filter(|(_, job)| !job.state.over());
+        let now = Instant::now();
+        let going = jobs.iter().filter(|(_, job)| match job.state {
+            State::Sending => true,
+            State::Waiting => now < job.work_until,
+            _ => false,
+        });
         going
             .map(|(id, job)| crate::activity::Active {
                 id: id.to_string(),
@@ -476,6 +524,27 @@ impl PayloadWaits {
         true
     }
 
+    /// The connect did not get through: the job waits again.
+    fn unclaim(&self, id: Uuid) {
+        let mut jobs = lock(&self.jobs);
+        if let Some(job) = jobs.get_mut(&id).filter(|j| j.state == State::Sending) {
+            job.state = State::Waiting;
+            job.waiting_for = Some(LOADER);
+            publish(id, job);
+        }
+    }
+
+    /// Ends a job that waits or is being sent.
+    fn end_any(&self, id: Uuid, ending: Ending) {
+        let from = match lock(&self.jobs).get(&id) {
+            Some(job) => job.state,
+            None => return,
+        };
+        if !from.over() {
+            self.end(id, from, ending);
+        }
+    }
+
     /// Resolves once the job ended.
     async fn ended(&self, id: Uuid) {
         loop {
@@ -490,11 +559,17 @@ impl PayloadWaits {
         }
     }
 
-    /// Resolves once a job's time is up.
-    async fn time_is_up(&self, id: Uuid) {
+    /// Resolves once a job's time is up, and notes meanwhile whether its console still installs.
+    async fn time_is_up(&self, id: Uuid, installs: &PkgInstallStateHandle, there: &Addresses) {
         loop {
-            let left = match lock(&self.jobs).get(&id) {
-                Some(job) if !job.time_is_up() => job.deadline - Instant::now(),
+            let installing = matches!(there.look(installs, true), Free::No);
+            let left = match lock(&self.jobs).get_mut(&id) {
+                Some(job) if !job.time_is_up() => {
+                    if installing {
+                        job.work_until = Instant::now() + STILL_WORK;
+                    }
+                    job.deadline.saturating_duration_since(Instant::now())
+                }
                 _ => return,
             };
             tokio::time::sleep(left.min(LOOK)).await;
@@ -538,7 +613,7 @@ pub(crate) fn start(installs: &PkgInstallStateHandle, order: Order) -> Option<(U
     let deadline = Instant::now() + order.wait;
     let waits = &installs.payload_waits;
     let turn = waits.turn(&console);
-    let addresses = Arc::new(Addresses::of(&console));
+    let addresses = Arc::new(Addresses::of(&console, started_at_ms));
     let job = Job {
         state: State::Waiting,
         waiting_for: matches!(addresses.free(installs), Free::No).then_some(INSTALL),
@@ -549,6 +624,7 @@ pub(crate) fn start(installs: &PkgInstallStateHandle, order: Order) -> Option<(U
         started_at_ms,
         expires_at_ms: started_at_ms + order.wait.as_millis() as u64,
         deadline,
+        work_until: Instant::now() + STILL_WORK,
         kept: match &order.source {
             Source::Image(image) => image.len() as u64,
             Source::OnConsole(_) => 0,
@@ -637,6 +713,10 @@ async fn run(
                     continue;
                 }
             }
+            if addresses.lost(&installs) {
+                waits.end_waiting(id, install_lost());
+                return;
+            }
             let (state, order) = (installs.clone(), order.clone());
             let (host, addresses) = (console.clone(), addresses.clone());
             let sending = move || try_send(&state, id, &order, &host, &addresses);
@@ -655,7 +735,7 @@ async fn run(
         biased;
         _ = &mut work => {}
         _ = waits.ended(id) => {}
-        _ = waits.time_is_up(id) => {
+        _ = waits.time_is_up(id, &installs, &addresses) => {
             if !expire(waits, id) {
                 // It is being sent: the turn is held until that is over.
                 work.await;
@@ -684,8 +764,13 @@ fn try_send(
     addresses: &Addresses,
 ) -> Try {
     let waits = &installs.payload_waits;
-    let lock = crate::elfldr_guard::loader_lock(console);
-    let _loader = match order.to_loader.then(|| lock.try_lock()) {
+    // Counted as any other work on that console: no automation puts it to rest and nothing stops its
+    // helper in the middle of this, and the queue starts nothing there. None: that is going on now.
+    let Some(_busy) = crate::helper_stop::try_enter(console) else {
+        return Try::Later;
+    };
+    let in_use = crate::elfldr_guard::loader_lock(console);
+    let _loader = match order.to_loader.then(|| in_use.try_lock()) {
         None => None,
         Some(Ok(held)) => Some(held),
         Some(Err(std::sync::TryLockError::Poisoned(p))) => Some(p.into_inner()),
@@ -699,15 +784,20 @@ fn try_send(
             return Try::Over;
         }
     };
-    // Last: the checks took a moment, and an install may have begun in it.
-    if !matches!(addresses.free(installs), Free::Yes) {
-        return Try::Look;
-    }
-    if !waits.claim(id) {
-        expire(waits, id);
-        return Try::Over;
-    }
-    let sent = pl::send_payload_image_with(
+    // Asked right before each connect: the checks took a moment, a closed loader is tried for
+    // seconds, and an install may have begun meanwhile.
+    let mut gate = |dial| match dial {
+        Dial::Now => {
+            matches!(addresses.free(installs), Free::Yes)
+                && !addresses.lost(installs)
+                && waits.claim(id)
+        }
+        Dial::Failed => {
+            waits.unclaim(id);
+            true
+        }
+    };
+    let sent = pl::send_payload_image_gated(
         console,
         order.port,
         &order.label,
@@ -717,14 +807,32 @@ fn try_send(
         pl::Evict::IfIdle,
         // Nobody is looking when this goes: not around a closed loader (#903).
         false,
+        &mut gate,
     );
     match sent {
         Ok(sent) => waits.sent(id, sent.bytes),
-        Err(e) => {
-            waits.end(id, State::Sending, send_ending(&e));
+        Err(SendFailure::Held) => {
+            if !matches!(addresses.free(installs), Free::Yes) {
+                return Try::Look;
+            }
+            if addresses.lost(installs) {
+                waits.end_waiting(id, install_lost());
+            } else {
+                // Cancelled, or its time is up.
+                expire(waits, id);
+            }
         }
+        Err(e) => waits.end_any(id, send_ending(&e)),
     }
     Try::Over
+}
+
+fn install_lost() -> Ending {
+    Ending::failed(
+        "install_lost",
+        "The install ended without this app knowing whether the PS5 is done with it. It may still be \
+         going on there, so nothing was sent. Look at the PS5, then send the payload again.",
+    )
 }
 
 fn send_ending(e: &SendFailure) -> Ending {
@@ -732,6 +840,7 @@ fn send_ending(e: &SendFailure) -> Ending {
         SendFailure::Broke(why) => unknown(why),
         SendFailure::Invalid(why) => Ending::failed("payload_refused", why.as_str()),
         SendFailure::Refused(why) => Ending::failed("send_refused", why.as_str()),
+        SendFailure::Held => Ending::failed("send_refused", e.message()),
         SendFailure::Unreached(why) | SendFailure::LoaderClosed(why) => Ending::failed(
             "loader_unreachable",
             format!("The PS5's payload loader did not answer, so nothing was sent. ({why})"),

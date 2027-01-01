@@ -439,7 +439,7 @@ known gaps](API.md#the-queue) apply.
 that console, and nothing is sent. With `wait_for_install` it returns a job instead and sends the
 payload once when the install is over; `jobs_wait` follows it and `jobs_cancel` stops it until the send
 begins. Installs queued for that console count too, and a failed or stopped install releases the payload
-like a finished one. Only the state `sent` means sent. `wait_s` limits the wait and `only_if_running` ties it to the
+like a finished one (one whose end isn't known doesn't: the job ends unsent). Only the state `sent` means sent. `wait_s` limits the wait and `only_if_running` ties it to the
 running game. [The details](API.md#a-payload-that-waits-for-an-install).
 
 **Not reachable at all.** Schedules, play time, the notification inbox, a phone as a controller, and a

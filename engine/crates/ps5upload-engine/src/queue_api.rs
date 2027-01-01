@@ -944,14 +944,19 @@ impl QueueState {
     /// The consoles an install of this queue runs on or is going to: one that runs, or that waits
     /// for its turn in a line someone works on. Not a paused, failed or stopped one. A list of
     /// download links puts its packages on the queue one by one, so it counts as a whole.
-    pub(crate) fn installs_ahead(&self) -> Vec<String> {
+    /// `answering`: without the lines that wait for a console that does not answer.
+    pub(crate) fn installs_ahead(&self, answering: bool) -> Vec<String> {
         let links = self.0.links.get().map(|links| links.installing_on());
         let book = self.book();
         let ahead = |item: &&Item| {
             item.kind.installs()
                 && match item.status {
                     Status::Running => true,
-                    Status::Queued => book.drivers.contains(&item.console),
+                    Status::Queued => {
+                        let waits_for = book.waiting_for.get(&item.console);
+                        book.drivers.contains(&item.console)
+                            && !(answering && waits_for == Some(&WaitingFor::Console))
+                    }
                     _ => false,
                 }
         };
@@ -2337,7 +2342,8 @@ async fn release_handler(
 
 /// GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever
 /// started it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are
-/// paused), `payload` (one that waits for an install, or is being sent), `backup` (saves being backed
+/// paused), `payload` (one that is being sent, or that waits while
+/// the console installs and for five minutes after), `backup` (saves being backed
 /// up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the computer
 /// down (#1368).
 async fn at_work(State(queue): State<QueueState>) -> Json<serde_json::Value> {
