@@ -47,6 +47,7 @@ import { gamePath } from "../../lib/gamePage";
 import { formatPlayTime } from "../../state/playTime";
 import { GameIcon } from "../../components/GameIcon";
 import { PlayControl, type PlayState } from "./PlayControl";
+import { gameVersion } from "../../lib/versionNumbers";
 
 /** What the quick actions and badges know about the selected console. */
 export interface GameConsoleContext {
@@ -106,12 +107,12 @@ export function GameQuickActions({
       icon: <Download size={12} />,
       label: tr(
         "collection.install_update",
-        { v: update.version },
+        { v: gameVersion(update.version) },
         "Install update {v}",
       ),
       title: tr(
         "collection.badge_update_hint",
-        { have: consoleState.installed_version ?? "?", v: update.version },
+        { have: gameVersion(consoleState.installed_version ?? "?"), v: gameVersion(update.version) },
         "The console has {have}; the collection has update {v}.",
       ),
       onSelect: () => queue([update]),
@@ -260,7 +261,7 @@ export function ConsoleBadge({ state }: { state?: GameConsoleState }) {
         tone="accent"
         title={tr(
           "collection.badge_update_hint",
-          { have: state.installed_version ?? "?", v: state.update.version },
+          { have: gameVersion(state.installed_version ?? "?"), v: gameVersion(state.update.version) },
           "The console has {have}; the collection has update {v}.",
         )}
       >
@@ -268,7 +269,7 @@ export function ConsoleBadge({ state }: { state?: GameConsoleState }) {
         {tr("collection.badge_installed", undefined, "Installed")} ·{" "}
         {tr(
           "collection.badge_update",
-          { v: state.update.version },
+          { v: gameVersion(state.update.version) },
           "Update {v}",
         )}
       </CoverTag>
@@ -290,7 +291,7 @@ export function ConsoleBadge({ state }: { state?: GameConsoleState }) {
       {state.installed_version
         ? tr(
             "collection.badge_installed_v",
-            { v: state.installed_version },
+            { v: gameVersion(state.installed_version) },
             "Installed · {v}",
           )
         : tr("collection.badge_installed", undefined, "Installed")}

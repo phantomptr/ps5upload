@@ -32,6 +32,7 @@ import { isConvertible } from "../../lib/collectionConvert";
 import { startCopyChecks, useCopyCheck } from "../../state/copyChecks";
 import { CopyCheckLine } from "./CopyCheckLine";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { gameVersion } from "../../lib/versionNumbers";
 
 // One copy of a game on the drives: what it is, where, and what can be done with it. One
 // line of facts, one of path, the primary action as a button and the rest behind a menu, so
@@ -314,7 +315,7 @@ export function CopyRow({
           </Badge>
         )}
         {p?.title && p.kind === "dlc" && <span className="text-[var(--color-text)]">{p.title}</span>}
-        {p?.version && <span className="text-[var(--color-muted)]">v{p.version}</span>}
+        {p?.version && <span className="text-[var(--color-muted)]">v{gameVersion(p.version)}</span>}
         {p?.min_fw && p.platform === "PS5" && (
           <span className="text-[var(--color-muted)]">
             {tr("collection.copy_fw", { fw: p.min_fw }, "FW {fw}+")}

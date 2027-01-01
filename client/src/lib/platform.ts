@@ -62,6 +62,12 @@ export function isIOS(): boolean {
   );
 }
 
+/** A file input's `accept` for file types an iPhone or iPad does not know (.elf, .pkg, ...): Safari
+ *  greys out every file there when a page asks for them, so none is asked for. */
+export function acceptFiles(types: string): string | undefined {
+  return isIOS() ? undefined : types;
+}
+
 export function isMobile(): boolean {
   return isAndroid() || isIOS();
 }

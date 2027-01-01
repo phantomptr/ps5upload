@@ -72,6 +72,7 @@ import {
 import { turnOffHelperAtBoot } from "../../state/helperAtBootRuntime";
 import { turnOnHelperAtBootAsking } from "./turnOnHelperAtBootAsking";
 import { pmViewKey, usePmView, usePmViewStore } from "./hub/pmViewStore";
+import { acceptFiles } from "../../lib/platform";
 
 /** Move `name` within an autoload list, keeping pauses (`!ms`) where they are. */
 export function moveEntry(list: string[], name: string, dir: -1 | 1): string[] {
@@ -824,7 +825,7 @@ export default function PayloadManagerPanel({
           <input
             ref={fileInput}
             type="file"
-            accept=".elf,.bin"
+            accept={acceptFiles(".elf,.bin")}
             className="hidden"
             data-testid="pm-add-saved-file"
             onChange={(e) => {

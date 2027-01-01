@@ -15,6 +15,7 @@ import {
 import { beginTask, trackTask } from "../../state/trackTask";
 import { humanizeCaught } from "../../lib/humanizeError";
 import { trStatic } from "../../lib/trStatic";
+import { acceptFiles } from "../../lib/platform";
 
 /** The two ways to get backport libraries.
  *
@@ -231,7 +232,7 @@ export function LibrarySourcePicker({
                 ref={fileInput}
                 type="file"
                 multiple
-                accept=".sprx,.prx"
+                accept={acceptFiles(".sprx,.prx")}
                 className="hidden"
                 onChange={(e) => { if (e.target.files) void runImport(e.target.files); }}
               />

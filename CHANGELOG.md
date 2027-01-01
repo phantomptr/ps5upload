@@ -14,6 +14,14 @@ What's new in ps5upload, written for humans.
 
 - **A file server that goes silent is named in the details.** When the source of an upload stopped sending, the technical line said that the PS5 refused the transfer. Now it says that the source sent no data.
 
+### Games
+
+- **A PS5 game's version is written as the PS5 writes it:** 01.002.001 instead of 1.2.1.
+
+### iPhone and iPad in Safari
+
+- **Files such as .elf, .pkg and .sprx can be picked.** Safari showed them greyed out when you opened PS5Upload in the browser, for example to send a payload.
+
 ### Look
 
 - **Thanks & Support has a red heart**, in the sidebar, in More and in Minion.

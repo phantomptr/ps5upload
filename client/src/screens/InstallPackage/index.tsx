@@ -43,7 +43,7 @@ import {
   Type,
 } from "lucide-react";
 
-import { isMobile } from "../../lib/platform";
+import { isMobile, acceptFiles } from "../../lib/platform";
 import { pickPath, pickPaths } from "../../lib/pickPath";
 import { pickerStartFolder, rememberPickerFolder } from "../../lib/pickerLastFolder";
 import { isTauriEnv, safeUnlisten } from "../../lib/tauriEnv";
@@ -2191,7 +2191,7 @@ export default function InstallPackageScreen({
                   <input
                     ref={browserPkgInputRef}
                     type="file"
-                    accept=".pkg,.fpkg"
+                    accept={acceptFiles(".pkg,.fpkg")}
                     multiple
                     className="hidden"
                     onChange={(event) => {

@@ -28,6 +28,7 @@ import { installOffers } from "./collectionInstall";
 import { SendToPs5 } from "./SendToPs5";
 import { filesViewLink } from "../FileSystem/filesViews";
 import { humanizeCaught } from "../../lib/humanizeError";
+import { gameVersion } from "../../lib/versionNumbers";
 
 /** Live enough to say "now": read in the last minute. */
 const LIVE_SEC = 60;
@@ -277,7 +278,7 @@ function ConsoleRow({
     ? tr("game_state_unknown", undefined, "Not checked yet")
     : entry.installed
       ? entry.version
-        ? tr("game_state_installed_v", { v: entry.version }, "Installed · v{v}")
+        ? tr("game_state_installed_v", { v: gameVersion(entry.version) }, "Installed · v{v}")
         : tr("game_state_installed", undefined, "Installed")
       : tr("game_state_not_installed", undefined, "Not installed");
   const age = entry
@@ -374,7 +375,7 @@ function ConsoleRow({
       case "update":
         return (
           <Button key="update" size="sm" variant="primary" leftIcon={<Download size={13} />} onClick={() => void install("update", [a.offer])}>
-            {tr("collection.install_update", { v: a.offer.version }, "Install update {v}")}
+            {tr("collection.install_update", { v: gameVersion(a.offer.version) }, "Install update {v}")}
           </Button>
         );
       case "dlc":
