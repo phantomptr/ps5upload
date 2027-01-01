@@ -132,7 +132,8 @@ function RunningJobRow({ job, onGone }: { job: RunningEngineJob; onGone: () => v
     const err = await cancelOrphanJob(job.jobId);
     setCancelling(false);
     if (err) setCancelError(err);
-    else onGone();
+    // A payload may be on its way already: its row goes when the engine's list says it is over.
+    else if (job.payload === undefined) onGone();
   };
   return (
     <div className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-raised)] px-5 py-4 text-xs shadow-[var(--edge-highlight),var(--shadow-1)]">

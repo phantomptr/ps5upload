@@ -12,7 +12,7 @@ What's new in ps5upload, written for humans.
 
 ### Games
 
-- **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)".
+- **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)". So do the installs you queue from a game's page.
 
 ### Minion on the PS5
 

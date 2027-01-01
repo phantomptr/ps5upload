@@ -186,6 +186,7 @@ export function payloadErrorText(err: unknown, fallback: (e: unknown) => string 
     if (err.code === "payload_is_helper") return t("cw_payload_err_helper");
     if (err.code === "pkg_install_busy") return t("cw_payload_err_installing");
     if (err.code === "loader_unreachable") return t("cw_pkg_err_loader");
+    if (err.code === "loader_busy") return t("cw_home_err_busy");
     if (err.code === "loader_send_failed") return t("cw_payload_err_send");
   }
   return fallback(err);

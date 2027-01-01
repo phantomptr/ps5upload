@@ -87,6 +87,8 @@ describe("Latin names inside a right-to-left sentence", () => {
       for (const key of Object.keys(dict)) {
         const shown = t(code, key);
         for (const piece of bareLatinPieces(shown)) bare.push(`${code} ${key}: ${piece}`);
+        // "and.bin" written together: the dot stays outside the marks. A space keeps it inside.
+        for (const m of shown.matchAll(/\p{L}\.\u2066?[a-z0-9]+/gu)) if (!/^[A-Za-z]/.test(m[0])) bare.push(`${code} ${key}: ${m[0]}`);
         if (dict[key].includes("ShadowMount+")) {
           names += 1;
           // Every occurrence, not just the first.

@@ -389,7 +389,7 @@ export type PipKind = "popup" | "document" | "video";
 // rpInput and pauseRpInput live in ./rpInput (kept small: the friend's and the phone's pages
 // read rpInput, and importing this store would carry all of Remote Play into them).
 export { isShortcutKey, pauseRpInput, releaseForCommand, rpInput } from "./rpInput";
-import { rpInput } from "./rpInput";
+import { chosenMotion, rpInput } from "./rpInput";
 
 /** Controllers as every window showing the stream sees them. A hidden page's list can be a
  *  stale snapshot (buttons stuck down), so only visible ones count. Read once each: the same
@@ -485,7 +485,7 @@ function readPad(): PadState {
     buttons: rpInput.ps ? both.buttons | PadButton.PS : both.buttons,
     touch: rpInput.touch ?? pt?.touch ?? rpInput.touchPad.touch ?? swipe,
     // A phone's motion, else a DualSense's (read with its touchpad, same rule).
-    motion: rpInput.motion ?? (live ? padMotion() : null),
+    motion: chosenMotion(live ? padMotion() : null),
   };
   // The running game's turbo, mouse aim and macros (Game panel › Controls).
   const out = applyControls(merged, controls, rpInput.held, rpControls, now);

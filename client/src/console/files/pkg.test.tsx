@@ -160,6 +160,7 @@ describe("install progress and outcome", () => {
   it("maps payload refusals", () => {
     expect(payloadErrorText(new ApiError(409, "payload_is_helper"), noFallback)).toBe(t("cw_payload_err_helper"));
     expect(payloadErrorText(new ApiError(409, "pkg_install_busy"), noFallback)).toBe(t("cw_payload_err_installing"));
+    expect(payloadErrorText(new ApiError(503, "loader_busy"), noFallback)).toBe(t("cw_home_err_busy"));
     expect(payloadErrorText(new ApiError(400, "payload_not_elf"), noFallback)).toBe(t("cw_payload_err_not_elf"));
     expect(payloadErrorText(new ApiError(502, "loader_unreachable"), noFallback)).toBe(t("cw_pkg_err_loader"));
   });

@@ -5349,7 +5349,7 @@ It doesn't search other folders. For a payload somewhere else, use **Files → �
 Each row shows the drive, folder, size and date, so you can tell two copies of the same file apart.
 Picking one asks first, then sends it to the payload loader, the same as in Files: a PS5Upload helper,
 a file that isn't an ELF or is over 64 MiB, and anything while a package installs are refused.
-Nothing in this list starts by itself. After plugging in a drive, press **Refresh**.
+Opening this list starts nothing. After plugging in a drive, press **Refresh**.
 
 **Q: How do I use it with the controller?**
 ✕ selects what is highlighted, ○ goes back one step (out of a dialog, up a folder, back to
