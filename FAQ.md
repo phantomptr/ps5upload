@@ -4218,6 +4218,11 @@ closes by itself during a stream, the controller may stop working for all of And
 again, or unplug the controller and plug it back in. A **Bug Report** says what happened with the
 controller.
 
+On a PlayStation Portal, **The Portal's own controls** does the same for its built-in controller, and
+**Fine vibration**, just below it, plays the game's detailed vibration there instead of plain
+vibration. Fine vibration is new, off at first and not tried on a Portal by us; where it can't play,
+you get plain vibration as before.
+
 **Q: Can Play show HDR?**
 Yes, as an experiment: **Play › Settings › Picture › Video format › HDR**. It is offered only where
 it can work: an HDR screen, a device that decodes HEVC Main10, and a browser that draws HDR (WebGPU,

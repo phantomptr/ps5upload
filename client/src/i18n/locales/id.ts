@@ -9116,6 +9116,8 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_usb_pad_refused": "Android tidak mengizinkan aplikasi memakai kontroler, jadi kontroler berjalan tanpa efek pemicu.",
 "rp_usb_portal": "Kontrol bawaan Portal (eksperimental)",
 "rp_usb_portal_hint": "Hal yang sama untuk kontrol yang menyatu di PlayStation Portal. Belum ada yang mencobanya. Jika kontrolnya berhenti merespons, mulai ulang Portal.",
+"rp_usb_fine": "Getaran halus (baru)",
+"rp_usb_fine_hint": "Getaran terperinci dari game pada kontrol bawaan Portal, menggantikan getaran biasa. Kami belum mencobanya sendiri. Nyalakan sebelum memulai. Jika tidak terasa apa-apa atau terdengar dengung, matikan.",
 "rp_view_only": "Di sini hanya tampilan. Ketuk Layar penuh untuk bermain dengan kontroler di layar. Kontroler atau keyboard yang terhubung ke perangkat ini juga bisa bermain di sini.",
 "rp_touch_hint": "Putar ponsel ke samping, atau ketuk “Layar penuh”, untuk memenuhi layar. Di sana, ⋯ kecil di atas membuka menu; ketukan pada gambar adalah input permainan dan tidak pernah keluar dari layar penuh. Kembali keluar dari layar penuh.",
 "rp_fit": "Ukuran gambar",

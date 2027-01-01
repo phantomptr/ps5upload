@@ -9109,6 +9109,8 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_usb_pad_refused": "Android không cho phép ứng dụng dùng tay cầm, nên tay cầm hoạt động mà không có hiệu ứng cò.",
 "rp_usb_portal": "Các nút của chính Portal (thử nghiệm)",
 "rp_usb_portal_hint": "Tương tự cho các nút và cần có sẵn trên PlayStation Portal. Chưa ai thử điều này. Nếu chúng ngừng phản hồi, hãy khởi động lại Portal.",
+"rp_usb_fine": "Rung chi tiết (mới)",
+"rp_usb_fine_hint": "Độ rung chi tiết của trò chơi trên các nút của chính Portal, thay cho rung thường. Chúng tôi chưa tự thử. Hãy bật trước khi bắt đầu. Nếu không cảm thấy gì hoặc nghe tiếng vo ve, hãy tắt đi.",
 "rp_view_only": "Ở đây chỉ xem. Chạm Toàn màn hình để chơi bằng tay cầm trên màn hình. Tay cầm hoặc bàn phím nối với thiết bị này cũng chơi được ở đây.",
 "rp_touch_hint": "Xoay ngang điện thoại, hoặc chạm “Toàn màn hình”, để lấp đầy màn hình. Ở đó, dấu ⋯ nhỏ ở trên cùng mở menu; chạm vào hình là thao tác chơi và không bao giờ thoát toàn màn hình. Nút Quay lại thoát toàn màn hình.",
 "rp_fit": "Kích thước hình",

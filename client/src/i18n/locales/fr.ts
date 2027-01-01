@@ -9122,6 +9122,8 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_usb_pad_refused": "Android n'a pas autorisé l'application à utiliser la manette : elle fonctionne sans effets de gâchette.",
 "rp_usb_portal": "Les commandes du Portal lui-même (expérimental)",
 "rp_usb_portal_hint": "La même chose pour les commandes intégrées au PlayStation Portal. Personne ne l'a encore essayé. Si elles ne répondent plus, redémarrez le Portal.",
+"rp_usb_fine": "Vibration fine (nouveau)",
+"rp_usb_fine_hint": "La vibration détaillée du jeu dans les commandes du Portal, au lieu de la vibration simple. Nous ne l'avons pas essayé nous-mêmes. Activez-la avant de démarrer. Si vous ne sentez rien ou entendez un bourdonnement, désactivez-la.",
 "rp_view_only": "Ici, affichage seul. Touchez Plein écran pour jouer avec la manette à l’écran. Une manette ou un clavier connecté à cet appareil joue aussi ici.",
 "rp_touch_hint": "Tournez le téléphone à l’horizontale, ou touchez « Plein écran », pour remplir l’écran. Là, le petit ⋯ en haut ouvre le menu ; les touchers sur l’image servent au jeu et ne quittent jamais le plein écran. Retour quitte le plein écran.",
 "rp_fit": "Taille de l'image",

@@ -9114,6 +9114,8 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "rp_usb_pad_refused": "Android, uygulamanın kumandayı kullanmasına izin vermedi; bu yüzden tetik efektleri olmadan çalışıyor.",
 "rp_usb_portal": "Portal'ın kendi tuşları (deneysel)",
 "rp_usb_portal_hint": "Aynısı, PlayStation Portal'ın yerleşik tuşları ve çubukları için. Bunu henüz kimse denemedi. Yanıt vermez olurlarsa Portal'ı yeniden başlatın.",
+"rp_usb_fine": "Ayrıntılı titreşim (yeni)",
+"rp_usb_fine_hint": "Portal'ın kendi tuşlarında basit titreşim yerine oyunun ayrıntılı titreşimi. Bunu kendimiz denemedik. Başlamadan önce açın. Hiçbir şey hissetmezseniz veya vızıltı duyarsanız kapatın.",
 "rp_view_only": "Burada yalnızca izleme. Ekran denetleyicisiyle oynamak için Tam ekran’a dokunun. Bu cihaza bağlı bir denetleyici veya klavye burada da oynar.",
 "rp_touch_hint": "Ekranı doldurmak için telefonu yan çevirin veya “Tam ekran”a dokunun. Orada üstteki küçük ⋯ menüyü açar; görüntüye dokunmak oyun girdisidir ve asla tam ekrandan çıkmaz. Geri tam ekrandan çıkarın.",
 "rp_fit": "Görüntü boyutu",

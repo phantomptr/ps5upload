@@ -185,4 +185,40 @@ describe("the controller on USB", () => {
     invoke.mockRejectedValue(new Error("no"));
     expect((await usb.usbPadAtStart(c)).info).toBeNull();
   });
+
+  // A PlayStation Portal's own controller (#1435): the app says whether its sound card is there.
+  it("plays haptics finely only with the switch on, the controller allowed and its sound card found", async () => {
+    const c = { dualsense: false, portal: true };
+    const answers = (ask: string, card: unknown) =>
+      invoke.mockImplementation(async (cmd: string, args: { on?: boolean }) => (cmd === "pad_usb_ask" ? ask : args.on ? card : false));
+    answers("ready", true);
+    const fine = await usb.usbPadAtStart(c, true);
+    expect(fine.info?.haptics).toBe(true);
+    expect(fine.line).toContain("haptics on its sound card");
+    // Off, which is how it comes: asked all the same, so that a report says so.
+    expect((await usb.usbPadAtStart(c)).info?.haptics).toBe(false);
+    expect(invoke).toHaveBeenLastCalledWith("pad_haptics_look", { on: false });
+    answers("refused", true);
+    expect((await usb.usbPadAtStart(c, true)).info).toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith("pad_haptics_look", { on: false });
+    for (const card of [false, undefined]) {
+      answers("ready", card);
+      const r = await usb.usbPadAtStart(c, true);
+      expect(r.info).toEqual({ connected: true, usb: true, haptics: false });
+      expect(r.line).toContain("haptics as rumble");
+    }
+  });
+
+  it("offers the switch only where the app says so", async () => {
+    invoke.mockResolvedValue({ fine: { offered: true } });
+    expect(await usb.fineVibrationHere()).toBe(true);
+    for (const other of [{ fine: { offered: false } }, {}, null]) {
+      invoke.mockResolvedValue(other);
+      expect(await usb.fineVibrationHere()).toBe(false);
+    }
+    invoke.mockClear();
+    android = false;
+    expect(await usb.fineVibrationHere()).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+  });
 });

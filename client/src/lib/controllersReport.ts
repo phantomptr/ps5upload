@@ -451,6 +451,19 @@ function usbLine(v: unknown): string | null {
   ].join("; ");
 }
 
+/** The fine vibration of a Portal's own controller in a line; nothing before a stream with one. */
+function fineLine(v: unknown): string | null {
+  const f = (v as { fine?: Record<string, unknown> | null } | null)?.fine;
+  if (!f || typeof f.switch_on !== "boolean") return null;
+  const n = (k: string) => String(f[k] ?? 0);
+  return [
+    `Fine vibration: switch ${f.switch_on ? "on" : "off"}, ${String(f.state)}${f.why ? ` (${String(f.why)})` : ""}`,
+    `the controller's sound card ${yn(f.card)}, in the kernel's list ${String(f.kernel_card ?? "unknown")}`,
+    `players created ${n("players_created")}${typeof f.player_error === "number" ? `, refused with ${f.player_error}` : ""}`,
+    `frames played ${n("frames_played")}, dropped ${n("frames_dropped")}, left out ${n("frames_left_out")}`,
+  ].join("; ");
+}
+
 /** report.md's lines about controllers. Exported for tests. */
 export function controllerLines(c: ControllersReport | null): string[] {
   if (!c) return [];
@@ -472,6 +485,8 @@ export function controllerLines(c: ControllersReport | null): string[] {
   if (c.android_app) out.push(androidLine(c.android_app));
   const usb = usbLine(c.android_usb);
   if (usb) out.push(usb);
+  const fine = fineLine(c.android_usb);
+  if (fine) out.push(fine);
   return out;
 }
 

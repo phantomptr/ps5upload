@@ -9061,6 +9061,8 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_usb_pad_refused": "Android non ha permesso all'app di usare il controller, quindi funziona senza effetti dei grilletti.",
 "rp_usb_portal": "I comandi del Portal (sperimentale)",
 "rp_usb_portal_hint": "Lo stesso per i comandi integrati nel PlayStation Portal. Nessuno l'ha ancora provato. Se smettono di rispondere, riavvia il Portal.",
+"rp_usb_fine": "Vibrazione fine (novità)",
+"rp_usb_fine_hint": "La vibrazione dettagliata del gioco sui comandi del Portal, al posto di quella semplice. Non l'abbiamo provata di persona. Attivala prima di iniziare. Se non senti nulla o senti un ronzio, disattivala.",
 "rp_view_only": "Qui solo visione. Tocca Schermo intero per giocare con il controller su schermo. Un controller o una tastiera collegati a questo dispositivo giocano anche qui.",
 "rp_touch_hint": "Ruota il telefono in orizzontale, o tocca «Schermo intero», per riempire lo schermo. Lì, il piccolo ⋯ in alto apre il menu; i tocchi sull'immagine sono comandi di gioco e non escono mai dallo schermo intero. Indietro esce dallo schermo intero.",
 "rp_fit": "Dimensione immagine",

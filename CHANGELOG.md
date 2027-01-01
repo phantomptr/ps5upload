@@ -30,6 +30,10 @@ What's new in ps5upload, written for humans.
 - **Google Drive folders with many shortcuts open faster** and no longer run into a time-out.
 - **When a sign-in turns out to have ended, the row offers Sign in right away** instead of Browse.
 
+### Remote Play
+
+- **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
+
 ### Connection
 
 - **No more "Unhandled rejection" every few seconds in the log (#1460).** In some browsers with an add-on that reads along, the app's regular check of its own engine showed up as an error, although nothing was wrong.

@@ -68,6 +68,40 @@ describe("DualSenseEffects", () => {
     expect(rumble).toHaveBeenCalledWith(64, 64);
   });
 
+  // A Portal's own controller (#1435): its two switches work in the middle of a stream.
+  it("goes from fine to plain vibration when its switch goes off, and never plays both", async () => {
+    const rumble = vi.fn();
+    raw.mockResolvedValue(true);
+    let choice: "fine" | "plain" | "none" = "fine";
+    const fx = new DualSenseEffects({ connected: true, usb: true, haptics: true }, rumble, () => choice);
+    const pushes = () => raw.mock.calls.filter((c) => c[0] === "pad_haptics_push").length;
+    fx.haptics(frame(8192));
+    await flush();
+    expect(pushes()).toBe(1);
+    // Vibration off in Settings: neither.
+    choice = "none";
+    for (let i = 0; i < 6; i++) fx.haptics(frame(8192));
+    expect(pushes()).toBe(1);
+    expect(rumble).not.toHaveBeenCalled();
+    choice = "fine";
+    fx.haptics(frame(8192));
+    expect(pushes()).toBe(2);
+    expect(rumble).not.toHaveBeenCalled();
+    // Fine vibration off: its player is closed before the first plain level.
+    choice = "plain";
+    logged.mockClear();
+    for (let i = 0; i < 2; i++) fx.haptics(frame(8192));
+    expect(logged).toHaveBeenCalledWith("pad_haptics_set", { on: false });
+    expect(rumble).not.toHaveBeenCalled();
+    fx.haptics(frame(8192));
+    expect(rumble.mock.calls).toEqual([[64, 64]]);
+    // And it stays plain until the next start.
+    choice = "fine";
+    fx.haptics(frame(8192));
+    expect(pushes()).toBe(2);
+    fx.stop();
+  });
+
   it("rumbles straight away over Bluetooth, and not at all with vibration off on the console", () => {
     const rumble = vi.fn();
     const fx = new DualSenseEffects({ connected: true, usb: false, haptics: false }, rumble);

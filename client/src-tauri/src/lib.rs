@@ -790,6 +790,7 @@ pub fn run() {
             commands::pad_usb::pad_usb_ask,
             commands::pad_usb::pad_usb_set,
             commands::pad_usb::pad_usb_state,
+            commands::pad_haptics_look,
             commands::pad_haptics_set,
             commands::pad_haptics_push,
             // Linux: controllers read natively (WebKitGTK without libmanette sees none).

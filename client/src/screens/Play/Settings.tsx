@@ -14,7 +14,7 @@ import { mseAvailable } from "../../lib/remotePlayStream";
 import { AUTO_MAX_KBPS, RP_BITRATES, useRemotePlayStore, type RpPrefs, padsCannotVibrate } from "../../state/remotePlay";
 import { askMotion, motionAvailable } from "../../lib/motion";
 import { dualSenseBlocked, dualSenseCapable } from "../../lib/dualSense";
-import { askUsbPad, portalPadHere, usbPadAvailable, usbPadWanted, type UsbPadAnswer, type UsbPadChoice } from "../../lib/padUsb";
+import { askUsbPad, fineVibrationHere, portalPadHere, usbPadAvailable, usbPadWanted, type UsbPadAnswer, type UsbPadChoice } from "../../lib/padUsb";
 import { PadTouchpadNote } from "./PadTouchpadNote";
 import { MicSetting } from "./MicControl";
 import { CaptureSetting } from "./CaptureSetting";
@@ -381,9 +381,11 @@ function UsbPadSettings() {
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
   const [answer, setAnswer] = useState<UsbPadAnswer | null>(null);
   const [portal, setPortal] = useState(isPlayStationPortal());
+  const [fine, setFine] = useState(false);
   useEffect(() => {
     let live = true;
     void portalPadHere().then((here) => live && here && setPortal(true));
+    void fineVibrationHere().then((here) => live && setFine(here));
     return () => {
       live = false;
     };
@@ -423,6 +425,18 @@ function UsbPadSettings() {
             "rp_usb_portal_hint",
             undefined,
             "The same for the controls built into the PlayStation Portal. Nobody has tried it yet. If they stop answering, restart the Portal.",
+          )}
+        />
+      )}
+      {fine && (prefs.padUsb || prefs.padUsbPortal) && (
+        <Toggle
+          checked={prefs.padUsbFine}
+          onChange={(v) => setPrefs({ padUsbFine: v })}
+          label={tr("rp_usb_fine", undefined, "Fine vibration (new)")}
+          hint={tr(
+            "rp_usb_fine_hint",
+            undefined,
+            "The game's detailed vibration on the Portal's own controls, instead of plain vibration. We haven't tried it ourselves. Turn it on before you start. If you feel nothing or hear a buzz, turn it off.",
           )}
         />
       )}
