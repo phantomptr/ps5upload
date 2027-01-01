@@ -137,8 +137,7 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
   );
   // Convert (JPEG XR decode) is a desktop-only feature — the codec isn't
   // bundled on mobile (Android/iOS) — so the button is hidden there. Also
-  // gated on isTauriEnv(): thumbnails/previews stage a local temp dir + use
-  // convertFileSrc, neither of which exists in a browser session.
+  // gated on isTauriEnv(): a browser session has no local folder to write to.
   const canConvert = !isMobile() && isTauriEnv();
 
   const allSelected = useMemo(() => {
@@ -687,12 +686,11 @@ export default function ScreenshotsScreen({ tabs }: { tabs?: ReactNode } = {}) {
                   <CaptureThumb
                     item={item}
                     host={host ?? ""}
-                    enabled={canConvert}
                     cache={thumbCache}
                   />
                   <button
                     type="button"
-                    className="min-w-0 flex-1 basis-[10rem] text-start"
+                    className="min-w-0 flex-1 basis-[8rem] text-start"
                     onClick={() => void openPreview(item)}
                     title={tr("screenshots_preview_hint", undefined, "Preview this screenshot")}
                   >

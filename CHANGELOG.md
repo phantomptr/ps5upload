@@ -18,6 +18,8 @@ What's new in ps5upload, written for humans.
 
 - **Start a payload without walking through folders.** **System › Payloads** lists the .elf and .bin files in the usual payload folders and at the top of each USB or extended drive, with their place, size and date. Pick one and confirm, as with Load payload in Files. Not tried on a real PS5.
 - **System: the controller keeps its place when you switch between Fan, Processes, Payloads and Clean Up.** The highlight was lost after each switch.
+### Screenshots & clips
+- **Small preview pictures in the lists on phones and in the browser.** Until now only the computer app had them. They load for the rows you look at, stay on your phone (or on the computer running PS5Upload) so they come up at once the next time, and wait while an upload, an install or Remote Play runs on that PS5. Not tried on a real PS5 or a real phone.
 
 ## 14.0.25
 

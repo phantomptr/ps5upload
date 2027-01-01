@@ -43,6 +43,7 @@ mod browser_payload;
 mod builtin_hub;
 mod bundled_payload;
 mod c2c_api;
+mod capture_thumbs;
 mod collection;
 mod collection_api;
 mod collection_check_api;
@@ -3173,7 +3174,11 @@ async fn ps5_fs_delete(
     match tokio::task::spawn_blocking(move || {
         // Marks the console busy for the job: a helper stop is refused meanwhile.
         let _busy = busy;
-        fs_delete_with_op_id(&addr, &path, op_id, Some(io_timeout))
+        let done = fs_delete_with_op_id(&addr, &path, op_id, Some(io_timeout));
+        if done.is_ok() {
+            capture_thumbs::deleted(&addr, &path);
+        }
+        done
     })
     .await
     .map_err(anyhow::Error::from)
@@ -5054,7 +5059,7 @@ fn console_log_reply(text: &str) -> serde_json::Value {
     serde_json::json!({ "text": ps5upload_core::secret_text::without_secrets(text) })
 }
 
-/// GET /api/cache/artwork — how much disk the artwork cache is using.
+/// GET /api/cache/artwork — how much disk the cached covers and capture previews take.
 ///
 /// Exposed because cached artwork outlives the game it came from: the
 /// files stay after a title is uninstalled. Small, and on the user's own
@@ -5062,9 +5067,12 @@ fn console_log_reply(text: &str) -> serde_json::Value {
 /// visible and removable rather than silently accumulating.
 async fn cache_artwork_stats() -> impl IntoResponse {
     // Walks the cache folder: off the async workers.
-    let (files, bytes) = tokio::task::spawn_blocking(icon_cache::stats)
-        .await
-        .unwrap_or((0, 0));
+    let (files, bytes) = tokio::task::spawn_blocking(|| {
+        let (covers, previews) = (icon_cache::stats(), capture_thumbs::stats());
+        (covers.0 + previews.0, covers.1 + previews.1)
+    })
+    .await
+    .unwrap_or((0, 0));
     (
         StatusCode::OK,
         Json(api_types::ArtworkCacheStats { bytes, files }),
@@ -5076,7 +5084,7 @@ async fn cache_artwork_stats() -> impl IntoResponse {
 /// Safe at any time: the cache is an optimisation, so the next render
 /// simply reads from the console again.
 async fn cache_artwork_clear() -> impl IntoResponse {
-    let freed = tokio::task::spawn_blocking(icon_cache::clear)
+    let freed = tokio::task::spawn_blocking(|| icon_cache::clear() + capture_thumbs::clear())
         .await
         .unwrap_or(0);
     (
@@ -15670,6 +15678,7 @@ fn build_app_and_mcp(
         .route("/api/pkg/install-parts", post(pkg_install_parts))
         .route("/api/ps5/fs/download-url", post(console_download::handler))
         .route("/api/ps5/fs/get", get(console_file_get::handler))
+        .route("/api/ps5/captures/thumb", get(capture_thumbs::handler))
         .route("/api/ps5/dump", post(app_dump_api::dump))
         .route("/api/ps5/dumps", get(app_dump_runs::list))
         .route("/api/ps5/fs/copy", post(ps5_fs_copy))
