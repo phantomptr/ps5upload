@@ -1357,7 +1357,9 @@ static int g_deny_write;
 static uint8_t g_kind = AVA1_JOB_UPLOAD, g_owner = 1; /* the receiver driver's JobOpen */
 static int t_allow(const char *p) {
     if (strstr(p, "/ps5-denied/")) return 0; /* the path-policy tests (job.run delete/chmod) */
-    if (ava1_test_hooks.may_write && !ava1_test_hooks.may_write(p)) return 0;
+    /* Read once: a test that ends takes the hook out while a job's thread may still be here. */
+    int (*may)(const char *) = __atomic_load_n(&ava1_test_hooks.may_write, __ATOMIC_SEQ_CST);
+    if (may && !may(p)) return 0;
     return !__atomic_load_n(&g_deny_write, __ATOMIC_SEQ_CST);
 }
 /* The data layer's may_read hook (downloads): a test flips it through the FFI setter. */

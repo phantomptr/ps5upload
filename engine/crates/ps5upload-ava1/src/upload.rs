@@ -608,9 +608,15 @@ pub(crate) fn refusal(status: u16, message: String) -> UploadFailure {
     } else {
         refusal_reason(status)
     };
+    // The PS5 only ends such a job: it is the source that sent nothing.
+    let what = if status == gen::ERR_STALLED {
+        "the source sent no data for too long"
+    } else {
+        "console refused the transfer"
+    };
     UploadFailure {
         reason,
-        detail: format!("console refused the transfer ({status}): {message}"),
+        detail: format!("{what} ({status}): {message}"),
     }
 }
 
@@ -2279,6 +2285,7 @@ mod failure_reason_tests {
         // Every typed refusal (upload, download, relay, copy) goes through `refusal`.
         let f = refusal(gen::ERR_STALLED, "no data".into());
         assert_eq!(f.reason, "ava1_stalled");
+        assert!(!f.detail.contains("console refused"), "{}", f.detail);
         // One code for every write failure; a file too big for the drive is not retried.
         let f = refusal(gen::ERR_IO, "write failed: File too large (a.bin)".into());
         assert_eq!(f.reason, "ava1_file_too_large");
