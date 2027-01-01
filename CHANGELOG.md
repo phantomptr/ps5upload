@@ -4,6 +4,16 @@ What's new in ps5upload, written for humans.
 
 ---
 
+## Unreleased
+
+### Play
+
+- **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
+
+### Transfers
+
+- **A file server that goes silent is named in the details.** When the source of an upload stopped sending, the technical line said that the PS5 refused the transfer. Now it says that the source sent no data.
+
 ## 14.0.24
 
 ### Activity & Logs
@@ -29,10 +39,6 @@ What's new in ps5upload, written for humans.
 - **Closing the page while a pasted code is checked no longer blocks the sign-in.** It used to wait up to 15 minutes with a code that was already used.
 - **Google Drive folders with many shortcuts open faster** and no longer run into a time-out.
 - **When a sign-in turns out to have ended, the row offers Sign in right away** instead of Browse.
-
-### Remote Play
-
-- **Fine vibration for the PlayStation Portal's own controls (#1435).** A new switch, off by default, in **Play › Settings › Controls** plays the game's detailed vibration there instead of plain vibration. If the app doesn't find the controller's sound card, or loses it, you get plain vibration as before. Thanks to the tester who found the way in. Not tried on a Portal by us.
 
 ### Connection
 
