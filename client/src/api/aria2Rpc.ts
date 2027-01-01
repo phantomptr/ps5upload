@@ -17,6 +17,9 @@ export interface Aria2RpcStatus {
   console: string | null;
   install: boolean;
   drive: string | null;
+  download_dir: string | null;
+  default_download_dir: string;
+  cleanup_after_install: boolean;
   batch_ms: number;
   last_error: string | null;
   items: Aria2TrackedItem[];
@@ -30,6 +33,8 @@ export interface Aria2RpcUpdate {
   console?: string;
   install?: boolean;
   drive?: string;
+  download_dir?: string;
+  cleanup_after_install?: boolean;
   batch_ms?: number;
 }
 

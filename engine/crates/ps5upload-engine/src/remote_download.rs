@@ -40,8 +40,10 @@ const COPY_WINDOW: u64 = 32 * 1024 * 1024;
 
 /// Where a link-download goes when the caller does not say. Downloads is
 /// where a 100 GiB file is easiest to find — and to delete — afterwards.
-fn default_download_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PS5UPLOAD_LINK_DOWNLOAD_DIR") {
+pub(crate) fn default_download_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PS5UPLOAD_LINK_DOWNLOAD_DIR")
+        .filter(|d| !d.to_string_lossy().trim().is_empty())
+    {
         return PathBuf::from(dir);
     }
     // Desktop: ~/Downloads/ps5upload. No home folder (a phone): the engine's data folder,

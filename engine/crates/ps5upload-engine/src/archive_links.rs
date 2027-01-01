@@ -215,6 +215,12 @@ struct List {
     /// The drive of the console that archives are unpacked to; `None` is internal storage.
     #[serde(default)]
     drive: Option<String>,
+    /// Optional host directory where this list's links are downloaded; `None` uses the engine default.
+    #[serde(default)]
+    download_dir: Option<String>,
+    /// When true and `install` succeeds cleanly for the whole list, remove the downloaded local files.
+    #[serde(default)]
+    cleanup_after_install: bool,
     links: Vec<Link>,
     units: Vec<Unit>,
     /// The downloads were sorted into units.
@@ -1025,8 +1031,69 @@ impl Driver {
         let state = self.with_list(|l| l.state(false, false));
         if let Some(state) = state {
             self.note(&format!("nothing more to do by itself: {state}"));
+            if state == "done" {
+                self.cleanup_downloaded_files().await;
+            }
         }
         self.links.save().await;
+    }
+
+    /// Removes downloaded local files for this list when `cleanup_after_install` was requested and
+    /// every download & install finished cleanly, skipping any file another unfinished list needs.
+    async fn cleanup_downloaded_files(&self) {
+        let files: Vec<String> = {
+            let book = self.links.book();
+            let Some(list) = book.lists.iter().find(|l| l.id == self.id) else {
+                return;
+            };
+            if !list.cleanup_after_install
+                || !list.install
+                || list.state(false, false) != "done"
+            {
+                return;
+            }
+            let still_needed: HashSet<String> = book
+                .lists
+                .iter()
+                .filter(|other| {
+                    other.id != self.id
+                        && other.install
+                        && !matches!(
+                            other.state(book.drivers.contains(&other.id), false),
+                            "done" | "cancelled"
+                        )
+                })
+                .flat_map(|other| other.links.iter().filter_map(|k| k.path.clone()))
+                .collect();
+            let mut seen = HashSet::new();
+            list.links
+                .iter()
+                .filter(|k| k.status == Status::Done)
+                .filter_map(|k| k.path.clone())
+                .filter(|p| !still_needed.contains(p) && seen.insert(p.clone()))
+                .collect()
+        };
+        if files.is_empty() {
+            return;
+        }
+        let removed = tokio::task::spawn_blocking(move || {
+            let mut count = 0usize;
+            for file in files {
+                match std::fs::remove_file(&file) {
+                    Ok(()) => count += 1,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => crate::log_warn!("archive links: could not remove {file}: {e}"),
+                }
+            }
+            count
+        })
+        .await
+        .unwrap_or(0);
+        if removed > 0 {
+            self.note(&format!(
+                "cleaned up {removed} downloaded local file(s) after install"
+            ));
+        }
     }
 
     /// One step of this list, for the log and for a bug report ([`step`]).
@@ -1171,7 +1238,9 @@ impl Driver {
         which: &str,
         attempt: u32,
     ) -> Result<Status, NotFetched> {
-        let insecure = self.with_list(|l| l.insecure_tls).unwrap_or(false);
+        let (insecure, download_dir) = self
+            .with_list(|l| (l.insecure_tls, l.download_dir.clone()))
+            .unwrap_or((false, None));
         let link_data = self.with_link(link, |l| {
             l.status = Status::Running;
             (l.url.clone(), l.filename.clone(), l.headers.clone())
@@ -1189,6 +1258,9 @@ impl Driver {
             "{which}: starts from {host} (try {attempt} of {TRIES})"
         ));
         let mut start = json!({ "url": url, "insecure_tls": insecure, "keep_name": true });
+        if let Some(dir) = download_dir.filter(|d| !d.trim().is_empty()) {
+            start["dest_dir"] = json!(dir);
+        }
         if let Some(name) = filename.filter(|n| !n.trim().is_empty()) {
             start["filename"] = json!(name);
         }
@@ -2487,6 +2559,12 @@ pub(crate) struct AddBody {
     /// the one a person uses for packages. Left out: internal storage.
     #[serde(default)]
     pub(crate) drive: Option<String>,
+    /// Optional host directory to download this list's files into; omitted uses the engine default.
+    #[serde(default)]
+    pub(crate) download_dir: Option<String>,
+    /// When true and `install` finishes cleanly for every package, delete the local downloaded files.
+    #[serde(default)]
+    pub(crate) cleanup_after_install: bool,
 }
 
 impl ArchiveLinks {
@@ -2534,6 +2612,10 @@ impl ArchiveLinks {
         }
         let drive =
             drive_of(body.drive).map_err(|e| (StatusCode::BAD_REQUEST, "bad_request", e))?;
+        let download_dir = body
+            .download_dir
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
         let password = body.password.filter(|p| !p.is_empty());
         let list = List {
             id: new_id(),
@@ -2545,6 +2627,8 @@ impl ArchiveLinks {
             sealed_password: password.as_deref().and_then(|p| self.seal(p)),
             password,
             drive,
+            download_dir,
+            cleanup_after_install: body.cleanup_after_install,
             links: parsed
                 .into_iter()
                 .map(|(url, filename, headers)| {

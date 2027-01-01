@@ -45,6 +45,10 @@ pub struct Aria2Config {
     pub install: bool,
     /// Optional target console drive mount point (e.g. `/mnt/ext1`).
     pub drive: Option<String>,
+    /// Optional local host folder where pushed files are downloaded; `None` uses the engine default.
+    pub download_dir: Option<String>,
+    /// Delete downloaded local files after all packages in a pushed list install cleanly.
+    pub cleanup_after_install: bool,
     /// Debounce window used to group rapid `aria2.addUri` pushes into one archive list.
     pub batch_ms: u64,
 }
@@ -58,6 +62,8 @@ impl Default for Aria2Config {
             console: None,
             install: true,
             drive: None,
+            download_dir: None,
+            cleanup_after_install: false,
             batch_ms: DEFAULT_BATCH_MS,
         }
     }
@@ -76,6 +82,10 @@ struct StoredConfig {
     install: bool,
     #[serde(default)]
     drive: Option<String>,
+    #[serde(default)]
+    download_dir: Option<String>,
+    #[serde(default)]
+    cleanup_after_install: bool,
     #[serde(default = "default_batch_ms")]
     batch_ms: u64,
 }
@@ -93,6 +103,7 @@ struct PendingItem {
     gid: String,
     url: String,
     filename: Option<String>,
+    dir: Option<String>,
     headers: BTreeMap<String, String>,
 }
 
@@ -139,6 +150,9 @@ pub struct Aria2StatusView {
     pub console: Option<String>,
     pub install: bool,
     pub drive: Option<String>,
+    pub download_dir: Option<String>,
+    pub default_download_dir: String,
+    pub cleanup_after_install: bool,
     pub batch_ms: u64,
     pub last_error: Option<String>,
     pub items: Vec<TrackedItem>,
@@ -169,6 +183,12 @@ pub struct Aria2UpdateBody {
     /// Optional console drive mount point (e.g. `/mnt/ext1`); empty string resets to internal.
     #[serde(default)]
     pub drive: Option<String>,
+    /// Optional local download folder override; empty string resets to the engine default.
+    #[serde(default)]
+    pub download_dir: Option<String>,
+    /// Delete local downloaded files automatically once all packages in a pushed list install cleanly.
+    #[serde(default)]
+    pub cleanup_after_install: Option<bool>,
     /// Debounce window (50..=30000 ms) to group multi-part pushes into one list.
     #[serde(default)]
     pub batch_ms: Option<u64>,
@@ -212,6 +232,8 @@ impl Aria2Manager {
                     console: stored.console.filter(|s| !s.trim().is_empty()),
                     install: stored.install,
                     drive: stored.drive.filter(|s| !s.trim().is_empty()),
+                    download_dir: stored.download_dir.filter(|s| !s.trim().is_empty()),
+                    cleanup_after_install: stored.cleanup_after_install,
                     batch_ms: stored.batch_ms.clamp(50, 30_000),
                 }
             })
@@ -252,6 +274,19 @@ impl Aria2Manager {
                 .filter(|v| !v.is_empty())
             {
                 cfg.drive = Some(drive);
+            }
+            if let Some(dir) = std::env::var("PS5UPLOAD_ARIA2_DOWNLOAD_DIR")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+            {
+                cfg.download_dir = Some(dir);
+            }
+            if let Ok(raw) = std::env::var("PS5UPLOAD_ARIA2_CLEANUP") {
+                cfg.cleanup_after_install = matches!(
+                    raw.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes"
+                );
             }
             if let Some(ms) = std::env::var("PS5UPLOAD_ARIA2_BATCH_MS")
                 .ok()
@@ -307,6 +342,11 @@ impl Aria2Manager {
             console: self.effective_console(&rt.cfg),
             install: rt.cfg.install,
             drive: rt.cfg.drive.clone(),
+            download_dir: rt.cfg.download_dir.clone(),
+            default_download_dir: crate::remote_download::default_download_dir()
+                .to_string_lossy()
+                .into_owned(),
+            cleanup_after_install: rt.cfg.cleanup_after_install,
             batch_ms: rt.cfg.batch_ms,
             last_error: rt.last_error.clone(),
             items: rt.tracked.clone(),
@@ -333,6 +373,8 @@ impl Aria2Manager {
                 console: rt.cfg.console.clone(),
                 install: rt.cfg.install,
                 drive: rt.cfg.drive.clone(),
+                download_dir: rt.cfg.download_dir.clone(),
+                cleanup_after_install: rt.cfg.cleanup_after_install,
                 batch_ms: rt.cfg.batch_ms,
             }
         };
@@ -465,6 +507,13 @@ impl Aria2Manager {
                 let d = drive.trim().to_string();
                 rt.cfg.drive = if d.is_empty() { None } else { Some(d) };
             }
+            if let Some(dir) = body.download_dir {
+                let d = dir.trim().to_string();
+                rt.cfg.download_dir = if d.is_empty() { None } else { Some(d) };
+            }
+            if let Some(cleanup) = body.cleanup_after_install {
+                rt.cfg.cleanup_after_install = cleanup;
+            }
             if let Some(ms) = body.batch_ms {
                 rt.cfg.batch_ms = ms.clamp(50, 30_000);
             }
@@ -522,6 +571,12 @@ impl Aria2Manager {
             .and_then(Value::as_str)
             .map(basename_of)
             .filter(|s| !s.is_empty());
+        let dir = options
+            .and_then(|o| o.get("dir"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         let headers = parse_aria2_headers(options);
         let clean: BTreeMap<String, String> = crate::remote_pkg::sanitize_custom_headers(&headers)?
             .into_iter()
@@ -537,6 +592,7 @@ impl Aria2Manager {
                 gid: gid.clone(),
                 url,
                 filename,
+                dir,
                 headers: clean,
             });
             rt.tracked.push(TrackedItem {
@@ -566,14 +622,21 @@ impl Aria2Manager {
     }
 
     async fn flush_pending(&self) {
-        let (mut batch, console, install, drive) = {
+        let (mut batch, console, install, drive, cfg_dir, cleanup_after_install) = {
             let mut rt = self.0.rt.lock().unwrap_or_else(|e| e.into_inner());
             if rt.pending.is_empty() {
                 return;
             }
             let batch = std::mem::take(&mut rt.pending);
             let console = self.effective_console(&rt.cfg);
-            (batch, console, rt.cfg.install, rt.cfg.drive.clone())
+            (
+                batch,
+                console,
+                rt.cfg.install,
+                rt.cfg.drive.clone(),
+                rt.cfg.download_dir.clone(),
+                rt.cfg.cleanup_after_install,
+            )
         };
         // Sort by filename so multi-part volumes (`part1.rar`, `part2.rar`, ...) land in order.
         batch.sort_by(|a, b| {
@@ -581,6 +644,9 @@ impl Aria2Manager {
             let fb = b.filename.as_deref().unwrap_or("").to_ascii_lowercase();
             fa.cmp(&fb)
         });
+        // Prefer an explicit Aria2 `dir` option from the push, otherwise fall back to the
+        // receiver's configured download folder (or engine default when None).
+        let download_dir = batch.iter().find_map(|i| i.dir.clone()).or(cfg_dir);
         let gids: Vec<String> = batch.iter().map(|i| i.gid.clone()).collect();
         let count = batch.len();
         let links: Vec<LinkInput> = batch
@@ -598,6 +664,8 @@ impl Aria2Manager {
             insecure_tls: false,
             password: None,
             drive,
+            download_dir,
+            cleanup_after_install,
         };
         match self.0.links.submit_list(body).await {
             Ok(list_id) => {
@@ -707,7 +775,22 @@ impl Aria2Manager {
                 .map_err(str::to_string)
                 .map(|_| json!([])),
             "aria2.getGlobalOption" => self.verify_secret(&params).map_err(str::to_string).map(
-                |_| json!({ "dir": "ps5upload", "max-connection-per-server": "8", "split": "8" }),
+                |_| {
+                    let dir = self
+                        .0
+                        .rt
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .cfg
+                        .download_dir
+                        .clone()
+                        .unwrap_or_else(|| {
+                            crate::remote_download::default_download_dir()
+                                .to_string_lossy()
+                                .into_owned()
+                        });
+                    json!({ "dir": dir, "max-connection-per-server": "8", "split": "8" })
+                },
             ),
             "aria2.changeGlobalOption" => self
                 .verify_secret(&params)
@@ -1139,13 +1222,13 @@ mod tests {
     #[tokio::test]
     async fn api_route_updates_settings_without_exposing_secret() {
         let mgr = test_mgr(None);
-        let app = api_router(mgr);
+        let app = api_router(mgr.clone());
         let req = Request::builder()
             .method(Method::POST)
             .uri("/api/aria2-rpc")
             .header("Content-Type", "application/json")
             .body(Body::from(
-                r#"{"enabled":false,"port":6805,"secret":"topsecret","install":false}"#,
+                r#"{"enabled":false,"port":6805,"secret":"topsecret","install":false,"download_dir":"D:\\ps5upload-downloads","cleanup_after_install":true}"#,
             ))
             .unwrap();
         let resp = app.oneshot(req).await.unwrap();
@@ -1157,6 +1240,23 @@ mod tests {
         assert_eq!(body["port"], 6805);
         assert_eq!(body["has_secret"], true);
         assert_eq!(body["install"], false);
+        assert_eq!(body["download_dir"], "D:\\ps5upload-downloads");
+        assert_eq!(body["cleanup_after_install"], true);
         assert_eq!(body["running"], false);
+
+        // Verify aria2.getGlobalOption reflects the configured download folder.
+        let rpc_app = rpc_router(mgr);
+        let opt_req = Request::builder()
+            .method(Method::POST)
+            .uri("/jsonrpc")
+            .header("Content-Type", "application/json")
+            .body(Body::from(
+                r#"{"jsonrpc":"2.0","id":"opt","method":"aria2.getGlobalOption","params":["token:topsecret"]}"#,
+            ))
+            .unwrap();
+        let opt_resp = rpc_app.oneshot(opt_req).await.unwrap();
+        let opt_body: Value =
+            serde_json::from_slice(&to_bytes(opt_resp.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(opt_body["result"]["dir"], "D:\\ps5upload-downloads");
     }
 }

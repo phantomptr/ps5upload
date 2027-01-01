@@ -25,11 +25,15 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
   const [portInput, setPortInput] = useState("6800");
   const [secretInput, setSecretInput] = useState("");
   const [installInput, setInstallInput] = useState(true);
+  const [downloadDirInput, setDownloadDirInput] = useState("");
+  const [cleanupInput, setCleanupInput] = useState(false);
   const [batchInput, setBatchInput] = useState("2000");
 
   const syncForm = useCallback((st: Aria2RpcStatus) => {
     setPortInput(String(st.port));
     setInstallInput(st.install);
+    setDownloadDirInput(st.download_dir ?? "");
+    setCleanupInput(st.cleanup_after_install);
     setBatchInput(String(st.batch_ms));
   }, []);
 
@@ -87,6 +91,8 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
       const next = await aria2RpcApi.update({
         port,
         install: installInput,
+        download_dir: downloadDirInput.trim(),
+        cleanup_after_install: cleanupInput,
         batch_ms: batchMs,
         console: host || undefined,
         ...(clearSecret
@@ -246,16 +252,51 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
               disabled={saving}
             />
           </label>
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-3">
-            <Checkbox
-              checked={installInput}
-              onChange={setInstallInput}
-              label={tr(
-                "aria2.autoInstall",
-                undefined,
-                "Automatically unpack and install pushed archives",
-              )}
+          <label className="flex flex-col gap-1 sm:col-span-3">
+            <span className="text-[11px] text-[var(--color-muted)]">
+              {tr("aria2.downloadDir", undefined, "Download folder")}
+            </span>
+            <input
+              type="text"
+              value={downloadDirInput}
+              onChange={(e) => setDownloadDirInput(e.currentTarget.value)}
+              placeholder={
+                status.default_download_dir ||
+                tr("aria2.downloadDirPlaceholder", undefined, "Leave blank for default download folder")
+              }
+              className="input font-mono text-xs"
+              disabled={saving}
             />
+            <span className="text-[11px] text-[var(--color-muted)]">
+              {tr(
+                "aria2.downloadDirHint",
+                undefined,
+                "Leave blank to use the engine default. If the sender specifies an Aria2 dir option, that folder is used.",
+              )}
+            </span>
+          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-3">
+            <div className="flex flex-col gap-1.5">
+              <Checkbox
+                checked={installInput}
+                onChange={setInstallInput}
+                label={tr(
+                  "aria2.autoInstall",
+                  undefined,
+                  "Automatically unpack and install pushed archives",
+                )}
+              />
+              <Checkbox
+                checked={cleanupInput}
+                onChange={setCleanupInput}
+                disabled={!installInput || saving}
+                label={tr(
+                  "aria2.cleanupAfterInstall",
+                  undefined,
+                  "Delete local downloaded files after successful install",
+                )}
+              />
+            </div>
             <div className="flex items-center gap-2">
               {status.has_secret && (
                 <Button
