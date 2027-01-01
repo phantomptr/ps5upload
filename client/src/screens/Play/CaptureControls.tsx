@@ -23,10 +23,11 @@ function useCapture() {
   const saveReplay = useRpCaptureStore((s) => s.saveReplay);
   const replaying = useRpCaptureStore((s) => s.replaying);
   const replayOn = useRemotePlayStore((s) => s.prefs.replayS > 0);
-  // A picture the Android device draws itself (lib/androidVideo) never reaches the page.
-  const canShot = useRemotePlayStore((s) => !s.stream?.byDevice);
+  const canShot = useRemotePlayStore((s) => s.stream?.canShoot !== false);
+  // A picture the Android device draws itself (lib/androidVideo) never reaches the page's recorder.
+  const byDevice = useRemotePlayStore((s) => !!s.stream?.byDevice);
   const recorder = useMemo(() => canRecordClips(), []);
-  const canRecord = recorder && canShot;
+  const canRecord = recorder && !byDevice;
   const recording = recordingSince !== null;
   return {
     tr,

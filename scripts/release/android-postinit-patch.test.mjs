@@ -207,6 +207,39 @@ test("Android lays no focus highlight over the page", () => {
   }
 });
 
+test("the device's own picture takes the short way, and OpenGL only with a picture tool on (#1435)", () => {
+  const [root, activity, done] = project();
+  try {
+    patch(root);
+    const video = readFileSync(join(dirname(activity), "NativeVideo.kt"), "utf8");
+    const gl = readFileSync(join(dirname(activity), "NativeVideoGl.kt"), "utf8");
+    // Made in one place, for a stream that was opened with tools; an open without them has none.
+    assert.equal(count(video, "NativeVideoGl(to"), 1);
+    assert.match(video, /tooled\?\.let \{\s+try \{\s+val g = NativeVideoGl\(to/);
+    assert.match(video, /opened = true\s+tooled = next\s+next = null\s/);
+    assert.ok(!/GLES|EGL|SurfaceTexture/.test(video));
+    // The short way: the decoder gets the surface itself, and a picture is shown as it comes out.
+    assert.match(video, /var to = surface \?: return/);
+    assert.match(video, /c\.releaseOutputBuffer\(index, true\)\s+if \(gl == null && shown\.size < MOST_WAITING\) shown\.add/);
+    // The decoder goes before what it draws into.
+    const release = video.slice(video.indexOf("private fun release()"));
+    assert.ok(release.indexOf("c.release()") > 0 && release.indexOf("c.release()") < release.indexOf("gl?.release()"));
+    // The OpenGL thread calls nothing of NativeVideo's, whose lock is held while it is waited for;
+    // and every wait for it ends.
+    assert.ok(!/NativeVideo[.(]/.test(gl));
+    assert.equal(count(gl, ".await("), 2);
+    assert.ok(!/\.await\(\)|\.join\(\)/.test(gl));
+    // The page's shaders and the app's names for them are the same.
+    const page = readFileSync(join(repo, "client/src/lib/rpPicture.ts"), "utf8");
+    const named = page.slice(page.indexOf("export const DEVICE_SHADERS"));
+    const names = [...gl.match(/val NAMES = listOf\(([^)]*)\)/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+    assert.equal(names.length, 6);
+    for (const n of names) assert.match(named.slice(0, named.indexOf("\n};")), new RegExp(`^  ${n}:`, "m"));
+  } finally {
+    done();
+  }
+});
+
 // #1435: nobody on the project has every Android device, so a bug report asks the app itself.
 test("a bug report can ask the app what controllers the device has, and the app tells nothing that names it (#1435)", () => {
   const [root, activity, done] = project();

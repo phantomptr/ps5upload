@@ -8426,6 +8426,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_picture_off_lighter": "이 기기에서는 스마트 업스케일이 너무 오래 걸려 더 가벼운 방식(FSR 1)을 씁니다.",
 "rp_picture_off_linux": "선명하게와 업스케일링이 꺼져 있습니다. Linux 앱의 안전 그래픽에서는 스트림이 끊기기 때문입니다. Linux의 Chrome에서는 사용할 수 있습니다.",
 "rp_picture_off_failed": "화면 도구를 껐습니다: 이 기기에는 WebGL 2가 없습니다.",
+"rp_picture_off_device": "화면 도구를 껐습니다: 이 기기의 자체 동영상 디코더에서는 작동하지 않습니다.",
 "rp_game_tab_controls": "조작",
 "rp_controls_no_game": "게임을 실행하면 그 게임의 조작을 설정할 수 있습니다. 게임마다 따로 저장됩니다.",
 "rp_controls_for": "{name}용. 게임마다 따로 저장됩니다.",

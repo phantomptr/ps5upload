@@ -8424,6 +8424,7 @@ library_compressed_hint: "Imagens compactadas precisam do ShadowMount+ para joga
 "rp_picture_off_lighter": "A ampliação inteligente demora demais neste aparelho, então a imagem usa a mais leve (FSR 1).",
 "rp_picture_off_linux": "Nitidez e upscaling estão desligados: com os gráficos seguros do app para Linux, a transmissão fica travando. O Chrome no Linux tem os dois.",
 "rp_picture_off_failed": "Ferramentas de imagem desligadas: este aparelho não tem WebGL 2.",
+"rp_picture_off_device": "Ferramentas de imagem desligadas: elas não funcionam com o decodificador de vídeo deste aparelho.",
 "rp_game_tab_controls": "Controles",
 "rp_controls_no_game": "Abra um jogo para ajustar os controles dele. Cada jogo guarda os seus.",
 "rp_controls_for": "Para {name}; cada jogo guarda os seus.",

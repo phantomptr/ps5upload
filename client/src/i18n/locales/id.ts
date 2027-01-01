@@ -8419,6 +8419,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_picture_off_lighter": "Upscale cerdas terlalu lama di perangkat ini, jadi gambar memakai yang lebih ringan (FSR 1).",
 "rp_picture_off_linux": "Penajaman dan upscaling dimatikan: dengan grafis aman aplikasi Linux, keduanya membuat stream tersendat. Chrome di Linux punya keduanya.",
 "rp_picture_off_failed": "Alat gambar dimatikan: perangkat ini tidak punya WebGL 2.",
+"rp_picture_off_device": "Alat gambar dimatikan: alat ini tidak berfungsi dengan dekoder video bawaan perangkat ini.",
 "rp_game_tab_controls": "Kontrol",
 "rp_controls_no_game": "Mulai game untuk mengatur kontrolnya. Setiap game menyimpan miliknya sendiri.",
 "rp_controls_for": "Untuk {name}; setiap game menyimpan miliknya sendiri.",

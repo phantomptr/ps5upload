@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { Button, Select, Toggle } from "../../components";
+import { deviceEnhance } from "../../lib/androidVideoTools";
 import { DEFAULT_PICTURE, lookOf, withLook, type Enhance, type Look, type PictureTools } from "../../lib/rpPicture";
 import { forgetWork } from "../../lib/rpPace";
 import { hdrScreen, hdrSupport, type HdrSupport } from "../../lib/rpHdr";
@@ -43,13 +44,15 @@ export function EnhanceSetting() {
   const tr = useTr();
   const pic = useRemotePlayStore((s) => s.prefs.picture);
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
+  // No upscaling of a picture the Android device draws itself (lib/androidVideoTools.ts).
+  const byDevice = useRemotePlayStore((s) => !!s.stream?.byDevice);
   return (
     <div className="space-y-1">
       <Select
         label={tr("rp_picture_enhance", undefined, "Sharpening and upscaling")}
         block={false}
         className="w-64"
-        value={pic.enhance}
+        value={byDevice ? deviceEnhance(pic) : pic.enhance}
         onChange={(e) => {
           forgetWork();
           setPrefs({ picture: { ...pic, enhance: e.target.value as Enhance, auto: false } });
@@ -60,7 +63,7 @@ export function EnhanceSetting() {
           { value: "sharpen", label: tr("rp_picture_enhance_sharpen", undefined, "Sharpen (AMD FidelityFX RCAS)") },
           { value: "smart", label: tr("rp_picture_enhance_smart", undefined, "Smart upscale to the screen, up to 4K") },
           { value: "fsr", label: tr("rp_picture_enhance_fsr", undefined, "Upscale to the screen (AMD FSR 1)") },
-        ]}
+        ].filter((o) => !byDevice || o.value === "off" || o.value === "sharpen")}
       />
       <p className="text-xs text-[var(--color-muted)]">
         {tr(
@@ -78,6 +81,9 @@ export function LookSetting() {
   const tr = useTr();
   const pic = useRemotePlayStore((s) => s.prefs.picture);
   const setPrefs = useRemotePlayStore((s) => s.setPrefs);
+  // "Sharpest" is upscaling, which a picture the Android device draws itself does not get.
+  const byDevice = useRemotePlayStore((s) => !!s.stream?.byDevice);
+  if (byDevice) return null;
   const now = lookOf(pic);
   const choice = (look: Look, name: string, text: string) => (
     <button

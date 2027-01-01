@@ -8425,6 +8425,7 @@ library_compressed_hint: "Les images compressées nécessitent ShadowMount+ pour
 "rp_picture_off_lighter": "L'agrandissement intelligent prend trop de temps sur cet appareil : l'image utilise le plus léger (FSR 1).",
 "rp_picture_off_linux": "Netteté et mise à l'échelle sont désactivées : avec les graphismes sûrs de l'appli Linux, elles font saccader le flux. Chrome sous Linux les propose.",
 "rp_picture_off_failed": "Outils d'image désactivés : cet appareil n'a pas WebGL 2.",
+"rp_picture_off_device": "Outils d'image désactivés : ils ne fonctionnent pas avec le décodeur vidéo de cet appareil.",
 "rp_game_tab_controls": "Commandes",
 "rp_controls_no_game": "Lancez un jeu pour régler ses commandes. Chaque jeu garde les siennes.",
 "rp_controls_for": "Pour {name} ; chaque jeu garde les siennes.",

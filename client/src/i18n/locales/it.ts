@@ -8364,6 +8364,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "rp_picture_off_lighter": "L'upscaling intelligente richiede troppo tempo su questo dispositivo, quindi l'immagine usa quello più leggero (FSR 1).",
 "rp_picture_off_linux": "Nitidezza e upscaling sono disattivati: con la grafica sicura dell'app Linux fanno scattare lo stream. Chrome su Linux li ha.",
 "rp_picture_off_failed": "Strumenti immagine disattivati: questo dispositivo non ha WebGL 2.",
+"rp_picture_off_device": "Strumenti immagine disattivati: non funzionano con il decoder video di questo dispositivo.",
 "rp_game_tab_controls": "Comandi",
 "rp_controls_no_game": "Avvia un gioco per impostarne i comandi. Ogni gioco tiene i suoi.",
 "rp_controls_for": "Per {name}; ogni gioco tiene i suoi.",

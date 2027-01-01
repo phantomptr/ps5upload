@@ -8647,6 +8647,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "rp_picture_off_lighter": "Inteligentne skalowanie trwa na tym urządzeniu zbyt długo, więc obraz używa lżejszego (FSR 1).",
 "rp_picture_off_linux": "Wyostrzanie i skalowanie są wyłączone: przy bezpiecznej grafice aplikacji na Linuksa strumień się przez nie tnie. Chrome na Linuksie je ma.",
 "rp_picture_off_failed": "Narzędzia obrazu wyłączone: to urządzenie nie ma WebGL 2.",
+"rp_picture_off_device": "Narzędzia obrazu wyłączone: nie działają z własnym dekoderem wideo tego urządzenia.",
 "rp_game_tab_controls": "Sterowanie",
 "rp_controls_no_game": "Uruchom grę, by ustawić jej sterowanie. Każda gra ma własne.",
 "rp_controls_for": "Dla {name}; każda gra ma własne.",

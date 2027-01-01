@@ -20,6 +20,8 @@ import { levelsSummary } from "../state/diagSettings";
 import { invoke } from "./invokeLogged";
 import { collectMedia, collectPayloads, collectRpClientSessions, collectSystem } from "./reportExtras";
 import { collectControllers, controllerLines, type ControllersReport } from "./controllersReport";
+import { deviceVideoLine } from "./androidVideoTools";
+import { rpClientSessions } from "./rpClientSessions";
 import { rpRefusals } from "./rpRefusals";
 import { collectTitleRecords, titleRecordsLine } from "./titleRecords";
 
@@ -93,6 +95,8 @@ export function envLines(
     `Log levels: ${levels.level}${cats ? ` (${cats})` : ""}${levels.raised && levels.until ? `, raised until ${levels.until}` : ""}`,
   );
   out.push(...controllerLines(controllers));
+  const device = rpClientSessions().filter((s) => s.device_video).pop();
+  if (device?.device_video) out.push(`Picture drawn by the Android device, last Remote Play session with it${device.ended_at === null ? " (still running)" : ""}: ${deviceVideoLine(device.device_video)}`);
   return out;
 }
 
@@ -234,7 +238,9 @@ report.json       The same, machine-readable, plus engine and console state, and
                   Linux app also media.linux: GStreamer's video decoders with their ranks,
                   whether the graphics card's wins, and which libva was loaded.
                   remote_play_client: the page's last Remote Play sessions (decoder path,
-                  failures with their config, fallbacks); engine.features.remote_play.sessions
+                  failures with their config, fallbacks; device_video: where the Android
+                  device draws the picture itself, with or without the picture tools,
+                  pictures drawn and skipped, ms each, screenshots); engine.features.remote_play.sessions
                   has the engine's side of the same sessions (stages, refusals, the end).
                   remote_play_refusals: each refused start with its code, whether the helper
                   was up, seconds since the console last did not answer, the console's id.

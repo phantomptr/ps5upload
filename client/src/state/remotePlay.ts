@@ -671,6 +671,8 @@ export const useRemotePlayStore = create<RpState>((set, get) => ({
             ? trStatic("rp_picture_off_lighter", "Smart upscaling takes too long on this device, so the picture uses the lighter one (FSR 1).")
             : why === "slow"
             ? trStatic("rp_picture_off_slow", "Picture tools turned off: this device could not keep up.")
+            : why === "device"
+            ? trStatic("rp_picture_off_device", "Picture tools turned off: they don't work with this device's own video decoder.")
             : why === "linux"
               ? trStatic(
                   "rp_picture_off_linux",

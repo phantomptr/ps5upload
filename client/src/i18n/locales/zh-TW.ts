@@ -8364,6 +8364,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_picture_off_lighter": "智慧放大在這台裝置上耗時太久，畫面改用較輕的放大（FSR 1）。",
 "rp_picture_off_linux": "銳化與放大已關閉：在 Linux 應用程式的安全圖形下，它們會讓串流卡頓。Linux 上的 Chrome 可以使用。",
 "rp_picture_off_failed": "畫面工具已關閉：這台裝置沒有 WebGL 2。",
+"rp_picture_off_device": "畫面工具已關閉：它們無法與這台裝置內建的影片解碼器搭配使用。",
 "rp_game_tab_controls": "操控",
 "rp_controls_no_game": "啟動一個遊戲即可設定它的操控，每個遊戲各自保存。",
 "rp_controls_for": "用於 {name}；每個遊戲各自保存。",

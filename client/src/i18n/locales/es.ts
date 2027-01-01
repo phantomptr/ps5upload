@@ -8364,6 +8364,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_picture_off_lighter": "El escalado inteligente tarda demasiado en este dispositivo, así que la imagen usa el más ligero (FSR 1).",
 "rp_picture_off_linux": "Enfocar y reescalar están desactivados: con los gráficos seguros de la app de Linux, la transmisión va a tirones. Chrome en Linux sí los tiene.",
 "rp_picture_off_failed": "Herramientas de imagen desactivadas: este dispositivo no tiene WebGL 2.",
+"rp_picture_off_device": "Herramientas de imagen desactivadas: no funcionan con el decodificador de vídeo propio de este dispositivo.",
 "rp_game_tab_controls": "Controles",
 "rp_controls_no_game": "Inicia un juego para ajustar sus controles. Cada juego guarda los suyos.",
 "rp_controls_for": "Para {name}; cada juego guarda los suyos.",

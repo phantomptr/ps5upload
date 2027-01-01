@@ -25,13 +25,17 @@ export interface Seen {
   closed: number;
   black: boolean;
   fed: { bytes: number; key: boolean; head: string }[];
+  /** With `tools`: what it was told to draw with, and the screenshots asked for. */
+  plans: string[];
+  shots: number;
 }
 
-/** Puts the bridge into the page before it loads. */
-export async function videoBridge(page: Page): Promise<void> {
-  await page.addInitScript(() => {
+/** Puts the bridge into the page before it loads. `tools`: one that draws with the picture tools and
+ *  takes screenshots (from 14.0.26). */
+export async function videoBridge(page: Page, tools = false): Promise<void> {
+  await page.addInitScript((tools) => {
     const w = window as unknown as Record<string, unknown>;
-    const seen: Seen = { opened: [], closed: 0, black: false, fed: [] };
+    const seen: Seen = { opened: [], closed: 0, black: false, fed: [], plans: [], shots: 0 };
     w.__seen = seen;
     const times: number[] = [];
     const answer = () => JSON.stringify({ s: "ok", q: 0, w: 1280, h: 720, t: times.splice(0) });
@@ -61,8 +65,13 @@ export async function videoBridge(page: Page): Promise<void> {
       },
       black: (on: boolean) => void (seen.black = on),
       close: () => void seen.closed++,
+      ...(tools && {
+        tools: (plan: string) => void seen.plans.push(plan),
+        shoot: () => void seen.shots++,
+        shotTaken: () => btoa("a picture"),
+      }),
     };
-  });
+  }, tools);
 }
 
 export const seen = (page: Page) => page.evaluate(() => (window as unknown as { __seen: Seen }).__seen);
