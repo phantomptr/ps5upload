@@ -8422,6 +8422,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "rp_picture_off_lighter": "この端末ではスマート拡大に時間がかかりすぎるため、軽い方（FSR 1）を使っています。",
 "rp_picture_off_linux": "シャープ化とアップスケールはオフです。Linux アプリのセーフグラフィックでは配信がカクつくためです。Linux の Chrome では使えます。",
 "rp_picture_off_failed": "画質ツールをオフにしました：この端末には WebGL 2 がありません。",
+"rp_picture_off_device": "画質ツールをオフにしました：この端末の動画デコーダーでは動作しません。",
 "rp_game_tab_controls": "操作",
 "rp_controls_no_game": "ゲームを起動すると、その操作を設定できます。ゲームごとに保存されます。",
 "rp_controls_for": "{name} 用。ゲームごとに保存されます。",

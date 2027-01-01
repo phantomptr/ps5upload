@@ -8411,6 +8411,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "rp_picture_off_lighter": "Akıllı büyütme bu cihazda çok uzun sürüyor, bu yüzden görüntü daha hafif olanı (FSR 1) kullanıyor.",
 "rp_picture_off_linux": "Keskinleştirme ve büyütme kapalı: Linux uygulamasının güvenli grafiğinde yayının takılmasına yol açıyorlar. Linux'ta Chrome'da varlar.",
 "rp_picture_off_failed": "Görüntü araçları kapandı: bu cihazda WebGL 2 yok.",
+"rp_picture_off_device": "Görüntü araçları kapandı: bu cihazın kendi video kod çözücüsüyle çalışmıyorlar.",
 "rp_game_tab_controls": "Kontroller",
 "rp_controls_no_game": "Kontrollerini ayarlamak için bir oyun başlatın. Her oyun kendininkini tutar.",
 "rp_controls_for": "{name} için; her oyun kendininkini tutar.",

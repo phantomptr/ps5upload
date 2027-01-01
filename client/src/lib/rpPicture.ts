@@ -462,8 +462,8 @@ void main() {
 
 /** The colour pass: the frame (RGB, or YUV planes converted here) with brightness, contrast and
  *  saturation. `src` is how the pixel is read. */
-const fsColour = (decl: string, src: string) => `#version 300 es
-precision mediump float;
+const fsColour = (decl: string, src: string, head = "precision mediump float;") => `#version 300 es
+${head}
 in vec2 uv;
 out vec4 o;
 ${decl}
@@ -716,6 +716,37 @@ void main() {
   vec3 c = texture(t, (q + a) / size).rgb + texture(t, (q - a) / size).rgb + texture(t, (q + b) / size).rgb + texture(t, (q - b) / size).rgb;
   o = vec4(c * 0.25, 1.0);
 }`;
+
+/** The same passes for a picture the Android device decodes itself (lib/androidVideoTools.ts): its app
+ *  draws them, with the decoder's picture as an external texture. `st` is where that lies in the
+ *  texture, its bottom row first. */
+export const DEVICE_SHADERS = {
+  vs_video: `#version 300 es
+in vec2 p;
+out highp vec2 uv;
+uniform vec4 src;
+uniform mat4 st;
+void main() {
+  uv = src.xy + (p * 0.5 + 0.5) * src.zw;
+  uv.y = src.y + src.w - (uv.y - src.y);
+  uv = (st * vec4(uv.x, 1.0 - uv.y, 0.0, 1.0)).xy;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`,
+  vs: VS_PX,
+  fs_colour: fsColour(
+    "uniform samplerExternalOES t;",
+    "texture(t, uv).rgb",
+    "#extension GL_OES_EGL_image_external_essl3 : require\nprecision highp float;\nprecision highp samplerExternalOES;",
+  ),
+  fs_deband: FS_DEBAND,
+  fs_rcas: FS_RCAS,
+  fs_copy: `#version 300 es
+precision highp float;
+in vec2 uv;
+out vec4 o;
+uniform sampler2D t;
+void main() { o = vec4(texture(t, uv).rgb, 1.0); }`,
+};
 
 function isPlanes(f: TexImageSource | Planes): f is Planes {
   return (f as Planes).data instanceof Uint8Array && Array.isArray((f as Planes).layout);

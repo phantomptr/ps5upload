@@ -8444,6 +8444,7 @@ library_compressed_hint: "Komprimierte Images benötigen ShadowMount+ zum Spiele
 "rp_picture_off_lighter": "Smartes Hochskalieren dauert auf diesem Gerät zu lange, deshalb nutzt das Bild das leichtere (FSR 1).",
 "rp_picture_off_linux": "Schärfen und Hochskalieren sind aus: Mit der sicheren Grafik der Linux-App ruckelt der Stream damit. Chrome unter Linux hat sie.",
 "rp_picture_off_failed": "Bildwerkzeuge ausgeschaltet: Dieses Gerät hat kein WebGL 2.",
+"rp_picture_off_device": "Bildwerkzeuge ausgeschaltet: Mit dem eigenen Videodecoder dieses Geräts funktionieren sie nicht.",
 "rp_game_tab_controls": "Steuerung",
 "rp_controls_no_game": "Starte ein Spiel, um seine Steuerung einzustellen. Jedes Spiel behält seine eigene.",
 "rp_controls_for": "Für {name}; jedes Spiel behält seine eigene.",

@@ -8406,6 +8406,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "rp_picture_off_lighter": "Phóng to thông minh mất quá nhiều thời gian trên thiết bị này, nên hình dùng cách nhẹ hơn (FSR 1).",
 "rp_picture_off_linux": "Làm nét và nâng độ phân giải bị tắt: với đồ họa an toàn của ứng dụng Linux, chúng làm stream bị giật. Chrome trên Linux có chúng.",
 "rp_picture_off_failed": "Đã tắt công cụ hình ảnh: thiết bị này không có WebGL 2.",
+"rp_picture_off_device": "Đã tắt công cụ hình ảnh: chúng không hoạt động với bộ giải mã video của chính thiết bị này.",
 "rp_game_tab_controls": "Điều khiển",
 "rp_controls_no_game": "Mở một trò để đặt điều khiển cho nó. Mỗi trò giữ cài đặt riêng.",
 "rp_controls_for": "Cho {name}; mỗi trò giữ cài đặt riêng.",

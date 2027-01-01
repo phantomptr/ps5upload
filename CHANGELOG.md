@@ -9,6 +9,7 @@ What's new in ps5upload, written for humans.
 ### Play
 
 - **PlayStation Portal: gyro aiming works with Motion controls (experimental) on.** The Portal has no motion sensors of its own, and the app took that for "held still" instead of using the controller's gyro (#1435).
+- **Picture tools and screenshots on a PlayStation Portal (#1435),** and on any Android device whose own decoder shows the stream. Sharpen, brightness, contrast, colour, Smooth dark backgrounds, Crop to 21:9, Sharp pixels and Compare now work there, and the screenshot button is back. With every tool off, the picture takes the same short way to the screen as before. If the device can't keep up, or a tool fails, the tools turn themselves off and the stream goes on. Upscaling and recording clips don't work there yet. We have never seen this on a real Portal: it was only tried on an Android emulator. Thanks to the tester who showed the way.
 
 ### Games
 

@@ -8364,6 +8364,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "rp_picture_off_lighter": "智能放大在这台设备上耗时太长，画面改用较轻的放大（FSR 1）。",
 "rp_picture_off_linux": "锐化和放大已关闭：在 Linux 应用的安全图形下，它们会让串流卡顿。Linux 上的 Chrome 可以使用。",
 "rp_picture_off_failed": "画面工具已关闭：这台设备没有 WebGL 2。",
+"rp_picture_off_device": "画面工具已关闭：它们无法与这台设备自带的视频解码器配合使用。",
 "rp_game_tab_controls": "操控",
 "rp_controls_no_game": "启动一个游戏即可设置它的操控，每个游戏各自保存。",
 "rp_controls_for": "用于 {name}；每个游戏各自保存。",

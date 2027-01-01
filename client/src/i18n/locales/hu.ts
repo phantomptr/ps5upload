@@ -8696,6 +8696,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_picture_off_lighter": "Az okos felskálázás túl sokáig tart ezen az eszközön, ezért a kép a könnyebbet (FSR 1) használja.",
 "rp_picture_off_linux": "Az élesítés és a felskálázás ki van kapcsolva: a Linuxos alkalmazás biztonságos grafikájával akadozik tőlük a stream. A Linuxos Chrome-ban elérhetők.",
 "rp_picture_off_failed": "Képeszközök kikapcsolva: ezen az eszközön nincs WebGL 2.",
+"rp_picture_off_device": "Képeszközök kikapcsolva: nem működnek az eszköz saját videódekóderével.",
 "rp_game_tab_controls": "Irányítás",
 "rp_controls_no_game": "Indíts el egy játékot az irányítása beállításához. Minden játék a sajátját tartja meg.",
 "rp_controls_for": "{name} számára; minden játék a sajátját tartja meg.",
