@@ -3,12 +3,13 @@
 
 use super::*;
 use crate::android_jni::{app_class, app_context, vm};
+use crate::commands::pad_haptics::{self, fine::Link};
 use crate::commands::pad_usbfs::UsbFs;
-use jni::objects::{GlobalRef, JClass, JIntArray, JValue};
+use jni::objects::{GlobalRef, JClass, JIntArray, JString, JValue};
 use jni::sys::{jboolean, jint};
 use jni::JNIEnv;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter};
@@ -31,6 +32,8 @@ static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static FRONT: AtomicBool = AtomicBool::new(false);
 /// A reader has the controller, or is giving it back.
 static HOLDING: AtomicBool = AtomicBool::new(false);
+/// Readers started so far.
+static RUNS: AtomicU32 = AtomicU32::new(0);
 /// The longest the app's activity waits for the controller to go back as it leaves.
 const LEAVING: Duration = Duration::from_millis(500);
 
@@ -125,15 +128,16 @@ impl Page for App {
     }
     fn state(&mut self, state: &'static str) {
         HOLDING.store(state == "held", Ordering::SeqCst);
+        pad_haptics::wake();
         let _ = self.0.emit("pad-usb-state", state);
     }
 }
 
 pub fn set(app: AppHandle, on: bool, which: Which) {
     let mut cur = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    let same = cur
-        .as_ref()
-        .is_some_and(|r| r.which == which && !r.thread.is_finished());
+    let same = cur.as_ref().is_some_and(|r| {
+        r.which == which && !r.thread.is_finished() && !r.stop.load(Ordering::SeqCst)
+    });
     if on && same {
         return;
     }
@@ -157,6 +161,9 @@ pub fn set(app: AppHandle, on: bool, which: Which) {
             if let Some(t) = before {
                 let _ = t.join();
             }
+            // From here on the state is this reader's, not the last one's.
+            BOOK.go("looking");
+            RUNS.fetch_add(1, Ordering::SeqCst);
             read(app, which, &told);
         });
     match spawned {
@@ -221,8 +228,33 @@ pub fn ask(which: Which) -> &'static str {
     }
 }
 
+pub fn runs() -> u32 {
+    RUNS.load(Ordering::SeqCst)
+}
+
+/// How the app stands with the controller, for its fine vibration; `before`: [`runs`] as the stream
+/// started.
+pub fn link(before: u32) -> Link {
+    Link {
+        started: runs() != before,
+        front: FRONT.load(Ordering::SeqCst),
+        state: BOOK.with(|s| s.state),
+    }
+}
+
+/// The sound outputs on USB (`PadUsb.sound`, read by pad_haptics_fine.rs).
+pub fn sound() -> Option<String> {
+    with_class(|env, class| {
+        let text = env
+            .call_static_method(class, "sound", "()Ljava/lang/String;", &[])?
+            .l()?;
+        Ok(env.get_string(&JString::from(text))?.into())
+    })
+}
+
 /// What Kotlin knows now, for [`pad_usb_state`]: the answers so far, and a Portal's controller.
 pub fn look_again() {
+    pad_haptics::look_again();
     let about = with_class(|env, class| {
         let array = env.call_static_method(class, "about", "()[I", &[])?.l()?;
         let mut v = [0 as jint; 4];
@@ -240,8 +272,9 @@ pub fn look_again() {
 }
 
 fn wait_given_back() {
+    pad_haptics::wake();
     let until = Instant::now() + LEAVING;
-    while HOLDING.load(Ordering::SeqCst) && Instant::now() < until {
+    while (HOLDING.load(Ordering::SeqCst) || pad_haptics::sounding()) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -257,6 +290,8 @@ pub extern "system" fn Java_com_phantomptr_ps5upload_PadUsb_front(
     FRONT.store(on != 0, Ordering::SeqCst);
     if on == 0 {
         wait_given_back();
+    } else {
+        pad_haptics::wake();
     }
 }
 

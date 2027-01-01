@@ -9458,6 +9458,8 @@ err_display_crashed: "The app's display hit an error while this ran (React #185)
 "rp_usb_pad_refused": "Android did not let the app use the controller, so it plays without trigger effects.",
 "rp_usb_portal": "The Portal's own controls (experimental)",
 "rp_usb_portal_hint": "The same for the controls built into the PlayStation Portal. Nobody has tried it yet. If they stop answering, restart the Portal.",
+"rp_usb_fine": "Fine vibration (new)",
+"rp_usb_fine_hint": "The game's detailed vibration on the Portal's own controls, instead of plain vibration. We haven't tried it ourselves. Turn it on before you start. If you feel nothing or hear a buzz, turn it off.",
 "rp_view_only": "View only here. Tap Full screen to play with the on-screen controller. A controller or keyboard connected to this device plays here too.",
 "rp_touch_hint": "Turn the phone sideways, or tap Full screen, to fill the screen. There, the small ⋯ at the top opens the menu; taps on the picture are play and never leave full screen. Back leaves full screen.",
 "rp_fit": "Picture size",

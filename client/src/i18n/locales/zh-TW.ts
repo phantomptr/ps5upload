@@ -9061,6 +9061,8 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "rp_usb_pad_refused": "Android 沒有允許應用程式使用手把，因此沒有扳機效果。",
 "rp_usb_portal": "Portal 內建的按鍵（實驗性）",
 "rp_usb_portal_hint": "對 PlayStation Portal 內建的按鍵和搖桿做同樣的處理。還沒有人試過。如果它們沒有反應了，請重新啟動 Portal。",
+"rp_usb_fine": "細緻震動（新）",
+"rp_usb_fine_hint": "在 Portal 內建的按鍵上播放遊戲的細緻震動，取代一般震動。我們自己還沒有試過。請在開始之前開啟。如果沒有感覺或聽到嗡嗡聲，請關閉。",
 "rp_view_only": "此處僅供觀看。點按全螢幕即可用螢幕上的控制器遊玩。連接到本裝置的控制器或鍵盤在這裡也能操作。",
 "rp_touch_hint": "將手機橫放，或點按「全螢幕」，即可填滿螢幕。在全螢幕中，頂端的小 ⋯ 會開啟選單；點按畫面是遊戲操作，絕不會離開全螢幕。返回鍵會離開全螢幕。",
 "rp_fit": "畫面大小",

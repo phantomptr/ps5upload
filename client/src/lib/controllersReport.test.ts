@@ -389,6 +389,21 @@ describe("the Android app and a DualSense on a USB cable (#1435)", () => {
     );
   });
 
+  it("says what became of a Portal's fine vibration", async () => {
+    const fine = {
+      offered: true, switch_on: true, state: "plain", card: false, kernel_card: "not readable", players_created: 1, player_error: null,
+      frames_played: 120, frames_dropped: 3, frames_left_out: 50, why: "no sound card of the controller",
+    };
+    const line = async (f: unknown) => controllerLines(await collectControllers(probes(nav([]), { usb: async () => ({ ...state, fine: f }) }))).join("\n");
+    expect(await line(fine)).toContain(
+      "Fine vibration: switch on, plain (no sound card of the controller); the controller's sound card no, in the kernel's list not readable; players created 1; frames played 120, dropped 3, left out 50",
+    );
+    expect(await line({ ...fine, switch_on: false, state: "off", why: null })).toContain("Fine vibration: switch off, off;");
+    expect(await line({ ...fine, players_created: 0, player_error: 2 })).toContain("players created 0, refused with 2;");
+    // No stream with a controller on USB yet.
+    expect(await line({ ...fine, switch_on: null })).not.toContain("Fine vibration");
+  });
+
   it("adds no line for someone who never used it, and nothing that names the controller", async () => {
     const never = { ...state, asked: 0, taken: 0, serial: SERIAL, last_reason: ADDRESS };
     const c = await collectControllers(probes(nav([]), { usb: async () => never }));

@@ -9061,6 +9061,8 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "rp_usb_pad_refused": "Android no permitió que la aplicación usara el mando, así que funciona sin efectos en los gatillos.",
 "rp_usb_portal": "Los controles propios del Portal (experimental)",
 "rp_usb_portal_hint": "Lo mismo para los controles integrados en PlayStation Portal. Nadie lo ha probado todavía. Si dejan de responder, reinicia el Portal.",
+"rp_usb_fine": "Vibración fina (nuevo)",
+"rp_usb_fine_hint": "La vibración detallada del juego en los controles propios del Portal, en lugar de la vibración simple. No lo hemos probado nosotros. Actívala antes de empezar. Si no notas nada u oyes un zumbido, desactívala.",
 "rp_view_only": "Aquí solo se ve. Toca Pantalla completa para jugar con el mando en pantalla. Un mando o teclado conectado a este dispositivo también juega aquí.",
 "rp_touch_hint": "Gira el teléfono en horizontal o toca «Pantalla completa» para llenar la pantalla. Allí, el pequeño ⋯ de arriba abre el menú; los toques en la imagen son de juego y nunca salen de la pantalla completa. Atrás sale de la pantalla completa.",
 "rp_fit": "Tamaño de la imagen",

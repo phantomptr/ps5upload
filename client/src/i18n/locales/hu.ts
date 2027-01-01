@@ -9399,6 +9399,8 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "rp_usb_pad_refused": "Az Android nem engedte az alkalmazásnak a kontroller használatát, ezért ravaszhatások nélkül működik.",
 "rp_usb_portal": "A Portal saját vezérlői (kísérleti)",
 "rp_usb_portal_hint": "Ugyanez a PlayStation Portal beépített vezérlőivel. Ezt még senki sem próbálta ki. Ha nem reagálnak többé, indítsd újra a Portalt.",
+"rp_usb_fine": "Finom rezgés (új)",
+"rp_usb_fine_hint": "A játék részletes rezgése a Portal saját vezérlőin az egyszerű rezgés helyett. Mi magunk nem próbáltuk ki. Indítás előtt kapcsold be. Ha nem érzel semmit, vagy zúgást hallasz, kapcsold ki.",
 "rp_view_only": "Itt csak nézhető. Koppints a Teljes képernyőre a képernyős kontrollerrel való játékhoz. Az eszközhöz csatlakoztatott kontroller vagy billentyűzet itt is irányít.",
 "rp_touch_hint": "Fordítsd el a telefont fekvőbe, vagy koppints a „Teljes képernyő” gombra a képernyő kitöltéséhez. Ott a fenti kis ⋯ nyitja meg a menüt; a képre koppintás játékbevitel, és sosem lép ki a teljes képernyőből. A Vissza kilép a teljes képernyőből.",
 "rp_fit": "Képméret",
