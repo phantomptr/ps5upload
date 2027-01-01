@@ -2007,7 +2007,7 @@ err_extract_unsupported_method: "콘솔이 풀 수 없는 압축 방식을 사�
 err_pkg_damaged: "이 패키지는 손상되었거나 불완전합니다. 다시 내려받거나 복사한 뒤 다시 시도하세요.",
 err_save_keeps_changing: "복사하는 동안 게임이 이 저장 데이터에 계속 기록하여 아무것도 백업되지 않았습니다. 게임을 닫거나 저장이 끝날 때까지 기다린 다음 다시 시도하세요.",
 err_pkg_unfinished: "이 패키지는 아직 완전하지 않습니다. 다운로드나 복사가 끝날 때까지 기다리거나 다시 한 뒤 다시 시도하세요.",
-err_helper_kept_no_loader: "아무것도 보내지 않았고 PS5의 도우미는 계속 실행 중입니다. 이 기기에서 PS5의 페이로드 로더(포트 9021)에 연결할 수 없습니다. Payload Manager에서 표준 elfldr을 시작한 뒤 다시 시도하세요. 또는 오토로더의 이전 ps5upload .elf 파일을 새 파일로 바꾸고 PS5를 다시 시작하세요.",
+err_helper_kept_no_loader: "아무것도 전송되지 않았고 PS5의 헬퍼는 계속 실행 중입니다. 이 기기에서 PS5의 페이로드 로더(포트 9021)에 연결할 수 없습니다. 게임이나 전송이 실행 중이 아닐 때 연결에서 “헬퍼 중지”를 누른 다음 헬퍼를 다시 보내세요. 그러면 Payload Manager를 통해 전송됩니다. 이렇게 하려면 PS5에서 Payload Manager가 실행 중이어야 합니다. 또는 오토로더의 이전 ps5upload .elf 파일을 새 파일로 바꾸고 PS5를 다시 시작하세요.",
 err_extract_corrupt: "압축 파일이 손상되었거나 불완전합니다.",
 err_extract_not_archive: "이 파일은 콘솔이 읽을 수 있는 압축 파일이 아닙니다.",
 err_extract_missing_volume: "분할 압축 파일의 일부가 없습니다: {name}. 모든 파트를 같은 폴더에 두세요.",

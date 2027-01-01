@@ -2006,7 +2006,7 @@ err_extract_unsupported_method: "Arsip ini memakai metode kompresi yang tidak bi
 err_pkg_damaged: "Paket ini rusak atau tidak lengkap. Unduh atau salin lagi, lalu coba lagi.",
 err_save_keeps_changing: "Game terus menulis ke data simpanan ini saat disalin, jadi tidak ada yang dicadangkan. Tutup game, atau tunggu sampai selesai menyimpan, lalu coba lagi.",
 err_pkg_unfinished: "Paket ini belum lengkap. Tunggu sampai unduhan atau salinannya selesai, atau ulangi, lalu coba lagi.",
-err_helper_kept_no_loader: "Tidak ada yang dikirim, dan pembantu di PS5 Anda tetap berjalan: perangkat ini tidak bisa menjangkau pemuat payload PS5 (port 9021). Jalankan elfldr standar di Payload Manager, lalu coba lagi. Atau taruh file .elf ps5upload yang baru di autoloader Anda menggantikan yang lama, lalu mulai ulang PS5.",
+err_helper_kept_no_loader: "Tidak ada yang dikirim, dan helper di PS5 Anda tetap berjalan: perangkat ini tidak dapat menjangkau loader payload PS5 (port 9021). Saat tidak ada game atau transfer yang berjalan, tekan “Hentikan helper” di Koneksi, lalu kirim helper lagi: helper akan lewat Payload Manager. Untuk ini, Payload Manager harus sedang berjalan di PS5. Atau ganti file .elf ps5upload lama di autoloader Anda dengan yang baru, lalu mulai ulang PS5.",
 err_extract_corrupt: "Arsip rusak atau tidak lengkap.",
 err_extract_not_archive: "File ini bukan arsip yang bisa dibaca konsol.",
 err_extract_missing_volume: "Satu bagian arsip terpecah ini hilang: {name}. Taruh semua bagian di folder yang sama.",

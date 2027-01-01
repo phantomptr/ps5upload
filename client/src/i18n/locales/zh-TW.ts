@@ -2001,7 +2001,7 @@ err_extract_unsupported_method: "壓縮檔使用了主機無法解壓縮的壓�
 err_pkg_damaged: "這個安裝包已損壞或不完整。請重新下載或複製，然後重試。",
 err_save_keeps_changing: "複製期間遊戲一直在寫入這個存檔，因此沒有備份任何內容。請關閉遊戲，或等它儲存完成，然後再試一次。",
 err_pkg_unfinished: "這個安裝包還不完整。請等待下載或複製完成，或重新進行，然後重試。",
-err_helper_kept_no_loader: "沒有傳送任何內容，PS5 上的助手仍在執行：此裝置無法連線到 PS5 的 payload 載入器（連接埠 9021）。請在 Payload Manager 中啟動標準的 elfldr，然後重試。或者把自動載入器裡的舊 ps5upload .elf 檔案換成新的，再重新啟動 PS5。",
+err_helper_kept_no_loader: "沒有傳送任何內容，PS5 上的助手仍在執行：此裝置無法連線到 PS5 的 payload 載入器（連接埠 9021）。在沒有遊戲和傳輸執行時，在「連線」中按「停止助手」，然後再次傳送助手：這次會透過 Payload Manager 傳送。為此，PS5 上必須正在執行 Payload Manager。或者用新的 ps5upload .elf 檔案取代自動載入器中的舊檔案，然後重新啟動 PS5。",
 err_extract_corrupt: "壓縮檔已損壞或不完整。",
 err_extract_not_archive: "此檔案不是主機能讀取的壓縮檔。",
 err_extract_missing_volume: "此分卷壓縮檔缺少一部分：{name}。請把所有分卷放在同一資料夾中。",

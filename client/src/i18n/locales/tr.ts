@@ -2006,7 +2006,7 @@ err_extract_unsupported_method: "Arşiv, konsolun ayıklayamadığı bir sıkı�
 err_pkg_damaged: "Bu paket hasarlı veya eksik. Yeniden indirin ya da kopyalayın, sonra tekrar deneyin.",
 err_save_keeps_changing: "Oyun, kopyalanırken bu kayda yazmaya devam etti, bu yüzden hiçbir şey yedeklenmedi. Oyunu kapat veya kaydetmesinin bitmesini bekle, sonra yeniden dene.",
 err_pkg_unfinished: "Bu paket henüz tamamlanmamış. İndirmenin veya kopyalamanın bitmesini bekleyin ya da yeniden yapın, sonra tekrar deneyin.",
-err_helper_kept_no_loader: "Hiçbir şey gönderilmedi ve PS5'inizdeki yardımcı çalışmaya devam ediyor: bu cihaz PS5'in payload yükleyicisine (port 9021) ulaşamıyor. Payload Manager'da standart elfldr'yi başlatıp tekrar deneyin. Ya da yeni ps5upload .elf dosyasını otomatik yükleyicinizde eskisinin yerine koyup PS5'i yeniden başlatın.",
+err_helper_kept_no_loader: "Hiçbir şey gönderilmedi ve PS5'inizdeki yardımcı çalışmaya devam ediyor: bu cihaz PS5'in payload yükleyicisine (9021 portu) ulaşamıyor. Oyun veya aktarım çalışmıyorken Bağlantı altında “Yardımcıyı durdur” düğmesine basın, sonra yardımcıyı yeniden gönderin: bu kez Payload Manager üzerinden gider. Bunun için Payload Manager'ın PS5'te çalışıyor olması gerekir. Ya da autoloader'ınızdaki eski ps5upload .elf dosyasını yenisiyle değiştirip PS5'i yeniden başlatın.",
 err_extract_corrupt: "Arşiv hasarlı veya eksik.",
 err_extract_not_archive: "Bu dosya konsolun okuyabileceği bir arşiv değil.",
 err_extract_missing_volume: "Bu bölünmüş arşivin bir parçası eksik: {name}. Tüm parçaları aynı klasöre koyun.",

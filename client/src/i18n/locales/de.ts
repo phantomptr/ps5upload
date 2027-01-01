@@ -2039,7 +2039,7 @@ err_extract_unsupported_method: "Das Archiv verwendet eine Komprimierungsmethode
 err_pkg_damaged: "Dieses Paket ist beschädigt oder unvollständig. Lade oder kopiere es noch einmal und versuche es dann erneut.",
 err_save_keeps_changing: "Das Spiel hat beim Kopieren ständig in diesen Spielstand geschrieben, deshalb wurde nichts gesichert. Schließe das Spiel oder warte, bis es fertig gespeichert hat, und versuche es dann erneut.",
 err_pkg_unfinished: "Dieses Paket ist noch nicht vollständig. Warte, bis der Download oder die Kopie fertig ist, oder mach es noch einmal, und versuche es dann erneut.",
-err_helper_kept_no_loader: "Es wurde nichts gesendet, und der Helfer auf deiner PS5 läuft weiter: Dieses Gerät erreicht den Payload-Loader der PS5 (Port 9021) nicht. Starte das normale elfldr im Payload Manager und versuche es erneut. Oder lege die neue ps5upload-Datei (.elf) anstelle der alten in deinen Autoloader und starte die PS5 neu.",
+err_helper_kept_no_loader: "Es wurde nichts gesendet, und der Helfer auf deiner PS5 läuft weiter: Dieses Gerät erreicht den Payload-Loader der PS5 (Port 9021) nicht. Drücke, wenn kein Spiel und keine Übertragung läuft, „Helfer beenden“ unter Verbindung und sende den Helfer dann erneut: Er geht dann über Payload Manager. Dafür muss Payload Manager auf der PS5 laufen. Oder ersetze die alte ps5upload-.elf-Datei in deinem Autoloader durch die neue und starte die PS5 neu.",
 err_extract_corrupt: "Das Archiv ist beschädigt oder unvollständig.",
 err_extract_not_archive: "Diese Datei ist kein Archiv, das die Konsole lesen kann.",
 err_extract_missing_volume: "Ein Teil dieses geteilten Archivs fehlt: {name}. Lege alle Teile in denselben Ordner.",

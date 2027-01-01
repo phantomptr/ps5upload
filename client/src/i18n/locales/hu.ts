@@ -2819,7 +2819,7 @@ err_extract_unsupported_method: "Az archívum olyan tömörítési módszert has
 err_pkg_damaged: "Ez a csomag sérült vagy hiányos. Töltsd le vagy másold át újra, majd próbáld meg ismét.",
 err_save_keeps_changing: "A játék másolás közben folyamatosan írt ebbe a mentésbe, ezért semmi sem lett elmentve. Zárd be a játékot, vagy várd meg, amíg befejezi a mentést, majd próbáld újra.",
 err_pkg_unfinished: "Ez a csomag még nem teljes. Várd meg, amíg a letöltés vagy másolás befejeződik, vagy végezd el újra, majd próbáld meg ismét.",
-err_helper_kept_no_loader: "Semmi sem lett elküldve, és a PS5-ön futó segéd tovább működik: ez az eszköz nem éri el a PS5 payload-betöltőjét (9021-es port). Indítsd el a szokásos elfldr-t a Payload Managerben, majd próbáld újra. Vagy tedd az új ps5upload .elf fájlt az autoloaderedbe a régi helyére, és indítsd újra a PS5-öt.",
+err_helper_kept_no_loader: "Semmi sem lett elküldve, és a segédprogram tovább fut a PS5-ön: ez az eszköz nem éri el a PS5 payload-betöltőjét (9021-es port). Ha nem fut játék vagy átvitel, nyomd meg a „Segédprogram leállítása” gombot itt: Kapcsolat, majd küldd el újra a segédprogramot: ekkor a Payload Manageren keresztül megy. Ehhez a Payload Managernek futnia kell a PS5-ön. Vagy cseréld le az autoloaderedben a régi ps5upload .elf fájlt az újra, és indítsd újra a PS5-öt.",
 err_extract_corrupt: "Az archívum sérült vagy hiányos.",
 err_extract_not_archive: "Ez a fájl nem olyan archívum, amelyet a konzol el tud olvasni.",
 err_extract_missing_volume: "Hiányzik a darabolt archívum egyik része: {name}. Tedd az összes részt ugyanabba a mappába.",

@@ -2001,7 +2001,7 @@ err_extract_unsupported_method: "Tệp nén dùng phương thức nén mà máy 
 err_pkg_damaged: "Gói này bị hỏng hoặc không đầy đủ. Hãy tải xuống hoặc sao chép lại rồi thử lại.",
 err_save_keeps_changing: "Trò chơi liên tục ghi vào bản lưu này trong khi sao chép nên không có gì được sao lưu. Hãy đóng trò chơi hoặc chờ nó lưu xong rồi thử lại.",
 err_pkg_unfinished: "Gói này chưa hoàn chỉnh. Hãy đợi tải xuống hoặc sao chép xong, hoặc làm lại, rồi thử lại.",
-err_helper_kept_no_loader: "Chưa gửi gì cả, và trình trợ giúp trên PS5 của bạn vẫn đang chạy: thiết bị này không kết nối được tới trình tải payload của PS5 (cổng 9021). Hãy khởi động elfldr tiêu chuẩn trong Payload Manager rồi thử lại. Hoặc đặt tệp .elf ps5upload mới vào autoloader thay cho tệp cũ rồi khởi động lại PS5.",
+err_helper_kept_no_loader: "Chưa gửi gì cả, và trình trợ giúp trên PS5 vẫn đang chạy: thiết bị này không kết nối được tới trình nạp payload của PS5 (cổng 9021). Khi không có trò chơi hay lượt truyền nào đang chạy, nhấn “Dừng trình trợ giúp” trong Kết nối, rồi gửi lại trình trợ giúp: khi đó nó sẽ đi qua Payload Manager. Để làm vậy, Payload Manager phải đang chạy trên PS5. Hoặc thay tệp ps5upload .elf cũ trong autoloader bằng tệp mới và khởi động lại PS5.",
 err_extract_corrupt: "Tệp nén bị hỏng hoặc không đầy đủ.",
 err_extract_not_archive: "Tệp này không phải tệp nén mà máy đọc được.",
 err_extract_missing_volume: "Thiếu một phần của tệp nén chia nhỏ này: {name}. Hãy để mọi phần trong cùng thư mục.",

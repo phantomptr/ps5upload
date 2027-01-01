@@ -2007,7 +2007,7 @@ err_extract_unsupported_method: "压缩包使用了主机无法解压的压缩�
 err_pkg_damaged: "这个安装包已损坏或不完整。请重新下载或复制，然后重试。",
 err_save_keeps_changing: "复制期间游戏一直在写入这个存档，因此没有备份任何内容。请关闭游戏，或等它保存完成，然后重试。",
 err_pkg_unfinished: "这个安装包还不完整。请等待下载或复制完成，或重新进行，然后重试。",
-err_helper_kept_no_loader: "没有发送任何内容，PS5 上的助手仍在运行：此设备无法连接 PS5 的 payload 加载器（端口 9021）。请在 Payload Manager 中启动标准的 elfldr，然后重试。或者把自动加载器里的旧 ps5upload .elf 文件换成新的，再重启 PS5。",
+err_helper_kept_no_loader: "没有发送任何内容，PS5 上的助手仍在运行：此设备无法连接 PS5 的 payload 加载器（端口 9021）。在没有游戏和传输运行时，在“连接”中按“停止助手”，然后再次发送助手：这次会通过 Payload Manager 发送。为此，PS5 上必须正在运行 Payload Manager。或者用新的 ps5upload .elf 文件替换自动加载器中的旧文件，然后重启 PS5。",
 err_extract_corrupt: "压缩包已损坏或不完整。",
 err_extract_not_archive: "此文件不是主机能读取的压缩包。",
 err_extract_missing_volume: "此分卷压缩包缺少一部分：{name}。请把所有分卷放在同一文件夹中。",

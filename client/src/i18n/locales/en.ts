@@ -3274,7 +3274,7 @@ err_extract_unsupported_method: "The archive uses a compression method the conso
 err_pkg_damaged: "This package is damaged or incomplete. Download or copy it again, then retry.",
 err_save_keeps_changing: "The game kept writing to this save while it was being copied, so nothing was backed up. Close the game, or wait until it has finished saving, then try again.",
 err_pkg_unfinished: "This package isn't complete yet. Wait until its download or copy has finished, or do it again, then retry.",
-err_helper_kept_no_loader: "Nothing was sent, and the helper on your PS5 keeps running: this device can't reach the PS5's payload loader (port 9021). Start the standard elfldr in Payload Manager, then try again. Or put the new ps5upload .elf file in your autoloader in place of the old one and restart the PS5.",
+err_helper_kept_no_loader: "Nothing was sent, and the helper on your PS5 keeps running: this device can't reach the PS5's payload loader (port 9021). With no game or transfer running, press “Stop helper” under Connection, then send the helper again: it then goes through Payload Manager. Payload Manager has to be running on the PS5 for this. Or put the new ps5upload .elf file in your autoloader in place of the old one and restart the PS5.",
 err_extract_corrupt: "The archive is damaged or incomplete.",
 err_extract_not_archive: "This file isn't an archive the console can read.",
 err_extract_missing_volume: "A part of this split archive is missing: {name}. Put every part in the same folder.",

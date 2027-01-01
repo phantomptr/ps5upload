@@ -28,6 +28,7 @@ What's new in ps5upload, written for humans.
 
 ### Payloads
 
+- **A helper that can't be updated: the message says what works (#1457).** When the PS5's payload loader takes nothing from other devices, stop the helper under **Connection** and send it again; it then goes through Payload Manager.
 - **The payload loader keeps its card under On your PS5.** It disappeared, with its Manage button, as soon as Payload Manager had an elfldr file saved.
 
 ### For scripts and AI agents
