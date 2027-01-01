@@ -177,8 +177,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
                           the console: only one the user asked for. While an install runs on that \
                           console it fails with `pkg_install_busy` and nothing is sent. With \
                           `wait_for_install` it answers with a job at once instead, and the job \
-                          sends the payload one time when this engine's installs on that console \
-                          are over: jobs_wait follows it, jobs_cancel stops it until the send \
+                          sends the payload one time when this engine's installs on that console, \
+                          queued ones included, are over, whether they worked or not: jobs_wait follows it, jobs_cancel stops it until the send \
                           begins. Its `state` is waiting, sending, sent, failed, cancelled, expired, \
                           or unknown (the send broke midway: look at the PS5 before sending it \
                           again). Only `sent` means sent. Waiting jobs end when the engine \

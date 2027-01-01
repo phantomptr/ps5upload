@@ -198,7 +198,7 @@ curl -s http://127.0.0.1:19113/api/jobs/<job_id>
 
 `POST /api/payload/send` answers `409 pkg_install_busy` while an install runs on that console, and
 nothing is sent. With `wait_for_install` it answers `202` with a job at once. The job sends the
-payload one time, when no install started by this engine runs on that console any more:
+payload one time, when that console is free of this engine's installs (see below):
 
 ```sh
 curl -s -X POST http://127.0.0.1:19113/api/payload/send \
@@ -211,23 +211,43 @@ curl -s -X POST http://127.0.0.1:19113/api/payload/send \
 - `wait_s` is how long it may wait: 1 to 43200 seconds, 3600 when left out.
 - `only_if_running` (optional) is a title id. When the time to send comes and that is not the running
   game, the job ends as `cancelled`. It does not notice that the game was restarted in between.
+- All three may stand in the query instead of the JSON body. If both name one, they must agree (`400`).
 - The job has `kind: "payload"`. Its `state` says more than `status`:
 
 | `state` | `status` | Means |
 |---|---|---|
 | `waiting` | `running` | Nothing is sent yet. `waiting_for` is `install`, `another_send` (an earlier waiting payload) or `loader` (in use, or the console just started). |
 | `sending` | `running` | The send began. It can't be cancelled any more. |
-| `sent` | `done` | The console's loader took all of it. Whether the program started is for you to check. |
+| `sent` | `done` | The connection to the console's loader took all of it. Whether the loader read it and the program started is for you to check. |
 | `failed` | `failed` | Nothing was sent. `error_reason` says why: `loader_unreachable`, `loader_stuck`, `console_resting`, `tailnet_away`, `payload_is_helper`, … |
 | `cancelled` | `failed` | Nothing was sent: you cancelled it, or `game_not_running`. |
 | `expired` | `failed` | Nothing was sent within `wait_s`. |
 | `unknown` | `failed` | The connection broke during the send. The payload may run or not, and it is not sent again. Look at the PS5 first. |
 
-Every check is made again right before the send. Payloads waiting for one console go one at a time,
-and at most 8 wait in all (`409 too_many_waiting`). Restarting or updating the engine drops them. The
+What it waits for:
+
+- an install this engine runs on that console;
+- a stopped or given up install whose call is still running on the PS5;
+- an install on the engine's queue for that console that runs or is going to, with everything in line
+  before it. A paused, failed or stopped item doesn't count.
+
+A failed or stopped install releases the payload just as a finished one does: look at the install if the
+payload needs it. An install another device started is not seen. If a PS5 has two addresses, the engine
+knows them for one PS5 only where it can tell by the key it paired with, so use the same address for the
+install and the payload.
+
+Every check is made again right before the send. Payloads waiting for one console go one at a time. At
+most 8 wait in all, with files of 256 MiB together (128 MiB on a phone), else `409 too_many_waiting`.
+`expires_at_ms` holds by the clock too, so a payload doesn't go late after the computer slept. Restarting
+or updating the engine drops them. The
 file is read when you ask, except a `console_path`, which is read right before the send. PS5Upload's
 own helper can't wait (`409 helper_never_waits`): a running helper is never replaced while nobody is
-looking. An install another device started is not seen.
+looking.
+
+`loader_stuck` means the loader took a connection and answered nothing. Some loaders never answer a
+check but do take a payload. The payload goes to one of those only when the PS5Upload helper says that no
+elfldr runs on the PS5; without that word it ends as `loader_stuck`, and a send without
+`wait_for_install` may still go.
 
 ### `Prefer: respond-async`
 

@@ -24,6 +24,8 @@ fn checks() -> Checks {
         resting: |_| false,
         away: |_| None,
         loader: |_, _| healthy(Health::Healthy),
+        hangs: |_| None,
+        same: |_, _| Box::pin(async { false }),
         running: |_| Ok(BTreeSet::from(["PPSA01234".to_string()])),
     }
 }
@@ -637,4 +639,246 @@ async fn a_file_from_a_browser_can_wait() {
     assert_eq!(status, 409);
     assert_eq!(answer["error"], "helper_never_waits");
     assert_eq!(installs.payload_waits.rows().len(), 1);
+}
+
+/// A stopped install frees its slot while Sony's call still runs on the PS5.
+#[tokio::test(start_paused = true)]
+async fn a_call_a_stopped_install_left_behind_is_waited_for() {
+    let Some(loader) = Loader::start("127.0.14.21") else {
+        return;
+    };
+    let (installs, install, id) = begin(loader.order());
+    let left_behind = installs.abandoned.begin(loader.host);
+    installs.jobs.finish(&install);
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let job = installs.payload_waits.get(id).unwrap();
+    assert_eq!(job["state"], "waiting", "{job}");
+    assert_eq!(job["waiting_for"], "install");
+    assert!(loader.payloads(0).is_empty());
+    drop(left_behind);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+    assert_eq!(loader.payloads(1), [ELF]);
+}
+
+/// A sleeping computer stops the timers and not the clock: the job is over by the clock.
+#[tokio::test(start_paused = true)]
+async fn the_clock_ends_it_when_the_timers_stood_still() {
+    let (installs, install, id) = begin(order("192.0.2.21", 1));
+    let (late, _) = start(&installs, order("192.0.2.21", 1)).unwrap();
+    for id in [id, late] {
+        let mut jobs = lock(&installs.payload_waits.jobs);
+        let job = jobs.get_mut(&id).unwrap();
+        job.deadline += Duration::from_secs(3600);
+        job.expires_at_ms = crate::now_ms() - 1;
+    }
+    // Free at the very moment it wakes: still too late.
+    installs.jobs.finish(&install);
+    assert!(!installs.payload_waits.claim(id));
+    tokio::time::sleep(LOOK * 2).await;
+    for id in [id, late] {
+        assert_eq!(installs.payload_waits.get(id).unwrap()["state"], "expired");
+    }
+}
+
+/// A clock set back gives it no more time than it asked for.
+#[tokio::test(start_paused = true)]
+async fn a_clock_set_back_does_not_lengthen_the_wait() {
+    let (installs, _, id) = begin(order("192.0.2.22", 1));
+    lock(&installs.payload_waits.jobs)
+        .get_mut(&id)
+        .unwrap()
+        .expires_at_ms += 24 * 3600 * 1000;
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    assert_eq!(installs.payload_waits.get(id).unwrap()["state"], "expired");
+}
+
+#[test]
+fn one_address_has_one_spelling() {
+    for here in [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "[::1]:9120",
+        "::ffff:127.0.0.1",
+    ] {
+        assert_eq!(plain(here), "127.0.0.1", "{here}");
+    }
+    assert_eq!(plain("FE80:0::1"), plain("fe80::1"));
+    assert_eq!(plain("PS5.local:9120"), "ps5.local");
+    assert_ne!(plain("192.0.2.1"), plain("192.0.2.2"));
+}
+
+/// An install at another address of the same PS5 counts; another PS5's does not. Each address is
+/// asked about once.
+#[tokio::test(start_paused = true)]
+async fn an_install_at_another_address_of_this_ps5_is_waited_for() {
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    let Some(loader) = Loader::start("127.0.14.22") else {
+        return;
+    };
+    let mut order = loader.order();
+    order.checks.same = |other, _| {
+        ASKED.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move { other == "192.0.2.23" })
+    };
+    let installs = PkgInstallStateHandle::default();
+    let here = installs.jobs.begin("192.0.2.23").unwrap();
+    installs.jobs.begin("192.0.2.24").unwrap();
+    let (id, _) = start(&installs, order).unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let job = installs.payload_waits.get(id).unwrap();
+    assert_eq!(job["waiting_for"], "install", "{job}");
+    assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+    installs.jobs.finish(&here);
+    assert_eq!(over(&installs, id).await["state"], "sent");
+    assert_eq!(ASKED.load(Ordering::SeqCst), 2);
+}
+
+/// A listener that reads until the sender closes answers no check, and takes a payload all the
+/// same. It is sent to when the PS5 says that no elfldr runs there.
+#[tokio::test(start_paused = true)]
+async fn a_loader_that_reads_to_the_end_gets_its_payload() {
+    let host = "127.0.14.23";
+    let Ok(l) = TcpListener::bind((host, 0)) else {
+        return;
+    };
+    let port = l.local_addr().unwrap().port();
+    let got: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
+    let into = got.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let mut image = Vec::new();
+            // The check ends with a reset: nothing to run.
+            if c.unwrap().read_to_end(&mut image).is_ok() {
+                lock(&into).push(image);
+            }
+        }
+    });
+    let check = |host: &str, port| {
+        let (connect, reply) = (Duration::from_secs(5), Duration::from_millis(100));
+        healthy(crate::elfldr_guard::probe(host, port, connect, reply))
+    };
+    for (hangs, state) in [
+        (Some(true), "failed"),
+        (None, "failed"),
+        (Some(false), "sent"),
+    ] {
+        let mut order = order(host, port);
+        order.checks.loader = check;
+        order.checks.hangs = match hangs {
+            Some(true) => |_| Some(true),
+            Some(false) => |_| Some(false),
+            None => |_| None,
+        };
+        let installs = PkgInstallStateHandle::default();
+        let (id, _) = start(&installs, order).unwrap();
+        let job = over(&installs, id).await;
+        assert_eq!(job["state"], state, "{hangs:?}: {job}");
+        if state == "failed" {
+            assert_eq!(job["error_reason"], "loader_stuck");
+        }
+    }
+    for _ in 0..500 {
+        if !lock(&got).is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(*lock(&got), [ELF]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_waiting_files_share_a_limit() {
+    let installs = PkgInstallStateHandle::default();
+    installs.jobs.begin("192.0.2.25").unwrap();
+    let sized = |bytes: u64| {
+        let mut order = order("192.0.2.25", 1);
+        // Zeroed memory that is never touched takes none.
+        order.source = Source::Image(vec![0; bytes as usize]);
+        order
+    };
+    let (big, _) = start(&installs, sized(MAX_KEPT / 2)).unwrap();
+    assert!(start(&installs, sized(MAX_KEPT / 2)).is_some());
+    assert!(start(&installs, sized(1)).is_none());
+    installs.payload_waits.cancel(big);
+    assert!(start(&installs, sized(1)).is_some());
+}
+
+/// The app doesn't shut the computer down, and a phone keeps its service, while one waits.
+#[tokio::test]
+async fn a_waiting_payload_is_known_as_work() {
+    let host = "192.0.2.26";
+    let (app, installs, _) = app(host);
+    let (id, _) = start(&installs, order(host, 1)).unwrap();
+    let id = id.to_string();
+    let of = |list: &Value| {
+        let rows = list.as_array().unwrap().iter();
+        rows.filter(|r| r["id"] == *id).cloned().collect::<Vec<_>>()
+    };
+    let (_, work) = call(&app, "GET", "/api/at-work", Value::Null).await;
+    assert_eq!(work["busy"], true);
+    assert!(work["why"].as_array().unwrap().contains(&json!("payload")));
+    let (_, activity) = call(&app, "GET", "/api/activity", Value::Null).await;
+    let row = &of(&activity["active"])[0];
+    assert_eq!(
+        (&row["kind"], &row["label"]),
+        (&json!("payload"), &json!("menu.elf"))
+    );
+
+    call(&app, "POST", &format!("/api/jobs/{id}/cancel"), Value::Null).await;
+    let (_, work) = call(&app, "GET", "/api/at-work", Value::Null).await;
+    assert!(!work["why"].as_array().unwrap().contains(&json!("payload")));
+    let (_, activity) = call(&app, "GET", "/api/activity", Value::Null).await;
+    assert!(of(&activity["active"]).is_empty());
+    assert_eq!(of(&activity["finished"])[0]["cancelled"], true);
+}
+
+/// The options count in the address too when the body is JSON.
+#[tokio::test]
+async fn a_json_body_takes_the_options_of_the_query() {
+    let host = "192.0.2.27";
+    let dir = crate::test_tmp::temp_path(format!("ps5upload-wait3-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("menu.elf");
+    std::fs::write(&file, ELF).unwrap();
+    let (app, installs, _) = app(host);
+    let send = |query: &str, more: Value| {
+        let mut body = json!({"host": host, "path": file});
+        for (name, value) in more.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        let path = format!("/api/payload/send?{query}");
+        let app = app.clone();
+        async move { call(&app, "POST", &path, body).await }
+    };
+    let all = "wait_for_install=true&wait_s=60&only_if_running=ppsa01234";
+    for (query, more) in [
+        (all, json!({})),
+        (
+            "wait_s=60",
+            json!({"wait_for_install": true, "only_if_running": "PPSA01234"}),
+        ),
+        (
+            all,
+            json!({"wait_for_install": true, "wait_s": 60, "only_if_running": "PPSA01234"}),
+        ),
+    ] {
+        let (status, answer) = send(query, more).await;
+        assert_eq!(status, 202, "{query}: {answer}");
+        let job = &answer["job"];
+        assert_eq!(job["only_if_running"], "PPSA01234");
+        let waits = job["expires_at_ms"].as_u64().unwrap() - job["started_at_ms"].as_u64().unwrap();
+        assert_eq!(waits, 60_000);
+    }
+    for (query, more) in [
+        ("wait_for_install=true", json!({"wait_for_install": false})),
+        ("wait_for_install=true&wait_s=60", json!({"wait_s": 61})),
+        (all, json!({"only_if_running": "PPSA09999"})),
+        ("only_if_running=PPSA01234", json!({})),
+    ] {
+        let (status, answer) = send(query, more).await;
+        assert_eq!(status, 400, "{query}: {answer}");
+    }
+    assert_eq!(installs.payload_waits.rows().len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
 }

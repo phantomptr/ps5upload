@@ -370,6 +370,12 @@ impl AbandonedCalls {
         g.pending.contains_key(console)
     }
 
+    /// The consoles with such a call.
+    pub fn consoles(&self) -> Vec<String> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.pending.keys().cloned().collect()
+    }
+
     /// Resolves once no abandoned call is in flight on `console`.
     pub async fn settled(&self, console: &str) {
         loop {

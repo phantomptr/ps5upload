@@ -178,7 +178,7 @@ pub async fn engine_diagnose(app: tauri::AppHandle) -> Result<JsonValue, String>
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorkItem {
     pub id: String,
-    /// `upload`, `download`, `install`, `share`, or `job` (a conversion, a build…).
+    /// `upload`, `download`, `install`, `share`, `payload` (one that waits for an install), or `job` (a conversion, a build…).
     pub kind: String,
     pub label: String,
 }
