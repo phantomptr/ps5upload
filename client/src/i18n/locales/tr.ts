@@ -8898,6 +8898,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "dump_exists_here": "Bu sürücüde bu oyunun zaten bir dökümü var",
 "dump_exists_hint": "Yeniden döküm almak için oradakini silin veya yeniden adlandırın.",
 "dump_decrypt_fw_over": "Bu PS5 {fw} sürümünde: dökümü düz bir kopya olacak.",
+"dump_decrypt_not_to_computer": "{fw} sürümünde doğrudan bilgisayara gönderilen döküm şifreli kalır. Şifresini çözmek için PS5'teki bir sürücüyü seçin.",
 "dump_to_computer": "Bu bilgisayar",
 "dump_computer_no_folder": "Klasör seçilmedi",
 "dump_computer_choose": "Seç…",

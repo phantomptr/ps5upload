@@ -8904,6 +8904,7 @@ library_compressed_hint: "संपीड़ित इमेज चलाने 
 "dump_exists_here": "इस ड्राइव पर इस गेम का डंप पहले से है",
 "dump_exists_hint": "फिर से डंप करने के लिए उसे वहाँ हटाएँ या उसका नाम बदलें।",
 "dump_decrypt_fw_over": "यह PS5 {fw} पर है: इसका डंप एक सादी कॉपी होगा।",
+"dump_decrypt_not_to_computer": "{fw} पर सीधे कंप्यूटर पर भेजा गया डंप एन्क्रिप्टेड ही रहता है। उसे डिक्रिप्ट करने के लिए PS5 की कोई ड्राइव चुनें।",
 "dump_to_computer": "यह कंप्यूटर",
 "dump_computer_no_folder": "कोई फ़ोल्डर नहीं चुना",
 "dump_computer_choose": "चुनें…",

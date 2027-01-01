@@ -8891,6 +8891,7 @@ library_compressed_hint: "সংকুচিত ইমেজ চালাতে 
 "dump_exists_here": "এই ড্রাইভে এই গেমের একটি ডাম্প আগে থেকেই আছে",
 "dump_exists_hint": "আবার ডাম্প করতে সেখানে সেটি মুছুন বা নাম বদলান।",
 "dump_decrypt_fw_over": "এই PS5 {fw}-এ আছে: এর ডাম্প হবে সাধারণ কপি।",
+"dump_decrypt_not_to_computer": "{fw}-এ সরাসরি কম্পিউটারে পাঠানো ডাম্প এনক্রিপ্ট করা থেকে যায়। ডিক্রিপ্ট করতে PS5-এর একটি ড্রাইভ বেছে নিন।",
 "dump_to_computer": "এই কম্পিউটার",
 "dump_computer_no_folder": "কোনো ফোল্ডার বাছা হয়নি",
 "dump_computer_choose": "বাছুন…",

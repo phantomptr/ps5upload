@@ -8900,6 +8900,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "dump_exists_here": "Drive ini sudah berisi dump game ini",
 "dump_exists_hint": "Hapus atau ganti namanya di sana untuk dump lagi.",
 "dump_decrypt_fw_over": "PS5 ini memakai {fw}: dump-nya akan berupa salinan biasa.",
+"dump_decrypt_not_to_computer": "Di {fw}, dump yang dikirim langsung ke komputer tetap terenkripsi. Untuk mendekripsinya, pilih drive di PS5.",
 "dump_to_computer": "Komputer ini",
 "dump_computer_no_folder": "Belum ada folder dipilih",
 "dump_computer_choose": "Pilih…",

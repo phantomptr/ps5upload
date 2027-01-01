@@ -8845,6 +8845,7 @@ library_compressed_hint: "Le immagini compresse richiedono ShadowMount+ per gioc
 "dump_exists_here": "Su questa unità c'è già un dump di questo gioco",
 "dump_exists_hint": "Eliminalo o rinominalo lì per rifare il dump.",
 "dump_decrypt_fw_over": "Questa PS5 è su {fw}: il suo dump sarà una copia semplice.",
+"dump_decrypt_not_to_computer": "Su {fw}, un dump inviato direttamente al computer resta cifrato. Per decifrarlo, scegli un'unità della PS5.",
 "dump_to_computer": "Questo computer",
 "dump_computer_no_folder": "Nessuna cartella scelta",
 "dump_computer_choose": "Scegli…",

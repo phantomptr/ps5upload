@@ -9128,6 +9128,7 @@ library_compressed_hint: "Skompresowane obrazy wymagają ShadowMount+, aby grać
 "dump_exists_here": "Ten dysk ma już zrzut tej gry",
 "dump_exists_hint": "Usuń go lub zmień jego nazwę, aby zrzucić ponownie.",
 "dump_decrypt_fw_over": "Ta PS5 ma firmware {fw}: zrzut będzie zwykłą kopią.",
+"dump_decrypt_not_to_computer": "W {fw} zrzut wysłany prosto na komputer pozostaje zaszyfrowany. Aby go odszyfrować, wybierz dysk PS5.",
 "dump_to_computer": "Ten komputer",
 "dump_computer_no_folder": "Nie wybrano folderu",
 "dump_computer_choose": "Wybierz…",

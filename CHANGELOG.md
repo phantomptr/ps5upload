@@ -13,6 +13,7 @@ What's new in ps5upload, written for humans.
 
 ### Games
 
+- **Dump this game says why a dump stays encrypted.** On firmware 14.xx a dump sent straight to the computer is not decrypted, only one on a drive of the PS5; the form blamed the firmware.
 - **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)". So do the installs you queue from a game's page.
 
 ### Minion on the PS5

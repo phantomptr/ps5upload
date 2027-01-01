@@ -8907,6 +8907,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "dump_exists_here": "이 드라이브에 이미 이 게임의 덤프가 있습니다",
 "dump_exists_hint": "다시 덤프하려면 거기서 삭제하거나 이름을 바꾸세요.",
 "dump_decrypt_fw_over": "이 PS5는 {fw}이므로 덤프는 단순 복사가 됩니다.",
+"dump_decrypt_not_to_computer": "{fw}에서는 컴퓨터로 바로 보낸 덤프가 암호화된 상태로 남습니다. 복호화하려면 PS5의 드라이브를 선택하세요.",
 "dump_to_computer": "이 컴퓨터",
 "dump_computer_no_folder": "선택한 폴더 없음",
 "dump_computer_choose": "선택…",

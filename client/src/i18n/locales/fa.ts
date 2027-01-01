@@ -9169,6 +9169,7 @@ library_compressed_hint: "برای اجرای ایمیج فشرده به ShadowM
 "dump_exists_here": "این درایو از قبل یک دامپ از این بازی دارد",
 "dump_exists_hint": "برای دامپ دوباره، آن را همان‌جا حذف یا تغییر نام دهید.",
 "dump_decrypt_fw_over": "این PS5 روی {fw} است: دامپ آن یک کپی ساده خواهد بود.",
+"dump_decrypt_not_to_computer": "در {fw}، دامپی که مستقیم به رایانه فرستاده شود رمزگذاری‌شده می‌ماند. برای رمزگشایی، یک درایو روی PS5 انتخاب کنید.",
 "dump_to_computer": "این رایانه",
 "dump_computer_no_folder": "پوشه‌ای انتخاب نشده",
 "dump_computer_choose": "انتخاب…",

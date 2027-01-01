@@ -9183,6 +9183,7 @@ library_compressed_hint: "A tömörített képfájlok futtatásához ShadowMount
 "dump_exists_here": "Ezen a meghajtón már van dump erről a játékról",
 "dump_exists_hint": "Töröld vagy nevezd át ott az újbóli dumpoláshoz.",
 "dump_decrypt_fw_over": "Ezen a PS5-ön {fw} fut: a dump egyszerű másolat lesz.",
+"dump_decrypt_not_to_computer": "{fw} verzión a közvetlenül a számítógépre küldött dump titkosított marad. A visszafejtéshez válaszd a PS5 egyik meghajtóját.",
 "dump_to_computer": "Ez a számítógép",
 "dump_computer_no_folder": "Nincs kiválasztott mappa",
 "dump_computer_choose": "Kiválasztás…",

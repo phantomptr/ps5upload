@@ -8893,6 +8893,7 @@ library_compressed_hint: "Ảnh đĩa nén cần ShadowMount+ để chơi. Để
 "dump_exists_here": "Ổ này đã có bản dump của game này",
 "dump_exists_hint": "Xóa hoặc đổi tên bản đó để dump lại.",
 "dump_decrypt_fw_over": "PS5 này đang ở {fw}: bản dump sẽ là bản sao thường.",
+"dump_decrypt_not_to_computer": "Trên {fw}, bản dump gửi thẳng đến máy tính vẫn được mã hóa. Để giải mã, hãy chọn một ổ đĩa trên PS5.",
 "dump_to_computer": "Máy tính này",
 "dump_computer_no_folder": "Chưa chọn thư mục",
 "dump_computer_choose": "Chọn…",

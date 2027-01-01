@@ -8845,6 +8845,7 @@ library_compressed_hint: "Las imágenes comprimidas necesitan ShadowMount+ para 
 "dump_exists_here": "Esta unidad ya tiene un volcado de este juego",
 "dump_exists_hint": "Bórralo o renómbralo allí para volver a volcarlo.",
 "dump_decrypt_fw_over": "Esta PS5 está en {fw}: su volcado será una copia simple.",
+"dump_decrypt_not_to_computer": "En {fw}, un volcado enviado directamente al equipo sigue cifrado. Para descifrarlo, elige una unidad de la PS5.",
 "dump_to_computer": "Este equipo",
 "dump_computer_no_folder": "Ninguna carpeta elegida",
 "dump_computer_choose": "Elegir…",

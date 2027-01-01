@@ -8891,6 +8891,7 @@ library_compressed_hint: "تحتاج الصور المضغوطة إلى ShadowMo
 "dump_exists_here": "يحتوي محرك الأقراص هذا بالفعل على تفريغ لهذه اللعبة",
 "dump_exists_hint": "احذفه أو أعد تسميته هناك لتفريغها مجددًا.",
 "dump_decrypt_fw_over": "جهاز PS5 هذا على الإصدار {fw}: سيكون تفريغه نسخة عادية.",
+"dump_decrypt_not_to_computer": "على الإصدار {fw}، يبقى التفريغ المُرسل مباشرة إلى الكمبيوتر مشفّرًا. لفك تشفيره، اختر محرك أقراص على PS5.",
 "dump_to_computer": "هذا الكمبيوتر",
 "dump_computer_no_folder": "لم يُختر مجلد",
 "dump_computer_choose": "اختيار…",

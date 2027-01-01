@@ -8851,6 +8851,7 @@ library_compressed_hint: "压缩镜像需要 ShadowMount+ 才能游玩。如需�
 "dump_exists_here": "此驱动器上已有此游戏的转储",
 "dump_exists_hint": "请在那里删除或重命名后再重新转储。",
 "dump_decrypt_fw_over": "这台 PS5 的固件为 {fw}：转储将是普通复制。",
+"dump_decrypt_not_to_computer": "在 {fw} 上，直接发送到电脑的转储仍是加密的。要解密，请选择 PS5 上的驱动器。",
 "dump_to_computer": "这台电脑",
 "dump_computer_no_folder": "未选择文件夹",
 "dump_computer_choose": "选择…",

@@ -8845,6 +8845,7 @@ library_compressed_hint: "壓縮映像需要 ShadowMount+ 才能遊玩。如需�
 "dump_exists_here": "此磁碟機上已有此遊戲的傾印",
 "dump_exists_hint": "請在那裡刪除或重新命名後再重新傾印。",
 "dump_decrypt_fw_over": "這台 PS5 的韌體為 {fw}：傾印將是一般複製。",
+"dump_decrypt_not_to_computer": "在 {fw} 上，直接傳送到電腦的傾印仍是加密的。要解密，請選擇 PS5 上的磁碟機。",
 "dump_to_computer": "這台電腦",
 "dump_computer_no_folder": "未選擇資料夾",
 "dump_computer_choose": "選擇…",

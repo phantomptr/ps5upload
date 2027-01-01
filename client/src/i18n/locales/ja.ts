@@ -8909,6 +8909,7 @@ library_compressed_hint: "圧縮イメージのプレイには ShadowMount+ が�
 "dump_exists_here": "このドライブにはすでにこのゲームのダンプがあります",
 "dump_exists_hint": "もう一度ダンプするには、そちらで削除するか名前を変更してください。",
 "dump_decrypt_fw_over": "この PS5 は {fw} のため、ダンプは単純コピーになります。",
+"dump_decrypt_not_to_computer": "{fw} では、コンピューターに直接送ったダンプは暗号化されたままです。復号するには、PS5 のドライブを選んでください。",
 "dump_to_computer": "このコンピューター",
 "dump_computer_no_folder": "フォルダーが選ばれていません",
 "dump_computer_choose": "選択…",
