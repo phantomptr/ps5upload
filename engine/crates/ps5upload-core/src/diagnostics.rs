@@ -584,7 +584,7 @@ pub fn fs_write_bytes(
     fs_write_bytes_inner(addr, path, bytes, create_only, false)
 }
 
-/// Like [`fs_write_bytes`] for files up to 16 MiB (an `icon0.png` is often 300-700 KB and a
+/// Like [`fs_write_bytes`] for files up to 32 MiB (an `icon0.png` is often 300-700 KB and a
 /// `snd0.at9` a few MB). The transport sends it as 48 KiB chunks and commits once, so the
 /// target never holds a partial file.
 pub fn fs_write_bytes_large(

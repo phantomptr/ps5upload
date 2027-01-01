@@ -140,6 +140,7 @@ mod net_doctor;
 mod net_health;
 mod openapi;
 mod ops;
+mod own_library_api;
 mod pad_link;
 mod payload_updates_api;
 mod payloads_api;
@@ -15240,6 +15241,16 @@ fn build_app_and_mcp(
         .route(
             "/api/ps5/addon/uninstall",
             get(addon_uninstall_api::probe).post(addon_uninstall_api::uninstall),
+        )
+        // One game's own system library, from a file the person brings.
+        .route("/api/ps5/game-libraries", get(own_library_api::libraries))
+        .route(
+            "/api/ps5/game-libraries/add",
+            post(own_library_api::add_library),
+        )
+        .route(
+            "/api/ps5/game-libraries/remove",
+            post(own_library_api::remove_library),
         )
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
         .route("/api/ps5/console-sync", get(console_sync_api::snapshot))

@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Games
+
+- **Add a system library to one game.** Some games ask for a system library that an older firmware doesn't have, such as the one for a newer upscaler. On the page of a PS5 game that plays from a folder, **Add a system library…** takes your own .prx or .sprx file, says whether the game asks for it, and gives it to that game only. **Remove** puts back exactly what was there. PS5Upload includes no such files. Not tried on a real PS5.
+
 ### Wake
 
 - **"Remote Play is off" comes sooner, and in every case.** When Wake & sign in finds Remote Play switched off on the PS5, the app says so after about 30 seconds instead of 90. When the PS5 itself answers that it's off, you now get the same clear message instead of an error code.

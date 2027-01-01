@@ -24,6 +24,8 @@ export type AuditKind =
   | "game_libraries_off"
   | "game_libraries_on"
   | "game_libraries_forced_on"
+  | "game_library_add"
+  | "game_library_remove"
   | "library_unmount"
   | "library_register"
   | "library_chmod"
