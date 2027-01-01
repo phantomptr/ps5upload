@@ -17,8 +17,8 @@
 #     distribution channel.
 #   * Otherwise the script FAILS: an APK signed with any other key cannot
 #     update an installed app, so a release must never get one quietly.
-#   * Only with ANDROID_ALLOW_THROWAWAY_KEY=1 (local and test builds, never
-#     the publish workflow) does it generate an EPHEMERAL keystore so the
+#   * Only with ANDROID_ALLOW_THROWAWAY_KEY=1 (local and test builds, and
+#     publish.yml's trial builds, which are never published) does it generate an EPHEMERAL keystore so the
 #     artifact is installable for sideloading. Each build's signature
 #     differs, so the previous build must be uninstalled first. A
 #     ::warning:: is emitted.

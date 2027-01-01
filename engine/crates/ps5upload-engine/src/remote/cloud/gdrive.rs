@@ -9,6 +9,7 @@
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
+use futures_util::StreamExt;
 use serde_json::Value;
 
 use super::super::RemoteError;
@@ -83,13 +84,20 @@ impl Drive for Google {
                 .api(Request::get(url).doing("list"))
                 .await?
                 .list(a, "files")?;
-            for f in body["files"].as_array().into_iter().flatten() {
-                let name = f["name"].as_str().unwrap_or("");
-                if f["mimeType"] == SHORTCUT {
-                    out.extend(follow(a, f, name).await?);
-                } else {
-                    out.extend(item(f, name));
-                }
+            // A shortcut to a file is a request of its own: several at once, in the list's order.
+            let files = body["files"].as_array().cloned().unwrap_or_default();
+            let mut found = futures_util::stream::iter(files)
+                .map(|f| async move {
+                    let name = f["name"].as_str().unwrap_or("");
+                    if f["mimeType"] == SHORTCUT {
+                        follow(a, &f, name).await
+                    } else {
+                        Ok(item(&f, name))
+                    }
+                })
+                .buffered(SHORTCUTS_AT_ONCE);
+            while let Some(one) = found.next().await {
+                out.extend(one?);
             }
             match body["nextPageToken"].as_str().filter(|t| !t.is_empty()) {
                 Some(next) if next != page => page = next.to_string(),
@@ -181,6 +189,9 @@ impl Drive for Google {
         }
     }
 }
+
+/// Shortcuts looked up at the same time.
+const SHORTCUTS_AT_ONCE: usize = 8;
 
 const API_OFF: &str =
     "The Google Drive API is turned off in your Google Cloud project. Turn it on \

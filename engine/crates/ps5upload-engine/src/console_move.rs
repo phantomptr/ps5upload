@@ -74,6 +74,11 @@ pub(crate) fn run(ops: &impl MoveOps, from: &str, to: &str, overwrite: bool) -> 
             return run(ops, from, to, overwrite);
         }
     }
+    if msg.contains("fs_move_upload_unfinished") {
+        return Err(anyhow!(
+            "the PS5 is still finishing an upload to this folder; nothing was moved. Try again in a moment"
+        ));
+    }
     if msg.contains("fs_move_exists") {
         if is_case_only_rename(from, to) {
             let (dir, name) = split_parent(to);
@@ -192,6 +197,8 @@ mod tests {
         cross: bool,
         /// Answer like the payload for a destination whose folder is not there.
         parents_checked: bool,
+        /// An upload to the source is not finished on the drive yet.
+        settling: bool,
         copied: RefCell<Vec<(String, String, bool)>>,
         made: RefCell<Vec<String>>,
     }
@@ -223,6 +230,11 @@ mod tests {
         fn rename(&self, from: &str, to: &str, replace: bool) -> Result<()> {
             if self.cross {
                 return Err(anyhow!("payload rejected FS_MOVE: fs_move_cross_mount"));
+            }
+            if self.settling {
+                return Err(anyhow!(
+                    "payload rejected FS_MOVE: fs_move_upload_unfinished"
+                ));
             }
             if self.parents_checked && !self.has(split_parent(to).0) {
                 return Err(anyhow!("payload rejected FS_MOVE: fs_move_device_unknown"));
@@ -281,6 +293,15 @@ mod tests {
         assert_eq!(*f.made.borrow(), ["/data/t/moved/deeper".to_string()]);
         assert!(f.has("/data/t/moved/deeper/b") && !f.has("/data/t/a"));
         assert!(f.copied.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_folder_an_upload_still_finishes_is_not_moved_nor_copied() {
+        let mut f = Fake::with(&[("/data", "dir"), ("/data/a", "dir")]);
+        f.settling = true;
+        let e = run(&f, "/data/a", "/data/b", true).unwrap_err();
+        assert!(e.to_string().contains("Try again in a moment"), "{e}");
+        assert!(f.has("/data/a") && f.copied.borrow().is_empty());
     }
 
     /// Never a folder made on the console's own disk for a drive that is not there, nor for a

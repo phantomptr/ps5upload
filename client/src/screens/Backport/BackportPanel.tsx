@@ -19,6 +19,8 @@ import {
   type SdkScanResponse,
 } from "../../api/ps5";
 import { hostOf, mgmtAddr, transferAddr } from "../../lib/addr";
+import { hasOwnLibraries } from "../../api/ownLibraries";
+import { addedByHandText } from "./addedByHand";
 import { useTr } from "../../state/lang";
 import { useEditSessionStore } from "../../state/editSession";
 import { LibrarySourcePicker } from "./LibrarySourcePicker";
@@ -191,6 +193,14 @@ export function BackportPanel({
 
   const imageBacked = title.imageBacked || title.source.startsWith("/mnt/shadowmnt/");
 
+  /** A backport moves the whole fakelib folder's libraries: over one the person added themselves,
+   *  that one's Remove could no longer put back what was there. */
+  const nothingAddedByHand = async (): Promise<boolean> => {
+    if (!(await hasOwnLibraries(host, title.titleId))) return true;
+    setError(addedByHandText(tr));
+    return false;
+  };
+
   /** Asked once when the user starts Backport, Auto or Undo: an image-backed title that is running
    * has to stop first, which loses unsaved progress. Not asked inside withWritableTitle, because
    * Auto stops its own test launches there and those hold nothing to lose. */
@@ -357,6 +367,7 @@ export function BackportPanel({
 
   const apply = async () => {
     if (!plan) return;
+    if (!(await nothingAddedByHand())) return;
     if (!(await okToStopRunningGame())) return;
     setBusy(true);
     setError(null);
@@ -407,6 +418,7 @@ export function BackportPanel({
    *  working through the rest would reach the same verdict a dozen times. */
   const runAuto = async () => {
     if (!overlayReady || autoRunning) return;
+    if (!(await nothingAddedByHand())) return;
     if (!(await okToStopRunningGame())) return;
     cancelAuto.current = false;
     setAutoRunning(true);
@@ -541,6 +553,7 @@ export function BackportPanel({
 
   const undo = async () => {
     if (!record) return;
+    if (!(await nothingAddedByHand())) return;
     if (!(await okToStopRunningGame())) return;
     setBusy(true);
     setError(null);

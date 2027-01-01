@@ -3955,6 +3955,13 @@ When the sessions name more than one user of the PS5, a list above the card lets
 users** or one of them. A session that two users played together counts for both. The saved
 picture never names a user.
 
+**Play my year**, next to a year's card, shows the same numbers as full-screen slides: your top five
+games with their art, your trophies, when you played, and who played if there were several users.
+**Save as HTML** keeps them as one file that opens in any browser and loads nothing from the
+internet; with **All users** picked it names the users, with one user picked it names nobody. The
+app keeps each game's art with the play history, so a game you delete later still has it. For one
+deleted before that, it looks up the name and art online.
+
 The sessions stay in PS5Upload's own data folder on your computer, for three years. Nothing is sent
 anywhere. A bug report only carries numbers about them (how many sessions, games and users, and the
 first and the last day): no game, no user and no list.
@@ -5687,6 +5694,15 @@ Related halves of a workflow, not one magic button:
 
 We help prepare and ship files; we do **not** guarantee every high-FW
 title will boot on an older console.
+
+**Q: Can I give one game a system library that my firmware doesn't have?**
+Yes, if the game plays from a folder on a drive and you have the file yourself; PS5Upload includes
+none and can't tell you where to get one. Close the game, open its page, press **Add a system
+library…** and choose the .prx or .sprx. The app says whether the game asks for it. The file goes
+in that game's `fakelib` folder and is used from its next start; no other game sees it. If the game
+doesn't start, press **Remove**: whatever was there before comes back. Games installed from a
+package or played from a disk image can't be changed on the PS5. This has not been tried with a
+real game yet, and the picture may or may not change.
 
 ---
 

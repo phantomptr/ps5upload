@@ -14,8 +14,11 @@ import {
   type IconSize,
 } from "../api/ps5";
 import { transferAddr } from "../lib/addr";
+import { iconInitials } from "../lib/initials";
 import { iconTitleId } from "../lib/titleId";
 import { useImageRetry } from "../lib/useImageRetry";
+
+export { iconInitials };
 
 /**
  * Shared game cover/icon with a graceful glyph fallback.
@@ -199,14 +202,4 @@ export function GameIcon({
       )}
     </div>
   );
-}
-
-/** Up to two initials of a game's name ("Quiet Ocean" → "QO"), or "" for none. */
-export function iconInitials(label: string | null | undefined): string {
-  return (label ?? "")
-    .split(/\s+/)
-    .filter((w) => /^[\p{L}\p{N}]/u.test(w))
-    .slice(0, 2)
-    .map((w) => [...w][0]!.toUpperCase())
-    .join("");
 }

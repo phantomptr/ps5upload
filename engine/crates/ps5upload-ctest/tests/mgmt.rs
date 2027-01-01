@@ -503,11 +503,21 @@ async fn rust_server_advertises_cap_mgmt_with_with_mgmt() {
         }
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = l.local_addr().unwrap().to_string();
-        let task = tokio::spawn(server::serve(l, Arc::new(ctx)));
+        let ctx = Arc::new(ctx);
+        let task = tokio::spawn(server::serve(l, ctx.clone()));
         // connecting adds the host's key to our store, so one store serves the whole test
         let mine = Arc::new(Mutex::new(PeerStore::in_memory()));
         let s = connect(&addr, me, mine, "c", fast()).await.unwrap();
         assert_eq!(s.has_mgmt(), with);
+        // The session ends first: a server stopped in the middle of one keeps itself in memory.
+        drop(s);
+        for _ in 0..500 {
+            if ctx.sessions() == 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(ctx.sessions(), 0);
         task.abort();
     }
 }

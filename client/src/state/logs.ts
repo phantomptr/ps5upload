@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { LEVEL_RANK, currentMinRank } from "./diagSettings";
 import { scrubSecrets } from "../lib/redaction";
+import { isStoppedRequest } from "../lib/stoppedRequest";
 
 export type LogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
@@ -335,10 +336,12 @@ export function installConsoleCapture(): void {
       );
       return;
     }
+    // Kept for a bug report, but not as an error (#1460).
+    const stopped = isStoppedRequest(reason);
     useLogsStore.getState().append(
-      "error",
+      stopped ? "debug" : "error",
       "promise",
-      "Unhandled rejection",
+      stopped ? "A stopped request" : "Unhandled rejection",
       reason,
     );
   });

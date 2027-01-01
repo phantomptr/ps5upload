@@ -2,6 +2,7 @@
 //! Reads three plain files through the helper's file reads and changes nothing on the console.
 //!
 //! - `GET /api/ps5/trophies?addr=&title_id=[&user=][&lang=]`
+//! - `GET /api/ps5/trophies/earned?addr=&from=[&to=][&lang=]`
 //! - `GET /api/ps5/trophies/icon?addr=&set=&id=`
 //!
 //! Where things are (each checked on a PS5 Pro on 13.60 against all 21 of its sets):
@@ -501,6 +502,155 @@ fn view(
     })
 }
 
+/// What one user earned in a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct EarnedBy {
+    /// The user's folder on the console, 8 hex digits.
+    pub user: String,
+    /// The latest first.
+    pub trophies: Vec<EarnedTrophy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct EarnedTrophy {
+    /// The game's name as its trophies have it; empty when they have none.
+    pub game: String,
+    pub name: String,
+    pub grade: String,
+    /// Unix seconds.
+    pub earned_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct EarnedView {
+    pub users: Vec<EarnedBy>,
+    /// Everything there is was read. `false`: a file could not be, or there are more than are read.
+    pub whole: bool,
+}
+
+/// Progress files read for one answer at most (60 KB each): 21 sets was the most seen.
+const MAX_READ: usize = 300;
+
+/// Every trophy earned from `from` and before `to` (Unix seconds), of every user and every game
+/// with progress on the console, installed or not. One the console kept no time of is in no time.
+/// `busy`: something else runs on the console now; what was read until then is the answer.
+fn earned_in(
+    files: &dyn Files,
+    from: u64,
+    to: u64,
+    lang: &str,
+    busy: &dyn Fn() -> bool,
+) -> Result<EarnedView, String> {
+    let mut out = EarnedView {
+        users: Vec::new(),
+        whole: true,
+    };
+    let mut read = 0;
+    // A set two users have is opened once.
+    let mut opened: BTreeMap<String, Option<TrophySet>> = BTreeMap::new();
+    for user in files.folders(HOME)?.into_iter().filter(|u| is_user(u)) {
+        let sets = files.folders(&format!("{HOME}/{user}/trophy2/nobackup/data"))?;
+        let mut trophies = Vec::new();
+        for set in sets.into_iter().filter(|s| is_set_id(s)) {
+            if read >= MAX_READ || busy() {
+                out.whole = false;
+                break;
+            }
+            read += 1;
+            let progress = match read_progress(files, &user, &set)? {
+                None => continue,
+                Some(Some(p)) => p,
+                Some(None) => {
+                    out.whole = false;
+                    continue;
+                }
+            };
+            let then: BTreeMap<u32, u64> = progress
+                .into_iter()
+                .filter_map(|(id, at)| Some((id, at.filter(|t| (from..to).contains(t))?)))
+                .collect();
+            if then.is_empty() {
+                continue;
+            }
+            // Grades and names: a set that cannot be read leaves its trophies out, and says so.
+            if !opened.contains_key(&set) {
+                let found = read_set(files, &set, lang, None).ok().flatten();
+                opened.insert(set.clone(), found);
+            }
+            let Some(known) = &opened[&set] else {
+                out.whole = false;
+                continue;
+            };
+            for t in &known.trophies {
+                if let Some(at) = t.id.parse().ok().and_then(|id: u32| then.get(&id)) {
+                    trophies.push(EarnedTrophy {
+                        game: known.name.clone(),
+                        name: t.name.clone(),
+                        grade: t.grade.clone(),
+                        earned_at: *at,
+                    });
+                }
+            }
+        }
+        if !trophies.is_empty() {
+            trophies.sort_by_key(|t| std::cmp::Reverse(t.earned_at));
+            out.users.push(EarnedBy { user, trophies });
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct EarnedQuery {
+    #[serde(alias = "console", alias = "host")]
+    addr: Option<String>,
+    /// The start of the time asked about (Unix seconds).
+    from: u64,
+    /// Its end; left out: until now.
+    #[serde(default)]
+    to: Option<u64>,
+    /// The app's language (`de`, `pt-BR`); left out, or not in a game: the game's own.
+    #[serde(default)]
+    lang: Option<String>,
+}
+
+/// GET /api/ps5/trophies/earned?addr=&from=[&to=][&lang=]
+///
+/// The trophies every user of the console earned in a time: `{users: [{user, trophies: [{game,
+/// name, grade, earned_at}]}], whole}`. PS5 games only, a deleted one included while the console
+/// has its trophies. Only reads, one such question at a time; 503 while a transfer, an install or
+/// a file operation runs on the console.
+pub(crate) async fn earned_handler(Query(q): Query<EarnedQuery>) -> Response {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Some(addr) = required_console_addr(q.addr) else {
+        return missing_console_addr();
+    };
+    let run = move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if crate::folder_sizes::console_busy(&addr) {
+            return Ok(None);
+        }
+        earned_in(
+            &Console(&addr),
+            q.from,
+            q.to.unwrap_or(u64::MAX),
+            q.lang.as_deref().unwrap_or_default(),
+            &|| crate::folder_sizes::console_busy(&addr),
+        )
+        .map(Some)
+    };
+    match tokio::task::spawn_blocking(run).await {
+        Ok(Ok(Some(v))) => Json(v).into_response(),
+        Ok(Ok(None)) => json_err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the console is busy with a transfer",
+        )
+        .into_response(),
+        Ok(Err(e)) => json_err(StatusCode::BAD_GATEWAY, e).into_response(),
+        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct TrophiesQuery {
     #[serde(alias = "console", alias = "host")]
@@ -744,6 +894,53 @@ mod tests {
         assert_eq!(user(None), "bbbbbbbb");
         assert_eq!(user(Some("cccccccc")), "cccccccc");
         assert_eq!(user(Some("dddddddd")), "bbbbbbbb");
+    }
+
+    #[test]
+    fn what_each_user_earned_in_a_time() {
+        let mut f = console();
+        f.0.insert(
+            progress_path("aaaaaaaa", SET),
+            progress(&[(0, 1, 999), (1, 1, 100)]),
+        );
+        // Earned at the very end, which is the next time's; and one without a time.
+        f.0.insert(
+            progress_path("bbbbbbbb", SET),
+            progress(&[(0, 1, 1000), (1, 1, 0)]),
+        );
+        // Their trophies are gone from the console: said, and not counted.
+        f.0.insert(
+            progress_path("cccccccc", "NPWR00001_00"),
+            progress(&[(0, 1, 500)]),
+        );
+        let v = earned_in(&f, 100, 1000, "de", &|| false).unwrap();
+        assert!(!v.whole);
+        assert_eq!(v.users.len(), 1);
+        assert_eq!(v.users[0].user, "aaaaaaaa");
+        let of: Vec<_> = (v.users[0].trophies.iter())
+            .map(|t| {
+                (
+                    t.game.as_str(),
+                    t.name.as_str(),
+                    t.grade.as_str(),
+                    t.earned_at,
+                )
+            })
+            .collect();
+        assert_eq!(
+            of,
+            [
+                ("Ein Spiel", "Alles", "platinum", 999),
+                ("Ein Spiel", "Erste", "bronze", 100)
+            ]
+        );
+        let v = earned_in(&f, 1000, u64::MAX, "en", &|| false).unwrap();
+        assert!(v.whole);
+        assert_eq!(v.users[0].user, "bbbbbbbb");
+        assert_eq!(v.users[0].trophies.len(), 1);
+        // A transfer begins: nothing more is read, and the answer says it is not all.
+        let v = earned_in(&f, 0, u64::MAX, "en", &|| true).unwrap();
+        assert!(v.users.is_empty() && !v.whole);
     }
 
     #[test]

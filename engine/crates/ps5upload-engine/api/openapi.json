@@ -252,6 +252,62 @@
         ],
         "type": "object"
       },
+      "AddLibraryAnswer": {
+        "properties": {
+          "added": {
+            "description": "It was added.",
+            "type": "boolean"
+          },
+          "asks": {
+            "description": "Whether the game asks for it: `yes`, `no`, or `unknown` when its files could not be read.\nOnly in the look before (`confirm` not set).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "exists": {
+            "description": "There already is a library by this name.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The name it has, or would get, in the game.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "added",
+          "exists"
+        ],
+        "type": "object"
+      },
+      "AddedLibrary": {
+        "description": "A library the person added, as the app shows it.",
+        "properties": {
+          "changed": {
+            "description": "It is not the file that was added any more, while the kept original still is there.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "replaced": {
+            "description": "The game had one by this name, which Remove puts back.",
+            "type": "boolean"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "replaced",
+          "changed"
+        ],
+        "type": "object"
+      },
       "AddrQuery": {
         "properties": {
           "addr": {
@@ -1012,6 +1068,13 @@
           "archive_path"
         ],
         "type": "object"
+      },
+      "ArtKind": {
+        "enum": [
+          "cover",
+          "back"
+        ],
+        "type": "string"
       },
       "ArtworkCacheCleared": {
         "description": "`DELETE /api/cache/artwork`: what clearing it freed.",
@@ -10753,6 +10816,36 @@
         },
         "type": "object"
       },
+      "LibrariesAnswer": {
+        "properties": {
+          "libraries": {
+            "items": {
+              "$ref": "#/components/schemas/AddedLibrary"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why not: `package`, `image`, `not_a_folder`, `other_folder` (ShadowMount+ takes this game's\nlibraries from another folder).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "supported": {
+            "description": "A library can be added to this game.",
+            "type": "boolean"
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "supported",
+          "libraries"
+        ],
+        "type": "object"
+      },
       "LibraryEntry": {
         "properties": {
           "builds": {
@@ -10770,6 +10863,10 @@
           "builds"
         ],
         "type": "object"
+      },
+      "LibraryRefusal": {
+        "description": "Written by hand in the engine: the source has no field list for this.",
+        "x-rust-type": "LibraryRefusal"
       },
       "LibrarySource": {
         "description": "One library source (`S` in library_manifest.h).",
@@ -15899,6 +15996,31 @@
         },
         "required": [
           "id"
+        ],
+        "type": "object"
+      },
+      "RemoveLibraryBody": {
+        "properties": {
+          "addr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "title_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "title_id",
+          "name"
         ],
         "type": "object"
       },
@@ -41627,7 +41749,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\n`sessions=true` also lists them: `{title_id, end, secs, users, start?}` each, the oldest first, `end` in\nunix seconds and `secs` the time in front.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
         "parameters": [
           {
             "in": "query",
@@ -41683,6 +41805,15 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          {
+            "description": "Also list the sessions counted, one by one (`sessions`).",
+            "in": "query",
+            "name": "sessions",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -41750,6 +41881,85 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/play-history/art": {
+      "get": {
+        "description": "`GET /api/play-history/art?addr=&title_id=&kind=cover|back[&from=]`: a game's picture for the\nplay history, as an image. The one kept on this computer; else the PS5's own, scaled down and\nkept, unless something runs on the PS5; else `from`, kept too. 404 when there is none.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`cover`, or `back`: the large picture behind a game.",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ArtKind"
+            }
+          },
+          {
+            "description": "Where the game's page on a title site has the picture\n(`https://cdn.prosperopatches.com/titles/<Game ID>_…/pic0.webp`), for a game the PS5 no\nlonger has. Any other address is refused.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "A game's picture for the play history, as an image",
+        "tags": [
+          "play-history"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "none"
         }
       }
     },
@@ -42261,7 +42471,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "console": {},
+                    "console": {
+                      "$ref": "#/components/schemas/LibraryRefusal"
+                    },
                     "id": {},
                     "name": {
                       "type": "string"
@@ -42412,7 +42624,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "console": {},
+                    "console": {
+                      "$ref": "#/components/schemas/LibraryRefusal"
+                    },
                     "id": {},
                     "name": {
                       "type": "string"
@@ -51296,6 +51510,291 @@
             "required": false
           },
           "response_schema": "none"
+        }
+      }
+    },
+    "/api/ps5/game-libraries": {
+      "get": {
+        "description": "`GET /api/ps5/game-libraries?addr=&title_id=`: whether the person can add a system library of\ntheir own to this game (only a PS5 game that plays from a folder), and the ones they added.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "in": "query",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrariesAnswer"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Whether the person can add a system library of their own to this game (only a PS5 game that plays from a folder), and the ones they added",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": false
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/game-libraries/add": {
+      "post": {
+        "description": "`POST /api/ps5/game-libraries/add?addr=&title_id=&name=` with the person's own `.prx`/`.sprx`\nfile as the body (32 MB at most). Without `confirm=1` nothing changes: the answer says whether\nthe game asks for this library and whether there is one by that name. With it the file goes in\nthe game's `fakelib` folder; one already there is replaced only with `replace=1`, and kept.\nRefused while the game runs. `{error, reason}` otherwise: `bad_name`, `not_a_library`,\n`too_large`, `running`, `running_unknown`, `exists`, `changed`, `package`, `image`,\n`not_a_folder`, `other_folder`, `console`.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "in": "query",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's name.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`: add it. Otherwise nothing is changed and the answer says what was found.",
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`1`: replace a library that is there by this name; it is kept for Remove.",
+            "in": "query",
+            "name": "replace",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentEncoding": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddLibraryAnswer"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "With the person's own `.prx`/`.sprx` file as the body (32 MB at most)",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/game-libraries/remove": {
+      "post": {
+        "description": "`POST /api/ps5/game-libraries/remove` `{addr, title_id, name}`: takes a library the person added\nout of the game and puts back the one it replaced, if any. Refused while the game runs, and with\n`changed` when something else has replaced the file since.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveLibraryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {},
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Takes a library the person added out of the game and puts back the one it replaced, if any",
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "body",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "literal"
         }
       }
     },
@@ -61670,6 +62169,113 @@
         }
       }
     },
+    "/api/ps5/trophies/earned": {
+      "get": {
+        "description": "GET /api/ps5/trophies/earned?addr=&from=[&to=][&lang=]\n\nThe trophies every user of the console earned in a time: `{users: [{user, trophies: [{game,\nname, grade, earned_at}]}], whole}`. PS5 games only, a deleted one included while the console\nhas its trophies. Only reads, one such question at a time; 503 while a transfer, an install or\na file operation runs on the console.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "The start of the time asked about (Unix seconds).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Its end; left out: until now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The app's language (`de`, `pt-BR`); left out, or not in a game: the game's own.",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
+        }
+      }
+    },
     "/api/ps5/trophies/icon": {
       "get": {
         "description": "GET /api/ps5/trophies/icon?addr=&set=&id=\n\nOne trophy's picture (PNG). The browser keeps it: a set's pictures don't change.",
@@ -63323,7 +63929,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "console": {},
+                    "console": {
+                      "$ref": "#/components/schemas/LibraryRefusal"
+                    },
                     "held": {
                       "type": "boolean"
                     },
@@ -63480,7 +64088,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "console": {},
+                    "console": {
+                      "$ref": "#/components/schemas/LibraryRefusal"
+                    },
                     "released": {
                       "type": "boolean"
                     }
@@ -65766,7 +66376,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "console": {},
+                    "console": {
+                      "$ref": "#/components/schemas/LibraryRefusal"
+                    },
                     "folders": {}
                   },
                   "type": "object"
@@ -70465,7 +71077,9 @@
                     {
                       "properties": {
                         "action": {},
-                        "console": {},
+                        "console": {
+                          "$ref": "#/components/schemas/LibraryRefusal"
+                        },
                         "found": {},
                         "ok": {
                           "type": "boolean"

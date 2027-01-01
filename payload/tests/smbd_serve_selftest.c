@@ -558,7 +558,12 @@ int main(void) {
     http(si.port, "GET", target, NULL, &r); /* the whole file, 200 */
     CHECK(r.status == 200 && same(&r, 0, FILE_SIZE));
     resp_free(&r);
-    status_of(si.id, &covered, state, sizeof state);
+    /* The last block is counted right after it was sent: the reader can be here before that. */
+    for (int i = 0; i < 300; i++) {
+        status_of(si.id, &covered, state, sizeof state);
+        if (covered == FILE_SIZE) break;
+        usleep(10000);
+    }
     CHECK(covered == FILE_SIZE);
     CHECK(!serve_busy_on("nas|445|games")); /* complete: a scan may go ahead */
     CHECK(!serve_being_read());

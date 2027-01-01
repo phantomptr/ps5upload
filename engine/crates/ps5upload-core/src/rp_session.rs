@@ -945,6 +945,30 @@ fn is_refused_connect(msg: &str) -> bool {
             .any(|c| msg.contains(c))
 }
 
+/// What a sign-in after a wake says when the PS5 itself answers that Remote Play is off
+/// (`80108b12`). The engine gives it the code `remote_play_off` too.
+pub const REMOTE_PLAY_SAYS_OFF: &str = "Remote Play is off on the PS5, so it could not sign you \
+     in: turn on Settings > System > Remote Play > Enable Remote Play on the PS5";
+
+/// How long every connection may be refused, one after another, before the sign-in gives up. A
+/// refusal is an answer: the PS5's network is up and nothing listens there. A PS5 that still
+/// starts Remote Play after a wake gets this long; the full wait stays for one that is silent.
+const REFUSED_FOR: Duration = Duration::from_secs(30);
+
+/// Whether the refusals have gone on for long enough. `since` is the first of an unbroken run;
+/// any other outcome ends the run.
+fn refused_long_enough(
+    since: &mut Option<std::time::Instant>,
+    msg: &str,
+    now: std::time::Instant,
+) -> bool {
+    if !is_refused_connect(msg) {
+        *since = None;
+        return false;
+    }
+    now.duration_since(*since.get_or_insert(now)) >= REFUSED_FOR
+}
+
 /// `prompt`: who types the user's login passcode if the console asks for one; None (an
 /// automatic wake) leaves the console awake at that screen and returns `PasscodeNeeded`.
 pub fn login_session_when_ready(
@@ -972,6 +996,7 @@ pub fn login_session_when_ready(
     let mut nonce = None;
     let t0 = std::time::Instant::now();
     let mut attempt = 0u32;
+    let mut refused_since = None;
     loop {
         attempt += 1;
         let err = match nonce {
@@ -994,7 +1019,12 @@ pub fn login_session_when_ready(
             },
         };
         let msg = format!("{err:#}");
-        let transient = is_transient_session_error(&msg);
+        if msg.contains("80108b12") {
+            bail!("{REMOTE_PLAY_SAYS_OFF} ({msg})");
+        }
+        let now = std::time::Instant::now();
+        let transient =
+            is_transient_session_error(&msg) && !refused_long_enough(&mut refused_since, &msg, now);
         crate::core_debug!(
             "rp sign-in: {host}: attempt {attempt} ({}) failed after {} ms: {msg}; {}",
             if nonce.is_some() {
@@ -1046,6 +1076,25 @@ pub fn login_session_when_ready(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refusals_end_the_wait_only_after_an_unbroken_run() {
+        let no = "connecting for session init: Connection refused (os error 111)";
+        let t = std::time::Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let mut since = None;
+        assert!(!refused_long_enough(&mut since, no, at(0)));
+        assert!(!refused_long_enough(&mut since, no, at(29)));
+        // Silence in between (the PS5 is still starting) starts the count again.
+        assert!(!refused_long_enough(
+            &mut since,
+            "connecting for session init: timed out",
+            at(29)
+        ));
+        assert!(!refused_long_enough(&mut since, no, at(31)));
+        assert!(!refused_long_enough(&mut since, no, at(60)));
+        assert!(refused_long_enough(&mut since, no, at(61)));
+    }
+
     #[test]
     fn a_refused_remote_play_port_is_told_from_other_failures() {
         let w =

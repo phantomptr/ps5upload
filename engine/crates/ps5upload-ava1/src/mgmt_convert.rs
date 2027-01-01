@@ -198,8 +198,9 @@ pub struct WriteAsk {
 pub const LEGACY_WRITE_MAX: usize = 256 * 1024;
 
 /// The ceiling for a write that says `"large":true` (Heal appmeta copies a 300 KB to several MB
-/// `icon0.png` / `snd0.at9`). The data still goes down as `FSW_CHUNK_MAX` chunks, committed once.
-pub const LARGE_WRITE_MAX: usize = 16 * 1024 * 1024;
+/// `icon0.png` / `snd0.at9`; a library a person adds to a game can be larger). The data still goes
+/// down as `FSW_CHUNK_MAX` chunks, committed once.
+pub const LARGE_WRITE_MAX: usize = 32 * 1024 * 1024;
 
 /// `{"path","bytes":"<base64>","mode":"create"|"overwrite","large":bool}`.
 pub fn fs_write_request(body: &[u8], label: &str) -> Result<WriteAsk> {

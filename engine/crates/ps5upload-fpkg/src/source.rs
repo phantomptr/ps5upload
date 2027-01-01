@@ -915,7 +915,7 @@ pub fn imports_ampr(tree: &mut dyn SourceTree, rel: &str) -> bool {
 /// Where a module's dynamic section's load segment lies in the file, as `(offset, length)`: in
 /// a fake SELF, through the SELF segment table that places each ELF segment in the file; in a
 /// raw ELF, where the program header says.
-fn dynamic_segment(tree: &mut dyn SourceTree, rel: &str) -> Option<(u64, u64)> {
+pub(crate) fn dynamic_segment(tree: &mut dyn SourceTree, rel: &str) -> Option<(u64, u64)> {
     const PT_LOAD: u32 = 1;
     const PT_DYNAMIC: u32 = 2;
     let head = tree.read_range(rel, 0, 0x1_0000).ok()?;

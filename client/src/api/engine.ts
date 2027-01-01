@@ -106,15 +106,21 @@ export const engineApi = {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PING_MS);
     const asked = askVersion(controller.signal);
+    // Answered: nothing is left to stop. Stopping it all the same makes an add-on that reads every
+    // answer along with the page throw an AbortError each time (#1460).
+    let answered = false;
     try {
       const first = await Promise.race([asked, after(PING_SLOW_MS)]);
-      if (first) return first;
+      if (first) {
+        answered = true;
+        return first;
+      }
       if ((await askAside(controller.signal)) === "up" || (await asked) === "up") return "up";
       // Refused or cut off is an answer about the engine; given up after 2 s may only be the browser.
       return controller.signal.aborted && oneQueueForAll() && wasQueued() ? "queued" : "none";
     } finally {
       clearTimeout(timer);
-      controller.abort();
+      if (!answered) controller.abort();
     }
   },
 };

@@ -13,6 +13,8 @@ import {
 } from "../../api/ps5";
 import { transferAddr } from "../../lib/addr";
 import { isTauriEnv } from "../../lib/tauriEnv";
+import { hasOwnLibraries } from "../../api/ownLibraries";
+import { addedByHandText } from "./addedByHand";
 import { useTr } from "../../state/lang";
 import { inspectBackportPack, importBackportPack } from "../../state/fakelibCorpus";
 import {
@@ -144,6 +146,11 @@ export function BackportPackCard({
     if (!plan) return;
     setBusy("install");
     setError(null);
+    if (await hasOwnLibraries(host, title.titleId)) {
+      setError(addedByHandText(tr));
+      setBusy(null);
+      return;
+    }
     setNote(null);
     try {
       const done = await trackTask(
@@ -168,12 +175,17 @@ export function BackportPackCard({
     } finally {
       setBusy(null);
     }
-  }, [plan, tr, onCorpusChanged, transport]);
+  }, [plan, tr, onCorpusChanged, transport, host, title.titleId]);
 
   const undo = useCallback(async () => {
     if (!record) return;
     setBusy("undo");
     setError(null);
+    if (await hasOwnLibraries(host, title.titleId)) {
+      setError(addedByHandText(tr));
+      setBusy(null);
+      return;
+    }
     try {
       await undoPackInstall(record, transport);
       setRecord(null);
@@ -183,7 +195,7 @@ export function BackportPackCard({
     } finally {
       setBusy(null);
     }
-  }, [record, tr, transport]);
+  }, [record, tr, transport, host, title.titleId]);
 
   return (
     <div className="rounded-2xl border border-[var(--glass-edge)] bg-[var(--color-surface)] p-3 flex flex-col gap-2">

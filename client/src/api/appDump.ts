@@ -96,10 +96,15 @@ export interface DumpRun {
   error?: string;
 }
 
+/** The engine answers this from memory; after so long it does not. */
+export const DUMPS_WAIT_MS = 10_000;
+
 /** The running dumps and the last finished ones, oldest first; null from an engine before 14.0.23,
  *  which keeps no list. Throws when the engine doesn't answer. */
 export async function dumpRuns(): Promise<DumpRun[] | null> {
-  const res = await fetch(`${getEngineUrl()}/api/ps5/dumps`);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), DUMPS_WAIT_MS);
+  const res = await fetch(`${getEngineUrl()}/api/ps5/dumps`, { signal: ctl.signal }).finally(() => clearTimeout(timer));
   if (res.status === 404 || res.status === 405) return null;
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const out = (await res.json()) as { now?: number; dumps?: Array<Record<string, unknown>> };

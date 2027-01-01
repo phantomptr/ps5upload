@@ -27,6 +27,19 @@ export interface PlayedBy {
   secs: Record<string, number>;
 }
 
+/** One finished session. */
+export interface PlaySession {
+  title_id: string;
+  /** When it ended (unix seconds). */
+  end: number;
+  /** Seconds in front. */
+  secs: number;
+  /** When it began, where the PS5's log tells. */
+  start?: number;
+  /** The users in it. */
+  users: number[];
+}
+
 export interface PlayHistory {
   titles: PlayedTitle[];
   /** The totals are kept for this PS5, so one can be set. */
@@ -45,6 +58,8 @@ export interface PlayHistory {
   /** By `sessions`: the PS5's users they name, the one who played most first. A session two played
    *  counts for both. */
   users?: PlayedBy[];
+  /** By `sessions`, when asked for: the sessions counted, the oldest first. */
+  sessions?: PlaySession[];
 }
 
 async function answer<T extends object>(r: Response): Promise<T> {
@@ -55,12 +70,13 @@ async function answer<T extends object>(r: Response): Promise<T> {
 
 /** `from`, `to`: the time asked about, named by its days (their UTC starts), which is what the
  *  daily totals know. `here`: the same time as it begins and ends on this device's clock, for the
- *  PS5's sessions, which know the moment each ended. */
+ *  PS5's sessions, which know the moment each ended. `sessions`: list those too. */
 export async function playHistory(
   host: string,
   from?: number,
   to?: number,
   here?: { from: number; to?: number },
+  sessions = false,
 ): Promise<PlayHistory> {
   const q = new URLSearchParams({ addr: hostOf(host) });
   if (from !== undefined) q.set("from", String(from));
@@ -69,6 +85,7 @@ export async function playHistory(
     q.set("from_local", String(here.from));
     if (here.to !== undefined) q.set("to_local", String(here.to));
   }
+  if (sessions) q.set("sessions", "true");
   const r = await engineFetch(`${getEngineUrl()}/api/play-history?${q}`, { timeoutMs: 30_000 });
   const body = await answer<PlayHistory>(r);
   return { ...body, titles: body.titles ?? [] };

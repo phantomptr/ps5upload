@@ -140,6 +140,7 @@ mod net_doctor;
 mod net_health;
 mod openapi;
 mod ops;
+mod own_library_api;
 mod pad_link;
 mod payload_updates_api;
 mod payloads_api;
@@ -150,6 +151,7 @@ mod pkg_name_api;
 mod pkg_sidecar;
 mod play_app;
 mod play_app_install;
+mod play_art;
 mod play_discovery;
 mod play_history;
 mod play_sessions;
@@ -6945,9 +6947,9 @@ async fn fetch_icon(
         .and_then(|inner| inner)
 }
 
-/// The largest cover read from a console: far above the largest seen (2.7 MB), and it is held in
-/// memory.
-const MAX_PICTURE: u64 = 16 << 20;
+/// The largest picture read from a console: above the largest seen (a cover of 2.7 MB, a 4K
+/// background of 14.4 MB), and it is held in memory.
+const MAX_PICTURE: u64 = 32 << 20;
 
 /// A whole picture through `read(offset, length)`. The helper answers at most 2 MiB at once, and a
 /// larger cover came back cut off there: no program could open it, so the game had none (#1372).
@@ -7004,21 +7006,24 @@ fn fetch_icon_blocking(
 /// Blocking (disk, and maybe the console).
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn app_cover_blocking(console: &str, title_id: &str) -> Option<Vec<u8>> {
+    app_cover_asked(console, title_id).ok().flatten()
+}
+
+/// [`app_cover_blocking`], telling no cover (`None`) from a console that did not answer.
+pub(crate) fn app_cover_asked(console: &str, title_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     let b = title_id.as_bytes();
     if b.len() != 9
         || !b[..4].iter().all(u8::is_ascii_uppercase)
         || !b[4..].iter().all(u8::is_ascii_digit)
     {
-        return None;
+        return Ok(None);
     }
     let addr = console_addr(&consoles_api::resolve(console));
     match icon_cache::get(&addr, "app", title_id) {
-        icon_cache::Cached::Hit { bytes, .. } => Some(bytes),
-        icon_cache::Cached::KnownMissing => None,
+        icon_cache::Cached::Hit { bytes, .. } => Ok(Some(bytes)),
+        icon_cache::Cached::KnownMissing => Ok(None),
         icon_cache::Cached::Unknown => {
             fetch_icon_blocking(&addr, "app", title_id, &app_icon_paths(title_id))
-                .ok()
-                .flatten()
         }
     }
 }
@@ -15162,6 +15167,10 @@ fn build_app_and_mcp(
         .route("/api/net/doctor/reply", get(net_doctor_reply_handler))
         .route("/api/net/way", get(net_way_handler))
         .route("/api/ps5/trophies", get(trophies_api::trophies_handler))
+        .route(
+            "/api/ps5/trophies/earned",
+            get(trophies_api::earned_handler),
+        )
         .route("/api/ps5/trophies/icon", get(trophies_api::icon_handler))
         .route("/api/speed-test/prepare", post(speed_test_prepare_handler))
         .route("/api/speed-test/cleanup", post(speed_test_cleanup_handler))
@@ -15240,6 +15249,16 @@ fn build_app_and_mcp(
         .route(
             "/api/ps5/addon/uninstall",
             get(addon_uninstall_api::probe).post(addon_uninstall_api::uninstall),
+        )
+        // One game's own system library, from a file the person brings.
+        .route("/api/ps5/game-libraries", get(own_library_api::libraries))
+        .route(
+            "/api/ps5/game-libraries/add",
+            post(own_library_api::add_library),
+        )
+        .route(
+            "/api/ps5/game-libraries/remove",
+            post(own_library_api::remove_library),
         )
         .route("/api/ps5/console-tasks", get(console_tasks_api::list))
         .route("/api/ps5/console-sync", get(console_sync_api::snapshot))
@@ -15429,6 +15448,7 @@ fn build_app_and_mcp(
             post(save_folders::post_restore),
         )
         .route("/api/play-history", get(play_history::get_history))
+        .route("/api/play-history/art", get(play_art::get_art))
         .route("/api/play-history/total", post(play_totals::post_total))
         .route(
             "/api/home-assistant",

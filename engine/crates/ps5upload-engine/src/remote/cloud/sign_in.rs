@@ -534,7 +534,10 @@ async fn take_pasted(a: &Account, pasted: &str) -> Result<Value, RemoteError> {
     } else {
         from_query(&t, pasted.split_once('?').map_or("", |(_, q)| q))?
     };
-    settle(a, &t, answer, "pasted").await;
+    // In a task of its own: a code works once, and a page that is closed or reloaded meanwhile must
+    // not leave the sign-in waiting for an answer it already had.
+    let (of, at) = (a.clone(), Arc::clone(&t));
+    let _ = tokio::spawn(async move { settle(&of, &at, answer, "pasted").await }).await;
     Ok(t.view())
 }
 

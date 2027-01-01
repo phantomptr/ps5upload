@@ -1,0 +1,416 @@
+/* The slides of "Play my year", on the screen (in a shadow root of their own, SlideFrame.tsx) and in
+   the saved file (.yr-page). Nothing of the app's styles or variables is used, and nothing loaded. */
+
+.yr-slide {
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+  color: #fff;
+  background: linear-gradient(150deg, #0b3b8c 0%, #14235a 45%, #0d0f1c 100%);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.35;
+}
+.yr-slide *,
+.yr-slide *::before {
+  box-sizing: border-box;
+}
+.yr-slide p,
+.yr-slide h2,
+.yr-slide h3,
+.yr-slide dl,
+.yr-slide dd,
+.yr-slide ul,
+.yr-slide ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.yr-back {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+.yr-back img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* Text stays readable over any picture: dark where it stands, clear above it. */
+.yr-back::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(to top, rgba(8, 10, 20, 0.94) 0%, rgba(8, 10, 20, 0.8) 38%, rgba(8, 10, 20, 0.28) 75%, rgba(8, 10, 20, 0.45) 100%);
+}
+.yr-first .yr-back::after {
+  background: linear-gradient(to top, rgba(8, 10, 20, 0.95) 0%, rgba(8, 10, 20, 0.82) 55%, rgba(8, 10, 20, 0.6) 100%);
+}
+
+.yr-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 5.5rem max(1.25rem, 5vw) 6rem;
+}
+
+.yr-slide .yr-title {
+  font-size: clamp(1.25rem, 3vw, 2.25rem);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.yr-slide .yr-big {
+  margin: 0.1em 0 0.08em;
+  font-size: clamp(3.75rem, min(13vw, 18vh), 9rem);
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.015em;
+}
+.yr-line {
+  font-size: clamp(0.95rem, 1.6vw, 1.2rem);
+  color: rgba(255, 255, 255, 0.85);
+}
+.yr-sub {
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+.yr-slide .yr-note {
+  margin-top: 1.25rem;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+.yr-slide .yr-small {
+  margin-top: 1.75rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.78);
+}
+.yr-slide .yr-made {
+  margin-top: 1.5rem;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.yr-cover {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: 0.875rem;
+  background: rgba(255, 255, 255, 0.14);
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.85);
+}
+.yr-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The five games of the cover. */
+.yr-slide .yr-top {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.25rem;
+  max-width: min(54rem, 100vh);
+  margin-top: clamp(1rem, 3vh, 2rem);
+}
+.yr-top li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.yr-top .yr-cover {
+  width: 100%;
+  margin-bottom: 0.6rem;
+  font-size: 1.75rem;
+}
+.yr-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.yr-top .yr-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.yr-game {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.25rem;
+  margin-bottom: 0.75rem;
+}
+.yr-game > div {
+  min-width: 0;
+}
+.yr-game .yr-cover {
+  width: clamp(5.5rem, 12vw, 9rem);
+  font-size: 2rem;
+  box-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.4);
+}
+.yr-slide .yr-rank {
+  display: inline-block;
+  min-width: 1.9rem;
+  margin-bottom: 0.4rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 1rem;
+  background: #fff;
+  color: #10204f;
+  font-size: 1rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.yr-slide .yr-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 2.75rem;
+  margin-top: 1.25rem;
+}
+.yr-fact dt {
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+.yr-value {
+  display: block;
+  font-size: clamp(1.25rem, 2.4vw, 1.75rem);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.yr-fact .yr-sub {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.yr-grades .yr-fact dt::before {
+  content: "";
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-inline-end: 0.45rem;
+  border-radius: 50%;
+}
+.yr-platinum dt::before {
+  background: #a9cdec;
+}
+.yr-gold dt::before {
+  background: #e3b53c;
+}
+.yr-silver dt::before {
+  background: #b9c2cc;
+}
+.yr-bronze dt::before {
+  background: #c98a58;
+}
+.yr-slide .yr-list {
+  max-width: 40rem;
+  margin-top: 0.4rem;
+}
+.yr-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.yr-list .yr-sub {
+  flex: none;
+  font-weight: 400;
+}
+
+.yr-slide .yr-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+.yr-clock .yr-small {
+  margin-top: 2.25rem;
+}
+.yr-hours {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: clamp(5rem, 18vh, 9rem);
+  margin-top: 1rem;
+  direction: ltr;
+}
+.yr-hours span {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+  background: rgba(255, 255, 255, 0.28);
+}
+.yr-hours .yr-on {
+  background: #7dbaff;
+}
+.yr-axis {
+  display: flex;
+  margin-top: 0.35rem;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.72);
+  direction: ltr;
+}
+.yr-axis span {
+  flex: 1;
+}
+
+.yr-slide .yr-who {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.5rem;
+}
+.yr-who li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 1.25rem;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.1);
+}
+.yr-who .yr-value {
+  font-size: clamp(1.9rem, 4vw, 2.75rem);
+  line-height: 1.1;
+}
+.yr-bar {
+  height: 0.4rem;
+  margin: 0.25rem 0;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: rgba(255, 255, 255, 0.16);
+}
+.yr-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 1rem;
+  background: #7dbaff;
+}
+
+@media (max-width: 640px) {
+  .yr-body {
+    padding: 5rem 1.25rem 5.5rem;
+  }
+  .yr-slide .yr-top {
+    display: block;
+    margin-top: 1.25rem;
+  }
+  .yr-top li {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.6rem;
+  }
+  .yr-top .yr-cover {
+    width: 2.75rem;
+    margin: 0;
+    border-radius: 0.5rem;
+    font-size: 1rem;
+  }
+  .yr-top .yr-name {
+    flex: 1;
+    min-width: 0;
+  }
+  .yr-top .yr-sub {
+    flex: none;
+  }
+  .yr-slide .yr-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.1rem;
+  }
+  .yr-slide .yr-grades {
+    grid-template-columns: repeat(4, auto);
+    gap: 0.5rem;
+  }
+  .yr-grades .yr-fact dt {
+    font-size: 0.8rem;
+  }
+  .yr-grades .yr-fact dt::before {
+    display: block;
+    margin-bottom: 0.3rem;
+  }
+  /* The number of sessions, then the first and the last day beside each other. */
+  .yr-dates .yr-fact:first-child:nth-last-child(3) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* In the app: one slide at a time. */
+.yr-show {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.yr-show .yr-slide {
+  min-height: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .yr-show {
+    animation: yr-in 0.35s ease-out;
+  }
+  .yr-show .yr-back {
+    animation: yr-in 0.6s ease-out;
+  }
+  .yr-show .yr-body {
+    animation: yr-up 0.45s ease-out;
+  }
+}
+@keyframes yr-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes yr-up {
+  from {
+    transform: translateY(1rem);
+  }
+}
+
+/* The saved file: the slides below each other, each as high as the window. */
+html:has(.yr-page) {
+  scroll-snap-type: y proximity;
+}
+.yr-page {
+  margin: 0;
+  background: #0d0f1c;
+}
+.yr-page .yr-slide {
+  min-height: 100vh;
+  scroll-snap-align: start;
+}
+.yr-page .yr-body {
+  padding-top: 3rem;
+  padding-bottom: 3rem;
+}
+@media print {
+  .yr-page .yr-slide {
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

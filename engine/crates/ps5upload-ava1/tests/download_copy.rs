@@ -1252,6 +1252,7 @@ impl ava1::router::JobHost for BusyHost {
                         let _ = link
                             .control
                             .send(&gen::JobOpenAck {
+                                run: open.run,
                                 job_id: open.job_id,
                                 status: gen::ERR_BUSY,
                                 credit: 0,

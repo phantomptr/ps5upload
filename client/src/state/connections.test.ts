@@ -52,6 +52,16 @@ describe("connections store", () => {
     expect(useConnectionsStore.getState().status["nas-1"]).toBe("reachable");
   });
 
+  it("asks for the list again when a check finds a sign-in that ended", async () => {
+    const drive = { ...nas, id: "g-1", protocol: "gdrive", cloud: { sign_in: "ok" } } as unknown as Connection;
+    list.mockResolvedValueOnce([drive]);
+    await useConnectionsStore.getState().load();
+    list.mockResolvedValueOnce([{ ...drive, cloud: { ...drive.cloud, sign_in: "again" } }]);
+    test.mockResolvedValueOnce({ ok: false, error: "Sign-in failed", code: "signed_out" });
+    expect(await useConnectionsStore.getState().check("g-1")).toBe("signed-out");
+    expect(useConnectionsStore.getState().connections[0].cloud?.sign_in).toBe("again");
+  });
+
   it("adds, edits and removes, keeping the list current", async () => {
     add.mockResolvedValue(nas);
     await useConnectionsStore.getState().save(null, input, { password: "pw" });

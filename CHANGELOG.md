@@ -6,6 +6,40 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Activity & Logs
+
+- **Play my year (#1433).** A new button next to your year in **Activity & Logs › Stats** opens full-screen slides: your top five games with their own art, the trophies you earned, your biggest month and day, longest session and most days in a row, and who played. **Save as HTML** keeps it all in one file that opens in any browser. The play times, trophies and art were read from a real PS5.
+- **Deleted games keep their name and art in your play time (#1433).** The app now keeps each game's art with the play history. For a game that was already gone it looks up the name and art online.
+
+### Games
+
+- **Add a system library to one game.** Some games ask for a system library that an older firmware doesn't have, such as the one for a newer upscaler. On the page of a PS5 game that plays from a folder, **Add a system library…** takes your own .prx or .sprx file, says whether the game asks for it, and gives it to that game only. **Remove** puts back exactly what was there. PS5Upload includes no such files. Not tried on a real PS5.
+- **A running dump stays in view after your phone or laptop slept.** After more than 10 minutes of sleep, one failed request on waking was enough to show the dump as failed, although it went on.
+
+### Transfers
+
+- **Interrupted transfers are safer.** We checked the whole transfer code for what happens when a connection breaks, a drive is pulled out or fills up, or the PS5 stops in the middle. In rare cases a transfer that was started again could leave a wrong, old or missing file and still say "done". Those cases are fixed. Update the app and send the helper again for the full effect.
+- **Folders with many small files download faster**, two to seven times in our tests, and a single small file finishes sooner.
+- **Moving a folder on the PS5 deletes the original only when everything is surely in the new place.** Cancelling a copy or move also works while the files are still being listed.
+- Tried on a PS5 Pro with firmware 13.60: 3,000 files up and down with the connection cut every few seconds, and every file arrived the same.
+
+### Cloud drives
+
+- **A cloud drive stays signed in even when the disk is full at the wrong moment.** Baidu renews its sign-in with a key that works once. If the new one couldn't be saved, you had to sign in again.
+- **Closing the page while a pasted code is checked no longer blocks the sign-in.** It used to wait up to 15 minutes with a code that was already used.
+- **Google Drive folders with many shortcuts open faster** and no longer run into a time-out.
+- **When a sign-in turns out to have ended, the row offers Sign in right away** instead of Browse.
+
+### Connection
+
+- **No more "Unhandled rejection" every few seconds in the log (#1460).** In some browsers with an add-on that reads along, the app's regular check of its own engine showed up as an error, although nothing was wrong.
+
+### Wake
+
+- **"Remote Play is off" comes sooner, and in every case.** When Wake & sign in finds Remote Play switched off on the PS5, the app says so after about 30 seconds instead of 90. When the PS5 itself answers that it's off, you now get the same clear message instead of an error code.
+
+## 14.0.23
+
 ### Games
 
 - **A dump stays in view after you close the browser (#1456).** The dump always went on, but the page called it "Interrupted" or didn't show it at all. Now the same entry carries on when you open the page again, another browser or device shows the running dump too, and you see how it ended if that happened while the page was closed. A connection that breaks during a long dump, on a phone or behind a proxy, no longer makes it look failed.

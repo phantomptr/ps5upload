@@ -1405,6 +1405,88 @@ async fn baidus_refresh_token_is_used_once_and_the_new_one_saved_first() {
     assert_eq!(again.tokens().unwrap().refresh, "refresh-two");
 }
 
+/// Baidu's old refresh token is used up by then: a full disk must not cost the sign-in.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renewed_sign_in_that_cannot_be_written_goes_on_and_is_written_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir();
+    let store = Arc::new(Store::open(&dir).unwrap());
+    let r = Remote {
+        pool: Arc::new(Pool::new(Box::new(EngineConnector {
+            store: Arc::clone(&store),
+        }))),
+        store,
+    };
+    let fake = Fake::new(|r| {
+        if r.path() == "/xpan/oauth/refreshtoken" {
+            return js(
+                200,
+                json!({ "errno": 0, "access_token": "access-two", "refresh_token": "refresh-two",
+                        "expires_in": 2_592_000 }),
+            );
+        }
+        baidu(r, 1)
+    });
+    let id = add(&r, Protocol::Baidu, &fake, Some(tokens(-10)));
+    let fs = fs(&r, &id).await;
+    let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    if std::fs::write(dir.join("probe"), b"").is_ok() {
+        // Run by root, whom no folder refuses.
+        mode(0o700);
+        return;
+    }
+    let listed = fs.list("/", None).await;
+    mode(0o700);
+    listed.unwrap();
+    let held = || {
+        r.store
+            .get(&id)
+            .unwrap()
+            .1
+            .tokens()
+            .unwrap()
+            .refresh
+            .clone()
+    };
+    assert_eq!(held(), "refresh-two");
+    let on_disk = || Store::open(&dir).unwrap().get(&id).unwrap().1;
+    assert_eq!(on_disk().tokens().unwrap().refresh, REFRESH);
+    // Any other change writes it.
+    r.store
+        .add(conn("NAS", Protocol::Smb), Secret::None)
+        .unwrap();
+    assert_eq!(on_disk().tokens().unwrap().refresh, "refresh-two");
+}
+
+/// A page closed while the pasted code is exchanged: the code is used up, so the sign-in ends well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pasted_sign_in_ends_even_when_its_page_is_gone() {
+    let fake = Fake::new(|r| {
+        std::thread::sleep(Duration::from_millis(80));
+        google(r)
+    });
+    let r = Arc::new(remote());
+    let id = add(&r, Protocol::Gdrive, &fake, None);
+    let v = body(api::start_sign_in(&r, &id, "", "").await).await;
+    let state = url_field(v["url"].as_str().unwrap(), "state");
+    let pasted = format!("http://127.0.0.1:1/?state={state}&code=good");
+    let (r2, id2) = (Arc::clone(&r), id.clone());
+    let page = tokio::spawn(async move { api::finish_sign_in(&r2, &id2, &pasted).await.status() });
+    while fake.seen().is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    page.abort();
+    for _ in 0..1000 {
+        if sign_in_of(&r, &id) == "ok" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("the sign-in was lost");
+}
+
 /// A reader that goes away in the middle of a renewal must not take Baidu's only token along.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_renewal_ends_even_when_its_reader_is_gone() {

@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { buildDiagnosticBundle } from "./diagnosticBundle";
 import { useNotificationsStore } from "../state/notifications";
 import { recordAppEvent } from "./appJournal";
+import { isStoppedRequest } from "./stoppedRequest";
 
 /**
  * Automatic crash/error report collection.
@@ -129,6 +130,7 @@ export function initCrashReporter(): void {
     });
     window.addEventListener("unhandledrejection", (e) => {
       const r: any = (e as PromiseRejectionEvent).reason;
+      if (isStoppedRequest(r)) return;
       const msg = r?.message ?? (typeof r === "string" ? r : "unhandled rejection");
       if (isBenignNoise(msg)) return;
       void captureCrashReport(`unhandled-rejection: ${msg}`);

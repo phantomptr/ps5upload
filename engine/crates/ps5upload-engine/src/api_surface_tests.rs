@@ -2311,3 +2311,81 @@ async fn a_body_no_route_reads_is_taken_in_before_the_answer() {
     assert!(text.contains("}"), "the whole answer: {text}");
     serve.abort();
 }
+
+/// A person's own library for one game: what the request itself gets wrong is refused before any
+/// console is asked (the address here answers nothing).
+#[tokio::test]
+async fn a_library_for_a_game_is_checked_before_the_console_is_asked() {
+    let app = app();
+    let elf = {
+        let mut b = vec![0u8; 0x100];
+        b[..4].copy_from_slice(b"\x7fELF");
+        b
+    };
+    let add = |query: &str, body: &[u8]| {
+        request(
+            Method::POST,
+            &format!("/api/ps5/game-libraries/add?{query}"),
+            LOOPBACK,
+        )
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(body.to_vec()))
+        .unwrap()
+    };
+    let game = "addr=127.0.0.1&title_id=PPSA01234";
+    for (query, body, status, reason) in [
+        (format!("{game}&name=eboot.bin"), &elf[..], 400, "bad_name"),
+        (format!("{game}&name=..%2F.."), &elf[..], 400, "bad_name"),
+        (
+            format!("{game}&name=libSceAgc.sprx"),
+            &b"not one"[..],
+            400,
+            "not_a_library",
+        ),
+        (
+            "addr=127.0.0.1&title_id=..%2Fx&name=libSceAgc.sprx".into(),
+            &elf[..],
+            400,
+            "bad_request",
+        ),
+        (
+            "addr=127.0.0.1&title_id=CUSA01234&name=libSceAgc.sprx".into(),
+            &elf[..],
+            409,
+            "not_a_folder",
+        ),
+    ] {
+        let r = call(&app, add(&query, body)).await;
+        assert_eq!(r.status().as_u16(), status, "{query}");
+        assert_eq!(json_of(r).await["reason"], reason, "{query}");
+    }
+    let r = call(
+        &app,
+        add("title_id=PPSA01234&name=libSceAgc.sprx", &elf[..]),
+    )
+    .await;
+    assert_eq!(
+        r.status(),
+        StatusCode::BAD_REQUEST,
+        "a change names its console"
+    );
+    let r = post_json(
+        &app,
+        "/api/ps5/game-libraries/remove",
+        r#"{"addr":"127.0.0.1","title_id":"PPSA01234","name":"../eboot.bin"}"#,
+    )
+    .await;
+    assert_eq!(json_of(r).await["reason"], "bad_name");
+    let v = json_of(
+        get(
+            &app,
+            "/api/ps5/game-libraries?addr=127.0.0.1&title_id=CUSA01234",
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        (&v["supported"], &v["reason"]),
+        (&json!(false), &json!("not_a_folder"))
+    );
+}

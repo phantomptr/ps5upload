@@ -5,6 +5,7 @@ import {
   dumpGoesOn,
   DumpNoAnswer,
   dumpRuns,
+  DUMPS_WAIT_MS,
   type AppDumpRequest,
   type AppDumpResult,
   type DumpRun,
@@ -57,20 +58,23 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** How often the engine is asked how a dump ended that this page has no open request for. */
 const END_LOOK_MS = 3_000;
-/** An engine that doesn't answer for this long is given up on. */
+/** An engine that doesn't answer for this long is given up on. Counted try by try, each with its
+ *  own wait at most: the clock alone runs on while a phone or laptop sleeps (#1456). */
 const ENGINE_GONE_MS = 10 * 60_000;
 
 /** Waits until the engine says how dump `id` ended (#1456). `lost`: why this page's own request
  *  for it got no answer. */
 async function endOf(id: number, lost?: Error): Promise<AppDumpResult> {
-  let heard = Date.now();
+  let silent = 0;
   for (;;) {
+    const asked = Date.now();
     let runs: DumpRun[] | null | undefined;
     try {
       runs = await dumpRuns();
-      heard = Date.now();
+      silent = 0;
     } catch (e) {
-      if (Date.now() - heard > ENGINE_GONE_MS) throw lost ?? e;
+      silent += END_LOOK_MS + Math.min(Date.now() - asked, DUMPS_WAIT_MS);
+      if (silent >= ENGINE_GONE_MS) throw lost ?? e;
     }
     if (runs !== undefined) {
       const run = runs?.find((r) => r.opId === id);

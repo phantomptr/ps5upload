@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "ava1_app_gen.h"
+#include "ava1_recv.h"
 #include "ava1_wire.h"
 #include "cross_device.h"
 #include "path_policy.h"
@@ -390,6 +391,9 @@ int mgmt_run_fs_rename(const uint8_t *req, uint32_t n, mgmt_ctx_t *cx) {
     if (xr == XDEV_CROSSES) return mgmt_reply_error(cx, AVA1_ERR_CROSS_DEVICE, "fs_move_cross_mount");
     if (!xdev_rename_is_safe(xr)) return mgmt_reply_error(cx, AVA1_ERR_IO, "fs_move_device_unknown"); /* fail closed (review 007 #4) */
     if (!q.overwrite && lstat(to, &st) == 0) return mgmt_reply_error(cx, AVA1_ERR_EXISTS, "fs_move_exists");
+    /* Small files of an upload that just ended can be safe in its log alone for a while. Moved then, a
+     * damaged or missing one would not be put right at the new place, or come back at the old one. */
+    if (ava1_recv_settle(from, 1) != 0) return mgmt_reply_error(cx, AVA1_ERR_BUSY, "fs_move_upload_unfinished");
     if (rename(from, to) != 0) {
         if (errno == EXDEV) return mgmt_reply_error(cx, AVA1_ERR_CROSS_DEVICE, "fs_move_cross_mount");
         return mgmt_reply_error(cx, AVA1_ERR_IO, "fs_move_failed");

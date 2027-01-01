@@ -261,6 +261,8 @@ pub struct Store {
     /// A connection was read from the file that is not its own (a cloud drive in
     /// `connections.json`, as a build before the two files wrote it): the next save puts it right.
     misplaced: AtomicBool,
+    /// The cloud drives' file lacks a renewed sign-in that could not be written.
+    unwritten: AtomicBool,
     /// What a newer version wrote into the servers' file and into the cloud drives', and this one
     /// cannot read: as it was read, in its place among that file's other entries, and written back
     /// with every save of the file. Empty for a file that holds nothing of the kind.
@@ -409,6 +411,7 @@ impl Store {
             key,
             state: Mutex::new(state),
             misplaced: AtomicBool::new(misplaced),
+            unwritten: AtomicBool::new(false),
             newer,
             newer_ids,
             clouds: Mutex::default(),
@@ -520,6 +523,9 @@ impl Store {
     /// `replacing`, only while the saved refresh token is still that one: a refresh that ends after
     /// the person signed out, or in again, must not bring the old sign-in back. `by_service`: a sign-in taken away was ended
     /// there, not by the person here. Whether anything was changed.
+    ///
+    /// A renewed sign-in that can't be written (a full disk) is an error too, but goes on working
+    /// and is written with the next change: where a refresh token works once, the old one is used up.
     pub fn set_tokens(
         &self,
         id: &str,
@@ -543,8 +549,14 @@ impl Store {
             return Ok(false);
         }
         *ended = new.is_none() && by_service;
+        let renewed = replacing.is_some() && new.is_some();
         *tokens = new;
-        self.commit(&mut st, old)?;
+        if renewed {
+            self.save(&st, &old)
+                .inspect_err(|_| self.unwritten.store(true, Ordering::SeqCst))?;
+        } else {
+            self.commit(&mut st, old)?;
+        }
         Ok(true)
     }
 
@@ -603,10 +615,15 @@ impl Store {
         before: &[(Connection, Secret)],
     ) -> anyhow::Result<()> {
         let misplaced = self.misplaced.load(Ordering::SeqCst);
+        let unwritten = self.unwritten.load(Ordering::SeqCst);
         for (file, cloud) in [(CLOUD_FILE, true), (SERVERS_FILE, false)] {
-            if misplaced || !kept_in(now, cloud).eq(kept_in(before, cloud)) {
+            if misplaced || (cloud && unwritten) || !kept_in(now, cloud).eq(kept_in(before, cloud))
+            {
                 let newer = &self.newer[usize::from(cloud)];
                 self.write(file, newer, kept_in(now, cloud))?;
+                if cloud {
+                    self.unwritten.store(false, Ordering::SeqCst);
+                }
             }
         }
         self.misplaced.store(false, Ordering::SeqCst);
