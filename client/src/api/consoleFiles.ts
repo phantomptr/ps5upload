@@ -283,6 +283,18 @@ export function consoleFileGetUrl(host: string, path: string): string {
   return `${getEngineUrl()}/api/ps5/fs/get?${q}`;
 }
 
+/** The engine link to the PS5's own small preview of a screenshot or clip, kept by the engine. Size
+ *  and time are the capture's from its list: a replaced file is another picture. */
+export function captureThumbUrl(host: string, item: { path: string; size: number; mtime: number }): string {
+  const q = new URLSearchParams({
+    addr: consoleAddr(host),
+    path: item.path,
+    size: String(item.size),
+    mtime: String(item.mtime),
+  });
+  return `${getEngineUrl()}/api/ps5/captures/thumb?${q}`;
+}
+
 /** Opens a game's Game Hub page on the PS5's screen. False: the helper on that PS5 is too old to
  *  open console links. Throws with the reason when the PS5 refuses or its firmware cannot. */
 export async function openGameHub(host: string, titleId: string): Promise<boolean> {

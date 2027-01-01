@@ -50,7 +50,6 @@ import {
   viewsThroughEngine,
   type SheetSpot,
 } from "../../lib/captureView";
-import { isMobile } from "../../lib/platform";
 import { isTauriEnv } from "../../lib/tauriEnv";
 import { isWebm } from "../../api/videoMp4";
 import { useVideoMp4 } from "../../state/videoMp4";
@@ -138,9 +137,6 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
   const payloadStatus = useConnectionStore((s) => s.payloadStatus);
   const tr = useTr();
   const guard = useStaleHostGuard();
-  // Thumbnails stage a local temp dir and load it with convertFileSrc: the desktop app only,
-  // as on Screenshots.
-  const canThumb = !isMobile() && isTauriEnv();
   const thumbCache = useThumbCache();
 
   const [items, setItems] = useState<ScreenshotEntry[] | null>(null);
@@ -557,11 +553,10 @@ export default function VideosScreen({ tabs }: { tabs?: ReactNode } = {}) {
                   <CaptureThumb
                     item={item}
                     host={host ?? ""}
-                    enabled={canThumb}
                     cache={thumbCache}
                     icon={VideoIcon}
                   />
-                  <div className="min-w-0 flex-1 basis-[10rem]">
+                  <div className="min-w-0 flex-1 basis-[8rem]">
                     <button
                       type="button"
                       className="block w-full min-w-0 text-start"

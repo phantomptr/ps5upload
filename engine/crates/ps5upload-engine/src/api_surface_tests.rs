@@ -2197,6 +2197,22 @@ async fn a_console_file_download_refuses_a_bad_path_before_asking_the_console() 
 }
 
 #[tokio::test]
+async fn a_capture_preview_is_refused_for_anything_but_a_capture() {
+    let app = app();
+    for path in [
+        "%2Fdata%2Fa.jpg",
+        "%2Fuser%2Fhome%2Fa.png",
+        "%2Fuser%2Fav_contents%2Fphoto%2F..%2F..%2Fhome%2Fa.jpg",
+        "",
+    ] {
+        let url = format!("/api/ps5/captures/thumb?addr=192.0.2.1&path={path}&size=1&mtime=1");
+        let r = get(&app, &url).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(json_of(r).await["error"], "bad_path", "{path}");
+    }
+}
+
+#[tokio::test]
 async fn title_meta_fetch_refuses_anything_but_a_title_page_before_fetching() {
     let app = app();
     for url in [

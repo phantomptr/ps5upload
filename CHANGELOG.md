@@ -14,6 +14,10 @@ What's new in ps5upload, written for humans.
 
 - **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)".
 
+### Screenshots & clips
+
+- **Small preview pictures in the lists on phones and in the browser.** Until now only the computer app had them. They load for the rows you look at, stay on your phone (or on the computer running PS5Upload) so they come up at once the next time, and wait while an upload, an install or Remote Play runs on that PS5. Not tried on a real PS5 or a real phone.
+
 ## 14.0.25
 
 ### Play

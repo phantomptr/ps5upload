@@ -3898,8 +3898,11 @@ Firmware notes:
 
 **Q: Where are my PS5 screenshots and video clips?**
 In **Screenshots & clips**: one screen with a tab for each. Preview and download them to your
-computer, and sort either tab by date (newest or oldest first) or by size; to delete one, use
-**Files**.
+computer, sort either tab by date (newest or oldest first) or by size, and select some to delete
+them. Each row has a small preview picture, on phones and in the browser too. There it is kept after
+the first look (at most 64 MB for all consoles; **Settings › Clear cached artwork** removes it). New
+ones wait while an upload, an install or Remote Play runs on that PS5, and a row whose picture the
+PS5 doesn't have shows a plain icon.
 
 **Q: Downloading a screenshot or folder under `/original_user` fails.**
 On some setups (kstuff with ShadowMount+, for example) the console's `/user` resolves to

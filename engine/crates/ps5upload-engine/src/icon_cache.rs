@@ -71,26 +71,25 @@ pub enum Cached {
     Unknown,
 }
 
-/// Root of the cache, or `None` when caching is unavailable.
+/// The folder the engine's picture caches are in, or `None` when there is no data folder.
 ///
-/// Resolved once. `PS5UPLOAD_CACHE_DIR` exists so a container can point
-/// this at a mounted volume; without it we sit beside the settings and
-/// logs the desktop app already writes to `~/.ps5upload`.
+/// `PS5UPLOAD_CACHE_DIR` exists so a container can point this at a mounted
+/// volume; without it we sit beside the settings and logs the desktop app
+/// already writes to `~/.ps5upload` (PS5UPLOAD_DATA_DIR; #379).
+pub(crate) fn base() -> Option<PathBuf> {
+    match std::env::var("PS5UPLOAD_CACHE_DIR") {
+        Ok(v) if !v.trim().is_empty() => Some(PathBuf::from(v)),
+        _ => ps5upload_core::state_dir::state_dir().map(|d| d.join("cache")),
+    }
+}
+
+/// Root of the cache, or `None` when caching is unavailable. Resolved once.
 fn root() -> Option<&'static Path> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     ROOT.get_or_init(|| {
-        let base = match std::env::var("PS5UPLOAD_CACHE_DIR") {
-            Ok(v) if !v.trim().is_empty() => PathBuf::from(v),
-            _ => {
-                // The engine's data folder (PS5UPLOAD_DATA_DIR, else ~/.ps5upload; #379).
-                match ps5upload_core::state_dir::state_dir() {
-                    Some(d) => d.join("cache"),
-                    None => {
-                        crate::log_warn!("[icon-cache] no data folder — artwork caching disabled");
-                        return None;
-                    }
-                }
-            }
+        let Some(base) = base() else {
+            crate::log_warn!("[icon-cache] no data folder — artwork caching disabled");
+            return None;
         };
         let dir = base.join("icons");
         if let Err(e) = fs::create_dir_all(&dir) {

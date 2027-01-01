@@ -49,7 +49,7 @@ async function engine(page: Page, asked: string[]) {
 }
 
 /** The phone app's commands. `calls` in the page gets each one with what it was given. */
-async function phoneApp(page: Page) {
+async function phoneApp(page: Page, list = items(SHOT, BROKEN)) {
   await page.addInitScript(
     ([url, shots, clips]) => {
       const w = window as unknown as Record<string, unknown>;
@@ -85,7 +85,7 @@ async function phoneApp(page: Page) {
       };
       w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     },
-    [PHONE_ENGINE, items(SHOT, BROKEN), items(CLIP)] as const,
+    [PHONE_ENGINE, list, items(CLIP)] as const,
   );
 }
 
@@ -136,6 +136,74 @@ test("a browser shows a screenshot and plays a clip", async ({ page }) => {
   expect(new Set(asked)).toEqual(new Set([`${SHOT} inline=1`, `${CLIP} inline=1`]));
 });
 
+/** A long list whose previews the engine has, but for one that is damaged and one that is not there. */
+async function manyShots(page: Page) {
+  const shots = Array.from({ length: 60 }, (_, i) => `/user/av_contents/photo/1/shot${i}.jxr`);
+  const list = items(...shots);
+  const at = (i: number) => shots[i];
+  const asked: string[] = [];
+  const full: string[] = [];
+  const headers = { "access-control-allow-origin": "*" };
+  const now = { running: 0, most: 0 };
+  await page.route(
+    (u) => u.pathname === "/api/ps5/captures/thumb",
+    async (route) => {
+      const q = new URL(route.request().url()).searchParams;
+      const path = q.get("path") ?? "";
+      // The clip of the other tab.
+      if (path === CLIP) return route.fulfill({ status: 204, headers });
+      expect([q.get("size"), Number(q.get("mtime"))]).toEqual(["1000", 1_798_000_000 - shots.indexOf(path)]);
+      asked.push(path);
+      now.most = Math.max(now.most, ++now.running);
+      await new Promise((r) => setTimeout(r, 30));
+      now.running--;
+      const jxr = Buffer.from(HDR_JXR, "base64");
+      if (path === at(2)) return route.fulfill({ status: 204, headers });
+      await route.fulfill({ headers, contentType: "image/jxr", body: path === at(1) ? jxr.subarray(0, 200) : jxr });
+    },
+  );
+  await page.route((u) => u.pathname === "/api/ps5/screenshots/list", (r) => r.fulfill({ headers, json: list }));
+  await page.route(
+    (u) => u.pathname === "/api/ps5/fs/get",
+    (r) => (full.push(r.request().url()), r.fulfill({ status: 404, headers, json: {} })),
+  );
+  return { list, asked, full, now };
+}
+
+async function seesPreviews(page: Page, most: number, { asked, full, now }: Awaited<ReturnType<typeof manyShots>>) {
+  const box = (i: number) => page.getByTestId("capture-thumb").nth(i);
+  await expect(box(0).locator("img")).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => box(0).locator("img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(16);
+  await box(3).scrollIntoViewIfNeeded();
+  await expect(box(3).locator("img")).toBeVisible({ timeout: 30_000 });
+  // Damaged, and not there: the plain icon.
+  for (const i of [1, 2]) await expect(box(i).locator("svg")).toBeVisible();
+  const last = "/user/av_contents/photo/1/shot59.jxr";
+  expect(asked).not.toContain(last);
+  await box(59).scrollIntoViewIfNeeded();
+  await expect(box(59).locator("img")).toBeVisible({ timeout: 30_000 });
+  // Rows never in view were not asked for, none was asked for twice, and no full-size file was.
+  expect(asked.length).toBeLessThan(60);
+  await box(0).scrollIntoViewIfNeeded();
+  await expect(box(0).locator("img")).toBeVisible();
+  expect(asked.filter((p) => p.endsWith("/shot0.jxr"))).toHaveLength(1);
+  expect(full).toEqual([]);
+  expect(now.most).toBeLessThanOrEqual(most);
+}
+
+test("the list shows small previews of the rows on screen", async ({ page }) => {
+  await seedConsole(page);
+  await engine(page, []);
+  const seen = await manyShots(page);
+  await page.goto("/captures", { waitUntil: "domcontentloaded" });
+  await seesPreviews(page, 2, seen);
+  // Back from the other tab, the previews are there again.
+  await page.getByRole("tab", { name: "Video clips" }).click();
+  await expect(page.getByTestId("clip-preview")).toBeVisible();
+  await page.getByRole("tab", { name: "Screenshots" }).click();
+  await expect(page.getByTestId("capture-thumb").first().locator("img")).toBeVisible();
+});
+
 test("a damaged screenshot says so", async ({ page }) => {
   await open(page, "/captures");
   await page.getByTestId("screenshot-preview").nth(1).click({ timeout: 30_000 });
@@ -146,6 +214,15 @@ test.describe("in a phone app", () => {
   const { userAgent, viewport, isMobile, hasTouch } = devices["Pixel 7"];
   test.use({ userAgent, viewport, isMobile, hasTouch });
   const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: [string, unknown][] }).__calls);
+
+  test("the list shows small previews, one at a time", async ({ page }) => {
+    await seedConsole(page);
+    await engine(page, []);
+    const seen = await manyShots(page);
+    await phoneApp(page, seen.list);
+    await page.goto("/captures", { waitUntil: "domcontentloaded" });
+    await seesPreviews(page, 1, seen);
+  });
 
   test("a screenshot is seen and shared as a JPEG", async ({ page }) => {
     await phoneApp(page);
