@@ -1,6 +1,7 @@
 // What the "Your play time" card says, worked out of the PS5's totals.
 
 import type { PlayHistory } from "../api/playHistory";
+import { hoursOf } from "../yearReview/model";
 
 /** Everything ever, or one calendar year. */
 export type PlayPeriod = "all" | number;
@@ -89,8 +90,4 @@ export function playCard(h: PlayHistory, period: PlayPeriod, rows = 5, user: num
   };
 }
 
-/** Whole hours once there are ten; one decimal below. */
-export function cardHours(secs: number): number {
-  const h = secs / 3600;
-  return h >= 10 ? Math.round(h) : Math.round(h * 10) / 10;
-}
+export { hoursOf as cardHours };

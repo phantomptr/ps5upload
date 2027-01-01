@@ -6,6 +6,11 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Activity & Logs
+
+- **Play my year (#1433).** A new button next to your year in **Activity & Logs › Stats** opens full-screen slides: your top five games with their own art, the trophies you earned, your biggest month and day, longest session and most days in a row, and who played. **Save as HTML** keeps it all in one file that opens in any browser. Not tried on a real PS5.
+- **Deleted games keep their name and art in your play time (#1433).** The app now keeps each game's art with the play history. For a game that was already gone it looks up the name and art online. Not tried on a real PS5.
+
 ### Wake
 
 - **"Remote Play is off" comes sooner, and in every case.** When Wake & sign in finds Remote Play switched off on the PS5, the app says so after about 30 seconds instead of 90. When the PS5 itself answers that it's off, you now get the same clear message instead of an error code.
