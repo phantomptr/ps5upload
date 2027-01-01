@@ -12585,6 +12585,8 @@ backup_restore_partial: "已恢复 {count} 个文件；{missed} 个无法恢复"
 "aria2.recent": "最近推送（{count} 条）",
 "aria2.queued": "已入队",
 "aria2.collecting": "合并分卷中…",
+"arcpkg.links.progressConcurrent": "正在并行下载 {active} 个文件（已完成 {done}/{count} 个）…",
+"arcpkg.links.totalProgress": "总进度：{done} / {total}（已完成 {doneFiles}/{totalFiles} 个文件）",
 };
 
 export default zh_CN;

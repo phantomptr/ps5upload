@@ -43,10 +43,54 @@ const PHASE = {
   check: () => trStatic("arcpkg.phase_listing", "Reading the archive"),
 };
 
+/** Combined download progress across all files in the list that have reported a size. */
+export function archiveListDownloadTotals(l: ArchiveLinkList): {
+  doneBytes: number;
+  knownTotalBytes: number;
+  runningCount: number;
+  doneCount: number;
+  totalCount: number;
+  allSizesKnown: boolean;
+} {
+  let doneBytes = 0;
+  let knownTotalBytes = 0;
+  let runningCount = 0;
+  let doneCount = 0;
+  let allSizesKnown = true;
+  for (const k of l.links) {
+    if (k.status === "running") runningCount += 1;
+    if (k.status === "done") doneCount += 1;
+    if (k.total > 0) {
+      doneBytes += k.status === "done" ? k.total : Math.min(k.written, k.total);
+      knownTotalBytes += k.total;
+    } else {
+      doneBytes += k.written;
+      if (k.status === "waiting" || k.status === "running") allSizesKnown = false;
+    }
+  }
+  return {
+    doneBytes,
+    knownTotalBytes,
+    runningCount,
+    doneCount,
+    totalCount: l.links.length,
+    allSizesKnown,
+  };
+}
+
 /** What the list is at, in one line. */
 export function archiveListDetail(l: ArchiveLinkList): string {
   if (l.state === "waiting_console")
     return trStatic("arcpkg.list.waiting", "Waiting for the PS5. It goes on once the helper runs there.");
+  const running = l.links.filter((k) => k.status === "running");
+  if (running.length > 1) {
+    const done = l.links.filter((k) => k.status === "done").length;
+    return tx(
+      "arcpkg.links.progressConcurrent",
+      { active: running.length, done, count: l.links.length },
+      "Downloading {active} files in parallel ({done}/{count} done)…",
+    );
+  }
   const link = l.links.findIndex((k) => k.status === "running");
   if (link >= 0)
     return tx(
@@ -104,6 +148,10 @@ function failureOf(l: ArchiveLinkList): string {
 }
 
 function progressOf(l: ArchiveLinkList): TaskProgress | undefined {
+  const totals = archiveListDownloadTotals(l);
+  if (totals.runningCount > 1 && totals.knownTotalBytes > 0) {
+    return { current: totals.doneBytes, total: totals.knownTotalBytes, unit: "bytes" };
+  }
   const link = l.links.find((k) => k.status === "running");
   if (link?.total) return { current: link.written, total: link.total, unit: "bytes" };
   const unit = l.units.find((u) => u.status === "running" && u.stage === "unpack");

@@ -197,7 +197,7 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
       )}
 
       {status && (
-        <div className="grid grid-cols-1 gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)]/40 p-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface-2)]/40 p-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1">
             <span className="text-[11px] text-[var(--color-muted)]">
               {tr("aria2.port", undefined, "Port (127.0.0.1)")}
@@ -285,7 +285,7 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
           <div className="text-[11px] font-medium text-[var(--color-muted)]">
             {tr("aria2.recent", { count: status.items.length }, "Recent pushes ({count})")}
           </div>
-          <ul className="max-h-36 space-y-1 overflow-y-auto rounded border border-[var(--color-border)] p-2 font-mono text-[11px]">
+          <ul className="max-h-36 space-y-1 overflow-y-auto rounded-[var(--radius-card)] border border-[var(--glass-edge)] p-2 font-mono text-[11px]">
             {[...status.items].reverse().map((it) => (
               <li
                 key={it.gid}
@@ -320,7 +320,7 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
   if (collapsible) {
     return (
       <details
-        className="mt-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/50 p-3 text-xs"
+        className="mt-3 rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] p-3 text-xs"
         open={running}
         data-testid="aria2-rpc-card"
       >
@@ -340,7 +340,7 @@ export function Aria2RpcCard({ host, collapsible = false }: Aria2RpcCardProps) {
 
   return (
     <section
-      className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+      className="rounded-[var(--radius-card)] border border-[var(--glass-edge)] bg-[var(--color-surface)] p-4"
       data-testid="aria2-rpc-card"
     >
       <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-text)]">

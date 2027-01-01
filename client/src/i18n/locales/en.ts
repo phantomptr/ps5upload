@@ -12949,6 +12949,8 @@ rp_blocker_resume_no_copy_v2: "{name} is set to on again, but couldn't be starte
 "aria2.recent": "Recent pushes ({count})",
 "aria2.queued": "Queued",
 "aria2.collecting": "Grouping…",
+"arcpkg.links.progressConcurrent": "Downloading {active} files in parallel ({done}/{count} done)…",
+"arcpkg.links.totalProgress": "Total: {done} / {total} ({doneFiles}/{totalFiles} files)",
 };
 
 export default en;

@@ -4,11 +4,13 @@ import { RotateCcw, X } from "lucide-react";
 import { archiveLinksApi, type ArchiveLinkList, type ArchiveLinkStatus } from "../../api/archiveLinks";
 import { Button } from "../../components";
 import { ProgressBar } from "../../components/ProgressBar";
+import { RateFigures } from "../../components/RateFigures";
 import { formatBytes } from "../../lib/format";
 import { rarPasswordProblem } from "../../lib/rarPassword";
 import {
   archiveErrorText,
   archiveListDetail,
+  archiveListDownloadTotals,
   archiveListsOf,
   changeArchiveLists,
   unconfirmedPackages,
@@ -75,6 +77,8 @@ export function ArchiveLinkListView({
   const kept = list.links.filter((l) => l.status === "done" && l.path);
   /** What a download had fetched when it stopped stays on this computer until the list is cleared. */
   const partKept = list.links.some((l) => (l.status === "cancelled" || l.status === "failed") && l.written > 0);
+  const dlTotals = archiveListDownloadTotals(list);
+  const showOverallDownload = dlTotals.runningCount > 0 && dlTotals.knownTotalBytes > 0;
   const row = (
     r: { id: string; status: ArchiveLinkStatus; error: string | null },
     name: string,
@@ -142,6 +146,37 @@ export function ArchiveLinkListView({
           </>
         )}
       </div>
+      {showOverallDownload && (
+        <div
+          className="mb-2.5 flex flex-col gap-1 rounded-md border border-[var(--glass-edge)] bg-[var(--color-surface-2)]/40 px-2.5 py-2"
+          data-testid="archive-links-overall"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-medium text-[var(--color-text)] tabular-nums">
+              {tr(
+                "arcpkg.links.totalProgress",
+                {
+                  done: formatBytes(dlTotals.doneBytes),
+                  total: formatBytes(dlTotals.knownTotalBytes),
+                  doneFiles: dlTotals.doneCount,
+                  totalFiles: dlTotals.totalCount,
+                },
+                "Total: {done} / {total} ({doneFiles}/{totalFiles} files)",
+              )}
+            </span>
+            <RateFigures
+              id={`archive-links-total-${list.id}`}
+              done={dlTotals.doneBytes}
+              total={dlTotals.allSizesKnown ? dlTotals.knownTotalBytes : 0}
+              className="tabular-nums text-[var(--color-muted)]"
+            />
+          </div>
+          <ProgressBar
+            value={dlTotals.knownTotalBytes > 0 ? dlTotals.doneBytes / dlTotals.knownTotalBytes : null}
+            size="sm"
+          />
+        </div>
+      )}
       <ul className="flex flex-col gap-1.5">
         {list.links.map((l, i) =>
           row(l, l.name ?? tr("arcpkg.list.file", { n: i + 1 }, "File {n}"), l.written, l.total),
