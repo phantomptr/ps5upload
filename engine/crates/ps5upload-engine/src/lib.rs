@@ -150,6 +150,7 @@ mod pkg_name_api;
 mod pkg_sidecar;
 mod play_app;
 mod play_app_install;
+mod play_art;
 mod play_discovery;
 mod play_history;
 mod play_sessions;
@@ -15162,6 +15163,10 @@ fn build_app_and_mcp(
         .route("/api/net/doctor/reply", get(net_doctor_reply_handler))
         .route("/api/net/way", get(net_way_handler))
         .route("/api/ps5/trophies", get(trophies_api::trophies_handler))
+        .route(
+            "/api/ps5/trophies/earned",
+            get(trophies_api::earned_handler),
+        )
         .route("/api/ps5/trophies/icon", get(trophies_api::icon_handler))
         .route("/api/speed-test/prepare", post(speed_test_prepare_handler))
         .route("/api/speed-test/cleanup", post(speed_test_cleanup_handler))
@@ -15429,6 +15434,7 @@ fn build_app_and_mcp(
             post(save_folders::post_restore),
         )
         .route("/api/play-history", get(play_history::get_history))
+        .route("/api/play-history/art", get(play_art::get_art))
         .route("/api/play-history/total", post(play_totals::post_total))
         .route(
             "/api/home-assistant",

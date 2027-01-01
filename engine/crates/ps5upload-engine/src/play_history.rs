@@ -233,6 +233,9 @@ pub struct HistoryQuery {
     /// The same for the end. Left out: `to`.
     #[serde(default)]
     pub to_local: Option<i64>,
+    /// Also list the sessions counted, one by one (`sessions`).
+    #[serde(default)]
+    pub sessions: bool,
 }
 
 /// The totals as they stood when the day `to` began: the last reading before it.
@@ -310,7 +313,7 @@ fn answer(
         .flat_map(|s| &s.users)
         .map(|(id, secs)| json!({ "id": id, "secs": secs }))
         .collect();
-    Json(json!({
+    let mut out = json!({
         "titles": titles,
         "kept": kept.is_some() && own_totals(read),
         "since": sessions.map(|s| s.since).or(days.map(|d| i64::from(d.day) * DAY_SECS)),
@@ -318,7 +321,21 @@ fn answer(
         "gaps": sessions.map(|s| s.gaps),
         "by": sessions.map(|_| "sessions").or(days.map(|_| "days")),
         "users": users,
-    }))
+    });
+    if let (true, Some(s), Some(c)) = (q.sessions, sessions, kept_sessions) {
+        out["sessions"] = json!(c.listed(s.since, to_at));
+    }
+    Json(out)
+}
+
+/// The games played most in the time an answer is about, the most first.
+fn most_played(answer: &serde_json::Value) -> Vec<String> {
+    let mut of: Vec<(u64, &str)> = (answer["titles"].as_array().into_iter().flatten())
+        .filter_map(|t| Some((t["since_secs"].as_u64()?, t["title_id"].as_str()?)))
+        .filter(|(secs, _)| *secs >= 60)
+        .collect();
+    of.sort_by(|a, b| b.cmp(a));
+    of.into_iter().map(|(_, id)| id.to_string()).collect()
 }
 
 /// `GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and
@@ -335,6 +352,8 @@ fn answer(
 /// log had dropped some before they were read), and `users` lists the PS5's users the sessions
 /// name, each with its own seconds per game (`secs`, by title id); a session two played counts
 /// for both. A session counts for the time it ended in, between `from_local` and `to_local`.
+/// `sessions=true` also lists them: `{title_id, end, secs, users}` each, the oldest first, `end` in
+/// unix seconds and `secs` the time in front.
 /// Nothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is
 /// counted from the sessions its log has at that moment.
 pub async fn get_history(Query(q): Query<HistoryQuery>) -> Response {
@@ -353,7 +372,12 @@ pub async fn get_history(Query(q): Query<HistoryQuery>) -> Response {
         let unkept = (noted.is_none() && q.from.is_some())
             .then(|| play_sessions::read_now(&host, now))
             .flatten();
-        Ok::<_, String>(answer(&read, noted.as_ref(), unkept.as_ref(), &q, now))
+        let out = answer(&read, noted.as_ref(), unkept.as_ref(), &q, now);
+        // Somebody looks at a year: the pictures of a few of its games are kept for later.
+        if q.from.is_some() {
+            crate::play_art::keep_ahead(&host, most_played(&out));
+        }
+        Ok::<_, String>(out)
     })
     .await;
     match r {
@@ -579,6 +603,7 @@ mod tests {
             to,
             from_local: None,
             to_local: None,
+            sessions: false,
         }
     }
 
@@ -661,6 +686,31 @@ mod tests {
         all.from_local = Some(Y26);
         let Json(v) = answer(&read, Some(&noted), None, &all, later);
         assert_eq!(v["by"], json!(null));
+    }
+
+    #[test]
+    fn the_sessions_are_listed_only_when_asked_for() {
+        let (read, noted) = ps5(true);
+        let mut q = asks(Some(Y26), None);
+        let Json(v) = answer(&read, Some(&noted), None, &q, NOW + 5);
+        assert_eq!(v.get("sessions"), None);
+        q.sessions = true;
+        let Json(v) = answer(&read, Some(&noted), None, &q, NOW + 5);
+        let listed = v["sessions"].as_array().unwrap();
+        // They add up to what the games are said to have been played.
+        let sum = |of: &serde_json::Value, key: &str| -> u64 {
+            let of = of.as_array().unwrap().iter();
+            of.map(|t| t[key].as_u64().unwrap()).sum()
+        };
+        assert!(!listed.is_empty());
+        assert_eq!(sum(&v["sessions"], "secs"), sum(&v["titles"], "since_secs"));
+        assert!(listed
+            .iter()
+            .all(|s| s["title_id"].is_string() && s["users"].is_array()));
+        assert!(listed
+            .windows(2)
+            .all(|w| w[0]["end"].as_i64() <= w[1]["end"].as_i64()));
+        assert_eq!(most_played(&v)[0], "PPSA00001");
     }
 
     #[test]

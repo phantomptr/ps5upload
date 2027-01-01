@@ -558,6 +558,19 @@ impl Console {
     pub(crate) fn name(&self, title: &str) -> Option<&str> {
         self.names.get(title).map(String::as_str)
     }
+
+    /// The sessions [`played`] counts for a time, oldest first: those that ended from `since` and
+    /// before `to`.
+    pub(crate) fn listed(&self, since: i64, to: Option<i64>) -> Vec<Value> {
+        let until = to.unwrap_or(i64::MAX);
+        let mut of: Vec<&Session> = (self.sessions.iter())
+            .filter(|s| (since..until).contains(&s.end))
+            .collect();
+        of.sort_by_key(|s| s.end);
+        of.into_iter()
+            .map(|s| json!({"title_id": s.title, "end": s.end, "secs": s.secs, "users": s.users}))
+            .collect()
+    }
 }
 
 // ── the file, the log and the bug report ────────────────────────────────
