@@ -182,7 +182,9 @@ fn finished(r: anyhow::Result<SignIn>) -> Response {
             let mut body = serde_json::json!({ "error": text });
             if let Some(code) = passcode_error_code(&text) {
                 body["code"] = code.into();
-            } else if text.contains(ps5upload_core::rp_session::REMOTE_PLAY_NOT_LISTENING) {
+            } else if text.contains(ps5upload_core::rp_session::REMOTE_PLAY_NOT_LISTENING)
+                || text.contains(ps5upload_core::rp_session::REMOTE_PLAY_SAYS_OFF)
+            {
                 body["code"] = "remote_play_off".into();
             }
             (StatusCode::BAD_GATEWAY, Json(body)).into_response()
@@ -381,5 +383,17 @@ mod tests {
         let req: PasscodeReq =
             serde_json::from_value(serde_json::json!({ "id": "x", "passcode": "1234" })).unwrap();
         assert!(!format!("{req:?}").contains("1234"));
+    }
+
+    #[tokio::test]
+    async fn remote_play_off_has_its_code_however_it_was_found() {
+        use ps5upload_core::rp_session::{REMOTE_PLAY_NOT_LISTENING, REMOTE_PLAY_SAYS_OFF};
+        for text in [REMOTE_PLAY_NOT_LISTENING, REMOTE_PLAY_SAYS_OFF] {
+            let res = finished(Err(anyhow::anyhow!("{text} (detail)")));
+            assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+            let b = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+            assert_eq!(v["code"], "remote_play_off", "{text}");
+        }
     }
 }

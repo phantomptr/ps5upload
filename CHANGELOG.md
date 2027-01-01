@@ -6,6 +6,12 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Wake
+
+- **"Remote Play is off" comes sooner, and in every case.** When Wake & sign in finds Remote Play switched off on the PS5, the app says so after about 30 seconds instead of 90. When the PS5 itself answers that it's off, you now get the same clear message instead of an error code.
+
+## 14.0.23
+
 ### Games
 
 - **A dump stays in view after you close the browser (#1456).** The dump always went on, but the page called it "Interrupted" or didn't show it at all. Now the same entry carries on when you open the page again, another browser or device shows the running dump too, and you see how it ended if that happened while the page was closed. A connection that breaks during a long dump, on a phone or behind a proxy, no longer makes it look failed.
