@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Connection
+
+- **No more "Unhandled rejection" every few seconds in the log (#1460).** In some browsers with an add-on that reads along, the app's regular check of its own engine showed up as an error, although nothing was wrong.
+
 ### Wake
 
 - **"Remote Play is off" comes sooner, and in every case.** When Wake & sign in finds Remote Play switched off on the PS5, the app says so after about 30 seconds instead of 90. When the PS5 itself answers that it's off, you now get the same clear message instead of an error code.

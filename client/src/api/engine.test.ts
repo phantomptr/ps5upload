@@ -47,6 +47,16 @@ describe("engineApi.ping", () => {
     expect(jobsCancel).toHaveBeenCalledTimes(1);
   });
 
+  it("does not stop a request that was answered (#1460)", async () => {
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Response("{}", { status: 200 });
+    });
+    await expect(engineApi.ping()).resolves.toBe("up");
+    expect(signal?.aborted).toBe(false);
+  });
+
   it("says none when fetch rejects", async () => {
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("Failed to fetch");
