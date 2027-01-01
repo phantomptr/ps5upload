@@ -22,6 +22,10 @@ What's new in ps5upload, written for humans.
 
 - **Files such as .elf, .pkg and .sprx can be picked.** Safari showed them greyed out when you opened PS5Upload in the browser, for example to send a payload.
 
+### Updates
+
+- **The update script sets up its clean-up before anything else** (Mac and Linux), so nothing is left behind if it is ended right at the start.
+
 ### Look
 
 - **Thanks & Support has a red heart**, in the sidebar, in More and in Minion.
