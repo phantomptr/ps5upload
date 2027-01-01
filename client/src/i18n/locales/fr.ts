@@ -3487,6 +3487,7 @@ library_mount_tooltip_smp: "Confier cette image à ShadowMount+, qui la monte et
 "cheats_format_unsupported_hint": "Les codes {format} sont chiffrés et ne peuvent pas encore être lus. En installer un afficherait seulement « aucun code trouvé ».",
 "power_wake_hint": "Réveille la console via le protocole de découverte de Sony. La Lecture à distance doit être activée sur la console.",
 "power_wake_sent_body": "La console ne confirme pas un réveil. Si elle reste éteinte, vérifiez Paramètres → Système → Lecture à distance → Activer la Lecture à distance.",
+"wake_remote_play_off": "La PS5 n'a accepté aucune connexion de lecture à distance et n'a donc pas pu vous connecter. Sur la PS5, activez Paramètres → Système → Lecture à distance → Activer la Lecture à distance, puis réessayez.",
 "power_confirm_restart": "Redémarrer la PS5 maintenant ? Cela met fin au jailbreak : relancez-le sur la PS5, puis envoyez l'assistant.",
 "power_wake_req_remoteplay": "Activer la Lecture à distance",
 "power_wake_req_remoteplay_path": "Paramètres › Système › Lecture à distance",

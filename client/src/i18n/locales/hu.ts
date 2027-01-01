@@ -1784,6 +1784,7 @@ power_wake_signin_keys_label: "Munkamenet-kulcsok (mindkettő 32 hexadecimális 
 power_wake_req_title_v2: "Mit kell ehhez bekapcsolni a konzolon",
 power_wake_sent: "Felébresztési jel elküldve",
 power_wake_sent_body: "A konzol nem erősíti meg a felébresztést. Ha alva marad, ellenőrizd: Beállítások → Rendszer → Remote Play → Remote Play engedélyezése.",
+wake_remote_play_off: "A PS5 nem fogadott Remote Play-kapcsolatot, ezért nem tudott bejelentkeztetni. A PS5-ön kapcsold be: Beállítások → Rendszer → Remote Play → Remote Play engedélyezése, majd próbáld újra.",
 power_confirm_restart: "Újraindítod most a PS5-öt? Ez megszünteti a jailbreaket: futtasd újra a PS5-en, majd küldd el a segédprogramot.",
 power_confirm_shutdown: "Leállítod a PS5-öt? Az újracsatlakozás előtt kézzel kell majd bekapcsolnod.",
 home_restart_button: "Kezdőképernyő újraindítása",

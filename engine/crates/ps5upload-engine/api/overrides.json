@@ -63,6 +63,7 @@
   "/api/ps5/console-library": "games",
   "/api/ps5/disk-usage": "console-files",
   "/api/ps5/dump": "games",
+  "/api/ps5/dumps": "games",
   "/api/ps5/elfldr": "consoles",
   "/api/ps5/fan-boost": "hardware",
   "/api/ps5/files": "console-files",
@@ -301,6 +302,9 @@
   },
   "GET /api/profile/info": {
    "summary": "A console's users"
+  },
+  "GET /api/ps5/dumps": {
+   "summary": "The dumps that run, and how the last ones ended"
   },
   "GET /api/ps5/activity/db-query": {
    "summary": "Play activity read from the console's database"

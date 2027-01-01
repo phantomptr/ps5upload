@@ -347,6 +347,13 @@ describe("RemotePlayStream at its end", () => {
     expect(a.errors).toEqual([{ code: "console_ended", detail: "Server shutting down", sameUser: "picked" }]);
     a.s.stop();
     await flush();
+    // In front since the start, as the stats said: told apart, a PS5 with one user always is.
+    const f = await opened();
+    f.ws.onmessage?.({ data: JSON.stringify({ stage: "stats", same_user_in_front: true }) });
+    f.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Server shutting down", same_user: "in_front" }) });
+    expect(f.errors).toEqual([{ code: "console_ended", detail: "Server shutting down", sameUser: "in_front", frontFromStart: true }]);
+    f.s.stop();
+    await flush();
     // A word the page doesn't know (a newer engine): nothing claimed.
     const b = await opened();
     b.ws.onmessage?.({ data: JSON.stringify({ stage: "ended", reason: "Server shutting down", same_user: "maybe" }) });

@@ -1,10 +1,19 @@
 import { create } from "zustand";
 
-import { appDump, dumpGoesOn, type AppDumpRequest, type AppDumpResult } from "../api/appDump";
+import {
+  appDump,
+  dumpGoesOn,
+  DumpNoAnswer,
+  dumpRuns,
+  type AppDumpRequest,
+  type AppDumpResult,
+  type DumpRun,
+} from "../api/appDump";
 import { fsOpCancel, fsOpStatus } from "../api/ps5";
-import { transferAddr } from "../lib/addr";
+import { hostOf, transferAddr } from "../lib/addr";
 import { savingHere, savingHereText, type SavingHere } from "../lib/savingHere";
-import { beginTask } from "./trackTask";
+import { interruptedAtLoad, useTaskStore } from "./tasks";
+import { beginTask, type TaskHandle } from "./trackTask";
 import { trStatic } from "../lib/trStatic";
 
 export type DumpState = "waiting" | "running" | "done" | "failed" | "cancelled";
@@ -44,6 +53,39 @@ const patch = (id: number, p: Partial<DumpJob>) =>
 /** A shorter silence is normal: a slow drive, a break in the Wi-Fi. */
 const SILENT_AFTER_MS = 10_000;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How often the engine is asked how a dump ended that this page has no open request for. */
+const END_LOOK_MS = 3_000;
+/** An engine that doesn't answer for this long is given up on. */
+const ENGINE_GONE_MS = 10 * 60_000;
+
+/** Waits until the engine says how dump `id` ended (#1456). `lost`: why this page's own request
+ *  for it got no answer. */
+async function endOf(id: number, lost?: Error): Promise<AppDumpResult> {
+  let heard = Date.now();
+  for (;;) {
+    let runs: DumpRun[] | null | undefined;
+    try {
+      runs = await dumpRuns();
+      heard = Date.now();
+    } catch (e) {
+      if (Date.now() - heard > ENGINE_GONE_MS) throw lost ?? e;
+    }
+    if (runs !== undefined) {
+      const run = runs?.find((r) => r.opId === id);
+      // An older engine keeps no list; one that started again has forgotten its dumps.
+      if (!run) throw lost ?? new Error("the engine restarted while the dump ran");
+      if (run.state === "cancelled") throw new Error("cancelled");
+      if (run.state === "failed") throw new Error(run.error || "the dump ended without a reason");
+      if (run.state === "done" && run.result) return run.result;
+    }
+    await sleep(END_LOOK_MS);
+  }
+}
+
+const taskLabel = (name: string) => trStatic("task_dump", "Dump {name}", { name });
+
 /** One dump per console at a time (the helper runs one); the next waits its turn. */
 async function runNext(host: string): Promise<void> {
   const { jobs } = useAppDumpStore.getState();
@@ -51,8 +93,25 @@ async function runNext(host: string): Promise<void> {
   const job = jobs.find((j) => j.host === host && j.state === "waiting");
   if (!job) return;
   patch(job.id, { state: "running" });
+  const task = beginTask({
+    kind: "app-dump",
+    origin: "games",
+    label: taskLabel(job.name),
+    consoleId: host,
+    payload: { dumpId: job.id },
+  });
+  await follow(job, task, () =>
+    appDump(transferAddr(host), job.req, job.id, job.name).catch((e: unknown) => {
+      if (e instanceof DumpNoAnswer) return endOf(job.id, e);
+      throw e;
+    }),
+  );
+}
+
+/** Shows a running dump's progress until `ended` settles, then how it went. */
+async function follow(job: DumpJob, task: TaskHandle, ended: () => Promise<AppDumpResult>): Promise<void> {
+  const { host } = job;
   const addr = transferAddr(host);
-  const task = beginTask({ kind: "app-dump", origin: "games", label: trStatic("task_dump", "Dump {name}", { name: job.name }), consoleId: host });
   let finished = false;
   const poller = (async () => {
     while (!finished) {
@@ -73,11 +132,11 @@ async function runNext(host: string): Promise<void> {
       } catch {
         // Not registered yet (the game is starting) or already finished.
       }
-      await new Promise((r) => setTimeout(r, 1000));
+      await sleep(1000);
     }
   })();
   try {
-    const result = await appDump(addr, job.req, job.id);
+    const result = await ended();
     patch(job.id, { state: "done", result, done: result.bytes, total: result.bytes, copying: true });
     task.done();
   } catch (e) {
@@ -125,6 +184,75 @@ export const useAppDumpStore = create<DumpStore>(() => ({
     }));
   },
 }));
+
+/** Takes in what the engine runs and this page doesn't know: a dump started before the page was
+ *  closed, in another browser or on another device (#1456). One that ended meanwhile only settles
+ *  the task this browser kept of it. */
+export function adoptDumps(runs: readonly DumpRun[]): void {
+  for (const run of runs) {
+    if (!run.opId || useAppDumpStore.getState().jobs.some((j) => j.id === run.opId)) continue;
+    const kept = useTaskStore
+      .getState()
+      .tasks.find((t) => t.kind === "app-dump" && t.status === "interrupted" && t.payload.dumpId === run.opId);
+    if (run.state !== "running" && !(kept && interruptedAtLoad.has(kept.id))) continue;
+    const host = hostOf(run.addr);
+    const job: DumpJob = {
+      id: run.opId, host, name: run.name, req: run.req, state: "running", done: 0, total: 0, copying: false,
+    };
+    useAppDumpStore.setState((s) => ({ jobs: [...s.jobs, job] }));
+    const task = beginTask({
+      kind: "app-dump",
+      origin: "games",
+      label: taskLabel(run.name),
+      consoleId: host,
+      payload: { dumpId: run.opId },
+      startedAgoMs: run.agoMs,
+      reopen: kept?.id,
+    });
+    void follow(job, task, () => endOf(run.opId));
+  }
+}
+
+const LOOK_MS = 15_000;
+/** An engine without the list is asked again this much later: it may have been updated. */
+const NO_LIST_MS = 5 * 60_000;
+
+/** One look at the engine's dumps. Returns when to look again. */
+export async function lookAtDumps(): Promise<number> {
+  try {
+    const runs = await dumpRuns();
+    if (!runs) return NO_LIST_MS;
+    adoptDumps(runs);
+    return LOOK_MS;
+  } catch {
+    // The app may be up before its engine.
+    return END_LOOK_MS;
+  }
+}
+
+/** Looks for dumps now, every 15 s while the window shows, and when it shows again. Asks the
+ *  engine only, never a PS5. Returns the stop. */
+export function startDumpWatch(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const look = async () => {
+    clearTimeout(timer);
+    const next = document.visibilityState === "hidden" ? LOOK_MS : await lookAtDumps();
+    if (stopped) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => void look(), next);
+  };
+  const onVisible = () => {
+    if (document.visibilityState !== "hidden") void look();
+  };
+  void look();
+  document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+}
 
 /** The folder on the PS5 a dump goes to (app_dump_out_path in payload/src/app_dump_core.c). */
 export function dumpFolder(req: Pick<AppDumpRequest, "dest" | "titleId">): string {

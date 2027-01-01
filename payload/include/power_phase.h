@@ -327,6 +327,24 @@ static inline const char *pp_why_name(int why) {
                                    : "none";
 }
 
+/* ── What the system says itself (#1454) ───────────────────────────────── */
+
+/* Two event flags of the system's state manager, seen on FW 14.42:
+ *   SceSystemStateMgrInfo    low 16 bits: 1000 awake, 500 preparing, 300 suspending
+ *   SceSystemStateMgrStatus  0x200000 the home screen is leaving, 0x700 off / restart / standby
+ * Status changes about 22 s before the console suspends, and also for a restart. Its bits 0x80000 and
+ * 0x40000 are left out on purpose: 0x80000 can stay set after a wake. */
+#define PP_FLAG_AWAKE 1000u
+#define PP_FLAG_LEAVING 0x200700ULL
+/* An announcement that no wake and no "awake" ends is dropped after this long. */
+#define PP_ANNOUNCED_MAX_S 180
+/* After this many announcements in a row with no rest behind them, the flags mean something else on this
+ * firmware: they are not listened to until a real wake. Cheats and more wait while one lasts. */
+#define PP_FALSE_ALARMS 3
+static inline int pp_flags_awake(uint64_t info, uint64_t status) {
+    return (info & 0xffff) == PP_FLAG_AWAKE && (status & PP_FLAG_LEAVING) == 0;
+}
+
 /* ── The live state (power_phase.c, console build) ─────────────────────── */
 
 /* Our power.control standby is about to run. Safe from any thread. */
@@ -353,9 +371,10 @@ void power_phase_note_clocks(int64_t real_s, int64_t mono_s);
 /* on = 1, once at start-up: hold background work for the settle minute (pp_assume_wake). on = 0: take
  * that back, when no wake watchdog runs to end it. */
 void power_phase_assume_wake(int on);
-/* A look at the clocks alone, between two polls: when they say the console rested, nothing more is
- * written to the drive from now on, and the poll decides the rest (#1454). For a rest that came with no
- * sign first; after one that did, the hold has lasted all through it. Cheap; any thread. */
+/* A look at the system's flags and the clocks, between two polls: when the flags say the console is
+ * going down (pp_flags_awake), or the clocks say that it rested, nothing more is written to the drive
+ * from now on, and the poll decides the rest (#1454). The clocks are for a rest that came with no sign
+ * first; after one that did, the hold has lasted all through it. Cheap; any thread. */
 void power_phase_look(void);
 /* A connection just ended by itself. Going to rest from the PS5's own menu, that is the first sign, up
  * to a poll before the probe's: when the probe fails too, nothing is written from now on, and the next
@@ -365,8 +384,8 @@ void power_phase_connection_lost(void);
  * nothing is held from here on. A file write, so on an exit after its watchdog is armed. */
 void power_phase_exiting(void);
 /* 1 while fan and kernel work, and writes to the drive nobody asked for (#1454), should wait: any phase
- * but NORMAL, or the clocks since the last poll say the console rested and that poll has not run yet
- * (pp_gap_holds). Never waits, any thread. */
+ * but NORMAL, the system said that it is going down, or the clocks since the last poll say the console
+ * rested and that poll has not run yet (pp_gap_holds). Never waits, any thread. */
 int power_phase_quiet(void);
 /* Current phase (PP_*), lock-free. */
 int power_phase_current(void);

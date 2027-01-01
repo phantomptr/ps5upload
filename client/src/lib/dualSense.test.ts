@@ -5,7 +5,7 @@ const logged = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => raw(...a) }));
 vi.mock("./invokeLogged", () => ({ invoke: (...a: unknown[]) => logged(...a) }));
 
-const { DualSenseEffects, HapticsRumble, PadLight, PadRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
+const { DualSenseEffects, HAPTICS_SILENCE_MS, HapticsRumble, PadLight, PadRumble, dualSenseHinted, findDualSenseAtStart, nativePadStats } = await import("./dualSense");
 
 /** A 10 ms haptics frame (30 stereo samples) at one level on both sides. */
 function frame(l: number, r = l): Uint8Array {
@@ -77,8 +77,37 @@ describe("DualSenseEffects", () => {
     expect(raw).not.toHaveBeenCalled();
     fx.intensity(0, 1);
     expect(logged).toHaveBeenCalledWith("pad_dualsense_intensity", { haptics: 0, triggers: 1 });
+    // The level that was on stops, and no other starts.
+    expect(rumble.mock.calls).toEqual([[64, 64], [0, 0]]);
     for (let i = 0; i < 3; i++) fx.haptics(frame(8192));
-    expect(rumble).toHaveBeenCalledTimes(1);
+    expect(rumble).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops vibrating soon after the last haptics frame, which no zero follows (#1435)", () => {
+    vi.useFakeTimers();
+    const rumble = vi.fn();
+    const fx = new DualSenseEffects({ connected: true, usb: true, haptics: false }, rumble);
+    // Frames every 10 ms, one of them late: one level after another, no stop between.
+    for (let i = 0; i < 9; i++) {
+      fx.haptics(frame(8192));
+      vi.advanceTimersByTime(i === 4 ? 100 : 10);
+    }
+    expect(rumble.mock.calls).toEqual([[64, 64], [64, 64], [64, 64]]);
+    vi.advanceTimersByTime(HAPTICS_SILENCE_MS);
+    expect(rumble).toHaveBeenLastCalledWith(0, 0);
+    vi.advanceTimersByTime(5000);
+    expect(rumble).toHaveBeenCalledTimes(4);
+    // Half a level left over from before the silence is not part of the next effect.
+    fx.haptics(frame(8192));
+    vi.advanceTimersByTime(1000);
+    for (let i = 0; i < 2; i++) fx.haptics(frame(8192));
+    expect(rumble).toHaveBeenCalledTimes(4);
+    fx.haptics(frame(8192));
+    expect(rumble).toHaveBeenCalledTimes(5);
+    // Vibration switched off on the console mid-effect.
+    fx.intensity(0, 1);
+    expect(rumble).toHaveBeenLastCalledWith(0, 0);
+    vi.useRealTimers();
   });
 
   it("hands the triggers to the app and lets them go at the end", () => {

@@ -43,8 +43,7 @@
 #            pass; scripts/release/wait-pr-gate.sh <pr> only waits. CodeQL is not waited for,
 #            its open alerts still block step 1 below)
 #   after:   scripts/release/verify-release.sh vX.Y.Z            every asset there, none empty, all attested
-#            scripts/release/verify-release.sh vX.Y.Z --promote  then mark it the latest
-#            (promote only once it has been tried on a console)
+#            scripts/release/verify-release.sh vX.Y.Z --publish  then make the draft the latest release
 
 set -euo pipefail
 
@@ -159,4 +158,4 @@ fi
 echo
 echo "Pushed ${tag} → origin. Watch the workflows at:"
 echo "  https://github.com/phantomptr/ps5upload/actions"
-echo "When publish finishes: scripts/release/verify-release.sh ${tag} [--promote]"
+echo "When publish finishes: scripts/release/verify-release.sh ${tag} --publish"

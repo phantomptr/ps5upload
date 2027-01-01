@@ -3479,6 +3479,7 @@ library_mount_tooltip_smp: "Bu imajı ShadowMount+'a devret; onu bağlayıp kayd
 "cheats_format_unsupported_hint": "{format} hileleri şifrelidir ve henüz okunamaz. Kurmak yalnızca «hile bulunamadı» gösterir.",
 "power_wake_hint": "Konsolu Sony nin keşif protokolüyle uyandırır. Konsolda Remote Play etkin olmalıdır.",
 "power_wake_sent_body": "Konsol uyandırmayı onaylamaz. Açılmazsa Ayarlar → Sistem → Remote Play → Remote Play'i Etkinleştir seçeneğini kontrol edin.",
+"wake_remote_play_off": "PS5 hiçbir Remote Play bağlantısını kabul etmedi, bu yüzden oturumunuz açılamadı. PS5'te Ayarlar → Sistem → Remote Play → Remote Play'i Etkinleştir seçeneğini açın ve yeniden deneyin.",
 "power_confirm_restart": "PS5 şimdi yeniden başlatılsın mı? Bu, jailbreak'i sonlandırır: PS5'te yeniden çalıştırın, ardından yardımcıyı gönderin.",
 "power_wake_req_remoteplay": "Remote Play'i etkinleştir",
 "power_wake_req_remoteplay_path": "Ayarlar › Sistem › Remote Play",

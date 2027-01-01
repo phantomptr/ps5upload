@@ -930,6 +930,21 @@ fn is_transient_session_error(msg: &str) -> bool {
         || msg.contains("sent no response")
 }
 
+/// What a sign-in after a wake says when the PS5 is on the network but refused every Remote Play
+/// connection for the whole wait: Remote Play is off there. The bare "actively refused it. (os error
+/// 10061)" told nobody that. The engine gives it the code `remote_play_off`.
+pub const REMOTE_PLAY_NOT_LISTENING: &str =
+    "the PS5 took no Remote Play connection, so it could not \
+     sign you in: turn on Settings > System > Remote Play > Enable Remote Play on the PS5";
+
+/// Nothing listens on the Remote Play port (by number: Windows says it in its own language).
+fn is_refused_connect(msg: &str) -> bool {
+    msg.starts_with("connecting for session init")
+        && ["(os error 10061)", "(os error 111)", "(os error 61)"]
+            .iter()
+            .any(|c| msg.contains(c))
+}
+
 /// `prompt`: who types the user's login passcode if the console asks for one; None (an
 /// automatic wake) leaves the console awake at that screen and returns `PasscodeNeeded`.
 pub fn login_session_when_ready(
@@ -1016,6 +1031,9 @@ pub fn login_session_when_ready(
                     timeout.as_secs()
                 );
             }
+            if is_refused_connect(&msg) {
+                bail!("{REMOTE_PLAY_NOT_LISTENING} ({msg})");
+            }
             return Err(err);
         }
         // Back off rather than hammer. A fixed 2 s gap meant ~45 session-init
@@ -1028,6 +1046,26 @@ pub fn login_session_when_ready(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_refused_remote_play_port_is_told_from_other_failures() {
+        let w =
+            "connecting for session init: No connection could be made because the target machine \
+                 actively refused it. (os error 10061)";
+        assert!(is_refused_connect(w) && is_transient_session_error(w));
+        assert!(is_refused_connect(
+            "connecting for session init: Connection refused (os error 111)"
+        ));
+        assert!(!is_refused_connect(
+            "connecting for session init: timed out"
+        ));
+        assert!(!is_refused_connect(
+            "connecting for session init: Permission denied (os error 13)"
+        ));
+        assert!(!is_refused_connect(
+            "reading session init reply: Connection refused (os error 111)"
+        ));
+    }
+
     use super::*;
     use crate::rp_login_pin::test_support::{console_msg, read_pin, Typist, AMB, BRT};
     use crate::rp_login_pin::{

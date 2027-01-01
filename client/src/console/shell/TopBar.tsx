@@ -22,17 +22,22 @@ const BRAND = "PS5Upload Minion";
 
 /** Logo, name, and the console chip: model · firmware · temperature. */
 export function TopBar({ status, chipFallback }: { status: ConsoleStatus | null; chipFallback: string | null }) {
+  const model = (!chipFallback && status?.model) || "";
   const parts = status
-    ? [status.model, status.firmware, status.temp_c != null ? `${status.temp_c}°C` : null].filter(
-        (p): p is string => !!p,
-      )
+    ? [status.firmware, status.temp_c != null ? `${status.temp_c}°C` : null].filter((p): p is string => !!p)
     : [];
-  const chip = chipFallback ?? parts.join(" · ");
+  const rest = chipFallback ?? parts.join(" · ");
   return (
     <header className="cw-top">
       <img src={logo} alt="" width={40} height={40} />
       <span className="cw-brand">{BRAND}</span>
-      {chip ? <span className={`cw-chip${chipFallback ? " is-off" : ""}`}>{chip}</span> : null}
+      {model || rest ? (
+        <span className={`cw-chip${chipFallback ? " is-off" : ""}`}>
+          {/* A phone has no room for all three: the model goes, not the end of the line (console.css). */}
+          {model ? <span className={rest ? "cw-chip-model" : undefined}>{rest ? `${model} · ` : model}</span> : null}
+          {rest}
+        </span>
+      ) : null}
     </header>
   );
 }

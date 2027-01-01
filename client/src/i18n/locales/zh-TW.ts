@@ -3426,6 +3426,7 @@ library_mount_tooltip_smp: "把此映像檔交給 ShadowMount+，由它掛載並
 "cheats_format_unsupported_hint": "{format} 金手指是加密的，目前無法讀取。安裝後只會顯示「找不到金手指」。",
 "power_wake_hint": "透過索尼的裝置探索協定喚醒主機。需要在主機上啟用遙控遊玩。",
 "power_wake_sent_body": "主機不會確認喚醒。如果仍未開機，請檢查 設定 → 系統 → 遙控遊玩 → 啟用遙控遊玩。",
+"wake_remote_play_off": "PS5 沒有接受遙控遊玩連線，因此無法為您登入。請在 PS5 上開啟 設定 → 系統 → 遙控遊玩 → 啟用遙控遊玩，然後再試一次。",
 "power_confirm_restart": "現在重新啟動 PS5 嗎？這會結束越獄：請在 PS5 上重新執行，然後傳送助手。",
 "power_wake_req_remoteplay": "啟用遙控遊玩",
 "power_wake_req_remoteplay_path": "設定 › 系統 › 遙控遊玩",

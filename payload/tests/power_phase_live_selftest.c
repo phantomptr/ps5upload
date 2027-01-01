@@ -66,6 +66,16 @@ int sys_time_clocks_peek(struct timespec *real, struct timespec *mono, int64_t *
     return 0;
 }
 
+/* The system's two flags (pp_flags_awake). */
+static uint64_t g_flag_info = 1000, g_flag_status;
+static int g_flags_ok = 1;
+int64_t g_test_announced_max_s = PP_ANNOUNCED_MAX_S;
+int pp_read_flags(uint64_t *info, uint64_t *status) {
+    *info = g_flag_info;
+    *status = g_flag_status;
+    return g_flags_ok;
+}
+
 /* The console journal (console_events.h): the last event, for the power.woke checks. */
 static char g_ev_kind[32], g_ev_data[128];
 static int g_ev_count;
@@ -132,7 +142,7 @@ static void busy(const char *what) {
 
 static void drive_check(void) {
     int out = dup(STDOUT_FILENO), err = dup(STDERR_FILENO), fd;
-    int r[32], k = 0;
+    int r[48], k = 0;
     disk_t was;
     fflush(stdout);
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -197,6 +207,82 @@ static void drive_check(void) {
     slurp(LOG_PATH);
     r[k++] = before("somebody left again", "the rest cut it");
 
+    /* The system announces a rest: its line is the last one on the drive, though the network is still
+     * there, the phase is NORMAL and polls go by. */
+    power_phase_look();
+    g_flag_status = 0x200000;
+    power_phase_look();
+    r[k++] = strstr(slurp(LOG_PATH), "the PS5 says it is going down (info 1000, status 0x200000)\n") != NULL;
+    was = disk();
+    busy("listener rebound on the way down");
+    power_phase_connection_lost();
+    power_phase_poll(5, 5);
+    g_flag_info = 300;
+    power_phase_look();
+    power_phase_poll(5, 5);
+    r[k++] = untouched(&was) && power_phase_quiet() && power_phase_current() == PP_NORMAL;
+    /* The wake: the flags are back at once, the hold lasts until the console has settled. */
+    g_flag_info = 1000, g_flag_status = 0;
+    power_phase_poll(1800, 5);
+    power_phase_look();
+    power_phase_poll(5, 5);
+    r[k++] = untouched(&was) && power_phase_current() == PP_WAKING;
+    power_phase_assume_wake(0);
+    r[k++] = strstr(slurp(LOG_PATH), "listener rebound on the way down\n") != NULL && !power_phase_quiet();
+    /* A rest that was called off: the next poll writes the lines. Unreadable flags change nothing. */
+    g_flag_info = 500;
+    power_phase_look();
+    was = disk();
+    g_flag_info = 1000, g_flags_ok = 0;
+    power_phase_look();
+    power_phase_poll(5, 5);
+    busy("called off");
+    r[k++] = untouched(&was);
+    g_flags_ok = 1;
+    power_phase_look();
+    power_phase_poll(5, 5);
+    r[k++] = strstr(slurp(LOG_PATH), "called off\n") != NULL && !power_phase_quiet();
+    /* Flags that stick, or can no longer be read: the hold ends, and none begins before "awake". */
+    for (g_flags_ok = 1; g_flags_ok >= 0; g_flags_ok--) {
+        int readable = g_flags_ok;
+        g_flags_ok = 1, g_flag_info = 1000;
+        power_phase_look();
+        g_flag_info = 500;
+        power_phase_look();
+        g_flags_ok = readable;
+        g_test_announced_max_s = 0;
+        power_phase_look();
+        g_test_announced_max_s = PP_ANNOUNCED_MAX_S;
+        power_phase_poll(5, 5);
+        was = disk();
+        power_phase_look();
+        busy(readable ? "stuck" : "unreadable");
+        r[k++] = !untouched(&was) && !power_phase_quiet();
+    }
+    g_flags_ok = 1, g_flag_info = 1000;
+    power_phase_look();
+    /* Three false alarms in a row (one above was called off, two ran out): not listened to any more. */
+    power_phase_poll(5, 5);
+    g_flag_info = 500;
+    power_phase_look();
+    was = disk();
+    busy("not listened to");
+    r[k++] = !untouched(&was) && !power_phase_quiet();
+    /* A real wake starts afresh. */
+    g_flag_info = 1000;
+    power_phase_look();
+    power_phase_poll(1800, 5);
+    power_phase_assume_wake(0);
+    power_phase_look();
+    g_flag_info = 500;
+    power_phase_look();
+    was = disk();
+    busy("listened to again");
+    r[k++] = untouched(&was) && power_phase_quiet();
+    g_flag_info = 1000;
+    power_phase_look();
+    power_phase_poll(5, 5);
+
     /* A rest nothing announced: the phase says NORMAL and the poll is seconds away. */
     power_phase_note_clocks(g_real, g_mono);
     g_real += 1, g_mono += 1;
@@ -255,6 +341,11 @@ static void drive_check(void) {
         "a connection that ends with the network there: written", "or with no descriptor free",
         "one cut by a rest: held before any poll", "and the poll that says so writes nothing",
         "its line comes out once settled",
+        "the system announces a rest: that line is still written", "and nothing after it, with the network up and the phase normal",
+        "the flags say awake: held until the console has settled", "then the lines come out",
+        "unreadable flags do not end the hold", "a rest that was called off: the next poll writes the lines",
+        "flags that stick: the hold ends, and none begins again", "flags that can no longer be read: the same",
+         "three false alarms in a row: the flags are not listened to", "a real wake: listened to again",
         "an ordinary second between two polls: not a wake", "a rest nobody announced: a look at the clocks holds the writes",
         "the poll that says so writes nothing either", "its lines come out once settled",
         "no rest after all: nothing stays held", "our standby request is on the drive before the console is asked",

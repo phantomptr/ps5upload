@@ -3426,6 +3426,7 @@ library_mount_tooltip_smp: "Передать образ ShadowMount+, котор
 "cheats_format_unsupported_hint": "Читы {format} зашифрованы и пока не читаются. Установка покажет только «читы не найдены».",
 "power_wake_hint": "Включает консоль по протоколу обнаружения Sony. На консоли должен быть включён Remote Play.",
 "power_wake_sent_body": "Консоль не подтверждает включение. Если она не включилась, проверьте Настройки → Система → Remote Play → Включить Remote Play.",
+"wake_remote_play_off": "PS5 не приняла подключение Remote Play, поэтому войти не удалось. На PS5 включите Настройки → Система → Remote Play → Включить Remote Play и попробуйте снова.",
 "power_confirm_restart": "Перезагрузить PS5 сейчас? Это снимет джейлбрейк: запустите его снова на PS5, затем отправьте помощника.",
 "power_wake_req_remoteplay": "Включить Remote Play",
 "power_wake_req_remoteplay_path": "Настройки › Система › Remote Play",

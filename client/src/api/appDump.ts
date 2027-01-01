@@ -31,10 +31,23 @@ export interface AppDumpResult {
   missing?: number;
 }
 
+/** The connection ended before the engine said how the dump went: a proxy that waits no longer, a
+ *  phone that slept. The dump itself goes on; `dumpRuns` knows how it ends (#1456). */
+export class DumpNoAnswer extends Error {}
+
 /** Dump an installed game to a drive on the console. The engine starts the game first when it
  *  is not running (its files exist only then). Follow it with `fsOpStatus(addr, opId)`, stop it
- *  with `fsOpCancel`. Throws "cancelled" when stopped, else the helper's cause. */
-export async function appDump(transferAddr: string, req: AppDumpRequest, opId: number): Promise<AppDumpResult> {
+ *  with `fsOpCancel`. Throws "cancelled" when stopped, DumpNoAnswer when the answer never came, else
+ *  the helper's cause. `name` is the game's, for the other pages that show this dump. */
+export async function appDump(
+  transferAddr: string,
+  req: AppDumpRequest,
+  opId: number,
+  name = "",
+): Promise<AppDumpResult> {
+  const lost = (e: unknown): never => {
+    throw new DumpNoAnswer(e instanceof Error ? e.message : String(e));
+  };
   const res = await fetch(`${getEngineUrl()}/api/ps5/dump`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -46,11 +59,17 @@ export async function appDump(transferAddr: string, req: AppDumpRequest, opId: n
       fself: req.fself,
       dlc: req.dlc,
       op_id: opId,
+      ...(name ? { name } : {}),
       ...(req.toComputer ? { to_computer: req.toComputer } : {}),
     }),
-  });
-  const out = (await res.json().catch(() => ({}))) as Partial<AppDumpResult> & { error?: string };
+  }).catch(lost);
+  // Every answer of the engine is JSON: anything else is a proxy's page, or was cut off.
+  const out = (await res.json().catch(() => lost(`HTTP ${res.status}`))) as Partial<AppDumpResult> & { error?: string };
   if (!res.ok) throw new Error(typeof out.error === "string" ? out.error : `HTTP ${res.status}`);
+  return resultOf(out);
+}
+
+function resultOf(out: Partial<AppDumpResult>): AppDumpResult {
   return {
     path: out.path ?? "",
     files: out.files ?? 0,
@@ -62,6 +81,46 @@ export async function appDump(transferAddr: string, req: AppDumpRequest, opId: n
     fw: out.fw ?? "",
     missing: out.missing ?? 0,
   };
+}
+
+/** A dump the engine runs or ran, whoever started it (`GET /api/ps5/dumps`). */
+export interface DumpRun {
+  opId: number;
+  addr: string;
+  name: string;
+  req: AppDumpRequest;
+  state: "running" | "done" | "failed" | "cancelled";
+  /** How long ago it started. */
+  agoMs: number;
+  result?: AppDumpResult;
+  error?: string;
+}
+
+/** The running dumps and the last finished ones, oldest first; null from an engine before 14.0.23,
+ *  which keeps no list. Throws when the engine doesn't answer. */
+export async function dumpRuns(): Promise<DumpRun[] | null> {
+  const res = await fetch(`${getEngineUrl()}/api/ps5/dumps`);
+  if (res.status === 404 || res.status === 405) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const out = (await res.json()) as { now?: number; dumps?: Array<Record<string, unknown>> };
+  if (!Array.isArray(out.dumps)) return [];
+  return out.dumps.map((d) => ({
+    opId: Number(d.op_id),
+    addr: String(d.addr ?? ""),
+    name: String(d.name || d.title_id || ""),
+    req: {
+      titleId: String(d.title_id ?? ""),
+      dest: String(d.dest ?? ""),
+      decrypt: d.decrypt === true,
+      fself: d.fself === true,
+      dlc: d.dlc === true,
+      ...(d.to_computer ? { toComputer: String(d.to_computer) } : {}),
+    },
+    state: d.state as DumpRun["state"],
+    agoMs: Math.max(0, Number(out.now ?? 0) - Number(d.started_at ?? 0)),
+    ...(d.result ? { result: resultOf(d.result as Partial<AppDumpResult>) } : {}),
+    ...(d.error ? { error: String(d.error) } : {}),
+  }));
 }
 
 /** A finished dump, from its dump-info.json. */

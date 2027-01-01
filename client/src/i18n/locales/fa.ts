@@ -2021,6 +2021,7 @@ power_wake_signin_keys_label: "کلیدهای نشست (هر دو ۳۲ نویس�
 power_wake_req_title_v2: "آنچه این روی کنسول باید روشن باشد",
 power_wake_sent: "سیگنال بیدارکردن ارسال شد",
 power_wake_sent_body: "کنسول بیدارکردن را تأیید نمی‌کند. اگر خواب ماند، Settings ← System ← Remote Play ← Enable Remote Play را بررسی کنید.",
+wake_remote_play_off: "PS5 هیچ اتصال Remote Play را نپذیرفت، بنابراین ورود شما انجام نشد. در PS5 گزینهٔ Settings ← System ← Remote Play ← Enable Remote Play را روشن کنید و دوباره امتحان کنید.",
 power_confirm_restart: "PS5 همین حالا دوباره راه‌اندازی شود؟ این کار جیلبریک را پایان می‌دهد: آن را دوباره روی PS5 اجرا و سپس کمک‌یار را ارسال کنید.",
 power_confirm_shutdown: "PS5 خاموش شود؟ قبل از اتصال دوباره باید دستی روشنش کنید.",
 home_restart_button: "راه‌اندازی دوبارهٔ صفحهٔ اصلی",

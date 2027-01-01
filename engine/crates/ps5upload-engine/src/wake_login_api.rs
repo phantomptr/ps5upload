@@ -182,6 +182,8 @@ fn finished(r: anyhow::Result<SignIn>) -> Response {
             let mut body = serde_json::json!({ "error": text });
             if let Some(code) = passcode_error_code(&text) {
                 body["code"] = code.into();
+            } else if text.contains(ps5upload_core::rp_session::REMOTE_PLAY_NOT_LISTENING) {
+                body["code"] = "remote_play_off".into();
             }
             (StatusCode::BAD_GATEWAY, Json(body)).into_response()
         }

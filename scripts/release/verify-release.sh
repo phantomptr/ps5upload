@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
-# Check a published GitHub release before promoting it.
+# Check a GitHub release, and publish it as the latest when it is whole.
 #
 #   scripts/release/verify-release.sh vX.Y.Z            # check only
-#   scripts/release/verify-release.sh vX.Y.Z --promote  # check, then mark it the latest release
+#   scripts/release/verify-release.sh vX.Y.Z --publish  # check, then make it the latest release
 #
-# Checks that the release exists, is still a pre-release (publish.yml always creates one),
-# and carries every asset publish.yml uploads, none of them empty. The expected names are
+# publish.yml collects the files in a draft, which only we can see; there are no pre-releases.
+# (--promote, the word until 14.0.22, does the same as --publish.)
+#
+# Checks that the release exists and carries every asset publish.yml uploads, none of them empty. The expected names are
 # read from publish.yml itself (the "Every expected asset is present" list, the optional
 # phone builds it copies, the manifests it writes with --out, and the LICENSE it copies in), so
 # this cannot drift from the workflow, and the two counts on the last line agree on a complete
@@ -19,20 +21,19 @@
 # signature and that publish.yml made it. A latest.json.sig is downloaded with it and has to be one
 # by a key the app has (sign-manifest.mjs). Read only.
 #
-# --promote runs `gh release edit vX.Y.Z --prerelease=false --latest` once every check
+# --publish runs `gh release edit vX.Y.Z --draft=false --latest` once every check
 # passes, and refuses a version older than the current latest release. That also fires docker-engine.yml's `promote` job (:latest and :<major.minor>), and it
-# redeploys the website (its release snapshot and iPhone source list promoted releases only).
-# Promote only after the release has been tried on real hardware.
+# redeploys the website (its release snapshot and iPhone source list published releases only).
 
 set -euo pipefail
 
-usage() { echo "usage: $0 vX.Y.Z [--promote]" >&2; exit 2; }
+usage() { echo "usage: $0 vX.Y.Z [--publish]" >&2; exit 2; }
 tag="${1:-}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+._A-Za-z0-9]*)?$ ]] || usage
-promote=0
+publish=0
 case "${2:-}" in
   "") ;;
-  --promote) promote=1 ;;
+  --publish | --promote) publish=1 ;;
   *) usage ;;
 esac
 version="${tag#v}"
@@ -120,10 +121,10 @@ json="$(gh release view "$tag" --json isPrerelease,isDraft,url,assets 2>&1)" || 
 fail=0
 warn=0
 if [[ "$(jq -r .isDraft <<<"$json")" == true ]]; then
-  echo "FAIL  $tag is a draft"; fail=1
+  echo "note  $tag is a draft: nobody else sees it yet"
 fi
-if [[ "$(jq -r .isPrerelease <<<"$json")" != true ]]; then
-  echo "note  $tag is not a pre-release (already promoted?)"
+if [[ "$(jq -r .isPrerelease <<<"$json")" == true ]]; then
+  echo "FAIL  $tag is a pre-release, and we make none: gh release edit $tag --prerelease=false"; fail=1
 fi
 
 # name<TAB>size for every asset on the release.
@@ -207,36 +208,36 @@ fi
 (( warn )) && echo "verify-release: complete apart from the optional files above"
 (( warn )) || echo "verify-release: complete"
 
-if (( promote )); then
+if (( publish )); then
   # Never backwards. `--latest` moves GitHub's "latest" pointer even onto an older version, and
   # everything stable follows that pointer: the desktop updater (releases/latest/download/
   # latest.json), the iPhone source, the website, and docker-engine.yml's promote job, whose
   # own never-backwards check compares against that same pointer and so would move :latest
-  # back too. Promoting an old pre-release after a newer one is out is a mistake to stop here.
+  # back too. Publishing an old draft after a newer one is out is a mistake to stop here.
   latest_err="$(mktemp)"
   if latest_tag="$(gh api "repos/{owner}/{repo}/releases/latest" --jq .tag_name 2>"$latest_err")"; then
     latest="${latest_tag#v}"
     if [[ "$latest" != "$version" ]] \
         && [[ "$(printf '%s\n%s\n' "$version" "$latest" | sort -V | head -n 1)" == "$version" ]]; then
       rm -f "$latest_err"
-      echo "verify-release: NOT promoted: $tag is older than the latest release, $latest_tag." >&2
-      echo "  Promoting it would move the stable channel (updater, iPhone source, site, :latest) back." >&2
-      echo "  To publish it without moving latest: gh release edit $tag --prerelease=false --latest=false" >&2
+      echo "verify-release: NOT published: $tag is older than the latest release, $latest_tag." >&2
+      echo "  It would move the stable channel (updater, iPhone source, site, :latest) back." >&2
+      echo "  To publish it without moving latest: gh release edit $tag --draft=false --latest=false" >&2
       exit 1
     fi
   elif ! grep -q 'HTTP 404' "$latest_err"; then
     # No answer is not "there is no latest": do not guess.
     cat "$latest_err" >&2
     rm -f "$latest_err"
-    echo "verify-release: NOT promoted: could not read the latest release (above)" >&2
+    echo "verify-release: NOT published: could not read the latest release (above)" >&2
     exit 1
   fi
   rm -f "$latest_err"
-  gh release edit "$tag" --prerelease=false --latest
-  echo "promoted $tag to the latest release"
-  # The website's release snapshot and the iPhone (AltStore) source list promoted releases only:
-  # the deploy that publish started ran while this was still a pre-release.
+  gh release edit "$tag" --draft=false --latest
+  echo "$tag is out, as the latest release"
+  # The website's release snapshot and the iPhone (AltStore) source list published releases only:
+  # the deploy that publish started ran while this was still a draft.
   gh workflow run pages.yml --ref main \
-    && echo "started the website deploy (pages.yml) for the promoted release" \
+    && echo "started the website deploy (pages.yml) for the release" \
     || echo "warn  could not start pages.yml; run: gh workflow run pages.yml --ref main"
 fi

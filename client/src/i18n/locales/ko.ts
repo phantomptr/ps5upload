@@ -3488,6 +3488,7 @@ library_mount_tooltip_smp: "이 이미지를 ShadowMount+에 넘깁니다. 마�
 "cheats_format_unsupported_hint": "{format} 치트는 암호화되어 있어 아직 읽을 수 없습니다. 설치해도 «치트를 찾을 수 없음»만 표시됩니다.",
 "power_wake_hint": "소니의 검색 프로토콜로 본체를 켭니다. 본체에서 리모트 플레이가 켜져 있어야 합니다.",
 "power_wake_sent_body": "본체는 켜짐을 알려주지 않습니다. 켜지지 않으면 설정 → 시스템 → 리모트 플레이 → 리모트 플레이 사용을 확인하세요.",
+"wake_remote_play_off": "PS5가 리모트 플레이 연결을 받지 않아 로그인하지 못했습니다. PS5에서 설정 → 시스템 → 리모트 플레이 → 리모트 플레이 사용을 켠 다음 다시 시도하세요.",
 "power_confirm_restart": "지금 PS5를 다시 시작할까요? 탈옥이 해제됩니다. PS5에서 다시 실행한 뒤 헬퍼를 보내세요.",
 "power_wake_req_remoteplay": "리모트 플레이 활성화",
 "power_wake_req_remoteplay_path": "설정 › 시스템 › 리모트 플레이",

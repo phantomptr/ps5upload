@@ -1752,7 +1752,9 @@ static void test_gpu_decrypts_last(void) {
 
 int main(void) {
     char root[600];
-    snprintf(g_tmp, sizeof g_tmp, "/tmp/ps5upload-app-dump-selftest-%d", (int)getpid());
+    const char *tmp = getenv("TMPDIR"); /* /tmp can be a small RAM disk */
+    snprintf(g_tmp, sizeof g_tmp, "%s/ps5upload-app-dump-selftest-%d", tmp && *tmp && strlen(tmp) < 64 ? tmp : "/tmp",
+             (int)getpid());
     rm_rf(g_tmp);
     if (ad_mkdirs(g_tmp) != 0) {
         printf("mkdir %s failed\n", g_tmp);

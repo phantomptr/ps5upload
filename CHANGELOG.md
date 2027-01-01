@@ -6,6 +6,29 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Games
+
+- **A dump stays in view after you close the browser (#1456).** The dump always went on, but the page called it "Interrupted" or didn't show it at all. Now the same entry carries on when you open the page again, another browser or device shows the running dump too, and you see how it ended if that happened while the page was closed. A connection that breaks during a long dump, on a phone or behind a proxy, no longer makes it look failed.
+
+### PS5
+
+- **The helper goes quiet before the PS5 rests (#1454).** When you put the PS5 to rest from its own menu, the helper still wrote a few log lines on the way down, and the drive refused them. Now it stops as soon as the PS5 announces the rest. Measured by playcations, who wrote this, on firmware 14.42: no refused writes in 13 rests. Not tried on other firmware yet; where the PS5 gives no such sign, it works as before.
+
+### Play
+
+- **A high bitrate that doesn't work goes back to Auto on every PS5.** Above 50 Mbps, a stream the PS5 stopped in its first seconds starts again at Auto by itself. On a PS5 with only one user that didn't happen.
+- **Vibration stops when the effect stops (#1435).** Where a DualSense's fine vibration is played as plain vibration (over Bluetooth, and on Android and the PlayStation Portal), the controller could go on vibrating until the next effect.
+
+### Minion on a phone
+
+- **The top and bottom bars fit a narrow phone.** The firmware and temperature are no longer cut off, and the names in the bottom bar no longer touch.
+
+### Wake
+
+- **A clear message when Wake & sign in can't get through.** When Remote Play is off on the PS5, the app now says so and where to turn it on, instead of "actively refused it (os error 10061)".
+
+## 14.0.22
+
 ### Play
 
 - **A sharper picture, up to 4K.** **Play › Settings › Picture** starts with two choices now. **Sharpest** brings the picture up to your screen's own size with a small neural network on your graphics card; **As it comes** leaves it alone. PS5Upload times your graphics card first, takes the best way it has time for, and drops a late picture instead of showing it late. New installs on a computer start with Sharpest where the card is quick enough; what you had set stays, under **Set it up yourself**. Tried on one Linux PC with recorded game pictures, not yet with a real PS5, on Windows, on a Mac or on a phone.

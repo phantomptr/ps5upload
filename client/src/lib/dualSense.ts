@@ -205,7 +205,21 @@ export class HapticsRumble {
     this.on = level > 0;
     return level;
   }
+
+  /** No frame has come for a while, or none counts any more: starts afresh. True when a level was
+   *  on, which has to be stopped now. */
+  end(): boolean {
+    const was = this.on;
+    this.sum = 0;
+    this.n = 0;
+    this.on = false;
+    return was;
+  }
 }
+
+/** The console sends haptics only while there are some: a silence this long is their end (#1435).
+ *  Frames come every 10 ms, so this is well past a late one. */
+export const HAPTICS_SILENCE_MS = 150;
 
 /** How often a held rumble level is renewed: well inside the app's 5 s hold. */
 const RUMBLE_RENEW_MS = 1000;
@@ -317,6 +331,7 @@ export class DualSenseEffects implements DualSenseSink {
   private pad = new PadRumble();
   private fallback = new HapticsRumble();
   private hapticsOff = false;
+  private silence: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     info: DualSenseInfo,
@@ -332,6 +347,7 @@ export class DualSenseEffects implements DualSenseSink {
 
   intensity(haptics: number, triggers: number): void {
     this.hapticsOff = haptics === 0;
+    if (this.hapticsOff) this.hapticsEnd();
     void invoke("pad_dualsense_intensity", { haptics, triggers }).catch(() => {});
   }
 
@@ -348,6 +364,14 @@ export class DualSenseEffects implements DualSenseSink {
     if (this.hapticsOff) return;
     const level = this.fallback.push(pcm);
     if (level !== null) this.vibrate(level, level);
+    // A level holds until the next one, and after the last frame none comes.
+    clearTimeout(this.silence);
+    this.silence = setTimeout(() => this.hapticsEnd(), HAPTICS_SILENCE_MS);
+  }
+
+  private hapticsEnd(): void {
+    clearTimeout(this.silence);
+    if (this.fallback.end()) this.vibrate(0, 0);
   }
 
   rumble(strong: number, weak: number): Promise<boolean> {
@@ -356,6 +380,7 @@ export class DualSenseEffects implements DualSenseSink {
 
   /** The stream ended: rumble and triggers off, the pad's audio closed. */
   stop(): void {
+    clearTimeout(this.silence);
     this.pad.stop();
     void invoke("pad_haptics_set", { on: false }).catch(() => {});
   }
