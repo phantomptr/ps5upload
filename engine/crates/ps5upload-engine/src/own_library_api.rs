@@ -237,6 +237,12 @@ fn locate(
         crate::pkg_install::base_package_on_disk(addr, title_id),
         app,
     )?;
+    // Still registered, but deleted or on a drive that is not in: an add would make the folder anew.
+    if !fs_ops::fs_exists(addr, &format!("{src}/eboot.bin"))
+        .map_err(|e| console(format!("{e:#}")))?
+    {
+        return refuse("not_a_folder", format!("the game is not in {src}"));
+    }
     let shadowmount = processes.processes.iter().any(|p| {
         [&p.name, &p.comm]
             .iter()
@@ -562,6 +568,11 @@ fn add(
         }
         if let Some((size, want)) = &keep {
             let old = files.read(&live, *size).map_err(console)?;
+            // Another device's add may have got in since the hash: its file must not take the
+            // place of the kept original.
+            if blake3::hash(&old).to_hex().as_str() != want {
+                return Err(console(format!("{name} changed while it was read")));
+            }
             files.write(&kept, &old).map_err(console)?;
             if files.hash(&kept).map_err(console)? != *want {
                 return Err(console(format!("the copy of {name} came out different")));
@@ -623,7 +634,13 @@ fn undo_add(folder: &Folder, name: &str, before: Option<&String>, kept_now: bool
 }
 
 /// Takes the library `name` out again and puts back what was there before.
-fn remove(files: &dyn Files, src: &str, name: &str) -> Result<(), LibraryRefusal> {
+/// `ready`: as for [`add`], asked right before the change.
+fn remove(
+    files: &dyn Files,
+    src: &str,
+    name: &str,
+    ready: &dyn Fn() -> Result<(), LibraryRefusal>,
+) -> Result<(), LibraryRefusal> {
     let folder = Folder::open(files, src)?;
     let Some(entry) = folder.entry(name) else {
         return refuse("not_listed", format!("{name} was not added here"));
@@ -642,7 +659,9 @@ fn remove(files: &dyn Files, src: &str, name: &str) -> Result<(), LibraryRefusal
         Err(_) if files.hash(&live).is_ok_and(|h| h == want) => Ok(()),
         Err(e) => Err(console(e)),
     };
-    match (folder.now(entry)?, &entry.original, &kept) {
+    let now = folder.now(entry)?;
+    ready()?;
+    match (now, &entry.original, &kept) {
         // The original is gone or is another file: taking this one out would leave neither.
         (Now::Theirs, Some(want), have) if have.as_ref() != Some(want) => return changed(),
         (Now::Theirs, Some(want), _) => put_back(want)?,
@@ -973,7 +992,8 @@ pub(crate) async fn remove_library(
             Err(why) if why.reason == OTHER_FOLDER => locate(addr, &id, &no_processes())?,
             other => other?,
         };
-        remove(&Live(addr), &src, &name)?;
+        let ready = || not_running(&read_processes(addr)?, &id);
+        remove(&Live(addr), &src, &name, &ready)?;
         crate::folder_sizes::changed(addr, &[format!("{src}/fakelib")]);
         crate::log_info!("game libraries: {id}: removed {name}");
         Ok(serde_json::json!({ "ok": true }))

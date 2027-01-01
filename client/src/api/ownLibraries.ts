@@ -104,10 +104,11 @@ export async function removeOwnLibrary(host: string, titleId: string, name: stri
 }
 
 /** Whether the person added libraries to this game: a backport put in or undone over them would
- *  take away what Remove puts back. One that cannot be read holds nothing up. */
+ *  take away what Remove puts back. One that cannot be read holds nothing up, nor does one that
+ *  something else has replaced since: there Remove waits for the undo. */
 export async function hasOwnLibraries(host: string, titleId: string): Promise<boolean> {
   return ownLibraries(host, titleId).then(
-    (r) => r.libraries.length > 0,
+    (r) => r.libraries.some((l) => !l.changed),
     () => false,
   );
 }

@@ -172,6 +172,11 @@ fn missing() -> &'static Missing {
     MISSING.get_or_init(Default::default)
 }
 
+/// The entry of a PS5 that did not answer: of no game.
+fn silent(addr: &str) -> (String, String, ArtKind) {
+    (addr.to_string(), String::new(), ArtKind::Cover)
+}
+
 /// Reads the PS5's own picture and keeps it. One at a time, whoever asks. Blocking.
 fn from_console(dir: &Path, addr: &str, title: &str, kind: ArtKind) -> Option<Vec<u8>> {
     static ONE: Mutex<()> = Mutex::new(());
@@ -184,7 +189,8 @@ fn from_console(dir: &Path, addr: &str, title: &str, kind: ArtKind) -> Option<Ve
     {
         let mut m = missing().lock().unwrap_or_else(|e| e.into_inner());
         m.retain(|_, until| *until > Instant::now());
-        if m.contains_key(&key) {
+        // Silent for one picture, silent for all: ten of them must not wait one after another.
+        if m.contains_key(&key) || m.contains_key(&silent(addr)) {
             return None;
         }
     }
@@ -192,15 +198,14 @@ fn from_console(dir: &Path, addr: &str, title: &str, kind: ArtKind) -> Option<Ve
         return None;
     }
     let found = match kind {
-        ArtKind::Cover => Ok(crate::app_cover_blocking(addr, title)),
+        ArtKind::Cover => crate::app_cover_asked(addr, title),
         ArtKind::Back => first_of(&back_paths(title), |p| {
             crate::read_picture(|at, len| ps5upload_core::fs_ops::fs_read(addr, p, at, len))
         }),
     };
-    let wait = if found.is_err() {
-        SILENT_FOR
-    } else {
-        MISSING_FOR
+    let (key, wait) = match found {
+        Err(_) => (silent(addr), SILENT_FOR),
+        Ok(_) => (key, MISSING_FOR),
     };
     let Some(small) = found.ok().flatten().and_then(|b| scaled(b, kind)) else {
         missing()
@@ -285,7 +290,12 @@ pub(crate) fn keep_ahead(host: &str, titles: Vec<String>) {
         .name("play-art".into())
         .spawn(move || {
             let Ok(_one) = RUNNING.try_lock() else { return };
-            for title in to_keep(&dir, titles) {
+            let none = |t: &str, k: ArtKind| {
+                let m = missing().lock().unwrap_or_else(|e| e.into_inner());
+                m.get(&(addr.clone(), t.to_string(), k))
+                    .is_some_and(|until| *until > Instant::now())
+            };
+            for title in to_keep(&dir, titles, &none) {
                 for kind in [ArtKind::Cover, ArtKind::Back] {
                     if crate::folder_sizes::console_busy(&addr) {
                         return;
@@ -298,14 +308,15 @@ pub(crate) fn keep_ahead(host: &str, titles: Vec<String>) {
         });
 }
 
-fn to_keep(dir: &Path, titles: Vec<String>) -> Vec<String> {
+/// `none`: the PS5 was just asked for that picture and has none. Such a game takes no place.
+fn to_keep(dir: &Path, titles: Vec<String>, none: &dyn Fn(&str, ArtKind) -> bool) -> Vec<String> {
     titles
         .into_iter()
         .filter(|t| is_title_id(t) && !t.starts_with("NPXS"))
         .filter(|t| {
             [ArtKind::Cover, ArtKind::Back]
                 .iter()
-                .any(|k| !file_in(dir, t, *k).exists())
+                .any(|k| !file_in(dir, t, *k).exists() && !none(t, *k))
         })
         .take(AHEAD)
         .collect()
@@ -479,8 +490,12 @@ mod tests {
             "PPSA00004",
             "PPSA00005",
         ];
-        let got = to_keep(&d, ids.map(String::from).to_vec());
+        let got = to_keep(&d, ids.map(String::from).to_vec(), &|_, _| false);
         assert_eq!(got, ["PPSA00002", "PPSA00003", "PPSA00004"]);
+        // Games the PS5 has no picture of leave their place to the next.
+        let none = |t: &str, k| t == "PPSA00003" || (t == "PPSA00002" && k == ArtKind::Back);
+        let got = to_keep(&d, ids.map(String::from).to_vec(), &none);
+        assert_eq!(got, ["PPSA00004", "PPSA00005"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

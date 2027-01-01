@@ -74,6 +74,13 @@ pub(crate) struct Session {
 type Key = (String, String, u64, i64);
 
 impl Session {
+    /// When it began, as far as its id says (microseconds on the PS5's own clock): only a moment
+    /// that fits its end and its seconds.
+    fn start(&self) -> Option<i64> {
+        let start = i64::try_from(self.id.parse::<i128>().ok()? / 1_000_000 - YEAR_ONE).ok()?;
+        (start >= EARLIEST && start + self.secs as i64 <= self.end + 60).then_some(start)
+    }
+
     fn key(&self) -> Key {
         let end = if self.id.is_empty() { self.end } else { 0 };
         (self.id.clone(), self.title.clone(), self.secs, end)
@@ -568,7 +575,14 @@ impl Console {
             .collect();
         of.sort_by_key(|s| s.end);
         of.into_iter()
-            .map(|s| json!({"title_id": s.title, "end": s.end, "secs": s.secs, "users": s.users}))
+            .map(|s| {
+                let mut v =
+                    json!({"title_id": s.title, "end": s.end, "secs": s.secs, "users": s.users});
+                if let Some(start) = s.start() {
+                    v["start"] = json!(start);
+                }
+                v
+            })
             .collect()
     }
 }

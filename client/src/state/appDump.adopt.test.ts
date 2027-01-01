@@ -91,6 +91,19 @@ describe("a dump whose page was closed (#1456)", () => {
     expect(jobs()[0]).toMatchObject({ state: "failed" });
   });
 
+  it("gives up in the same time on an engine that never says no", async () => {
+    dumps = [run()];
+    await lookAtDumps();
+    await vi.advanceTimersByTimeAsync(4000);
+    vi.mocked(fetch).mockImplementation((_url, init) => new Promise((_, no) => {
+      init?.signal?.addEventListener("abort", () => no(new DOMException("stopped", "AbortError")));
+    }));
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(jobs()[0]).toMatchObject({ state: "running" });
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(jobs()[0]).toMatchObject({ state: "failed" });
+  });
+
   it("shows in a browser that never saw it, with the time it has run", async () => {
     dumps = [run()];
     await lookAtDumps();

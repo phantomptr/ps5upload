@@ -34,6 +34,8 @@ export interface PlaySession {
   end: number;
   /** Seconds in front. */
   secs: number;
+  /** When it began, where the PS5's log tells. */
+  start?: number;
   /** The users in it. */
   users: number[];
 }

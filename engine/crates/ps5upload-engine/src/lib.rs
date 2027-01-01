@@ -7006,21 +7006,24 @@ fn fetch_icon_blocking(
 /// Blocking (disk, and maybe the console).
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn app_cover_blocking(console: &str, title_id: &str) -> Option<Vec<u8>> {
+    app_cover_asked(console, title_id).ok().flatten()
+}
+
+/// [`app_cover_blocking`], telling no cover (`None`) from a console that did not answer.
+pub(crate) fn app_cover_asked(console: &str, title_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     let b = title_id.as_bytes();
     if b.len() != 9
         || !b[..4].iter().all(u8::is_ascii_uppercase)
         || !b[4..].iter().all(u8::is_ascii_digit)
     {
-        return None;
+        return Ok(None);
     }
     let addr = console_addr(&consoles_api::resolve(console));
     match icon_cache::get(&addr, "app", title_id) {
-        icon_cache::Cached::Hit { bytes, .. } => Some(bytes),
-        icon_cache::Cached::KnownMissing => None,
+        icon_cache::Cached::Hit { bytes, .. } => Ok(Some(bytes)),
+        icon_cache::Cached::KnownMissing => Ok(None),
         icon_cache::Cached::Unknown => {
             fetch_icon_blocking(&addr, "app", title_id, &app_icon_paths(title_id))
-                .ok()
-                .flatten()
         }
     }
 }

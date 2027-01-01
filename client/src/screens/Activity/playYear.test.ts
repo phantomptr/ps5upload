@@ -54,6 +54,30 @@ describe("a PS5's year for the slides", () => {
     expect(d.patterns!.longest).toEqual({ at: end(9, 30, 21) * 1000, secs: 5 * H, game: "A long adventure" });
   });
 
+  it("does not guess the days of a game that was left open for days", () => {
+    // Four evenings of 5 h, closed on Friday morning: one row of 20 h in the PS5's log.
+    const open = { title_id: "PPSA00001", start: end(10, 5, 19), end: end(10, 9, 8), secs: 20 * H, users: [ANN] };
+    const shorter = { ...open, start: end(10, 12, 19), end: end(10, 14, 8), secs: 6 * H };
+    const evening = { ...open, start: end(10, 20, 19), end: end(10, 20, 22), secs: 3 * H };
+    const d = year({ ...history, sessions: [open, shorter, evening, { ...evening, start: end(10, 21, 19), end: end(10, 21, 22) }] });
+    expect(d.patterns!.day!.secs).toBe(3 * H);
+    expect(d.patterns!.streak!.days).toBe(2);
+    expect(d.patterns!.hours!.slice(0, 19)).toEqual(new Array(19).fill(0));
+    expect([d.patterns!.longest!.secs, d.top.find((g) => g.id === "PPSA00001")!.sessions]).toEqual([20 * H, 4]);
+  });
+
+  it("goes by the length where the log's starts make no sense", () => {
+    const odd = (day: number) => ({ title_id: "PPSA00001", start: end(10, day, 8), end: end(10, day, 22), secs: 2 * H, users: [ANN] });
+    const d = year({ ...history, sessions: [odd(1), odd(2), odd(3)] });
+    expect([d.patterns!.streak!.days, d.patterns!.hours![21], d.patterns!.hours![9]]).toEqual([3, 3 * H, 0]);
+  });
+
+  it("begins a session over New Year with the year", () => {
+    const d = year({ ...history, sessions: [{ title_id: "PPSA00001", end: end(1, 1, 2), secs: 5 * H, users: [ANN] }] });
+    const first = new Date(2026, 0, 1).getTime();
+    expect([d.top.find((g) => g.id === "PPSA00001")!.first, d.patterns!.longest!.at]).toEqual([first, first]);
+  });
+
   it("shows who played, and nobody else once one is picked", () => {
     expect(year(history).users).toEqual([
       { name: `Other (${BEN})`, secs: 11 * H, most: "PPSA02015" },

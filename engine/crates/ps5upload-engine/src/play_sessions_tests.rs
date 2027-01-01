@@ -980,3 +980,24 @@ fn the_logs_line_is_counts_and_days_and_is_not_said_twice() {
         "each PS5 has its own"
     );
 }
+
+#[test]
+fn a_start_is_only_what_fits_the_end_and_the_seconds() {
+    // 2025-09-11 20:00 on the PS5's clock.
+    let (id, start) = ("63893217600000000", 1_757_620_800);
+    let at = |id: &str, end: i64| {
+        let s = Session {
+            id: id.into(),
+            title: "PPSA00001".into(),
+            end,
+            secs: 3600,
+            users: Vec::new(),
+        };
+        s.start()
+    };
+    assert_eq!(at(id, start + 3600), Some(start));
+    assert_eq!(at(id, start + 90_000), Some(start));
+    assert_eq!(at(id, start + 1800), None);
+    assert_eq!(at("12", start), None);
+    assert_eq!(at("", start), None);
+}

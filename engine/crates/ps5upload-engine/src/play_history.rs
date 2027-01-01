@@ -352,7 +352,7 @@ fn most_played(answer: &serde_json::Value) -> Vec<String> {
 /// log had dropped some before they were read), and `users` lists the PS5's users the sessions
 /// name, each with its own seconds per game (`secs`, by title id); a session two played counts
 /// for both. A session counts for the time it ended in, between `from_local` and `to_local`.
-/// `sessions=true` also lists them: `{title_id, end, secs, users}` each, the oldest first, `end` in
+/// `sessions=true` also lists them: `{title_id, end, secs, users, start?}` each, the oldest first, `end` in
 /// unix seconds and `secs` the time in front.
 /// Nothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is
 /// counted from the sessions its log has at that moment.

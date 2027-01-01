@@ -310,24 +310,24 @@ fn a_library_goes_in_and_comes_out_without_a_trace() {
             changed: false
         }]
     );
-    remove(&files, SRC, LIB).unwrap();
+    remove(&files, SRC, LIB, &ok).unwrap();
     assert_eq!(
         files.state(),
         (false, vec![]),
         "the folder it made goes too"
     );
-    assert_eq!(reason(remove(&files, SRC, LIB)), "not_listed");
+    assert_eq!(reason(remove(&files, SRC, LIB, &ok)), "not_listed");
 
     // A folder that was there stays, empty or not.
     let files = Fake::with(&[("libc.prx", b"c")]);
     let before = files.state();
     add(&files, SRC, LIB, b"mine", false, &ok).unwrap();
-    remove(&files, SRC, LIB).unwrap();
+    remove(&files, SRC, LIB, &ok).unwrap();
     assert_eq!(files.state(), before);
     let files = Fake::default();
     files.dirs.borrow_mut().push(format!("{SRC}/fakelib"));
     add(&files, SRC, LIB, b"mine", false, &ok).unwrap();
-    remove(&files, SRC, LIB).unwrap();
+    remove(&files, SRC, LIB, &ok).unwrap();
     assert_eq!(files.state(), (true, vec![]));
 }
 
@@ -348,7 +348,7 @@ fn a_library_that_was_there_is_kept_and_put_back() {
     // A second one of theirs over the first: the game's own is still what comes back.
     add(&files, SRC, "libSceAgc.sprx", b"mine, newer", true, &ok).unwrap();
     assert_eq!(files.added().len(), 1);
-    remove(&files, SRC, "libSceAgc.sprx").unwrap();
+    remove(&files, SRC, "libSceAgc.sprx", &ok).unwrap();
     assert_eq!(files.state(), before);
 }
 
@@ -363,6 +363,57 @@ fn a_game_that_started_meanwhile_is_left_as_it_was() {
         );
         assert_eq!(files.state(), before);
     }
+}
+
+#[test]
+fn a_game_that_started_meanwhile_keeps_its_library_until_it_is_closed() {
+    let files = Fake::with(&[(LIB, b"old")]);
+    add(&files, SRC, LIB, b"mine", true, &ok).unwrap();
+    let before = files.state();
+    let started = || refuse("running", "it runs");
+    assert_eq!(reason(remove(&files, SRC, LIB, &started)), "running");
+    assert_eq!(files.state(), before);
+}
+
+/// Two devices add to one game at once: the second one's read must not overwrite what is kept.
+#[test]
+fn another_devices_add_in_between_does_not_cost_the_original() {
+    struct Between<'a>(&'a Fake, Cell<bool>);
+    impl Files for Between<'_> {
+        fn list(&self, dir: &str) -> Result<Option<Vec<(String, u64)>>, String> {
+            self.0.list(dir)
+        }
+        fn hash(&self, path: &str) -> Result<String, String> {
+            let h = self.0.hash(path);
+            if !self.1.replace(true) {
+                add(self.0, SRC, LIB, b"theirs", true, &ok).unwrap();
+            }
+            h
+        }
+        fn read(&self, path: &str, size: u64) -> Result<Vec<u8>, String> {
+            self.0.read(path, size)
+        }
+        fn write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.write(path, bytes)
+        }
+        fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+            self.0.rename(from, to)
+        }
+        fn delete(&self, path: &str) -> Result<(), String> {
+            self.0.delete(path)
+        }
+        fn mkdir(&self, path: &str) -> Result<(), String> {
+            self.0.mkdir(path)
+        }
+    }
+    let files = Fake::with(&[(LIB, b"old")]);
+    let between = Between(&files, Cell::new(false));
+    assert_eq!(
+        reason(add(&between, SRC, LIB, b"mine", true, &ok)),
+        "console"
+    );
+    remove(&files, SRC, LIB, &ok).unwrap();
+    assert_eq!(files.get(LIB).unwrap(), b"old");
 }
 
 #[test]
@@ -404,7 +455,7 @@ fn a_break_at_any_step_leaves_the_game_whole_and_can_be_undone() {
             if now == old {
                 add(&files, SRC, LIB, b"mine", true, &ok).unwrap();
             }
-            remove(&files, SRC, LIB).unwrap();
+            remove(&files, SRC, LIB, &ok).unwrap();
             let after = files.state();
             assert_eq!(after.1, before.1, "{steps}");
 
@@ -412,7 +463,7 @@ fn a_break_at_any_step_leaves_the_game_whole_and_can_be_undone() {
             let files = Fake::with(start);
             add(&files, SRC, LIB, b"mine", true, &ok).unwrap();
             files.left.set(Some(steps));
-            let first = remove(&files, SRC, LIB);
+            let first = remove(&files, SRC, LIB, &ok);
             files.left.set(None);
             if first.is_err() {
                 let now = files.get(LIB);
@@ -420,7 +471,7 @@ fn a_break_at_any_step_leaves_the_game_whole_and_can_be_undone() {
                     now == old || now.as_deref() == Some(&b"mine"[..]),
                     "{steps}"
                 );
-                let _ = remove(&files, SRC, LIB);
+                let _ = remove(&files, SRC, LIB, &ok);
             }
             assert_eq!(files.get(LIB), old, "{steps}");
             assert!(files.added().is_empty(), "{steps}");
@@ -435,7 +486,7 @@ fn a_rename_whose_answer_was_lost_counts() {
     add(&files, SRC, LIB, b"mine", true, &ok).unwrap();
     assert_eq!(files.added().len(), 1);
     files.lose_rename_answer.set(true);
-    remove(&files, SRC, LIB).unwrap();
+    remove(&files, SRC, LIB, &ok).unwrap();
     assert_eq!(files.get(LIB).unwrap(), b"old");
 }
 
@@ -450,7 +501,7 @@ fn a_change_nobody_could_confirm_is_not_forgotten() {
         files.lose_hash.set(true);
         assert!(add(&files, SRC, LIB, b"mine", true, &ok).is_err());
         assert_eq!(files.added().len(), 1);
-        remove(&files, SRC, LIB).unwrap();
+        remove(&files, SRC, LIB, &ok).unwrap();
         assert_eq!(files.state(), before);
     }
 }
@@ -466,7 +517,7 @@ fn what_something_else_put_there_since_is_not_touched() {
         .insert(live.clone(), b"a backport's".to_vec());
     assert!(files.added()[0].changed);
     let before = files.state();
-    assert_eq!(reason(remove(&files, SRC, LIB)), "changed");
+    assert_eq!(reason(remove(&files, SRC, LIB, &ok)), "changed");
     assert_eq!(
         reason(add(&files, SRC, LIB, b"again", true, &ok)),
         "changed"
@@ -475,7 +526,7 @@ fn what_something_else_put_there_since_is_not_touched() {
     // Gone altogether: the one from before comes back.
     files.files.borrow_mut().remove(&live);
     assert!(files.added()[0].changed);
-    remove(&files, SRC, LIB).unwrap();
+    remove(&files, SRC, LIB, &ok).unwrap();
     assert_eq!(files.state().1, [(LIB.to_string(), b"old".to_vec())]);
 }
 
@@ -484,12 +535,15 @@ fn a_list_that_cannot_be_read_is_not_written_over() {
     let files = Fake::with(&[(RECORD, b"{half")]);
     let before = files.state();
     assert_eq!(reason(add(&files, SRC, LIB, b"mine", true, &ok)), "console");
-    assert_eq!(reason(remove(&files, SRC, LIB)), "console");
+    assert_eq!(reason(remove(&files, SRC, LIB, &ok)), "console");
     assert_eq!(files.state(), before);
     // A name in it that leads out of the folder is dropped.
     let planted =
         br#"{"made_folder":false,"libraries":[{"name":"../eboot.prx","size":1,"hashes":[]}]}"#;
     let files = Fake::with(&[(RECORD, planted)]);
     assert!(files.added().is_empty());
-    assert_eq!(reason(remove(&files, SRC, "../eboot.prx")), "not_listed");
+    assert_eq!(
+        reason(remove(&files, SRC, "../eboot.prx", &ok)),
+        "not_listed"
+    );
 }

@@ -38,6 +38,18 @@ function artOf(host: string, titleId: string, kind: "cover" | "back"): Art {
   };
 }
 
+/** Longer than this in one go is a game left open in rest mode. */
+const LONGEST_GO_SECS = 16 * 3600;
+
+/** The sessions whose days and hours are known: played from start to end. One that was open far longer
+ *  than it was played (left open overnight, or in rest mode) says how long, not when. Where that
+ *  would be most of them, the starts are not what they seem, and only the length is gone by. */
+export function unbroken(sessions: readonly PlaySession[]): PlaySession[] {
+  const short = sessions.filter((s) => s.secs <= LONGEST_GO_SECS);
+  const known = short.filter((s) => s.start === undefined || s.end - s.start <= s.secs * 1.25 + 1800);
+  return known.length * 2 >= short.length ? known : short;
+}
+
 /** The year as the slides want it. Null when nothing is known of it. `user`: one of the PS5's
  *  users, for that one's share. `names`: of games the PS5 no longer names, by title ID. */
 export function yearFrom(
@@ -55,7 +67,9 @@ export function yearFrom(
   const sessions = (h.by === "sessions" ? (h.sessions ?? []) : []).filter(
     (s) => nameOf.has(s.title_id) && s.secs >= MIN_SESSION_SECS && (user === null || s.users.includes(user)),
   );
-  const start = (s: PlaySession) => (s.end - s.secs) * 1000;
+  // What lies before the year (a session over New Year) is not of it.
+  const start = (s: PlaySession) => Math.max(new Date(year, 0, 1).getTime(), (s.start ?? s.end - s.secs) * 1000);
+  const whole = unbroken(sessions);
   const of = new Map<string, PlaySession[]>();
   for (const s of sessions) of.set(s.title_id, [...(of.get(s.title_id) ?? []), s]);
   const longest = sessions.reduce<PlaySession | null>((a, s) => (a && a.secs >= s.secs ? a : s), null);
@@ -87,7 +101,7 @@ export function yearFrom(
     ...(sessions.length > 0 && {
       patterns: {
         ...patternsOf(
-          sessions.map((s) => ({ start: start(s), end: s.end * 1000 })),
+          whole.map((s) => ({ start: (s.end - s.secs) * 1000, end: s.end * 1000 })),
           year,
         ),
         longest: { at: start(longest!), secs: longest!.secs, game: nameOf.get(longest!.title_id) },
