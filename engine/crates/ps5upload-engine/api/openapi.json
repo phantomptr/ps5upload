@@ -1069,6 +1069,13 @@
         ],
         "type": "object"
       },
+      "ArtKind": {
+        "enum": [
+          "cover",
+          "back"
+        ],
+        "type": "string"
+      },
       "ArtworkCacheCleared": {
         "description": "`DELETE /api/cache/artwork`: what clearing it freed.",
         "properties": {
@@ -41742,7 +41749,7 @@
     },
     "/api/play-history": {
       "get": {
-        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
+        "description": "`GET /api/play-history?addr=&from=&to=` — the play time of every game on that PS5: all of it, and\nwhat was played since `from` as far as it is known. Reads the PS5, and keeps what it says.\n`secs` is what the PS5 says now. `total_secs` is what the app shows: with the hours from before\nthe game was installed again, or as `POST /api/play-history/total` set it (`chosen`). `kept`\nsays those are known, and so can be set, for this PS5.\n\n`since_secs` counts from `since` (unix seconds) and comes from one of two sources, `by` says\nwhich: `sessions`, the PS5's own log of finished sessions (kept by this app after the PS5 drops\nthem), or `days`, the totals this app noted from day to day. The one that knows more of the\ntime asked about is used, never both. `whole`: all of that time is in it. With `sessions`,\n`since` is the moment they begin, `gaps` says that sessions after it may be missing (the PS5's\nlog had dropped some before they were read), and `users` lists the PS5's users the sessions\nname, each with its own seconds per game (`secs`, by title id); a session two played counts\nfor both. A session counts for the time it ended in, between `from_local` and `to_local`.\n`sessions=true` also lists them: `{title_id, end, secs, users}` each, the oldest first, `end` in\nunix seconds and `secs` the time in front.\nNothing is kept of a PS5 that does not say which one it is (Remote Play off): for it a time is\ncounted from the sessions its log has at that moment.",
         "parameters": [
           {
             "in": "query",
@@ -41798,6 +41805,15 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          {
+            "description": "Also list the sessions counted, one by one (`sessions`).",
+            "in": "query",
+            "name": "sessions",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -41865,6 +41881,85 @@
             "required": true
           },
           "response_schema": "literal"
+        }
+      }
+    },
+    "/api/play-history/art": {
+      "get": {
+        "description": "`GET /api/play-history/art?addr=&title_id=&kind=cover|back[&from=]`: a game's picture for the\nplay history, as an image. The one kept on this computer; else the PS5's own, scaled down and\nkept, unless something runs on the PS5; else `from`, kept too. 404 when there is none.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "title_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`cover`, or `back`: the large picture behind a game.",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ArtKind"
+            }
+          },
+          {
+            "description": "Where the game's page on a title site has the picture\n(`https://cdn.prosperopatches.com/titles/<Game ID>_…/pic0.webp`), for a game the PS5 no\nlonger has. Any other address is refused.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success. The handler builds this answer in a way the generator cannot read."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "404": {
+            "$ref": "#/components/responses/Error",
+            "description": "Not found"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "A game's picture for the play history, as an image",
+        "tags": [
+          "play-history"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "none"
         }
       }
     },
@@ -62071,6 +62166,113 @@
             "required": true
           },
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/ps5/trophies/earned": {
+      "get": {
+        "description": "GET /api/ps5/trophies/earned?addr=&from=[&to=][&lang=]\n\nThe trophies every user of the console earned in a time: `{users: [{user, trophies: [{game,\nname, grade, earned_at}]}], whole}`. PS5 games only, a deleted one included while the console\nhas its trophies. Only reads, one such question at a time; 503 while a transfer, an install or\na file operation runs on the console.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "addr",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "x-aliases": [
+              "console",
+              "host"
+            ]
+          },
+          {
+            "description": "The start of the time asked about (Unix seconds).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Its end; left out: until now.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "The app's language (`de`, `pt-BR`); left out, or not in a game: the game's own.",
+            "in": "query",
+            "name": "lang",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "500": {
+            "$ref": "#/components/responses/Error",
+            "description": "Engine error"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error",
+            "description": "The console or remote end failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error",
+            "description": "Unavailable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "tags": [
+          "console-tools"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [
+              "console",
+              "host"
+            ],
+            "in": "query",
+            "name": "addr",
+            "required": true
+          },
+          "response_schema": "json-unknown"
         }
       }
     },
