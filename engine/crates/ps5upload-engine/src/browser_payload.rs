@@ -6,6 +6,9 @@
 //! Two forms. Bytes: `?host&port`, the file as the body, for a browser that has the file and
 //! no socket. JSON: `{host, port?, path | payload_id, release?}`, for a file on the engine's
 //! machine or a payload of the library (its local copy only; nothing is ever downloaded).
+//!
+//! Either form with `wait_for_install` waits for the console's install instead of answering 409
+//! (payload_wait.rs).
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Query},
@@ -23,6 +26,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 
 use crate::helper_send::{GateError, SendOpts};
+use crate::payload_wait;
 use crate::pkg_install::PkgInstallStateHandle;
 
 /// The name a browser upload is sent under (it has no file name here).
@@ -49,6 +53,17 @@ struct Target {
     /// `1`: replace the helper even though friends are playing through Play Together.
     #[serde(default)]
     confirm_friends: Option<String>,
+    /// Wait until no install of this engine runs on the console, then send once. Answers 202 with
+    /// a `job_id` right away (`/api/jobs/{id}`), instead of 409 `pkg_install_busy`. Not for
+    /// PS5Upload's own helper. An engine restart drops what still waits.
+    #[serde(default)]
+    wait_for_install: Option<bool>,
+    /// With `wait_for_install`: give up after this many seconds (default 3600, at most 43200).
+    #[serde(default)]
+    wait_s: Option<u64>,
+    /// With `wait_for_install`: send only when this title (`PPSA01234`) is the running game then.
+    #[serde(default)]
+    only_if_running: Option<String>,
 }
 
 impl Target {
@@ -90,6 +105,13 @@ struct SendRequest {
     /// Replace the helper even though friends are playing through Play Together.
     #[serde(default, deserialize_with = "crate::together_guard::de_confirm")]
     confirm_friends: bool,
+    /// Wait for the console's install, then send once (payload_wait.rs).
+    #[serde(default)]
+    wait_for_install: bool,
+    #[serde(default)]
+    wait_s: Option<u64>,
+    #[serde(default)]
+    only_if_running: Option<String>,
     /// A helper send's options (mode, force, replace, app_version).
     #[serde(flatten)]
     opts: SendOpts,
@@ -216,6 +238,99 @@ fn refusal(installs: &PkgInstallStateHandle, host: &str, helper: bool) -> Option
         return Some("helper_busy");
     }
     None
+}
+
+/// What a send with `wait_for_install` asked for.
+struct Wait {
+    limit: Duration,
+    only_if_running: Option<String>,
+}
+
+/// None: the send goes now or not at all, as ever. Its options without it are refused, not
+/// ignored: a payload meant for one game would go whatever runs.
+fn wait_asked(
+    wait: bool,
+    wait_s: Option<u64>,
+    only_if_running: Option<&str>,
+) -> Result<Option<Wait>, String> {
+    if !wait {
+        return if wait_s.is_some() || only_if_running.is_some() {
+            Err("wait_s and only_if_running go with wait_for_install: true".into())
+        } else {
+            Ok(None)
+        };
+    }
+    let max = payload_wait::MAX_WAIT_S;
+    let wait_s = wait_s.unwrap_or(payload_wait::DEFAULT_WAIT_S);
+    if wait_s == 0 || wait_s > max {
+        return Err(format!("wait_s must be from 1 to {max} seconds"));
+    }
+    let only_if_running = only_if_running.map(|title| title.trim().to_ascii_uppercase());
+    if only_if_running
+        .as_deref()
+        .is_some_and(|title| !crate::looks_like_title_id(title))
+    {
+        return Err("only_if_running must be a title id, like PPSA01234".into());
+    }
+    Ok(Some(Wait {
+        limit: Duration::from_secs(wait_s),
+        only_if_running,
+    }))
+}
+
+/// Starts the job of a send that waits: 202 with its id, or why it is not taken.
+fn send_later(
+    installs: &PkgInstallStateHandle,
+    host: &str,
+    port: u16,
+    label: &str,
+    source: payload_wait::Source,
+    wait: Wait,
+) -> Response {
+    if let payload_wait::Source::Image(image) = &source {
+        if is_ps5upload_payload(label, image) {
+            return helper_never_waits();
+        }
+        if port == PS5_LOADER_PORT && !image.starts_with(b"\x7fELF") {
+            return bad_request("That file is not an ELF payload.");
+        }
+    }
+    let order = payload_wait::Order {
+        host: host.to_string(),
+        port,
+        to_loader: port == PS5_LOADER_PORT,
+        label: label.to_string(),
+        source,
+        wait: wait.limit,
+        only_if_running: wait.only_if_running,
+        checks: Default::default(),
+    };
+    let Some((id, job)) = payload_wait::start(installs, order) else {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "too_many_waiting",
+                "message": "Too many payloads wait already. Cancel one first.",
+            })),
+        )
+            .into_response();
+    };
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "job_id": id.to_string(), "sent": false, "job": job })),
+    )
+        .into_response()
+}
+
+fn helper_never_waits() -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "helper_never_waits",
+            "message": payload_wait::HELPER_NEVER_WAITS,
+        })),
+    )
+        .into_response()
 }
 
 /// Waits until nobody in this engine is using the console's loader; false when it stayed in use.
@@ -441,12 +556,24 @@ async fn send(
     if is_json {
         return send_json(installs, &bytes, confirmed).await;
     }
+    let wait = match wait_asked(
+        target.wait_for_install.unwrap_or(false),
+        target.wait_s,
+        target.only_if_running.as_deref(),
+    ) {
+        Ok(wait) => wait,
+        Err(why) => return bad_request(&why),
+    };
     let opts = target.opts();
     let asked = opts.may_use_payload_manager();
     let host = target.host.unwrap_or_default().trim().to_string();
     let port = target.port.unwrap_or(PS5_LOADER_PORT);
     if host.is_empty() || port == 0 || !bytes.starts_with(b"\x7fELF") {
         return bad_request("Choose an ELF payload and a valid loader address and port.");
+    }
+    if let Some(wait) = wait {
+        let source = payload_wait::Source::Image(bytes.to_vec());
+        return send_later(&installs, &host, port, UPLOAD_LABEL, source, wait);
     }
     // Exactly as the send below decides it (it then stops the running helper), so the refusal
     // that keeps a running transfer from being cut sees the same answer. Not the AVA1 trust slot
@@ -490,6 +617,17 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
     if host.is_empty() || port == 0 {
         return bad_request("host and a valid port are required");
     }
+    let wait = match wait_asked(
+        req.wait_for_install,
+        req.wait_s,
+        req.only_if_running.as_deref(),
+    ) {
+        Ok(wait) => wait,
+        Err(why) => return bad_request(&why),
+    };
+    if req.bundled && wait.is_some() {
+        return helper_never_waits();
+    }
     let opts = req.opts.clone();
     let asked = opts.may_use_payload_manager();
     // This engine's own helper: alone, or in place of a copy that cannot be read.
@@ -511,6 +649,13 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
     if let Some(on_console) = req.console_path.as_deref().map(str::trim) {
         if req.path.is_some() || req.payload_id.is_some() {
             return bad_request("give one of path, payload_id or console_path");
+        }
+        if let Some(wait) = wait {
+            if !is_console_payload(on_console) {
+                return bad_request(NOT_A_CONSOLE_PAYLOAD);
+            }
+            let source = payload_wait::Source::OnConsole(on_console.to_string());
+            return send_later(&installs, &host, port, on_console, source, wait);
         }
         return send_console_file(installs, host, port, on_console.to_string(), asked).await;
     }
@@ -544,6 +689,18 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
         }
         _ => return bad_request("give either path or payload_id"),
     };
+    if let Some(wait) = wait {
+        // Read now: what goes out later is the file the person chose.
+        let read = path.clone();
+        return match tokio::task::spawn_blocking(move || read_payload_file(&read)).await {
+            Ok(Ok(image)) => {
+                let source = payload_wait::Source::Image(image);
+                send_later(&installs, &host, port, &path, source, wait)
+            }
+            Ok(Err(e)) => sent_response(Ok(Err(e))),
+            Err(e) => sent_response(Err(e.to_string())),
+        };
+    }
     // The whole file, as the send reads it: the helper's version marker sits megabytes in. A
     // file that cannot be read says so when the send opens it.
     let read = path.clone();
@@ -577,7 +734,7 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
 }
 
 /// Why a payload read from the console cannot be sent, in words for the person who chose it.
-fn console_file_problem(path: &str, code: &str) -> String {
+pub(crate) fn console_file_problem(path: &str, code: &str) -> String {
     match code {
         "payload_not_elf" => format!("{path} on the PS5 is not an ELF payload."),
         "payload_is_helper" => format!(
@@ -591,6 +748,12 @@ fn console_file_problem(path: &str, code: &str) -> String {
     }
 }
 
+const NOT_A_CONSOLE_PAYLOAD: &str = "console_path must be a .elf or .bin file on the PS5";
+
+fn is_console_payload(path: &str) -> bool {
+    path.starts_with('/') && crate::console_payload::is_payload_name(path)
+}
+
 /// The JSON form's `console_path`: a payload on the console, read back through the helper and sent
 /// like a file on this machine, under the same refusals, loader lock and ELF check.
 async fn send_console_file(
@@ -600,8 +763,8 @@ async fn send_console_file(
     path: String,
     asked: bool,
 ) -> Response {
-    if !path.starts_with('/') || !crate::console_payload::is_payload_name(&path) {
-        return bad_request("console_path must be a .elf or .bin file on the PS5");
+    if !is_console_payload(&path) {
+        return bad_request(NOT_A_CONSOLE_PAYLOAD);
     }
     if let Some(refused) = send_refused(&installs, &host, port, false) {
         return refused;
@@ -672,6 +835,9 @@ mod tests {
             replace: None,
             app_version: None,
             confirm_friends: None,
+            wait_for_install: None,
+            wait_s: None,
+            only_if_running: None,
         })
     }
 

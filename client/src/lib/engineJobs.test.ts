@@ -24,6 +24,15 @@ describe("engine jobs", () => {
     expect(jobs.map((j) => j.jobId)).toEqual(["a"]);
   });
 
+  it("names a payload that waits for an install", () => {
+    const jobs = parseRunningJobs([
+      { job_id: "p", kind: "payload", status: "running", job: { state: "waiting", payload: "menu.elf" } },
+      { job_id: "q", kind: "payload", status: "failed", job: { state: "expired", payload: "menu.elf" } },
+      { job_id: "a", kind: "transfer", status: "running", job: {} },
+    ]);
+    expect(jobs.map((j) => [j.jobId, j.payload])).toEqual([["p", "menu.elf"], ["a", undefined]]);
+  });
+
   it("is empty for anything that is not a list", () => {
     expect(parseRunningJobs({})).toEqual([]);
     expect(parseRunningJobs(undefined)).toEqual([]);

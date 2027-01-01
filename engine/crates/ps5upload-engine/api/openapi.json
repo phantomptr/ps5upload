@@ -32743,7 +32743,7 @@
     },
     "/api/jobs": {
       "get": {
-        "description": "GET /api/jobs?since_seq=&limit= — transfers (`kind: \"transfer\"`) and installs (`kind: \"install\"`,\nwhose `job` is the status `/api/pkg/install/status` gives), newest first; with `since_seq`, oldest\nchange first so a poller's cursor never skips a job. `GET /api/jobs/{id}` and its `cancel` take\neither id. The job map keeps the last 256 finished jobs.",
+        "description": "GET /api/jobs?since_seq=&limit= — transfers (`kind: \"transfer\"`), installs (`kind: \"install\"`,\nwhose `job` is the status `/api/pkg/install/status` gives) and payloads that wait for an install\n(`kind: \"payload\"`), newest first; with `since_seq`, oldest\nchange first so a poller's cursor never skips a job. `GET /api/jobs/{id}` and its `cancel` take\neither id. The job map keeps the last 256 finished jobs.",
         "parameters": [
           {
             "description": "Only jobs that changed after this event number: a row's `seq`, the\n`x-ps5upload-last-seq` header of an earlier answer, or an `id:` from `/api/events`.",
@@ -32858,7 +32858,7 @@
     },
     "/api/jobs/{id}": {
       "get": {
-        "description": "GET /api/jobs/{id}: a transfer job, or an install by its own id (`<epoch>-<seq>`, the same\nstatus as `/api/pkg/install/status`).",
+        "description": "GET /api/jobs/{id}: a transfer job, an install by its own id (`<epoch>-<seq>`, the same\nstatus as `/api/pkg/install/status`), or a payload that waits for an install.",
         "parameters": [
           {
             "in": "path",
@@ -32895,7 +32895,7 @@
             "description": "Any other failure, in the same shape."
           }
         },
-        "summary": "A transfer job, or an install by its own id (`<epoch>-<seq>`, the same status as `/api/pkg/install/status`)",
+        "summary": "A transfer job, an install by its own id (`<epoch>-<seq>`, the same status as `/api/pkg/install/status`), or a payload that waits for an install",
         "tags": [
           "jobs"
         ],
@@ -32907,7 +32907,7 @@
     },
     "/api/jobs/{id}/cancel": {
       "post": {
-        "description": "POST /api/jobs/{id}/cancel — truly stop a running transfer. Flips the job's\nregistered cancel flag; the core aborts at its next shard boundary with\n`transfer_cancelled` and the partial tx is left interrupted/resumable (same\nas a dropped connection). Idempotent — cancelling an unknown/finished job is\na no-op 200 (`cancelled:false`); the client may race the job ending. An install's id stops\nthat install, as `/api/pkg/install/stop` does.",
+        "description": "POST /api/jobs/{id}/cancel — truly stop a running transfer. Flips the job's\nregistered cancel flag; the core aborts at its next shard boundary with\n`transfer_cancelled` and the partial tx is left interrupted/resumable (same\nas a dropped connection). Idempotent — cancelling an unknown/finished job is\na no-op 200 (`cancelled:false`); the client may race the job ending. An install's id stops\nthat install, as `/api/pkg/install/stop` does. A payload that waits for an install is not sent\nany more; once its send began, `cancelled` is false.",
         "parameters": [
           {
             "in": "path",
@@ -38945,6 +38945,43 @@
             }
           },
           {
+            "description": "Wait until no install of this engine runs on the console, then send once. Answers 202 with\na `job_id` right away (`/api/jobs/{id}`), instead of 409 `pkg_install_busy`. Not for\nPS5Upload's own helper. An engine restart drops what still waits.",
+            "in": "query",
+            "name": "wait_for_install",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "With `wait_for_install`: give up after this many seconds (default 3600, at most 43200).",
+            "in": "query",
+            "name": "wait_s",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "description": "With `wait_for_install`: send only when this title (`PPSA01234`) is the running game then.",
+            "in": "query",
+            "name": "only_if_running",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "description": "`1`: go ahead even though friends are playing through Play Together. Without it (or `confirm_friends`), the route answers 409 `friends_playing` while anyone is in.",
             "in": "header",
             "name": "X-Confirm-Friends",
@@ -38978,6 +39015,25 @@
                     },
                     "status": {},
                     "via_payload_manager": {}
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job": {},
+                    "job_id": {
+                      "type": "string"
+                    },
+                    "sent": {
+                      "type": "boolean"
+                    }
                   },
                   "type": "object"
                 }
@@ -39021,6 +39077,26 @@
                     },
                     {
                       "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "type": "string"
+                        },
+                        "message": {}
+                      },
+                      "type": "object"
                     }
                   ]
                 }
@@ -39129,6 +39205,11 @@
             "required": false
           },
           "friends_guard": true,
+          "long_running": {
+            "cancel": "/api/jobs/{id}/cancel",
+            "id_field": "job_id",
+            "status": "/api/jobs/{id}"
+          },
           "response_schema": "literal"
         }
       }

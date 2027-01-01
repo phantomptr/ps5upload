@@ -6165,6 +6165,7 @@ cheats_toast_applied: "{name} প্রয়োগ করা হয়েছে
 cheats_toast_loaded: "{name}-এর জন্য চিট লোড হয়েছে",
 engine_job_files_done: "{total}টির মধ্যে {done}টি ফাইল",
 engine_job_running_title: "ইঞ্জিনে একটি ট্রান্সফার এখনও চলছে",
+engine_job_payload_title: "{name} PS5-এ পাঠানোর অপেক্ষায় আছে",
 err_launch_homebrew_refused: "PS5 এই টাইটেলটি চালু করতে অস্বীকার করেছে (0x80940033)। কনসোল এখন homebrew বা নকল-প্যাকেজ গেম চালু করছে না: kstuff লোড করুন (অথবা রিবুট করে আবার জেলব্রেক চালান), তারপর আবার চেষ্টা করুন।",
 first_run_helper_only: "শুধু ps5upload পাঠান",
 first_run_helper_only_hint: "আপনি কি আগে থেকেই নিজে kstuff লোড করেন (একটি autoloader, etaHEN, elf-arsenal)? শুধু ps5upload পাঠান। kstuff দ্বিতীয়বার লোড করলে আরেকটি কপি জমা হয়। এই সংস্করণের বা নতুন হেল্পার চলতে থাকে। kstuff ও ShadowMount+ তখনই বাদ যায় যখন হেল্পার আগে থেকে চলছে, কারণ কী চলছে তা দেখতে অ্যাপের এটি দরকার।",

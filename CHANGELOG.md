@@ -14,6 +14,10 @@ What's new in ps5upload, written for humans.
 
 - **The line under a game's name writes the version in full too:** "Installed on PS5 (01.002.001)".
 
+### For scripts and AI agents
+
+- **A payload can wait for an install to finish (#1464).** With `wait_for_install`, the API and the `payloads_send` tool return a job that sends the payload once when the install on that PS5 is over. You can cancel it, limit the wait, and tie it to the running game. Without the option nothing changes. Not tried on a real PS5.
+
 ## 14.0.25
 
 ### Play
