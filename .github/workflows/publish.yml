@@ -1107,6 +1107,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # A trial build has no key (release-trial) and is never published, so a throwaway one will do.
+          ANDROID_ALLOW_THROWAWAY_KEY: ${{ inputs.trial && '1' || '' }}
         run: bash scripts/release/android-sign.sh
 
       - name: Check the APKs
