@@ -1,7 +1,7 @@
 // The page's part in e2e/remote-play-android-video.spec.ts.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AndroidVideoDecoder, androidDecodesAvc, deviceChunk, pictureIn, toBase64, type AndroidVideoBridge } from "./androidVideo";
+import { AndroidVideoDecoder, androidDecodesAvc, deviceChunk, deviceVideoForGuests, pictureIn, toBase64, type AndroidVideoBridge } from "./androidVideo";
 
 function fakeBridge(answers: string[] = []) {
   const calls: string[] = [];
@@ -78,6 +78,19 @@ describe("the Android device's decoder", () => {
     expect(calls[calls.length - 1]).toBe("close");
     vi.advanceTimersByTime(500);
     expect(errors).toHaveLength(1);
+  });
+
+  it("draws a friend's game without picture tools, whatever was set before", () => {
+    const { b, calls } = fakeBridge();
+    b.tools = (plan) => void calls.push(`tools "${plan}"`);
+    vi.stubGlobal("window", { PS5UploadVideo: b, addEventListener() {}, removeEventListener() {} });
+    const d = deviceVideoForGuests()!;
+    const canvas = { isConnected: false } as unknown as HTMLCanvasElement;
+    const v = d.open(canvas, { output: () => {}, error: () => {} }, { w: 1280, h: 720 } as never);
+    v.configure({ codec: "avc1.640028" });
+    expect(calls.filter((c) => /tools|open/.test(c))).toEqual(['tools ""', "open 1280x720@60"]);
+    v.close();
+    d.stop();
   });
 
   it("hands bytes over unchanged", () => {

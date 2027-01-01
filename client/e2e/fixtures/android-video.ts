@@ -38,6 +38,7 @@ export async function videoBridge(page: Page, tools = false): Promise<void> {
     const seen: Seen = { opened: [], closed: 0, black: false, fed: [], plans: [], shots: 0 };
     w.__seen = seen;
     const times: number[] = [];
+    let pieces: string[] = [];
     const answer = () => JSON.stringify({ s: "ok", q: 0, w: 1280, h: 720, t: times.splice(0) });
     const surface = () => {
       let e = document.getElementById("__surface");
@@ -67,8 +68,11 @@ export async function videoBridge(page: Page, tools = false): Promise<void> {
       close: () => void seen.closed++,
       ...(tools && {
         tools: (plan: string) => void seen.plans.push(plan),
-        shoot: () => void seen.shots++,
-        shotTaken: () => btoa("a picture"),
+        shoot: () => {
+          seen.shots++;
+          pieces = ["", btoa("a pic"), btoa("ture"), "."];
+        },
+        shotTaken: () => pieces.shift() ?? "-",
       }),
     };
   }, tools);

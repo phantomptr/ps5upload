@@ -143,6 +143,8 @@ function PictureToolsSetting({ running }: { running: boolean }) {
   const compare = useRemotePlayStore((s) => s.compare);
   const setCompare = useRemotePlayStore((s) => s.setCompare);
   const set = (p: Partial<PictureTools>) => setPrefs({ picture: { ...pic, ...p } });
+  // What is drawn: a picture the Android device draws itself is never enlarged.
+  const enhance = useRemotePlayStore((s) => (s.stream?.byDevice ? deviceEnhance(pic) : pic.enhance));
   const slider = (key: "sharpen" | "brightness" | "contrast" | "saturation", label: string, min: number) => (
     <label className="flex items-center gap-3 text-sm">
       <span className="w-28 shrink-0">{label}</span>
@@ -167,7 +169,7 @@ function PictureToolsSetting({ running }: { running: boolean }) {
         <summary className="cursor-pointer text-sm">{tr("rp_picture_more", undefined, "Set it up yourself")}</summary>
         <div className="mt-2 space-y-2">
           <EnhanceSetting />
-          {pic.enhance !== "off" && slider("sharpen", tr("rp_picture_sharpen", undefined, "Sharpen"), 0)}
+          {enhance !== "off" && slider("sharpen", tr("rp_picture_sharpen", undefined, "Sharpen"), 0)}
           {slider("brightness", tr("rp_picture_brightness", undefined, "Brightness"), -50)}
           {slider("contrast", tr("rp_picture_contrast", undefined, "Contrast"), -50)}
           {slider("saturation", tr("rp_picture_saturation", undefined, "Colour"), -50)}
