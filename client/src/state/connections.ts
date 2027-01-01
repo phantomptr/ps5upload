@@ -72,6 +72,8 @@ export const useConnectionsStore = create<ConnectionsState>((set, get) => ({
       result = statusOf(e instanceof Error ? e.message : String(e), e instanceof RemoteApiError ? e.code : undefined);
     }
     set((st) => ({ status: { ...st.status, [id]: result } }));
+    // A cloud drive's sign-in ended: the engine's list says so, and the row then offers Sign in.
+    if (result === "signed-out") await get().load().catch(() => {});
     return result;
   },
 

@@ -752,13 +752,14 @@ impl Account {
                 // On disk before it is used.
                 let kept = self
                     .store
-                    .set_tokens(&self.id, Some(&old.refresh), Some(new), false)
-                    .map_err(|e| {
-                        // Why is in the engine's own words for the file: not here.
-                        let f = diag::Failed::new("renew", "not_saved");
-                        self.failed(true, "renewing the sign-in failed", &f, "", true);
-                        RemoteError::Unsupported(e.to_string())
-                    })?;
+                    .set_tokens(&self.id, Some(&old.refresh), Some(new), false);
+                let Ok(kept) = kept else {
+                    // A full disk, say: the store has it in memory and writes it with the next
+                    // change. Why is in the engine's own words for the file: not here.
+                    let f = diag::Failed::new("renew", "not_saved");
+                    self.failed(true, "saving the renewed sign-in failed", &f, "", true);
+                    return Ok(access);
+                };
                 if kept {
                     // Counted when it comes again at once: with a clock that is wrong every token
                     // looks old, and every request renews it.

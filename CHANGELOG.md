@@ -10,6 +10,13 @@ What's new in ps5upload, written for humans.
 
 - **A running dump stays in view after your phone or laptop slept.** After more than 10 minutes of sleep, one failed request on waking was enough to show the dump as failed, although it went on.
 
+### Cloud drives
+
+- **A cloud drive stays signed in even when the disk is full at the wrong moment.** Baidu renews its sign-in with a key that works once. If the new one couldn't be saved, you had to sign in again.
+- **Closing the page while a pasted code is checked no longer blocks the sign-in.** It used to wait up to 15 minutes with a code that was already used.
+- **Google Drive folders with many shortcuts open faster** and no longer run into a time-out.
+- **When a sign-in turns out to have ended, the row offers Sign in right away** instead of Browse.
+
 ### Connection
 
 - **No more "Unhandled rejection" every few seconds in the log (#1460).** In some browsers with an add-on that reads along, the app's regular check of its own engine showed up as an error, although nothing was wrong.
