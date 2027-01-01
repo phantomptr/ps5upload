@@ -52,6 +52,21 @@ test("signs what the app's own test expects", () => {
   assert.ok(rust.includes(sig.trim()), sig);
 });
 
+test("a key with // in it is read whole, and a comment is no key", () => {
+  // About one key in 80 has it; cut off there, the app seemed to have no key at all.
+  let keys;
+  let key;
+  do {
+    keys = generateKeyPairSync("ed25519");
+    key = keys.publicKey.export({ type: "spki", format: "der" }).subarray(12).toString("base64");
+  } while (!key.includes("//"));
+  const env = { UPDATE_SIGNING_KEY: keys.privateKey.export({ type: "pkcs8", format: "pem" }), REQUIRE_KEY: "1" };
+  const { said } = run([SIGN, VERIFY], env, [key]);
+  assert.doesNotMatch(said[0].out, /warning/);
+  assert.equal(said[1].code, 0, said[1].out);
+  assert.match(said[1].out, /signature good/);
+});
+
 test("a signature counts for its own manifest and a key in the app only", () => {
   const env = { UPDATE_SIGNING_KEY: pem };
   assert.equal(run([SIGN, VERIFY], env, ["CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=", publicKey]).said[1].code, 0);
