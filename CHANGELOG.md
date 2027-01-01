@@ -14,6 +14,11 @@ What's new in ps5upload, written for humans.
 
 - **A file server that goes silent is named in the details.** When the source of an upload stopped sending, the technical line said that the PS5 refused the transfer. Now it says that the source sent no data.
 
+### Look
+
+- **Thanks & Support has a red heart**, in the sidebar, in More and in Minion.
+- **Thanks & Support is in More on a phone too.** It was missing there; only the button on Home led to it.
+
 ## 14.0.24
 
 ### Activity & Logs
