@@ -44,6 +44,7 @@ pub mod keys;
 pub mod kraken;
 pub mod kraken_image;
 pub mod languages;
+pub mod library_names;
 pub mod license;
 pub mod lih;
 pub mod module_case;

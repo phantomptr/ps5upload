@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Eye,
   EyeOff,
+  FilePlus2,
   Gamepad2,
   HardDriveDownload,
   Layers,
@@ -31,7 +32,7 @@ import { Button, Card, ErrorCard } from "../../components";
 // Direct import to avoid the barrel's circular-dep warning at build.
 import { useConfirm } from "../../components/ConfirmDialog";
 import { mgmtAddr, transferAddr } from "../../lib/addr";
-import { isBackportEligible } from "../../lib/backport";
+import { isBackportEligible, overlayBlocksTitle } from "../../lib/backport";
 import { krakenGameFor, krakenTitleIds } from "../../lib/mounter";
 import { isSmpMountSource } from "../../lib/mountPaths";
 import { gamesWithCopy } from "../../lib/spacePlan";
@@ -57,6 +58,7 @@ import { useCollectionItems, useCollectionLoaded } from "./collectionLink";
 import { GameLocations, useConsoleInstall } from "./GameLocations";
 import { InstalledKindBadge, installedKindOf } from "./installedKind";
 import { readRunningApps } from "./runningAppsRead";
+import { OwnLibrariesPanel } from "./OwnLibraries";
 import { SmpNeededWarning, useSmpState } from "./SmpNeeded";
 import { asksAboutSource, uninstallChoices } from "./uninstallChoice";
 import { gameLocations } from "./whereStored";
@@ -147,6 +149,7 @@ export function OnThisPs5Card({
   const [backportOpen, setBackportOpen] = useState(false);
   const [corpus, setCorpus] = useState<FakelibCorpus>(EMPTY_CORPUS);
   const [dumpOpen, setDumpOpen] = useState(false);
+  const [ownLibsOpen, setOwnLibsOpen] = useState(false);
   const dumpable = isDumpable(title);
   // One dump of a game at a time: while one is queued or running, its row says so.
   const dumping = useTitleDumpJobs(host, title.titleId).some(
@@ -194,6 +197,15 @@ export function OnThisPs5Card({
     [sdk, title.titleId],
   );
   const backportEligible = isBackportEligible(title, sdkRow, ps5Kernel);
+  // A system library of the person's own, for a PS5 game.
+  const ownLibs = !title.system && title.titleId.toUpperCase().startsWith("PPSA");
+  // Why one would not be used now: libraries are off for this game, or the helper can't place them.
+  const ownLibsNote =
+    libs?.choice === "off"
+      ? gameLibsLabel("off", tr)
+      : sdk.overlay?.state === "error" && overlayBlocksTitle(sdk.overlay, title.titleId)
+        ? tr("backport_overlay_unavailable", undefined, "Library overlay is not available")
+        : undefined;
 
   // Handed over for backporting: open the panel once.
   const handed = useRef(false);
@@ -776,6 +788,18 @@ export function OnThisPs5Card({
             {gameLibsLabel(libs.choice, tr)}
           </Button>
         )}
+        {ownLibs && (
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={<FilePlus2 size={13} />}
+            aria-expanded={ownLibsOpen}
+            onClick={() => setOwnLibsOpen((o) => !o)}
+            data-testid="own-libraries-open"
+          >
+            {tr("own_libs_add", undefined, "Add a system library…")}
+          </Button>
+        )}
         {title.source && (
           <Button
             size="sm"
@@ -813,6 +837,19 @@ export function OnThisPs5Card({
           busy={busy === "libs"}
           disabled={busy !== null}
           onTurnOff={() => void setLibsChoice("off")}
+        />
+      )}
+      {/* What was added is listed without a press; only a game with libraries can have any. */}
+      {ownLibs && (ownLibsOpen || (libs !== undefined && !!title.source)) && (
+        <OwnLibrariesPanel
+          key={`${host}|${title.titleId}`}
+          host={host}
+          titleId={title.titleId}
+          name={title.titleName}
+          open={ownLibsOpen}
+          running={running}
+          note={ownLibsNote}
+          onAdded={() => setLibs((now) => now ?? { choice: "default", crashed: false })}
         />
       )}
       {sdk.truncated && !sdkRow && title.source && (

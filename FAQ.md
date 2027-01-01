@@ -5688,6 +5688,15 @@ Related halves of a workflow, not one magic button:
 We help prepare and ship files; we do **not** guarantee every high-FW
 title will boot on an older console.
 
+**Q: Can I give one game a system library that my firmware doesn't have?**
+Yes, if the game plays from a folder on a drive and you have the file yourself; PS5Upload includes
+none and can't tell you where to get one. Close the game, open its page, press **Add a system
+library…** and choose the .prx or .sprx. The app says whether the game asks for it. The file goes
+in that game's `fakelib` folder and is used from its next start; no other game sees it. If the game
+doesn't start, press **Remove**: whatever was there before comes back. Games installed from a
+package or played from a disk image can't be changed on the PS5. This has not been tried with a
+real game yet, and the picture may or may not change.
+
 ---
 
 ## Several devices and Mesh Drive

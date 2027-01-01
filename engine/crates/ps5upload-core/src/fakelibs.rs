@@ -113,8 +113,8 @@ fn declared_end(head: &[u8]) -> Option<u64> {
     Some(end)
 }
 
-/// Why these bytes cannot go in the corpus as a library, if they cannot.
-fn library_problem(name: &str, data: &[u8]) -> Option<String> {
+/// Why these bytes are not a whole library, if they are not.
+pub fn library_problem(name: &str, data: &[u8]) -> Option<String> {
     match declared_end(data) {
         None => Some(format!("{name} is not a library file")),
         Some(end) if end > data.len() as u64 => Some(format!(

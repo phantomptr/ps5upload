@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 ### Games
 
+- **Add a system library to one game.** Some games ask for a system library that an older firmware doesn't have, such as the one for a newer upscaler. On the page of a PS5 game that plays from a folder, **Add a system library…** takes your own .prx or .sprx file, says whether the game asks for it, and gives it to that game only. **Remove** puts back exactly what was there. PS5Upload includes no such files. Not tried on a real PS5.
 - **A running dump stays in view after your phone or laptop slept.** After more than 10 minutes of sleep, one failed request on waking was enough to show the dump as failed, although it went on.
 
 ### Cloud drives
