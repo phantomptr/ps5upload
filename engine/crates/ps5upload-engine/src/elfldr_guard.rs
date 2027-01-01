@@ -475,6 +475,15 @@ fn elfldr_pids(mgmt: &str) -> Result<(Vec<i32>, Option<String>), String> {
     Ok((pids, game_running(&list.processes)))
 }
 
+/// Whether a loader that answered no check ([`Health::Stuck`]) hangs. Yes: the console runs
+/// elfldr, which answers every check unless it is stuck. No: another program listens there, and one
+/// that reads until the sender closes says nothing to a check but takes a payload. None: the
+/// console's helper did not say what runs.
+pub(crate) fn stuck_loader_hangs(host: &str) -> Option<bool> {
+    let (elfldr, _) = elfldr_pids(&crate::console_addr(host)).ok()?;
+    Some(!elfldr.is_empty())
+}
+
 /// The title id of a game that is running, if any. A swap injects into a system process and
 /// writes kernel flags; a forum report (FW 13.40) saw the PS5 power off when the helper came up
 /// after a game had been opened, never the other way round. Not proven to be the swap, so it

@@ -53,7 +53,7 @@ struct Target {
     /// `1`: replace the helper even though friends are playing through Play Together.
     #[serde(default)]
     confirm_friends: Option<String>,
-    /// Wait until no install of this engine runs on the console, then send once. Answers 202 with
+    /// Wait until no install of this engine runs or is queued on the console, then send once. Answers 202 with
     /// a `job_id` right away (`/api/jobs/{id}`), instead of 409 `pkg_install_busy`. Not for
     /// PS5Upload's own helper. An engine restart drops what still waits.
     #[serde(default)]
@@ -107,7 +107,7 @@ struct SendRequest {
     confirm_friends: bool,
     /// Wait for the console's install, then send once (payload_wait.rs).
     #[serde(default)]
-    wait_for_install: bool,
+    wait_for_install: Option<bool>,
     #[serde(default)]
     wait_s: Option<u64>,
     #[serde(default)]
@@ -246,6 +246,21 @@ struct Wait {
     only_if_running: Option<String>,
 }
 
+/// An option given in the query, in the JSON body or in both, which must then agree: a request
+/// meant to wait must not go at once because of where it says so.
+fn one_of<T: PartialEq>(
+    name: &str,
+    query: Option<T>,
+    body: Option<T>,
+) -> Result<Option<T>, String> {
+    match (query, body) {
+        (Some(a), Some(b)) if a != b => {
+            Err(format!("{name} differs between the query and the body"))
+        }
+        (a, b) => Ok(b.or(a)),
+    }
+}
+
 /// None: the send goes now or not at all, as ever. Its options without it are refused, not
 /// ignored: a payload meant for one game would go whatever runs.
 fn wait_asked(
@@ -310,7 +325,7 @@ fn send_later(
             StatusCode::CONFLICT,
             Json(json!({
                 "error": "too_many_waiting",
-                "message": "Too many payloads wait already. Cancel one first.",
+                "message": "Too many payloads, or too large ones, wait already. Cancel one first.",
             })),
         )
             .into_response();
@@ -554,7 +569,7 @@ async fn send(
             .as_deref()
             .is_some_and(crate::together_guard::says_yes);
     if is_json {
-        return send_json(installs, &bytes, confirmed).await;
+        return send_json(installs, target, &bytes, confirmed).await;
     }
     let wait = match wait_asked(
         target.wait_for_install.unwrap_or(false),
@@ -606,7 +621,12 @@ async fn send(
     sent_response(result)
 }
 
-async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool) -> Response {
+async fn send_json(
+    installs: PkgInstallStateHandle,
+    query: Target,
+    body: &[u8],
+    confirmed: bool,
+) -> Response {
     let req: SendRequest = match serde_json::from_slice(body) {
         Ok(r) => r,
         Err(e) => return bad_request(&format!("bad request: {e}")),
@@ -617,11 +637,22 @@ async fn send_json(installs: PkgInstallStateHandle, body: &[u8], confirmed: bool
     if host.is_empty() || port == 0 {
         return bad_request("host and a valid port are required");
     }
-    let wait = match wait_asked(
-        req.wait_for_install,
-        req.wait_s,
-        req.only_if_running.as_deref(),
-    ) {
+    let title = |t: String| t.trim().to_ascii_uppercase();
+    let asked_wait = || {
+        let wait = one_of(
+            "wait_for_install",
+            query.wait_for_install,
+            req.wait_for_install,
+        )?;
+        let wait_s = one_of("wait_s", query.wait_s, req.wait_s)?;
+        let only_if_running = one_of(
+            "only_if_running",
+            query.only_if_running.clone().map(title),
+            req.only_if_running.clone().map(title),
+        )?;
+        wait_asked(wait.unwrap_or(false), wait_s, only_if_running.as_deref())
+    };
+    let wait = match asked_wait() {
         Ok(wait) => wait,
         Err(why) => return bad_request(&why),
     };

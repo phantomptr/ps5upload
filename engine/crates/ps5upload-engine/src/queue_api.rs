@@ -727,6 +727,15 @@ struct Inner {
 #[derive(Clone)]
 pub struct QueueState(Arc<Inner>);
 
+/// The queue, for what the queue itself keeps alive.
+pub(crate) struct WeakQueue(std::sync::Weak<Inner>);
+
+impl WeakQueue {
+    pub(crate) fn upgrade(&self) -> Option<QueueState> {
+        self.0.upgrade().map(QueueState)
+    }
+}
+
 fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
@@ -932,6 +941,26 @@ impl QueueState {
             .unwrap_or(false)
     }
 
+    /// The consoles an install of this queue runs on or is going to: one that runs, or that waits
+    /// for its turn in a line someone works on. Not a paused, failed or stopped one.
+    pub(crate) fn installs_ahead(&self) -> Vec<String> {
+        let book = self.book();
+        let ahead = |item: &&Item| {
+            item.kind.installs()
+                && match item.status {
+                    Status::Running => true,
+                    Status::Queued => book.drivers.contains(&item.console),
+                    _ => false,
+                }
+        };
+        let items = book.items.iter().filter(ahead);
+        items.map(|item| item.console.clone()).collect()
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakQueue {
+        WeakQueue(Arc::downgrade(&self.0))
+    }
+
     /// Whether anything on the queue waits, runs or is paused, for any console.
     fn unfinished(&self) -> bool {
         self.0.links.get().is_some_and(|links| links.active())
@@ -1037,6 +1066,7 @@ impl QueueState {
     /// Gives the queue the engine's API and starts what was waiting.
     pub(crate) fn attach(&self, api: Router, installs: PkgInstallStateHandle) {
         let _ = self.0.api.set(api);
+        installs.payload_waits.follow_queue(self.clone());
         let _ = self.0.installs.set(installs);
         if tokio::runtime::Handle::try_current().is_ok() {
             let consoles: HashSet<String> = self
@@ -2304,16 +2334,23 @@ async fn release_handler(
 
 /// GET /api/at-work → `{busy, why}`: whether this engine is doing anything someone waits for, whoever
 /// started it: `work` (a transfer, conversion or install), `queue` (items that wait, run or are
-/// paused), `backup` (saves being backed up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the
-/// computer down (#1368).
+/// paused), `payload` (one that waits for an install, or is being sent), `backup` (saves being backed
+/// up), `stream` (Remote Play, Go live) or `room`. The desktop app asks before it shuts the computer
+/// down (#1368).
 async fn at_work(State(queue): State<QueueState>) -> Json<serde_json::Value> {
     // Off the async workers: the record's lock is held while a pass writes its file.
     let backup = tokio::task::spawn_blocking(crate::save_backup_run::any_running)
         .await
         .unwrap_or(true);
+    let payload = queue
+        .0
+        .installs
+        .get()
+        .is_some_and(|installs| !installs.payload_waits.activity().is_empty());
     let why: Vec<&str> = [
         ("work", crate::helper_mirror::engine_busy()),
         ("queue", queue.unfinished()),
+        ("payload", payload),
         ("backup", backup),
         ("stream", crate::rp_stream_api::live_host().is_some()),
         ("room", crate::join::together_open()),

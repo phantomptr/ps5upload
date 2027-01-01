@@ -2,7 +2,8 @@
 //! `wait_for_install`. It answers with a job at once; the job sends the payload one time when no
 //! install of this engine runs on that console any more, or ends without sending it.
 //!
-//! - It watches the engine's own install slots and asks the PS5 nothing while it waits.
+//! - It watches the engine's own record of installs ([`installing`]) and asks the PS5 nothing while
+//!   it waits, except once whether an install at another address is on the same PS5.
 //! - Every check is made again right before the send, under the console's loader lock.
 //! - One waiting payload per console goes at a time.
 //! - Cancel and the expiry hold until the send begins. A send whose end is not known is never made
@@ -12,9 +13,10 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
+use futures_util::future::BoxFuture;
 use ps5upload_core::payload_lifecycle::{self as pl, SendFailure};
 use serde_json::{json, Value};
 use tokio::time::Instant;
@@ -22,11 +24,21 @@ use uuid::Uuid;
 
 use crate::elfldr_guard::{Health, HealthAnswer};
 use crate::pkg_install::PkgInstallStateHandle;
+use crate::queue_api::{QueueState, WeakQueue};
 
 pub(crate) const DEFAULT_WAIT_S: u64 = 60 * 60;
 pub(crate) const MAX_WAIT_S: u64 = 12 * 60 * 60;
-/// Payloads waiting at once, over all consoles: each keeps its file in memory.
+/// Payloads waiting at once, over all consoles.
 const MAX_WAITING: usize = 8;
+/// What they may keep in memory together. One file is 128 MiB at most.
+const MAX_KEPT: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    128 * 1024 * 1024
+} else {
+    256 * 1024 * 1024
+};
+/// How often a waiting job looks at the engine's own record and at the clock. The clock has to be
+/// looked at: timers stand still while the computer sleeps.
+const LOOK: Duration = Duration::from_secs(1);
 /// Ended jobs kept for `/api/jobs`.
 const KEEP_ENDED: usize = 64;
 /// How soon a loader that was in use is looked at again (this engine's own record of it).
@@ -50,7 +62,11 @@ pub(crate) struct Checks {
     resting: fn(&str) -> bool,
     away: fn(&str) -> Option<String>,
     loader: fn(&str, u16) -> HealthAnswer,
+    /// What a loader that answered no check is (`elfldr_guard::stuck_loader_hangs`).
+    hangs: fn(&str) -> Option<bool>,
     running: fn(&str) -> Result<BTreeSet<String>, String>,
+    /// Whether two addresses are one PS5.
+    same: fn(String, String) -> BoxFuture<'static, bool>,
 }
 
 impl Default for Checks {
@@ -59,6 +75,8 @@ impl Default for Checks {
             resting: crate::falls_asleep::resting,
             away: crate::browser_payload::away_refusal,
             loader: crate::elfldr_guard::health_answer,
+            hangs: crate::elfldr_guard::stuck_loader_hangs,
+            same: |a, b| Box::pin(async move { crate::install::same_ps5(&a, &b).await }),
             running: |host| {
                 crate::save_backup_server::running_titles(&crate::pkg_install::normalize_mgmt_addr(
                     host,
@@ -149,6 +167,8 @@ struct Job {
     started_at_ms: u64,
     expires_at_ms: u64,
     deadline: Instant,
+    /// The bytes of its file in memory.
+    kept: u64,
     ended_at_ms: Option<u64>,
     bytes_sent: u64,
     reason: Option<&'static str>,
@@ -156,6 +176,26 @@ struct Job {
 }
 
 impl Job {
+    /// By the timer or by the clock, whichever comes first.
+    fn time_is_up(&self) -> bool {
+        Instant::now() >= self.deadline || crate::now_ms() >= self.expires_at_ms
+    }
+
+    /// Tells everyone who follows jobs that this one is over.
+    fn end_published(&self, id: Uuid) {
+        publish(id, self);
+        crate::activity::share_ended(
+            &id.to_string(),
+            "payload",
+            &self.payload,
+            self.state == State::Sent,
+            self.state == State::Cancelled,
+            self.error.clone(),
+            self.bytes_sent,
+            crate::now_ms().saturating_sub(self.started_at_ms),
+        );
+    }
+
     /// The job as `/api/jobs` and its event show it.
     fn view(&self) -> Value {
         let mut v = json!({
@@ -188,15 +228,17 @@ impl Job {
 
 /// How a try to send ended.
 enum Try {
-    /// Not yet: what it waits for.
-    Again(&'static str),
+    /// Not yet: the loader is in use.
+    Later,
+    /// Another install began: see which.
+    Look,
     Over,
 }
 
 /// Why a payload is not sent now.
 enum Held {
-    /// What to wait for.
-    For(&'static str),
+    /// To be asked again in a moment.
+    ByLoader,
     Ends(Ending),
 }
 
@@ -213,6 +255,7 @@ pub struct PayloadWaits {
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Wakes the tasks of jobs that ended while they waited.
     ended: tokio::sync::Notify,
+    queue: OnceLock<WeakQueue>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -227,7 +270,100 @@ fn publish(id: Uuid, job: &Job) {
     bus.note_job(&id, seq);
 }
 
+/// One spelling per address: the ways to write this computer and an IPv6 address are many.
+fn plain(console: &str) -> String {
+    let console = crate::install::console_id(console).to_ascii_lowercase();
+    let ip = match console.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.to_canonical(),
+        Err(_) if console == "localhost" => std::net::Ipv4Addr::LOCALHOST.into(),
+        Err(_) => return console,
+    };
+    if ip == std::net::Ipv6Addr::LOCALHOST {
+        return std::net::Ipv4Addr::LOCALHOST.to_string();
+    }
+    ip.to_string()
+}
+
+/// The consoles that are not free, by this engine's own record: an install runs there, a stopped or
+/// given up one left Sony's call running, or one of the queue runs or is going to.
+fn installing(installs: &PkgInstallStateHandle) -> BTreeSet<String> {
+    let waits = &installs.payload_waits;
+    let queue = waits.queue.get().and_then(WeakQueue::upgrade);
+    let mut all = installs.jobs.consoles();
+    all.extend(installs.abandoned.consoles());
+    all.extend(queue.map(|q| q.installs_ahead()).unwrap_or_default());
+    all.iter().map(|console| plain(console)).collect()
+}
+
+/// Whether one of those is the console of a job. An address it can't tell is asked about once.
+struct Addresses {
+    console: String,
+    same: Mutex<HashMap<String, bool>>,
+}
+
+enum Free {
+    Yes,
+    No,
+    /// These may be the same PS5 at another address.
+    Ask(Vec<String>),
+}
+
+impl Addresses {
+    fn of(console: &str) -> Self {
+        let console = plain(console);
+        Self {
+            same: Mutex::new(HashMap::from([(console.clone(), true)])),
+            console,
+        }
+    }
+
+    fn free(&self, installs: &PkgInstallStateHandle) -> Free {
+        let same = lock(&self.same);
+        let mut ask = Vec::new();
+        for console in installing(installs) {
+            match same.get(&console) {
+                Some(true) => return Free::No,
+                Some(false) => {}
+                None => ask.push(console),
+            }
+        }
+        if ask.is_empty() {
+            Free::Yes
+        } else {
+            Free::Ask(ask)
+        }
+    }
+
+    async fn learn(&self, checks: &Checks, others: Vec<String>) {
+        for other in others {
+            let is = (checks.same)(other.clone(), self.console.clone()).await;
+            lock(&self.same).insert(other, is);
+        }
+    }
+}
+
 impl PayloadWaits {
+    /// The queue whose installs are waited for too.
+    pub(crate) fn follow_queue(&self, queue: QueueState) {
+        let _ = self.queue.set(queue.downgrade());
+    }
+
+    /// What waits or is being sent, for `/api/activity`.
+    pub(crate) fn activity(&self) -> Vec<crate::activity::Active> {
+        let jobs = lock(&self.jobs);
+        let going = jobs.iter().filter(|(_, job)| !job.state.over());
+        going
+            .map(|(id, job)| crate::activity::Active {
+                id: id.to_string(),
+                kind: "payload".into(),
+                label: job.payload.clone(),
+                bytes_done: 0,
+                bytes_total: 0,
+                started_at_ms: job.started_at_ms,
+            })
+            .collect()
+    }
+
     /// One job's state now.
     pub(crate) fn get(&self, id: Uuid) -> Option<Value> {
         lock(&self.jobs).get(&id).map(Job::view)
@@ -299,7 +435,7 @@ impl PayloadWaits {
         job.ended_at_ms = Some(crate::now_ms());
         job.reason = Some(ending.reason);
         job.error = Some(ending.error);
-        publish(id, job);
+        job.end_published(id);
         drop(jobs);
         self.ended.notify_waiters();
         true
@@ -312,7 +448,7 @@ impl PayloadWaits {
             job.state = State::Sent;
             job.bytes_sent = bytes;
             job.ended_at_ms = Some(crate::now_ms());
-            publish(id, job);
+            job.end_published(id);
         }
     }
 
@@ -332,7 +468,7 @@ impl PayloadWaits {
         let Some(job) = jobs.get_mut(&id) else {
             return false;
         };
-        if job.state != State::Waiting || Instant::now() >= job.deadline {
+        if job.state != State::Waiting || job.time_is_up() {
             return false;
         }
         job.state = State::Sending;
@@ -354,18 +490,29 @@ impl PayloadWaits {
         }
     }
 
+    /// Resolves once a job's time is up.
+    async fn time_is_up(&self, id: Uuid) {
+        loop {
+            let left = match lock(&self.jobs).get(&id) {
+                Some(job) if !job.time_is_up() => job.deadline - Instant::now(),
+                _ => return,
+            };
+            tokio::time::sleep(left.min(LOOK)).await;
+        }
+    }
+
     fn turn(&self, console: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut turns = lock(&self.turns);
         turns.retain(|_, turn| Arc::strong_count(turn) > 1);
-        turns
-            .entry(console.to_ascii_lowercase())
-            .or_default()
-            .clone()
+        turns.entry(plain(console)).or_default().clone()
     }
 
     fn add(&self, id: Uuid, job: Job) -> bool {
         let mut jobs = lock(&self.jobs);
-        if jobs.values().filter(|j| j.state == State::Waiting).count() >= MAX_WAITING {
+        let waiting = jobs.values().filter(|j| j.state == State::Waiting).count();
+        let going = jobs.values().filter(|j| !j.state.over());
+        let kept: u64 = going.map(|j| j.kept).sum();
+        if waiting >= MAX_WAITING || kept + job.kept > MAX_KEPT {
             return false;
         }
         let mut ended: Vec<(u64, Uuid)> = jobs
@@ -391,9 +538,10 @@ pub(crate) fn start(installs: &PkgInstallStateHandle, order: Order) -> Option<(U
     let deadline = Instant::now() + order.wait;
     let waits = &installs.payload_waits;
     let turn = waits.turn(&console);
+    let addresses = Arc::new(Addresses::of(&console));
     let job = Job {
         state: State::Waiting,
-        waiting_for: installs.jobs.active_for(&console).then_some(INSTALL),
+        waiting_for: matches!(addresses.free(installs), Free::No).then_some(INSTALL),
         console: console.clone(),
         port: order.port,
         payload: file_name(&order.label).to_string(),
@@ -401,6 +549,10 @@ pub(crate) fn start(installs: &PkgInstallStateHandle, order: Order) -> Option<(U
         started_at_ms,
         expires_at_ms: started_at_ms + order.wait.as_millis() as u64,
         deadline,
+        kept: match &order.source {
+            Source::Image(image) => image.len() as u64,
+            Source::OnConsole(_) => 0,
+        },
         ended_at_ms: None,
         bytes_sent: 0,
         reason: None,
@@ -415,8 +567,8 @@ pub(crate) fn start(installs: &PkgInstallStateHandle, order: Order) -> Option<(U
         id,
         Arc::new(order),
         console,
+        addresses,
         turn,
-        deadline,
     ));
     Some((id, view))
 }
@@ -457,8 +609,8 @@ async fn run(
     id: Uuid,
     order: Arc<Order>,
     console: String,
+    addresses: Arc<Addresses>,
     turn: Arc<tokio::sync::Mutex<()>>,
-    deadline: Instant,
 ) {
     let _end = EndOnDrop(installs.clone(), id);
     let waits = &installs.payload_waits;
@@ -466,24 +618,33 @@ async fn run(
         let _turn = match turn.try_lock() {
             Ok(turn) => turn,
             Err(_) => {
-                if !installs.jobs.active_for(&console) {
+                if !matches!(addresses.free(&installs), Free::No) {
                     waits.waits_for(id, ANOTHER_SEND);
                 }
                 turn.lock().await
             }
         };
         loop {
-            if installs.jobs.active_for(&console) {
-                waits.waits_for(id, INSTALL);
-                installs.jobs.free(&console).await;
+            match addresses.free(&installs) {
+                Free::Yes => {}
+                Free::No => {
+                    waits.waits_for(id, INSTALL);
+                    tokio::time::sleep(LOOK).await;
+                    continue;
+                }
+                Free::Ask(others) => {
+                    addresses.learn(&order.checks, others).await;
+                    continue;
+                }
             }
-            let (state, order, host) = (installs.clone(), order.clone(), console.clone());
-            match tokio::task::spawn_blocking(move || try_send(&state, id, &order, &host)).await {
-                Ok(Try::Again(what)) => {
-                    waits.waits_for(id, what);
-                    if what == LOADER {
-                        tokio::time::sleep(LOADER_AGAIN).await;
-                    }
+            let (state, order) = (installs.clone(), order.clone());
+            let (host, addresses) = (console.clone(), addresses.clone());
+            let sending = move || try_send(&state, id, &order, &host, &addresses);
+            match tokio::task::spawn_blocking(sending).await {
+                Ok(Try::Look) => {}
+                Ok(Try::Later) => {
+                    waits.waits_for(id, LOADER);
+                    tokio::time::sleep(LOADER_AGAIN).await;
                 }
                 Ok(Try::Over) | Err(_) => return,
             }
@@ -494,7 +655,7 @@ async fn run(
         biased;
         _ = &mut work => {}
         _ = waits.ended(id) => {}
-        _ = tokio::time::sleep_until(deadline) => {
+        _ = waits.time_is_up(id) => {
             if !expire(waits, id) {
                 // It is being sent: the turn is held until that is over.
                 work.await;
@@ -515,26 +676,32 @@ fn expire(waits: &PayloadWaits, id: Uuid) -> bool {
 }
 
 /// One try: every check, then the send. Blocking; the loader's lock is held throughout.
-fn try_send(installs: &PkgInstallStateHandle, id: Uuid, order: &Order, console: &str) -> Try {
+fn try_send(
+    installs: &PkgInstallStateHandle,
+    id: Uuid,
+    order: &Order,
+    console: &str,
+    addresses: &Addresses,
+) -> Try {
     let waits = &installs.payload_waits;
     let lock = crate::elfldr_guard::loader_lock(console);
     let _loader = match order.to_loader.then(|| lock.try_lock()) {
         None => None,
         Some(Ok(held)) => Some(held),
         Some(Err(std::sync::TryLockError::Poisoned(p))) => Some(p.into_inner()),
-        Some(Err(std::sync::TryLockError::WouldBlock)) => return Try::Again(LOADER),
+        Some(Err(std::sync::TryLockError::WouldBlock)) => return Try::Later,
     };
     let image = match ready(order, console) {
         Ok(image) => image,
-        Err(Held::For(what)) => return Try::Again(what),
+        Err(Held::ByLoader) => return Try::Later,
         Err(Held::Ends(ending)) => {
             waits.end_waiting(id, ending);
             return Try::Over;
         }
     };
     // Last: the checks took a moment, and an install may have begun in it.
-    if installs.jobs.active_for(console) {
-        return Try::Again(INSTALL);
+    if !matches!(addresses.free(installs), Free::Yes) {
+        return Try::Look;
     }
     if !waits.claim(id) {
         expire(waits, id);
@@ -577,7 +744,7 @@ fn ready<'a>(order: &'a Order, console: &str) -> Result<Cow<'a, [u8]>, Held> {
     let checks = &order.checks;
     let quiet = || order.to_loader && ps5upload_core::loader_gate::quiet(console).is_some();
     if quiet() {
-        return Err(Held::For(LOADER));
+        return Err(Held::ByLoader);
     }
     if (checks.resting)(console) {
         return Err(Ending::failed(
@@ -625,10 +792,11 @@ fn ready<'a>(order: &'a Order, console: &str) -> Result<Cow<'a, [u8]>, Held> {
         let health = (checks.loader)(console, order.port);
         // A loader that was away and is back is starting: the console may load its own payloads.
         if !health.probed || quiet() {
-            return Err(Held::For(LOADER));
+            return Err(Held::ByLoader);
         }
-        // An absent one is tried for a few seconds by the send itself.
-        if health.health == Health::Stuck {
+        // An absent one is tried for a few seconds by the send itself. One that answers no check is
+        // sent to only when it is known not to hang: a payload would vanish in a hung one.
+        if health.health == Health::Stuck && (checks.hangs)(console) != Some(false) {
             return Err(Ending::failed(
                 "loader_stuck",
                 "The PS5's payload loader takes connections but does not answer, so nothing was \

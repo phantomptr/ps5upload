@@ -1713,9 +1713,9 @@ function ArtworkCachePanel() {
     <div className="space-y-3">
       <p className="text-sm text-[var(--color-muted)]">
         {tr(
-          "settings_artwork_cache_explain_v2",
+          "settings_artwork_cache_explain_v3",
           undefined,
-          "Game covers are kept where the engine runs (this computer, or the server for the web version) so they load instantly instead of being read from your PS5 every time. They are refreshed automatically, and removed for a console when you install or uninstall a game there.",
+          "Game covers and the small previews of screenshots and clips are kept where the engine runs (this computer, or the server for the web version) so they load instantly instead of being read from your PS5 every time. Covers are refreshed automatically, and removed for a console when you install or uninstall a game there.",
         )}
       </p>
       <div className="flex flex-wrap items-center gap-3">

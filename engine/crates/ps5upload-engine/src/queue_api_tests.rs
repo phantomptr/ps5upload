@@ -1516,3 +1516,108 @@ async fn items_behind_one_that_must_not_fail_are_held_when_they_follow() {
     );
     assert_eq!(next["console"], to);
 }
+
+/// A payload that waits for the console (#1464): a listener on `console` counts what it gets.
+struct Waiting {
+    job: String,
+    got: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+async fn payload_waits(engine: &Engine, console: &str) -> Option<Waiting> {
+    // macOS has only 127.0.0.1 on the loopback.
+    let l = std::net::TcpListener::bind((console, 0)).ok()?;
+    let port = l.local_addr().unwrap().port();
+    let got = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = got.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let _ = std::io::copy(&mut c.unwrap(), &mut std::io::sink());
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let file = scratch("payload").with_file_name("menu.elf");
+    std::fs::write(&file, b"\x7fELF menu").unwrap();
+    let body = json!({"host": console, "port": port, "path": file, "wait_for_install": true});
+    let (status, answer) = engine.post("/api/payload/send", body).await;
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    Some(Waiting {
+        job: answer["job_id"].as_str().unwrap().to_string(),
+        got,
+    })
+}
+
+impl Waiting {
+    async fn state(&self, engine: &Engine) -> String {
+        let path = format!("/api/jobs/{}", self.job);
+        let (_, job) = engine.send(Method::GET, &path, None).await;
+        job["state"].as_str().unwrap().to_string()
+    }
+
+    async fn sent(&self, engine: &Engine) {
+        for _ in 0..1000 {
+            if self.state(engine).await == "sent" && self.got.load(Ordering::SeqCst) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("never sent: {}", self.state(engine).await);
+    }
+}
+
+async fn add_install(engine: &Engine, console: &str, name: &str) -> String {
+    let source = json!({"console_path": format!("/data/{name}")});
+    let body = json!({"console": console, "kind": "install", "request": {"source": source}});
+    let (status, item) = engine.post("/api/queue", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    item["id"].as_str().unwrap().to_string()
+}
+
+/// Between two queued installs the console's slot is free for a moment: the payload goes after
+/// the last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_payload_goes_after_the_last_queued_install() {
+    let fake = Fake::default();
+    let engine = engine_on(None, Some(&fake));
+    let console = "127.0.14.30";
+    let first = add_install(&engine, console, "one.pkg").await;
+    let second = add_install(&engine, console, "two.pkg").await;
+    wait_started(&fake, 1).await;
+    let Some(payload) = payload_waits(&engine, console).await else {
+        return;
+    };
+    let installed = json!({"status": "done", "phase": "done", "verdict": "installed"});
+    fake.end("job-0", installed.clone());
+    engine.wait_status(&first, "done").await;
+    wait_started(&fake, 2).await;
+    // Longer than the payload's own look at the queue.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(payload.state(&engine).await, "waiting");
+    assert_eq!(payload.got.load(Ordering::SeqCst), 0);
+    fake.end("job-1", installed);
+    engine.wait_status(&second, "done").await;
+    payload.sent(&engine).await;
+}
+
+/// An install nobody is going to run holds no payload up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_or_failed_install_holds_no_payload_up() {
+    let fake = Fake::default();
+    let engine = engine_on(None, Some(&fake));
+    let console = "127.0.14.31";
+    let first = add_install(&engine, console, "one.pkg").await;
+    wait_started(&fake, 1).await;
+    let second = add_install(&engine, console, "two.pkg").await;
+    let (status, _) = engine
+        .post(&format!("/api/queue/{second}/pause"), json!({}))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let Some(payload) = payload_waits(&engine, console).await else {
+        return;
+    };
+    assert_eq!(payload.state(&engine).await, "waiting");
+    fake.end("job-0", json!({"status": "failed", "phase": "failed"}));
+    engine.wait_status(&first, "failed").await;
+    payload.sent(&engine).await;
+    assert_eq!(engine.item(&second).await["status"], "paused");
+}

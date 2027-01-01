@@ -194,7 +194,7 @@ pub(crate) fn install_ended(st: &crate::install::status::InstallStatus) {
 }
 
 /// A Share transfer ended (share/mod.rs): sending to a friend (`kind` "share") or receiving
-/// (`receive`).
+/// (`receive`). So does a payload that waited for an install (payload_wait.rs, `payload`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn share_ended(
     id: &str,

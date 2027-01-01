@@ -762,7 +762,95 @@
    "summary": "Cancel an operation, job or install, where the route can"
   },
   "POST /api/payload/send": {
-   "summary": "Send payload bytes (the request body) to a console"
+   "requestBody": {
+    "content": {
+     "application/json": {
+      "schema": {
+       "properties": {
+        "app_version": {
+         "description": "Helper sends only: the caller's app version.",
+         "type": "string"
+        },
+        "bundled": {
+         "description": "Send the helper this engine carries.",
+         "type": "boolean"
+        },
+        "confirm_friends": {
+         "description": "Replace the helper even though friends are playing through Play Together.",
+         "type": "boolean"
+        },
+        "console_path": {
+         "description": "A .elf or .bin file on the PS5.",
+         "type": "string"
+        },
+        "force": {
+         "description": "Helper sends only: go ahead where a person may say so.",
+         "type": "boolean"
+        },
+        "host": {
+         "description": "The console's address.",
+         "type": "string",
+         "x-aliases": [
+          "console",
+          "addr"
+         ]
+        },
+        "mode": {
+         "description": "`auto` for a send nobody pressed a button for.",
+         "enum": [
+          "auto",
+          "explicit"
+         ],
+         "type": "string"
+        },
+        "only_if_running": {
+         "description": "With `wait_for_install`: send only when this title (`PPSA01234`) is the running game then.",
+         "type": "string"
+        },
+        "path": {
+         "description": "A file on the engine's computer.",
+         "type": "string"
+        },
+        "payload_id": {
+         "description": "A payload of the library, by its local copy.",
+         "type": "string"
+        },
+        "port": {
+         "default": 9021,
+         "maximum": 65535,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "release": {
+         "description": "With `payload_id`: only this version of the local copy.",
+         "type": "string"
+        },
+        "replace": {
+         "description": "Helper sends only: with `mode` `auto`, replace a helper that answers.",
+         "type": "boolean"
+        },
+        "wait_for_install": {
+         "description": "Wait until no install of this engine runs on the console, then send once: 202 with a `job_id`. May stand in the query instead, as `wait_s` and `only_if_running` may; 400 when the two differ.",
+         "type": "boolean"
+        },
+        "wait_s": {
+         "default": 3600,
+         "description": "With `wait_for_install`: give up after this many seconds.",
+         "maximum": 43200,
+         "minimum": 1,
+         "type": "integer"
+        }
+       },
+       "required": [
+        "host"
+       ],
+       "type": "object"
+      }
+     }
+    },
+    "description": "The payload's bytes, with `host` in the query, or JSON that names one of `path`, `payload_id`, `console_path` or `bundled`."
+   },
+   "summary": "Send a payload to a console"
   },
   "POST /api/payload/send-check": {
    "summary": "Check that a console can take a payload before sending it"

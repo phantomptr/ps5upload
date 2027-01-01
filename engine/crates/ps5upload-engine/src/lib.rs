@@ -14259,6 +14259,7 @@ async fn activity_handler(
             .collect()
     };
     active.extend(installs.jobs.running().iter().map(activity::install_active));
+    active.extend(installs.payload_waits.activity());
     active.extend(share::activity());
     active.extend(join::self_play::activity());
     // Off the async workers: the record's lock is held while a pass writes its file.
