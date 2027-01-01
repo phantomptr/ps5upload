@@ -57,20 +57,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** How often the engine is asked how a dump ended that this page has no open request for. */
 const END_LOOK_MS = 3_000;
-/** An engine that doesn't answer for this long is given up on. */
-const ENGINE_GONE_MS = 10 * 60_000;
+/** An engine that doesn't answer this often in a row is given up on: 10 minutes. Counted in tries,
+ *  not by the clock, which runs on while a phone or laptop sleeps (#1456). */
+const ENGINE_GONE_TRIES = (10 * 60_000) / END_LOOK_MS;
 
 /** Waits until the engine says how dump `id` ended (#1456). `lost`: why this page's own request
  *  for it got no answer. */
 async function endOf(id: number, lost?: Error): Promise<AppDumpResult> {
-  let heard = Date.now();
+  let silent = 0;
   for (;;) {
     let runs: DumpRun[] | null | undefined;
     try {
       runs = await dumpRuns();
-      heard = Date.now();
+      silent = 0;
     } catch (e) {
-      if (Date.now() - heard > ENGINE_GONE_MS) throw lost ?? e;
+      if (++silent >= ENGINE_GONE_TRIES) throw lost ?? e;
     }
     if (runs !== undefined) {
       const run = runs?.find((r) => r.opId === id);

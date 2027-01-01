@@ -64,6 +64,33 @@ describe("a dump whose page was closed (#1456)", () => {
     expect(jobs()[0]).toMatchObject({ state: "done", result: { files: 3 } });
   });
 
+  it("outlives a long sleep with no network right after it", async () => {
+    dumps = [run()];
+    await lookAtDumps();
+    await vi.advanceTimersByTimeAsync(4000); // followed by now: the engine has answered
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.setSystemTime(Date.now() + 3_600_000);
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(6500);
+    vi.mocked(fetch).mockImplementation(answers);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(jobs()).toMatchObject([{ id: 7, state: "running" }]);
+
+    dumps = [run({ state: "done", result: RESULT })];
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(jobs()[0]).toMatchObject({ state: "done" });
+  });
+
+  it("gives up on an engine that stays away for 10 minutes", async () => {
+    dumps = [run()];
+    await lookAtDumps();
+    vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    expect(jobs()[0]).toMatchObject({ state: "running" });
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    expect(jobs()[0]).toMatchObject({ state: "failed" });
+  });
+
   it("shows in a browser that never saw it, with the time it has run", async () => {
     dumps = [run()];
     await lookAtDumps();

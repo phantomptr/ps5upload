@@ -6,6 +6,10 @@ What's new in ps5upload, written for humans.
 
 ## Unreleased
 
+### Games
+
+- **A running dump stays in view after your phone or laptop slept.** After more than 10 minutes of sleep, one failed request on waking was enough to show the dump as failed, although it went on.
+
 ### Connection
 
 - **No more "Unhandled rejection" every few seconds in the log (#1460).** In some browsers with an add-on that reads along, the app's regular check of its own engine showed up as an error, although nothing was wrong.
