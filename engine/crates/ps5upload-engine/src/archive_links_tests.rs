@@ -425,6 +425,32 @@ async fn a_list_is_downloaded_unpacked_and_installed_with_nobody_watching() {
     assert_eq!(e.world.lock().unwrap().deleted, [dest]);
 }
 
+/// What waits for a console's installs must not slip in between two packages of one list (#1464).
+#[tokio::test]
+async fn the_console_is_taken_from_the_unpack_to_the_last_install_and_not_before() {
+    let e = engine(&scratch("taken"), &Default::default(), true);
+    e.add(&PARTS, true).await;
+    let (mut free, mut taken) = (0, 0);
+    loop {
+        let before = e.log();
+        let on = e.links.installing_on();
+        let list = e.list().await;
+        if list["state"] == "done" {
+            break;
+        }
+        if before.iter().any(|l| l.starts_with("unpack")) {
+            assert_eq!(on.len(), 1, "{before:?}");
+            taken += 1;
+        } else if e.log().len() < 2 {
+            assert!(on.is_empty(), "{before:?}");
+            free += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(free > 0 && taken > 0, "{free} {taken}");
+    assert!(e.links.installing_on().is_empty());
+}
+
 #[tokio::test]
 async fn it_waits_while_the_ps5_is_off_and_goes_on_by_itself() {
     let e = engine(&scratch("off"), &Default::default(), false);

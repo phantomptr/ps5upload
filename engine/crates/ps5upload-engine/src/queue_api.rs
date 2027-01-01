@@ -942,8 +942,10 @@ impl QueueState {
     }
 
     /// The consoles an install of this queue runs on or is going to: one that runs, or that waits
-    /// for its turn in a line someone works on. Not a paused, failed or stopped one.
+    /// for its turn in a line someone works on. Not a paused, failed or stopped one. A list of
+    /// download links puts its packages on the queue one by one, so it counts as a whole.
     pub(crate) fn installs_ahead(&self) -> Vec<String> {
+        let links = self.0.links.get().map(|links| links.installing_on());
         let book = self.book();
         let ahead = |item: &&Item| {
             item.kind.installs()
@@ -954,7 +956,8 @@ impl QueueState {
                 }
         };
         let items = book.items.iter().filter(ahead);
-        items.map(|item| item.console.clone()).collect()
+        let queued = items.map(|item| item.console.clone());
+        queued.chain(links.into_iter().flatten()).collect()
     }
 
     pub(crate) fn downgrade(&self) -> WeakQueue {
