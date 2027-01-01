@@ -2887,6 +2887,14 @@ button {
     padding: 0.8rem;
   }
 }
+/* A narrow phone (360 px): nine names in the bottom bar, whole. */
+@media (max-width: 24rem) {
+  .cw-rail-item {
+    padding-inline: 0;
+    font-size: 0.54rem;
+  }
+}
+
 
 /* ---- clean up ---- */
 .cw-cleanup-card {

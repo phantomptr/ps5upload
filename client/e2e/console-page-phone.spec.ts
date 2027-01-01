@@ -73,6 +73,8 @@ test("a running task's long name does not push the page past a phone's edge; the
     return b.slice(1).map((r, i) => r.left - b[i].right);
   });
   expect(Math.min(...gaps)).toBeGreaterThanOrEqual(3);
+  const cut = await page.locator(".cw-rail-item span").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  expect(cut).toEqual([]);
   const chip = page.locator(".cw-chip");
   expect(await chip.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
   expect(await chip.innerText()).toBe("13.60 · 54°C");
