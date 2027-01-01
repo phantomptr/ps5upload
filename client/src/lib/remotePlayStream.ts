@@ -3470,7 +3470,7 @@ export class RemotePlayStream {
             code: "console_ended",
             detail: why,
             ...(guestPicked ? { guestPicked } : {}),
-            ...(sameUser && !guestPicked ? { sameUser, frontFromStart: this.sameUserInFront } : {}),
+            ...(sameUser && !guestPicked ? { sameUser, ...(this.sameUserInFront ? { frontFromStart: true } : {}) } : {}),
           });
         }
         break;

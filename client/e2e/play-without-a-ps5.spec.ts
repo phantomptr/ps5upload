@@ -41,7 +41,8 @@ async function fakeEngineAndHub(page: Page, opts: { consoleDown?: boolean } = {}
       const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
       if (path.startsWith("/api/join/rooms")) return json(LIST);
       if (path.startsWith("/api/ps5/")) {
-        consoleCalls.push(path);
+        // The engine's own list of dumps: it asks no PS5 for it.
+        if (path !== "/api/ps5/dumps") consoleCalls.push(path);
         if (opts.consoleDown) return json({ error: "the PS5 did not answer", reason: "ps5_unreachable", power: "unreachable" }, 502);
       }
       return json({});
