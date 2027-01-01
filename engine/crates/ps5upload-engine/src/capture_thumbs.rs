@@ -26,9 +26,9 @@ use crate::console_file_get::{bad_path, capture_type};
 use crate::{console_addr_or_default, json_err, AppState};
 
 /// What is kept at most, for all consoles together.
-const MAX_KEPT: u64 = 64 * 1024 * 1024;
-/// The largest file taken for a preview picture.
-const MAX_THUMB: usize = 1024 * 1024;
+const MAX_KEPT: u64 = 128 * 1024 * 1024;
+/// The largest file taken for a preview picture. Real ones had about 0.5 MiB (SDR, FW 13.60).
+const MAX_THUMB: usize = 4 * 1024 * 1024;
 /// How long the console may take for one.
 const READ_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long a console that did not answer is not asked again.
@@ -65,6 +65,8 @@ fn thumb_path(path: &str) -> Option<String> {
         return (!video).then(|| path.to_string());
     }
     let ext = match (rest.split_once('/')?.0, video) {
+        // An SDR clip (.mp4) has a JPEG, an HDR one (.webm) a JPEG XR.
+        ("video", true) if path.to_ascii_lowercase().ends_with(".mp4") => "jpeg",
         ("video", true) => "jxr",
         ("photo", false) if path.to_ascii_lowercase().ends_with(".jxr") => "jxr",
         ("photo", false) => "jpeg",
@@ -479,6 +481,7 @@ mod tests {
             ("photo/A/b/x.jxr", "photo/A/b/x.jxr.jxr"),
             ("photo/A/b/x.jpg", "photo/A/b/x.jpg.jpeg"),
             ("video/A/b/x.webm", "video/A/b/x.webm.jxr"),
+            ("video/A/b/x.mp4", "video/A/b/x.mp4.jpeg"),
             ("thumbnails/photo/A/x.jxr.jxr", "photo/A/x.jxr.jxr"),
         ] {
             let got = thumb_path(&format!("/user/av_contents/{rest}"));

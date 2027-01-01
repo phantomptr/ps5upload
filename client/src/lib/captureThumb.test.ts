@@ -11,6 +11,7 @@ describe("capture thumbnails (measured on 13.60)", () => {
     expect(captureThumbPath(`${P}.jxr`)).toBe(`${T}/photo/NPXS40087/PPSA22453/0ff/20261028_005931_00526534.jxr.jxr`);
     expect(captureThumbPath(`${P}.jpg`)).toBe(`${T}/photo/NPXS40087/PPSA22453/0ff/20261028_005931_00526534.jpg.jpeg`);
     expect(captureThumbPath(`${V}.webm`)).toBe(`${T}/video/NPXS40087/PPSA22453/149/20261028_010131_00960323.webm.jxr`);
+    expect(captureThumbPath(`${V}.mp4`)).toBe(`${T}/video/NPXS40087/PPSA22453/149/20261028_010131_00960323.mp4.jpeg`);
     expect(captureThumbPath("/data/x.jpg")).toBeNull();
   });
 

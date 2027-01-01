@@ -23,6 +23,8 @@ What's new in ps5upload, written for humans.
 ### Screenshots & clips
 
 - **Small preview pictures in the lists on phones and in the browser.** Until now only the computer app had them. They load for the rows you look at, stay on your phone (or on the computer running PS5Upload) so they come up at once the next time, and wait while an upload, an install or Remote Play runs on that PS5. Not tried on a real PS5 or a real phone.
+- **Clips recorded as MP4 show their preview picture,** in the computer app as well. The app looked for it under the wrong name.
+- **Deleting a clip or a JPEG screenshot also deletes its small preview on the PS5.** It stayed behind.
 
 ### Payloads
 

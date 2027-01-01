@@ -10,12 +10,21 @@ describe("captureDeletePaths", () => {
     ]);
   });
 
-  it("leaves thumbnails, jpegs and video clips alone", () => {
-    for (const p of [
-      "/user/av_contents/thumbnails/photo/1/1/b/shot.jxr.jxr",
-      "/user/av_contents/photo/1/1/b/shot.jpg",
-      "/user/av_contents/video/1/1/b/clip.webm",
+  it("adds the preview of a JPEG and of a clip", () => {
+    for (const [p, thumb] of [
+      ["photo/1/1/b/shot.jpg", "photo/1/1/b/shot.jpg.jpeg"],
+      ["video/1/1/b/clip.webm", "video/1/1/b/clip.webm.jxr"],
+      ["video/1/1/b/clip.mp4", "video/1/1/b/clip.mp4.jpeg"],
     ]) {
+      expect(captureDeletePaths(`/user/av_contents/${p}`)).toEqual([
+        `/user/av_contents/${p}`,
+        `/user/av_contents/thumbnails/${thumb}`,
+      ]);
+    }
+  });
+
+  it("adds nothing to a preview listed by itself, or to a file elsewhere", () => {
+    for (const p of ["/user/av_contents/thumbnails/photo/1/1/b/shot.jxr.jxr", "/mnt/usb0/av_contents/photo/x.jpg"]) {
       expect(captureDeletePaths(p)).toEqual([p]);
     }
   });
@@ -32,6 +41,7 @@ describe("deleteCaptures", () => {
       "/user/av_contents/photo/a.jxr",
       "/user/av_contents/thumbnails/photo/a.jxr.jxr",
       "/user/av_contents/video/c.webm",
+      "/user/av_contents/thumbnails/video/c.webm.jxr",
     ]);
     expect(r).toEqual({
       deleted: ["/user/av_contents/photo/a.jxr", "/user/av_contents/video/c.webm"],
