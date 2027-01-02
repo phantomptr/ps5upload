@@ -74,10 +74,11 @@ installPolyfills();
 /** Whether flex containers keep their `gap` here. */
 export function hasFlexGap(doc: Document = document): boolean {
   const box = doc.createElement("div");
-  box.style.cssText = "display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden";
+  box.style.cssText = "display:flex;flex-direction:column;row-gap:10px;position:absolute;visibility:hidden";
   box.append(doc.createElement("div"), doc.createElement("div"));
   doc.body.append(box);
-  const ok = box.scrollHeight === 1;
+  // Any height will do: a zoomed page rounds it.
+  const ok = box.scrollHeight > 0;
   box.remove();
   return ok;
 }
