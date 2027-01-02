@@ -24,8 +24,14 @@ const OPPOSITE: Record<Side, Side> = {
 };
 
 /** The margins that stand in for a container's gap. `items` are what it lays out, in order: an
- *  element, or null for bare text (which takes no margin: the element beside it gets it). */
-export function gapMargins<T>(l: GapLayout, container: T, items: (T | null)[]): [T, Margins][] {
+ *  element, or null for bare text (which takes no margin: the element beside it gets it). A side
+ *  that is `auto` stays so where the other item can take the gap. */
+export function gapMargins<T>(
+  l: GapLayout,
+  container: T,
+  items: (T | null)[],
+  auto: (item: T, side: Side) => boolean = () => false,
+): [T, Margins][] {
   if (!/flex$/.test(l.display)) return [];
   const out: [T, Margins][] = [];
   const column = l.direction.startsWith("column");
@@ -35,12 +41,15 @@ export function gapMargins<T>(l: GapLayout, container: T, items: (T | null)[]): 
   const wraps = !column && l.wrap !== "nowrap";
   if (main > 0) {
     for (let i = 1; i < items.length; i++) {
-      const prev = items[i - 1];
-      const item = items[i];
+      const ends: [T | null, Side][] = [
+        [items[i], before],
+        [items[i - 1], OPPOSITE[before]],
+      ];
       // Lines that wrap: the space goes after an item, so a new line starts at the edge.
-      if (wraps && prev !== null) out.push([prev, { [OPPOSITE[before]]: main }]);
-      else if (item !== null) out.push([item, { [before]: main }]);
-      else if (prev !== null) out.push([prev, { [OPPOSITE[before]]: main }]);
+      if (wraps) ends.reverse();
+      const can = ends.filter((e): e is [T, Side] => e[0] !== null);
+      const to = can.find(([item, side]) => !auto(item, side)) ?? can[0];
+      if (to) out.push([to[0], { [to[1]]: main }]);
     }
   }
   if (wraps && l.rowGap > 0 && items.length > 1) {
@@ -113,7 +122,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
 
   /** An `auto` margin, by the element's own style or a rule's: computed styles tell its size only. */
   const auto = (el: HTMLElement, side: Side, rtl: boolean) => {
-    if (isAuto(el.style[side])) return true;
+    if (isAuto(written.get(el)?.get(side) ?? el.style[side])) return true;
     const name = side.slice(6).toLowerCase();
     const logical =
       name === "top" ? "block-start" : name === "bottom" ? "block-end" : (name === "left") !== rtl ? "inline-start" : "inline-end";
@@ -129,6 +138,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         if (n.nodeValue?.trim()) into.push(null);
       } else if (n.nodeType === 1) {
         const s = win.getComputedStyle(n as Element);
+        boxless.delete(n as Element);
         if (s.display === "contents") {
           boxless.add(n as Element);
           itemsOf(n as Element, into);
@@ -151,17 +161,19 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       if (!c.isConnected || !hasGap(c)) continue;
       const cs = win.getComputedStyle(c);
       if (!/flex$/.test(cs.display)) continue;
+      const rtl = cs.direction === "rtl";
       const put = gapMargins<HTMLElement>(
         {
           display: cs.display,
           direction: cs.flexDirection,
           wrap: cs.flexWrap,
-          rtl: cs.direction === "rtl",
+          rtl,
           rowGap: px(cs.rowGap),
           columnGap: px(cs.columnGap),
         },
         c as HTMLElement,
         itemsOf(c),
+        (el, side) => auto(el, side, rtl),
       );
       if (!put.length) continue;
       given.set(c, put);
@@ -257,7 +269,8 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
   // Breakpoints change gaps and directions; a stylesheet may come after its page.
   win.addEventListener("resize", all);
   const loaded = (e: Event) => {
-    if ((e.target as Element | null)?.nodeName !== "LINK") return;
+    // Scripts are preloaded with links too.
+    if ((e.target as HTMLLinkElement | null)?.rel !== "stylesheet") return;
     rules = readRules(scope);
     all();
   };

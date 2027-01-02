@@ -18,6 +18,11 @@ describe("gapMargins", () => {
     expect(gapMargins(row, "c", ["icon", null])).toEqual([["icon", { marginRight: 6 }]]);
     expect(gapMargins(row, "c", [null, "icon"])).toEqual([["icon", { marginLeft: 6 }]]);
   });
+  it("leaves an auto margin alone when the item beside it can take the gap", () => {
+    const pushed = (item: string) => item === "pushed";
+    expect(gapMargins(row, "c", ["a", "pushed"], pushed)).toEqual([["a", { marginRight: 6 }]]);
+    expect(gapMargins(row, "c", [null, "pushed"], pushed)).toEqual([["pushed", { marginLeft: 6 }]]);
+  });
   it("keeps wrapped lines at the edge and apart, and the container's own size", () => {
     expect(gapMargins({ ...row, wrap: "wrap" }, "c", ["a", "b"])).toEqual([
       ["a", { marginRight: 6 }],

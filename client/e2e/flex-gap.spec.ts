@@ -119,6 +119,15 @@ test("the margins follow the page's direction and text size, rows inside boxless
     document.getElementById("in")!.innerHTML = "<b></b>";
     await settle();
     out.boxless = sides(document.querySelector<HTMLElement>("#in b")!);
+    // Boxless no more: a row of its own, which grows.
+    const row = document.getElementById("in")!;
+    row.className = "row";
+    row.style.display = "";
+    row.append(document.createElement("b"));
+    await settle();
+    row.append(document.createElement("b"));
+    await settle();
+    out.boxed = sides(row.lastElementChild as HTMLElement);
     document.documentElement.dir = "rtl";
     await settle();
     out.rtl = sides(b);
@@ -128,5 +137,5 @@ test("the margins follow the page's direction and text size, rows inside boxless
     for (const stop of stops) stop();
     return out;
   });
-  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", rtl: "|10px", larger: "|20px" });
+  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px" });
 });
