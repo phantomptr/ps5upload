@@ -31,6 +31,35 @@ describe("addOldWebkitFallbacks", () => {
     expect(addOldWebkitFallbacks(".x{padding-inline:1px 2px}")).toBe(".x{padding-inline:1px 2px}");
   });
 
+  it("writes the sides before a one-value inset-inline or inset-block", () => {
+    expect(addOldWebkitFallbacks(".i{inset-inline:3px}")).toBe(".i{left:3px;right:3px;inset-inline:3px}");
+    expect(addOldWebkitFallbacks(".b{inset-block:1px 2px}")).toBe(".b{top:1px;bottom:2px;inset-block:1px 2px}");
+  });
+
+  it("moves, turns and scales with transform where the separate properties are unknown", () => {
+    const reset =
+      "@supports not (translate:0){*,:before,:after{--old-webkit-translate: ;--old-webkit-rotate: ;--old-webkit-scale: }}";
+    const all = "transform:var(--old-webkit-translate) var(--old-webkit-rotate) var(--old-webkit-scale)";
+    expect(addOldWebkitFallbacks(".t{translate:var(--x) var(--y)}")).toBe(
+      `${reset}.t{translate:var(--x) var(--y)}@supports not (translate:0){.t{--old-webkit-translate:translate(var(--x),var(--y));${all}}}`,
+    );
+    expect(addOldWebkitFallbacks(".r{rotate:90deg}")).toContain(`.r{--old-webkit-rotate:rotate(90deg);${all}}`);
+    expect(addOldWebkitFallbacks(".s{--tw-scale-x:calc(95% * -1);scale:var(--tw-scale-x) 50%}")).toContain(
+      `.s{--tw-scale-x:calc(0.95 * -1);--old-webkit-scale:scale(var(--tw-scale-x),0.5);${all}}`,
+    );
+    const frames = "@keyframes k{to{rotate:90deg}}";
+    expect(addOldWebkitFallbacks(frames)).toBe(frames);
+  });
+
+  it("holds a box's shape open where aspect-ratio is unknown", () => {
+    expect(addOldWebkitFallbacks(".a,.b{aspect-ratio:3/4}")).toBe(
+      '.a,.b{aspect-ratio:3/4}@supports not (aspect-ratio:1){.a:before,.b:before{content:"";float:left;width:0;flex:none;padding-top:calc(100%/(3/4))}}',
+    );
+    expect(addOldWebkitFallbacks(".a{aspect-ratio:auto}")).toBe(
+      ".a{aspect-ratio:auto}@supports not (aspect-ratio:1){.a:before{content:none}}",
+    );
+  });
+
   it("leaves other CSS untouched", () => {
     const css = ".a{color:red}.b{inset-inline-start:0}";
     expect(addOldWebkitFallbacks(css)).toBe(css);
