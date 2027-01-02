@@ -38,8 +38,9 @@ const MOST_AHEAD = 0.25;
 /** How fast the smoothed lead follows the real one, per frame. */
 const AVG_PER_FRAME = 0.05;
 
-/** A low-pass filter (a sinc in a Blackman window) from its middle outwards. */
-const FILTER = Float32Array.from({ length: CROSSINGS * PER_CROSSING + 2 }, (_, i) => {
+/** A low-pass filter (a sinc in a Blackman window) from its middle outwards. Marked pure: the guest
+ *  pages, which do not schedule sound here, leave it out. */
+const FILTER = /* @__PURE__ */ Float32Array.from({ length: CROSSINGS * PER_CROSSING + 2 }, (_, i) => {
   const x = i / PER_CROSSING;
   if (x >= CROSSINGS || (i > 0 && i % PER_CROSSING === 0)) return 0;
   const w = (Math.PI * x) / CROSSINGS;
