@@ -56,6 +56,9 @@ static FIRST_START_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// iOS may have closed it if the app was away in between.
 static RESUMED_BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// One listener check at a time: two that both find the engine ended would start it twice.
+static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The engine's server task is running. Its first step is binding the port, and it ends at once
 /// when it cannot.
 static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -229,7 +232,8 @@ pub async fn start(app: &AppHandle) -> Result<&'static str> {
     tokio::spawn(async move {
         let _ = confirm_answering(&watch_app, "started").await;
         FIRST_START_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
-        if RESUMED_BEFORE.load(std::sync::atomic::Ordering::SeqCst) {
+        // Only the listener: an engine that ended by itself has said why.
+        if RESUMED_BEFORE.load(std::sync::atomic::Ordering::SeqCst) && serving() {
             check_listener(watch_app).await;
         }
     });
@@ -377,6 +381,7 @@ pub async fn check_listener(app: AppHandle) {
             return;
         }
     }
+    let _one = CHECKING.lock().await;
     if serving() {
         if let Err(e) = probe().await {
             log_line(&format!(
