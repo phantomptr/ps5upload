@@ -1,5 +1,8 @@
 // The WebAssembly Opus decoder (#720) on real Opus: testdata/opusSine.ts, a 1 kHz stereo sine in
 // 10 ms CELT frames as the PS5 sends them. Nothing plays: the samples are only counted and measured.
+// @ts-expect-error node types are not in the web tsconfig; vitest runs in node
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { OpusPipe } from "./rpAudioPipe";
@@ -119,6 +122,46 @@ describe("the WebAssembly Opus decoder", () => {
     pipe.header(HEADER);
     await settle();
     expect(unavailable).toHaveBeenCalledTimes(1);
+  });
+
+  it("a system with only the first version of WebAssembly gets the same sound", async () => {
+    const usual = new (await loadOpusWasm()).OpusDecoder({ channels: 2, sampleRate: 48000 });
+    await usual.ready;
+    // A current system keeps the package's own.
+    expect((usual.constructor as unknown as { module?: unknown }).module).toBeUndefined();
+    vi.resetModules();
+    const fresh = await import("./rpOpusWasm");
+    const validate = vi.spyOn(WebAssembly, "validate").mockReturnValueOnce(false);
+    const { OpusDecoder } = await fresh.loadOpusWasm();
+    expect(validate).toHaveBeenCalledTimes(1);
+    validate.mockRestore();
+    expect((OpusDecoder as unknown as { module?: unknown }).module).toBeInstanceOf(WebAssembly.Module);
+    const plain = new OpusDecoder({ channels: 2, sampleRate: 48000 });
+    await plain.ready;
+    for (const p of packets()) expect(plain.decodeFrame(p)).toEqual(usual.decodeFrame(p));
+    usual.free();
+    plain.free();
+    // The package is shared by every test here.
+    delete (OpusDecoder as unknown as { module?: unknown }).module;
+  });
+
+  it("the plain WebAssembly is made from the installed opus-decoder", async () => {
+    const { OPUS_PLAIN_VERSION, OPUS_PLAIN_WASM } = await import("./opusPlainWasm");
+    expect(JSON.parse(readFileSync("node_modules/opus-decoder/package.json", "utf8")).version).toBe(OPUS_PLAIN_VERSION);
+    // No data count section, which Safari before 15 stops at.
+    const b = Uint8Array.from(atob(OPUS_PLAIN_WASM), (c) => c.charCodeAt(0));
+    const ids: number[] = [];
+    for (let i = 8; i < b.length; ) {
+      ids.push(b[i++]);
+      let size = 0;
+      for (let shift = 0; ; shift += 7) {
+        size |= (b[i] & 0x7f) << shift;
+        if (b[i++] < 0x80) break;
+      }
+      i += size;
+    }
+    expect(ids).toContain(10);
+    expect(ids).not.toContain(12);
   });
 
   it("a page whose policy forbids WebAssembly says so, and a later load tries again", async () => {

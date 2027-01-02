@@ -19,19 +19,49 @@ type OpusRate = (typeof OPUS_RATES)[number];
 /** Packets kept while the module loads (~0.5 s of 10 ms frames); older ones go first. */
 export const WASM_PENDING_MAX = 50;
 
+/** A function with one instruction of each kind the package's WebAssembly needs and the first
+ *  version has not: a data count, memory.copy, i32.extend8_s, i32.trunc_sat_f32_s. */
+const NEWER_WASM = new Uint8Array([
+  0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, // header
+  1, 4, 1, 0x60, 0, 0, // type: () -> ()
+  3, 2, 1, 0, // one function
+  5, 3, 1, 0, 1, // one page of memory
+  0x0c, 1, 0, // data count
+  0x0a, 0x1a, 1, 0x18, 0, // its code
+  0x41, 0, 0x41, 0, 0x41, 0, 0xfc, 0x0a, 0, 0, // memory.copy
+  0x41, 0, 0xc0, 0x1a, // i32.extend8_s
+  0x43, 0, 0, 0, 0, 0xfc, 0, 0x1a, // i32.trunc_sat_f32_s
+  0x0b,
+]);
+
+/** libopus in the first version of WebAssembly, for Safari before 15 (iOS 14). */
+async function plainWasm(): Promise<WebAssembly.Module> {
+  const { OPUS_PLAIN_WASM } = await import("./opusPlainWasm");
+  return WebAssembly.compile(Uint8Array.from(atob(OPUS_PLAIN_WASM), (c) => c.charCodeAt(0)));
+}
+
 let loading: Promise<OpusModule> | null = null;
 
 /** The decoder's module, loaded once. A failed load is tried again next time. */
 export function loadOpusWasm(): Promise<OpusModule> {
+  loading ??= load().catch((e: unknown) => {
+    loading = null;
+    throw e;
+  });
+  return loading;
+}
+
+async function load(): Promise<OpusModule> {
   // The smallest module there is, first: where the page's policy forbids WebAssembly the package
   // never gets ready and never says so, and there was no sound and no reason.
-  loading ??= WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))
-    .then(() => import("opus-decoder"))
-    .catch((e: unknown) => {
-      loading = null;
-      throw e;
-    });
-  return loading;
+  await WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+  const opus = await import("opus-decoder");
+  // It says nothing either where its WebAssembly can't be read, so it gets one that can. The
+  // package takes it from this property, which its types leave out.
+  if (!WebAssembly.validate(NEWER_WASM)) {
+    (opus.OpusDecoder as unknown as { module?: WebAssembly.Module }).module = await plainWasm();
+  }
+  return opus;
 }
 
 /** Whether this page can run WebAssembly at all. A page whose policy forbids compiling it fails
