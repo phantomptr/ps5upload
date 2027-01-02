@@ -2323,7 +2323,13 @@ export class RemotePlayStream {
       // The console sends 48 kHz: a context at that rate never resamples 10 ms pieces.
       this.audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
     } catch {
-      this.audioCtx = new AudioContext({ latencyHint: "interactive" });
+      try {
+        this.audioCtx = new AudioContext({ latencyHint: "interactive" });
+      } catch (e) {
+        // No Web Audio here: the picture still plays. Thrown on, it left the stream connecting.
+        log.warn("remote-play", `no sound output here (${String(e)}): playing without sound`);
+        return;
+      }
     }
     // iOS refuses to start the output while another app or a call holds the audio session
     // ("Failed to start the audio device"): not a crash. The next tap or key tries again
