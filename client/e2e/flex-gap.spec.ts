@@ -11,6 +11,7 @@ const LAYOUTS: Record<string, string> = {
   text: `<div class="gap-2" style="display:inline-flex"><i></i>Play<i></i></div>`,
   wrapped: `<div class="gap-2" style="display:flex;flex-wrap:wrap;width:90px"><i></i><i></i><i></i><i></i></div><i></i>`,
   "one line that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i>`,
+  "a card that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap;border:1px solid;padding:6px;width:96px" data-box><i></i><i></i><i></i><i></i></div><i></i>`,
   nested: `<div class="gap-2" style="display:flex;flex-direction:column"><i></i><div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i></div>`,
   "own margins": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:5px"></i><i class="ml-auto" style="margin-left:auto"></i></div>`,
   contents: `<div class="gap-2" style="display:flex"><i></i><div style="display:contents"><i></i>text<i></i></div><i></i></div>`,
@@ -38,7 +39,7 @@ test("the margins put every item where gap would", async ({ page }) => {
     // @ts-expect-error served by the dev server
     const { installFlexGap } = await import("/src/lib/flexGap.ts");
     const places = (box: HTMLElement) =>
-      [...box.querySelectorAll("i")].map((i) => {
+      [...box.querySelectorAll("i,[data-box]")].map((i) => {
         const r = i.getBoundingClientRect();
         return [Math.round(r.x), Math.round(r.y), r.width, r.height].join(" ");
       });

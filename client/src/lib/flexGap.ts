@@ -6,7 +6,9 @@
 // margins, before the page is painted.
 
 type Side = "marginTop" | "marginBottom" | "marginLeft" | "marginRight";
-export type Margins = Partial<Record<Side, number>>;
+type Padding = "paddingTop" | "paddingBottom";
+/** What is added to an element's own margins and, for a container, taken off its padding. */
+export type Margins = Partial<Record<Side | Padding, number>>;
 export interface GapLayout {
   display: string;
   direction: string;
@@ -14,6 +16,8 @@ export interface GapLayout {
   rtl: boolean;
   rowGap: number;
   columnGap: number;
+  paddingTop?: number;
+  paddingBottom?: number;
 }
 
 const OPPOSITE: Record<Side, Side> = {
@@ -46,6 +50,7 @@ export function gapMargins<T>(
         [items[i - 1], OPPOSITE[before]],
       ];
       // Lines that wrap: the space goes after an item, so a new line starts at the edge.
+      // (A line with less than a gap left at its end breaks one item early.)
       if (wraps) ends.reverse();
       const can = ends.filter((e): e is [T, Side] => e[0] !== null);
       const to = can.find(([item, side]) => !auto(item, side)) ?? can[0];
@@ -54,14 +59,22 @@ export function gapMargins<T>(
   }
   if (wraps && l.rowGap > 0 && items.length > 1) {
     // Half above and half below each item, taken back from the container: one line stays as it was.
+    // From its padding first, so that a border or background keeps its size.
     const half = l.rowGap / 2;
     for (const item of items) if (item !== null) out.push([item, { marginTop: half, marginBottom: half }]);
-    out.push([container, { marginTop: -half, marginBottom: -half }]);
+    const top = Math.min(half, l.paddingTop ?? 0);
+    const bottom = Math.min(half, l.paddingBottom ?? 0);
+    const back: Margins = {};
+    if (top) back.paddingTop = -top;
+    if (bottom) back.paddingBottom = -bottom;
+    if (half > top) back.marginTop = top - half;
+    if (half > bottom) back.marginBottom = bottom - half;
+    out.push([container, back]);
   }
   return out;
 }
 
-const SIDES: Side[] = ["marginTop", "marginBottom", "marginLeft", "marginRight"];
+const SIDES: (Side | Padding)[] = ["marginTop", "marginBottom", "marginLeft", "marginRight", "paddingTop", "paddingBottom"];
 const px = (v: string) => Number.parseFloat(v) || 0;
 const isAuto = (v: string) => v === "auto";
 
@@ -100,11 +113,11 @@ function readRules(root: Document | ShadowRoot): Rules {
 }
 
 /** What `transition: all` is made to mean on the elements measured here: what is seen to move, but no
- *  margin or gap. Those would still read as before the change, and the gap would be added to that
+ *  margin, padding or gap. Those would still read as before the change, and the gap would be added to that
  *  again and again (reduced motion puts 0.01 ms on everything; some buttons have more). */
 const ANIMATED =
   "color, background-color, border-color, box-shadow, opacity, transform, filter, width, height, max-width, max-height, top, right, bottom, left, fill, stroke";
-const animatesAll = (cs: CSSStyleDeclaration) => /\b(all|margin|gap)\b/.test(cs.transitionProperty);
+const animatesAll = (cs: CSSStyleDeclaration) => /\b(all|margin|padding|gap)\b/.test(cs.transitionProperty);
 
 /** The parts of a style attribute that change what is laid out, and how. */
 const layoutOf = (style: string | null) => (style?.match(/(display|gap|flex-(direction|wrap|flow)):[^;]*/g) ?? []).join();
@@ -125,7 +138,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
   const boxless = new WeakSet<Element>();
 
   /** The sides written here, with the element's own inline margin from before. */
-  const written = new WeakMap<HTMLElement, Map<Side, string>>();
+  const written = new WeakMap<HTMLElement, Map<Side | Padding, string>>();
 
   /** An `auto` margin, by the element's own style or a rule's: computed styles tell its size only. */
   const auto = (el: HTMLElement, side: Side, rtl: boolean) => {
@@ -163,7 +176,9 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         touched.add(el);
       }
       given.delete(c);
+      touched.add(c as HTMLElement);
     }
+    for (const el of touched) clear(el);
     // All reads, then all writes: one style pass for the whole batch.
     for (const c of containers) {
       if (!c.isConnected || !hasGap(c)) continue;
@@ -179,6 +194,9 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
           rtl,
           rowGap: px(cs.rowGap),
           columnGap: px(cs.columnGap),
+          // A percentage shows only in something hidden, which is done again when it shows.
+          paddingTop: cs.paddingTop.endsWith("px") ? px(cs.paddingTop) : 0,
+          paddingBottom: cs.paddingBottom.endsWith("px") ? px(cs.paddingBottom) : 0,
         },
         c as HTMLElement,
         itemsOf(c),
@@ -196,7 +214,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       }
     }
     for (const el of touched) clear(el);
-    const writes: [HTMLElement, Side, string][] = [];
+    const writes: [HTMLElement, Side | Padding, string][] = [];
     for (const el of touched) {
       const total: Margins = {};
       for (const m of onItem.get(el)?.values() ?? []) for (const s of SIDES) if (m[s]) total[s] = (total[s] ?? 0) + m[s];
@@ -210,13 +228,13 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         // Not laid out (in something hidden): what `auto` comes to is not known before it shows.
         if (!gap || isAuto(mine)) continue;
         // The gap comes on top of the item's own margin; an auto one only has to be as wide.
-        if (!auto(el, s, rtl)) writes.push([el, s, mine.endsWith("px") ? `${px(mine) + gap}px` : `calc(${mine} + ${gap}px)`]);
+        if (s === "paddingTop" || s === "paddingBottom" || !auto(el, s, rtl)) writes.push([el, s, mine.endsWith("px") ? `${px(mine) + gap}px` : `calc(${mine} + ${gap}px)`]);
         else if (px(mine) < gap) writes.push([el, s, `${gap}px`]);
       }
     }
     for (const [el, s, v] of writes) {
       let sides = written.get(el);
-      if (!sides) written.set(el, (sides = new Map()));
+      if (!sides) written.set(el, (sides = new Map<Side | Padding, string>()));
       sides.set(s, el.style[s]);
       el.style[s] = v;
     }

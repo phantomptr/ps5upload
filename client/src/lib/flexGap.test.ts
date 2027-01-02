@@ -31,6 +31,12 @@ describe("gapMargins", () => {
       ["c", { marginTop: -4, marginBottom: -4 }],
     ]);
   });
+  it("takes the lines' space out of a container's padding before its margins", () => {
+    const back = (paddingTop: number, paddingBottom: number) =>
+      gapMargins({ ...row, wrap: "wrap", paddingTop, paddingBottom }, "c", ["a", "b"]).pop();
+    expect(back(12, 4)).toEqual(["c", { paddingTop: -4, paddingBottom: -4 }]);
+    expect(back(1, 0)).toEqual(["c", { paddingTop: -1, marginTop: -3, marginBottom: -4 }]);
+  });
   it("leaves grids alone, which have gap", () => {
     expect(gapMargins({ ...row, display: "grid" }, "c", ["a", "b"])).toEqual([]);
   });
