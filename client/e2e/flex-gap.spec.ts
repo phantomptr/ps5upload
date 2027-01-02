@@ -135,8 +135,14 @@ test("the margins follow the page's direction and text size, rows inside boxless
     document.documentElement.style.fontSize = "20px";
     await settle();
     out.larger = sides(b);
+    // Only the margins stay out of a transition.
+    b.style.transition = "all 5s";
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    b.style.opacity = "0";
+    out.moving = b.getAnimations().map((a) => (a as CSSTransition).transitionProperty).join();
     for (const stop of stops) stop();
     return out;
   });
-  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px" });
+  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px", moving: "opacity" });
 });

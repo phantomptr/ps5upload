@@ -99,6 +99,13 @@ function readRules(root: Document | ShadowRoot): Rules {
   return { gap: [...gap].join(","), auto };
 }
 
+/** What `transition: all` is made to mean on the elements measured here: what is seen to move, but no
+ *  margin or gap. Those would still read as before the change, and the gap would be added to that
+ *  again and again (reduced motion puts 0.01 ms on everything; some buttons have more). */
+const ANIMATED =
+  "color, background-color, border-color, box-shadow, opacity, transform, filter, width, height, max-width, max-height, top, right, bottom, left, fill, stroke";
+const animatesAll = (cs: CSSStyleDeclaration) => /\b(all|margin|gap)\b/.test(cs.transitionProperty);
+
 /** The parts of a style attribute that change what is laid out, and how. */
 const layoutOf = (style: string | null) => (style?.match(/(display|gap|flex-(direction|wrap|flow)):[^;]*/g) ?? []).join();
 
@@ -128,27 +135,6 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       name === "top" ? "block-start" : name === "bottom" ? "block-end" : (name === "left") !== rtl ? "inline-start" : "inline-end";
     return [`margin-${name}`, `margin-${logical}`].some((n) => rules.auto.get(n)?.some((sel) => el.matches(sel)));
   };
-  /** Nothing moves over time while it is measured and written: a transition on everything (a button's
-   *  own, or the 0.01 ms of reduced motion) would still give the margin from before, and the gap
-   *  would be added to that, again and again. */
-  const still = new Map<HTMLElement, [string, string]>();
-  const hold = (el: HTMLElement) => {
-    if (still.has(el)) return;
-    still.set(el, [el.style.getPropertyValue("transition-property"), el.style.getPropertyPriority("transition-property")]);
-    el.style.setProperty("transition-property", "none", "important");
-  };
-  const release = () => {
-    // The new margins are taken in first, so they don't start one either.
-    for (const el of still.keys()) {
-      void win.getComputedStyle(el).marginLeft;
-      break;
-    }
-    for (const [el, [value, priority]] of still) {
-      if (value) el.style.setProperty("transition-property", value, priority);
-      else el.style.removeProperty("transition-property");
-    }
-    still.clear();
-  };
   const clear = (el: HTMLElement) => {
     for (const [s, before] of written.get(el) ?? []) el.style[s] = before;
     written.delete(el);
@@ -170,6 +156,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
   };
   const update = (containers: Set<Element>) => {
     const touched = new Set<HTMLElement>();
+    const animated = new Set<HTMLElement>();
     for (const c of containers) {
       for (const [el] of given.get(c) ?? []) {
         onItem.get(el)?.delete(c);
@@ -177,12 +164,12 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       }
       given.delete(c);
     }
-    for (const c of containers) hold(c as HTMLElement);
     // All reads, then all writes: one style pass for the whole batch.
     for (const c of containers) {
       if (!c.isConnected || !hasGap(c)) continue;
       const cs = win.getComputedStyle(c);
       if (!/flex$/.test(cs.display)) continue;
+      if (animatesAll(cs)) animated.add(c as HTMLElement);
       const rtl = cs.direction === "rtl";
       const put = gapMargins<HTMLElement>(
         {
@@ -208,15 +195,13 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         touched.add(el);
       }
     }
-    for (const el of touched) {
-      hold(el);
-      clear(el);
-    }
+    for (const el of touched) clear(el);
     const writes: [HTMLElement, Side, string][] = [];
     for (const el of touched) {
       const total: Margins = {};
       for (const m of onItem.get(el)?.values() ?? []) for (const s of SIDES) if (m[s]) total[s] = (total[s] ?? 0) + m[s];
       const own = win.getComputedStyle(el);
+      if (animatesAll(own)) animated.add(el);
       // Its margins follow the direction of the box around it.
       const rtl = !!el.parentElement && win.getComputedStyle(el.parentElement).direction === "rtl";
       for (const s of SIDES) {
@@ -235,7 +220,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       sides.set(s, el.style[s]);
       el.style[s] = v;
     }
-    release();
+    for (const el of animated) el.style.transitionProperty = ANIMATED;
   };
 
   const collect = (el: Element | ShadowRoot, into: Set<Element>) => {
@@ -285,8 +270,8 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
     update(s);
     seen.takeRecords();
   });
-  // Reduced motion puts a transition on the page's own text size too, which the gaps follow.
-  if (scope === doc) doc.documentElement.style.setProperty("transition-property", "none", "important");
+  // The page's own text size too, which the gaps follow.
+  if (scope === doc) doc.documentElement.style.transitionProperty = ANIMATED;
   seen.observe(root, {
     subtree: true,
     childList: true,
