@@ -121,6 +121,15 @@ describe("the WebAssembly Opus decoder", () => {
     expect(unavailable).toHaveBeenCalledTimes(1);
   });
 
+  it("a page whose policy forbids WebAssembly says so, and a later load tries again", async () => {
+    vi.resetModules();
+    const fresh = await import("./rpOpusWasm");
+    const compile = vi.spyOn(WebAssembly, "compile").mockRejectedValueOnce(new EvalError("Refused to create a WebAssembly object"));
+    await expect(fresh.loadOpusWasm()).rejects.toThrow("Refused");
+    compile.mockRestore();
+    await expect(fresh.loadOpusWasm()).resolves.toHaveProperty("OpusDecoder");
+  });
+
   it("no WebAssembly at all: the pipe gives up at once", () => {
     vi.stubGlobal("WebAssembly", undefined);
     const unavailable = vi.fn();

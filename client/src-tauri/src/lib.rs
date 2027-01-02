@@ -27,6 +27,8 @@ mod linux_gpu;
 mod linux_va;
 // Linux: a dead web process reloads the page instead of leaving a white window (#996).
 mod linux_webview;
+#[cfg(any(target_os = "ios", test))]
+mod old_webkit;
 // The Mac and Linux web views' 60 pictures a second limit, off (Remote Play).
 #[cfg(target_os = "linux")]
 mod quit_signals;
@@ -227,6 +229,10 @@ pub fn run() {
     // stages the download first, see commands/dragout.rs).
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     let builder = builder.plugin(tauri_plugin_drag::init());
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "ios")]
+    old_webkit::allow_wasm(&mut context);
     let built = builder
         // ps5upload:// links (a Play Together invite's "Open in the PS5Upload app"), after
         // single-instance so a second launch's link reaches this one (open_links.rs).
@@ -870,7 +876,7 @@ pub fn run() {
             open_links::open_links_take,
             open_links::open_links_status,
         ])
-        .build(tauri::generate_context!());
+        .build(context);
     let app = match built {
         Ok(app) => app,
         #[cfg(desktop)]

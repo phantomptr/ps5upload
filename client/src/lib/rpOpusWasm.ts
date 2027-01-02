@@ -23,10 +23,14 @@ let loading: Promise<OpusModule> | null = null;
 
 /** The decoder's module, loaded once. A failed load is tried again next time. */
 export function loadOpusWasm(): Promise<OpusModule> {
-  loading ??= import("opus-decoder").catch((e: unknown) => {
-    loading = null;
-    throw e;
-  });
+  // The smallest module there is, first: where the page's policy forbids WebAssembly the package
+  // never gets ready and never says so, and there was no sound and no reason.
+  loading ??= WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]))
+    .then(() => import("opus-decoder"))
+    .catch((e: unknown) => {
+      loading = null;
+      throw e;
+    });
   return loading;
 }
 
