@@ -287,11 +287,12 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
     rules = readRules(scope);
     all();
   };
-  win.addEventListener("load", loaded, true);
+  // (On the document: what a page loads is never announced to its window.)
+  doc.addEventListener("load", loaded, true);
   all();
   return () => {
     seen.disconnect();
     win.removeEventListener("resize", all);
-    win.removeEventListener("load", loaded, true);
+    doc.removeEventListener("load", loaded, true);
   };
 }

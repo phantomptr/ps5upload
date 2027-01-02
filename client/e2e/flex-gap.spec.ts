@@ -146,3 +146,26 @@ test("the margins follow the page's direction and text size, rows inside boxless
   });
   expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px", moving: "opacity" });
 });
+
+test("a stylesheet that loads after the start counts too", async ({ page }) => {
+  await page.goto("/theme-boot.js");
+  const margins = await page.evaluate(async () => {
+    document.body.innerHTML = `<div class="late"><b></b><b id="b"></b></div>`;
+    // @ts-expect-error served by the dev server
+    const { installFlexGap } = await import("/src/lib/flexGap.ts");
+    const stop = installFlexGap();
+    const b = document.getElementById("b")!;
+    const before = b.style.marginLeft;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = URL.createObjectURL(new Blob([".late{display:flex;gap:9px}"], { type: "text/css" }));
+    await new Promise((done) => {
+      link.onload = done;
+      document.head.append(link);
+    });
+    await new Promise((done) => setTimeout(done, 0));
+    stop();
+    return [before, b.style.marginLeft];
+  });
+  expect(margins).toEqual(["", "9px"]);
+});
