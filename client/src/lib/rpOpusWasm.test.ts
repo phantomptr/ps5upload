@@ -132,17 +132,37 @@ describe("the WebAssembly Opus decoder", () => {
     vi.resetModules();
     const fresh = await import("./rpOpusWasm");
     const validate = vi.spyOn(WebAssembly, "validate").mockReturnValueOnce(false);
+    vi.stubGlobal("BigInt64Array", undefined);
+    vi.stubGlobal("BigUint64Array", undefined);
     const { OpusDecoder } = await fresh.loadOpusWasm();
     expect(validate).toHaveBeenCalledTimes(1);
     validate.mockRestore();
     expect((OpusDecoder as unknown as { module?: unknown }).module).toBeInstanceOf(WebAssembly.Module);
     const plain = new OpusDecoder({ channels: 2, sampleRate: 48000 });
     await plain.ready;
+    vi.unstubAllGlobals();
     for (const p of packets()) expect(plain.decodeFrame(p)).toEqual(usual.decodeFrame(p));
     usual.free();
     plain.free();
     // The package is shared by every test here.
     delete (OpusDecoder as unknown as { module?: unknown }).module;
+  });
+
+  it("a module that never gets ready is an error, not silence", async () => {
+    vi.useFakeTimers();
+    try {
+      const error = vi.fn();
+      class Stuck {
+        ready = new Promise<void>(() => {});
+      }
+      const d = new WasmOpusDecoder({ output: () => {}, error }, () => Promise.resolve({ OpusDecoder: Stuck } as never));
+      d.configure({ codec: "opus", sampleRate: 48000, numberOfChannels: 2 });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(d.state).toBe("closed");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the plain WebAssembly is made from the installed opus-decoder", async () => {

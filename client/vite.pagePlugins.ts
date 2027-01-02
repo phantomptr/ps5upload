@@ -21,8 +21,8 @@ const PAGE_LANG = fileURLToPath(new URL("./src/join/joinLang.ts", import.meta.ur
 const TR_STATIC = fileURLToPath(new URL("./src/lib/trStatic.ts", import.meta.url));
 const TR_STATIC_PAGE = fileURLToPath(new URL("./src/join/trStaticJoin.ts", import.meta.url));
 /** The Opus decoder for iOS 14 is 123 KiB: the app carries it, a page does not. */
-const OPUS_PLAIN = fileURLToPath(new URL("./src/lib/opusPlainWasm.ts", import.meta.url));
-const OPUS_PLAIN_PAGE = fileURLToPath(new URL("./src/join/opusPlainWasm.ts", import.meta.url));
+const OPUS_OLD = fileURLToPath(new URL("./src/lib/opusOldWebKit.ts", import.meta.url));
+const OPUS_OLD_PAGE = fileURLToPath(new URL("./src/join/opusOldWebKit.ts", import.meta.url));
 const HEAD_SCRIPT = fileURLToPath(new URL("./src/join/langPreload.head.ts", import.meta.url));
 const VIRTUAL = "virtual:join-strings";
 const PLACEHOLDER = "__PS5UPLOAD_PAGE_STRINGS__";
@@ -132,7 +132,7 @@ export function dropFallbacks(code: string, keys: ReadonlySet<string>, en: Recor
 
 /** The modules a page swaps (see `pageStrings`), for what walks its files without the bundler. */
 export const pageModuleSwap = (file: string): string =>
-  file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file === OPUS_PLAIN ? OPUS_PLAIN_PAGE : file;
+  file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file === OPUS_OLD ? OPUS_OLD_PAGE : file;
 
 /** state/lang and lib/trStatic → the page's own (src/join/joinLang.ts); the strings as a
  *  placeholder, filled after bundling with exactly the keys the bundled modules use.
