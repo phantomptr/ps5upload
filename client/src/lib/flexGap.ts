@@ -6,7 +6,7 @@
 // margins, before the page is painted.
 
 type Side = "marginTop" | "marginBottom" | "marginLeft" | "marginRight";
-type Padding = "paddingTop" | "paddingBottom";
+type Padding = "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight";
 /** What is added to an element's own margins and, for a container, taken off its padding. */
 export type Margins = Partial<Record<Side | Padding, number>>;
 export interface GapLayout {
@@ -16,8 +16,10 @@ export interface GapLayout {
   rtl: boolean;
   rowGap: number;
   columnGap: number;
-  paddingTop?: number;
-  paddingBottom?: number;
+  /** What a container has to give, from nothing. */
+  padding?: Partial<Record<Padding, number>>;
+  /** The container gets wider by a negative margin: no width of its own, no auto margin there. */
+  stretches?: boolean;
 }
 
 const OPPOSITE: Record<Side, Side> = {
@@ -28,7 +30,8 @@ const OPPOSITE: Record<Side, Side> = {
 };
 
 /** The margins that stand in for a container's gap. `items` are what it lays out, in order: an
- *  element, or null for bare text (which takes no margin: the element beside it gets it). A side
+ *  element, or null for bare text (which takes no margin: the element beside it gets it; in a row
+ *  that wraps, put text in an element, or a line of it sits half a gap off). A side
  *  that is `auto` stays so where the other item can take the gap. */
 export function gapMargins<T>(
   l: GapLayout,
@@ -43,14 +46,28 @@ export function gapMargins<T>(
   const reversed = l.direction.endsWith("-reverse") !== (!column && l.rtl);
   const before: Side = column ? (reversed ? "marginBottom" : "marginTop") : reversed ? "marginRight" : "marginLeft";
   const wraps = !column && l.wrap !== "nowrap";
-  if (main > 0) {
+  const end = OPPOSITE[before];
+  const pad = (side: Side) => l.padding?.[side.replace("margin", "padding") as Padding] ?? 0;
+  /** Take space back from the container: from its padding first, so that a border or background
+   *  keeps its size. */
+  const back: Margins = {};
+  const takeBack = (side: Side, space: number) => {
+    const inside = Math.min(space, pad(side));
+    if (inside) back[side.replace("margin", "padding") as Padding] = -inside;
+    if (space > inside) back[side] = inside - space;
+  };
+  if (wraps && main > 0 && items.length > 1 && !items.includes(null) && (l.stretches || pad(end) >= main)) {
+    // Lines that wrap: after every item, so each line starts and ends at the edge.
+    for (const item of items) if (item !== null) out.push([item, { [end]: main }]);
+    takeBack(end, main);
+  } else if (main > 0) {
     for (let i = 1; i < items.length; i++) {
       const ends: [T | null, Side][] = [
         [items[i], before],
-        [items[i - 1], OPPOSITE[before]],
+        [items[i - 1], end],
       ];
-      // Lines that wrap: the space goes after an item, so a new line starts at the edge.
-      // (A line with less than a gap left at its end breaks one item early.)
+      // Lines that wrap where the container has nothing to give back: every line still starts at the
+      // edge, but may end a gap before it.
       if (wraps) ends.reverse();
       const can = ends.filter((e): e is [T, Side] => e[0] !== null);
       const to = can.find(([item, side]) => !auto(item, side)) ?? can[0];
@@ -59,24 +76,22 @@ export function gapMargins<T>(
   }
   if (wraps && l.rowGap > 0 && items.length > 1) {
     // Half above and half below each item, taken back from the container: one line stays as it was.
-    // From its padding first, so that a border or background keeps its size.
     const half = l.rowGap / 2;
     for (const item of items) if (item !== null) out.push([item, { marginTop: half, marginBottom: half }]);
-    const top = Math.min(half, l.paddingTop ?? 0);
-    const bottom = Math.min(half, l.paddingBottom ?? 0);
-    const back: Margins = {};
-    if (top) back.paddingTop = -top;
-    if (bottom) back.paddingBottom = -bottom;
-    if (half > top) back.marginTop = top - half;
-    if (half > bottom) back.marginBottom = bottom - half;
-    out.push([container, back]);
+    takeBack("marginTop", half);
+    takeBack("marginBottom", half);
   }
+  if (Object.keys(back).length) out.push([container, back]);
   return out;
 }
 
-const SIDES: (Side | Padding)[] = ["marginTop", "marginBottom", "marginLeft", "marginRight", "paddingTop", "paddingBottom"];
+const SIDES: (Side | Padding)[] = ["marginTop", "marginBottom", "marginLeft", "marginRight", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
 const px = (v: string) => Number.parseFloat(v) || 0;
 const isAuto = (v: string) => v === "auto";
+
+const isPadding = (s: Side | Padding): s is Padding => s.startsWith("padding");
+/** Classes that hold an element to a width, which a negative margin cannot widen. */
+const SIZED = /(^|[\s:])!?(w-(full|screen|\[|\d)|size-|basis-|max-w-)/;
 
 /** What the stylesheets say about a page: who asks for a gap, and whose margin is `auto`. */
 interface Rules {
@@ -155,7 +170,8 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
   const itemsOf = (c: Element, into: (HTMLElement | null)[] = []) => {
     for (const n of Array.from(c.childNodes)) {
       if (n.nodeType === 3) {
-        if (n.nodeValue?.trim()) into.push(null);
+        // Pieces of text next to each other are one item.
+        if (n.nodeValue?.trim() && (!into.length || into[into.length - 1] !== null)) into.push(null);
       } else if (n.nodeType === 1) {
         const s = win.getComputedStyle(n as Element);
         boxless.delete(n as Element);
@@ -195,8 +211,11 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
           rowGap: px(cs.rowGap),
           columnGap: px(cs.columnGap),
           // A percentage shows only in something hidden, which is done again when it shows.
-          paddingTop: cs.paddingTop.endsWith("px") ? px(cs.paddingTop) : 0,
-          paddingBottom: cs.paddingBottom.endsWith("px") ? px(cs.paddingBottom) : 0,
+          padding: Object.fromEntries(SIDES.filter(isPadding).map((p) => [p, cs[p].endsWith("px") ? px(cs[p]) : 0])),
+          stretches:
+            !SIZED.test(c.getAttribute("class") ?? "") &&
+            !(c as HTMLElement).style.width &&
+            !auto(c as HTMLElement, rtl !== cs.flexDirection.endsWith("-reverse") ? "marginLeft" : "marginRight", rtl),
         },
         c as HTMLElement,
         itemsOf(c),
@@ -228,7 +247,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         // Not laid out (in something hidden): what `auto` comes to is not known before it shows.
         if (!gap || isAuto(mine)) continue;
         // The gap comes on top of the item's own margin; an auto one only has to be as wide.
-        if (s === "paddingTop" || s === "paddingBottom" || !auto(el, s, rtl)) writes.push([el, s, mine.endsWith("px") ? `${px(mine) + gap}px` : `calc(${mine} + ${gap}px)`]);
+        if (isPadding(s) || !auto(el, s, rtl)) writes.push([el, s, mine.endsWith("px") ? `${px(mine) + gap}px` : `calc(${mine} + ${gap}px)`]);
         else if (px(mine) < gap) writes.push([el, s, `${gap}px`]);
       }
     }

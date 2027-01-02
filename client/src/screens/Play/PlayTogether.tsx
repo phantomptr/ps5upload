@@ -986,7 +986,7 @@ export function PlayTogetherPanel({
                     )}
                     {a.codecWarning && (
                       <span className="order-last flex w-full flex-wrap items-center gap-2 text-xs text-[var(--color-warn)]" data-testid="pt-ask-codec">
-                        {codecWarningText(tr, a.codecWarning, a.onPs4)}
+                        <span>{codecWarningText(tr, a.codecWarning, a.onPs4)}</span>
                         <SwitchToH264 addr={addr} />
                       </span>
                     )}
@@ -1516,7 +1516,7 @@ export function JoinAsks({
       )}
       {a.codecWarning && (
         <span className="order-last flex w-full flex-wrap items-center gap-2 text-xs text-amber-200" data-testid="pt-ask-overlay-codec">
-          {codecWarningText(tr, a.codecWarning, a.onPs4)}
+          <span>{codecWarningText(tr, a.codecWarning, a.onPs4)}</span>
           <SwitchToH264 addr={addr} onDark />
         </span>
       )}

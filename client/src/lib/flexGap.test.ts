@@ -31,9 +31,16 @@ describe("gapMargins", () => {
       ["c", { marginTop: -4, marginBottom: -4 }],
     ]);
   });
+  it("ends every wrapped line at the edge where the container can give the space back", () => {
+    const wrap = { ...row, rowGap: 0, wrap: "wrap" };
+    const both = [["a", { marginRight: 6 }], ["b", { marginRight: 6 }]];
+    expect(gapMargins({ ...wrap, stretches: true }, "c", ["a", "b"])).toEqual([...both, ["c", { marginRight: -6 }]]);
+    expect(gapMargins({ ...wrap, padding: { paddingRight: 8 } }, "c", ["a", "b"])).toEqual([...both, ["c", { paddingRight: -6 }]]);
+    expect(gapMargins({ ...wrap, stretches: true }, "c", ["a", null])).toEqual([["a", { marginRight: 6 }]]);
+  });
   it("takes the lines' space out of a container's padding before its margins", () => {
     const back = (paddingTop: number, paddingBottom: number) =>
-      gapMargins({ ...row, wrap: "wrap", paddingTop, paddingBottom }, "c", ["a", "b"]).pop();
+      gapMargins({ ...row, wrap: "wrap", padding: { paddingTop, paddingBottom } }, "c", ["a", "b"]).pop();
     expect(back(12, 4)).toEqual(["c", { paddingTop: -4, paddingBottom: -4 }]);
     expect(back(1, 0)).toEqual(["c", { paddingTop: -1, marginTop: -3, marginBottom: -4 }]);
   });
