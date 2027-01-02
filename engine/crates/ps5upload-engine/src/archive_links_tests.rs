@@ -76,12 +76,15 @@ struct World {
     unpacked_with: Vec<Value>,
     /// What the unpacks were asked to keep of their archive.
     unpacked_keeping: Vec<Value>,
+    /// Raw bodies passed to `/api/pkg/remote/download/start`.
+    download_starts: Vec<Value>,
 }
 
 type W = State<Arc<Mutex<World>>>;
 
 async fn download_start(State(w): W, Json(b): Json<Value>) -> (StatusCode, Json<Value>) {
     let mut w = w.lock().unwrap();
+    w.download_starts.push(b.clone());
     let url = b["url"].as_str().unwrap();
     assert!(url.contains(SECRET), "the whole link is what is fetched");
     let file = url.rsplit('/').next().unwrap();
@@ -1958,4 +1961,48 @@ async fn the_parts_named_after_their_package_are_unpacked_and_go_in_with_it() {
         let kept = world.lock().unwrap().unpacked_keeping.clone();
         assert_eq!(kept, [json!(["!*.pkg", "!*.fpkg", "!*.pkg.#"])], "{tag}");
     }
+}
+
+/// Detailed link objects (`{url, filename, headers}`) forward their filename override and custom
+/// HTTP headers to `/api/pkg/remote/download/start`, seal the headers on disk, and never leak
+/// header values in API answers or saved JSON.
+#[tokio::test]
+async fn detailed_links_forward_headers_and_seal_them_on_disk() {
+    let world: Arc<Mutex<World>> = Default::default();
+    let dir = scratch("detailed-headers");
+    let e = engine(&dir, &world, true);
+    let cookie = "session=SUPER_SECRET_COOKIE_999";
+    let body = json!({
+        "console": CONSOLE,
+        "install": false,
+        "links": [
+            {
+                "url": format!("https://files.example/dl/blob?{SECRET}"),
+                "filename": "Game.part1.rar",
+                "headers": {
+                    "Cookie": cookie,
+                    "Referer": "https://pan.example/s/123",
+                    "User-Agent": "NetdiskUA/1.0"
+                }
+            }
+        ]
+    });
+    let (status, created) = e.send(Method::POST, "/api/archive-links", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let list = e.state("done").await;
+    assert!(
+        !list.to_string().contains(cookie),
+        "GET /api/archive-links must never expose header secrets: {list}"
+    );
+    let on_disk = std::fs::read_to_string(dir.join("archive-links.json")).unwrap();
+    assert!(
+        !on_disk.contains(cookie),
+        "archive-links.json must seal headers on disk"
+    );
+    let starts = world.lock().unwrap().download_starts.clone();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["filename"], "Game.part1.rar");
+    assert_eq!(starts[0]["headers"]["Cookie"], cookie);
+    assert_eq!(starts[0]["headers"]["Referer"], "https://pan.example/s/123");
+    assert_eq!(starts[0]["headers"]["User-Agent"], "NetdiskUA/1.0");
 }

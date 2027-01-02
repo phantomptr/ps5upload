@@ -501,6 +501,97 @@ pub struct RemoteSource {
     stop: Option<StopCheck>,
     /// Set by [`RemoteSource::stop`]: the same, for an owner that holds the source itself.
     stop_now: std::sync::atomic::AtomicBool,
+    /// Optional caller-supplied HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent on
+    /// every origin request. Already validated by [`sanitize_custom_headers`].
+    extra_headers: Vec<(String, String)>,
+}
+
+/// Maximum number of custom HTTP headers accepted on a single download link.
+const MAX_CUSTOM_HEADERS: usize = 32;
+/// Maximum byte length of a single custom HTTP header value.
+const MAX_CUSTOM_HEADER_VALUE: usize = 8192;
+
+/// Validates and normalises caller-supplied HTTP headers for a link download.
+///
+/// Transport-managed headers (`Host`, `Range`, `If-Range`, `Content-Length`,
+/// `Transfer-Encoding`, `Connection`, `Accept-Encoding`) are silently ignored so the ranged
+/// fetcher keeps control over framing and byte ranges. Control characters and malformed header
+/// names are rejected.
+pub fn sanitize_custom_headers(
+    raw: &std::collections::BTreeMap<String, String>,
+) -> Result<Vec<(String, String)>, String> {
+    if raw.len() > MAX_CUSTOM_HEADERS {
+        return Err(format!(
+            "at most {MAX_CUSTOM_HEADERS} custom headers are allowed per link"
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for (k, v) in raw {
+        let name = k.trim();
+        let val = v.trim();
+        if name.is_empty()
+            || !name.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(
+                        b,
+                        b'!' | b'#'
+                            | b'$'
+                            | b'%'
+                            | b'&'
+                            | b'\''
+                            | b'*'
+                            | b'+'
+                            | b'-'
+                            | b'.'
+                            | b'^'
+                            | b'_'
+                            | b'`'
+                            | b'|'
+                            | b'~'
+                    )
+            })
+        {
+            return Err(format!("invalid HTTP header name: {name:?}"));
+        }
+        if val.len() > MAX_CUSTOM_HEADER_VALUE {
+            return Err(format!("HTTP header {name} is too long"));
+        }
+        if val.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
+            return Err(format!("HTTP header {name} contains control characters"));
+        }
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host"
+                | "range"
+                | "if-range"
+                | "content-length"
+                | "transfer-encoding"
+                | "connection"
+                | "accept-encoding"
+        ) {
+            continue;
+        }
+        out.push((name.to_string(), val.to_string()));
+    }
+    Ok(out)
+}
+
+/// Applies caller-supplied headers onto a `ureq` GET request, keeping the default `"ps5upload"`
+/// `User-Agent` when the caller did not supply one.
+pub(crate) fn apply_custom_headers(
+    mut req: ureq::RequestBuilder<ureq::typestate::WithoutBody>,
+    headers: &[(String, String)],
+) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
+    let has_ua = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("user-agent"));
+    if !has_ua {
+        req = req.header("User-Agent", "ps5upload");
+    }
+    for (k, v) in headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    req
 }
 
 /// See `RemoteSource::stop`.
@@ -877,12 +968,20 @@ impl RemoteSource {
     /// the ranged request, with its size) is answered with `ranges: false` instead of refused:
     /// what reads the file in order from the start can still use it.
     pub fn probe_any(url: &str, insecure_tls: bool) -> Result<RemoteProbe, String> {
+        Self::probe_any_with_headers(url, insecure_tls, &[])
+    }
+
+    /// As [`Self::probe_any`], sending caller-supplied HTTP headers (such as `Referer`, `Cookie`,
+    /// or `User-Agent`) on the probe request.
+    pub fn probe_any_with_headers(
+        url: &str,
+        insecure_tls: bool,
+        headers: &[(String, String)],
+    ) -> Result<RemoteProbe, String> {
         // A single one-byte GET; one pooled connection is all it can use.
         let agent = build_agent(1, insecure_tls);
         let probe_started = std::time::Instant::now();
-        let resp = agent
-            .get(url)
-            .header("User-Agent", "ps5upload")
+        let resp = apply_custom_headers(agent.get(url), headers)
             .header("Range", "bytes=0-0")
             .call()
             .map_err(|e| unreachable_message(&e))?;
@@ -985,10 +1084,17 @@ impl RemoteSource {
         url: &str,
         insecure_tls: bool,
     ) -> io::Result<(Box<dyn Read + Send>, Option<u64>)> {
+        Self::open_whole_with_headers(url, insecure_tls, &[])
+    }
+
+    /// As [`Self::open_whole`], sending caller-supplied HTTP headers on the GET request.
+    pub fn open_whole_with_headers(
+        url: &str,
+        insecure_tls: bool,
+        headers: &[(String, String)],
+    ) -> io::Result<(Box<dyn Read + Send>, Option<u64>)> {
         let agent = build_agent_whole(insecure_tls);
-        let resp = agent
-            .get(url)
-            .header("User-Agent", "ps5upload")
+        let resp = apply_custom_headers(agent.get(url), headers)
             .call()
             .map_err(|e| io::Error::other(format!("could not reach the link: {e}")))?;
         let status = resp.status().as_u16();
@@ -1092,7 +1198,15 @@ impl RemoteSource {
             origin_nanos: AtomicU64::new(0),
             stop: None,
             stop_now: std::sync::atomic::AtomicBool::new(false),
+            extra_headers: Vec::new(),
         }
+    }
+
+    /// Attach caller-supplied HTTP headers (validated by [`sanitize_custom_headers`]) to every
+    /// ranged GET this source issues.
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.extra_headers = headers;
+        self
     }
 
     /// Give up every fetch in hand (a body being served, the windows read ahead) and refuse
@@ -1800,9 +1914,7 @@ impl RemoteSource {
             .validators
             .if_range()
             .filter(|_| !self.validator_off.load(Ordering::Relaxed));
-        let mut request = agent
-            .get(&self.url)
-            .header("User-Agent", "ps5upload")
+        let mut request = apply_custom_headers(agent.get(&self.url), &self.extra_headers)
             .header("Range", &format!("bytes={start}-{end}"))
             // The file's own bytes: a compressed answer's length and bytes are not the file's,
             // and would read as another file (see `judge_whole_answer`).

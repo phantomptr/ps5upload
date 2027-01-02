@@ -14,7 +14,7 @@ import { hostOf } from "../lib/addr";
 import { missingRarVolume } from "../lib/humanizeError";
 import { partsErrorText } from "../lib/pkgParts";
 import { staticTranslator as tx, trStatic } from "../lib/trStatic";
-import { isTerminal, useTaskStore, type Task, type TaskProgress } from "./tasks";
+import { isTerminal, useTaskStore, type Task, type TaskKind, type TaskProgress } from "./tasks";
 
 export const IDLE_MS = 15_000;
 export const RUN_MS = 2_000;
@@ -43,10 +43,54 @@ const PHASE = {
   check: () => trStatic("arcpkg.phase_listing", "Reading the archive"),
 };
 
+/** Combined download progress across all files in the list that have reported a size. */
+export function archiveListDownloadTotals(l: ArchiveLinkList): {
+  doneBytes: number;
+  knownTotalBytes: number;
+  runningCount: number;
+  doneCount: number;
+  totalCount: number;
+  allSizesKnown: boolean;
+} {
+  let doneBytes = 0;
+  let knownTotalBytes = 0;
+  let runningCount = 0;
+  let doneCount = 0;
+  let allSizesKnown = true;
+  for (const k of l.links) {
+    if (k.status === "running") runningCount += 1;
+    if (k.status === "done") doneCount += 1;
+    if (k.total > 0) {
+      doneBytes += k.status === "done" ? k.total : Math.min(k.written, k.total);
+      knownTotalBytes += k.total;
+    } else {
+      doneBytes += k.written;
+      if (k.status === "waiting" || k.status === "running") allSizesKnown = false;
+    }
+  }
+  return {
+    doneBytes,
+    knownTotalBytes,
+    runningCount,
+    doneCount,
+    totalCount: l.links.length,
+    allSizesKnown,
+  };
+}
+
 /** What the list is at, in one line. */
 export function archiveListDetail(l: ArchiveLinkList): string {
   if (l.state === "waiting_console")
     return trStatic("arcpkg.list.waiting", "Waiting for the PS5. It goes on once the helper runs there.");
+  const running = l.links.filter((k) => k.status === "running");
+  if (running.length > 1) {
+    const done = l.links.filter((k) => k.status === "done").length;
+    return tx(
+      "arcpkg.links.progressConcurrent",
+      { active: running.length, done, count: l.links.length },
+      "Downloading {active} files in parallel ({done}/{count} done)…",
+    );
+  }
   const link = l.links.findIndex((k) => k.status === "running");
   if (link >= 0)
     return tx(
@@ -103,7 +147,19 @@ function failureOf(l: ArchiveLinkList): string {
   return archiveErrorText([...l.links, ...l.units].find((x) => x.error)?.error ?? "");
 }
 
+function kindOf(l: ArchiveLinkList): TaskKind {
+  if (l.links.some((k) => k.status === "running" || k.status === "waiting")) return "download";
+  const unit = l.units.find((u) => u.status === "running");
+  if (unit?.stage === "install") return "pkg-install";
+  if (unit) return "upload-archive";
+  return "download";
+}
+
 function progressOf(l: ArchiveLinkList): TaskProgress | undefined {
+  const totals = archiveListDownloadTotals(l);
+  if (totals.runningCount > 1 && totals.knownTotalBytes > 0) {
+    return { current: totals.doneBytes, total: totals.knownTotalBytes, unit: "bytes" };
+  }
   const link = l.links.find((k) => k.status === "running");
   if (link?.total) return { current: link.written, total: link.total, unit: "bytes" };
   const unit = l.units.find((u) => u.status === "running" && u.stage === "unpack");
@@ -133,9 +189,12 @@ export function applyArchiveLists(lists: ArchiveLinkList[]): void {
       store.finishTask(row.id, status, { detail });
       continue;
     }
-    // Named after the file, never the link: a link can carry a token.
-    const name = l.links.find((k) => k.name)?.name ?? "…";
+    // Named after the active archive (or first downloaded file), never the link: a link can carry a token.
+    const runningUnit = l.units.find((u) => u.status === "running");
+    const name = runningUnit?.name ?? l.links.find((k) => k.name)?.name ?? "…";
+    const kind = kindOf(l);
     const change = {
+      kind,
       label: tx("arcpkg.task", { name }, "Packages from {name}"),
       detail: archiveListDetail(l),
       progress: progressOf(l),
@@ -143,7 +202,6 @@ export function applyArchiveLists(lists: ArchiveLinkList[]): void {
     if (row) store.updateTask(row.id, change);
     else
       store.registerTask({
-        kind: "download",
         origin: "pkg.archive-links",
         consoleId: l.console,
         status: "running",

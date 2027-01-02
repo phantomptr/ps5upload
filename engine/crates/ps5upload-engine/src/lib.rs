@@ -38,6 +38,7 @@ mod archive_links_tests;
 mod archive_passwords;
 mod archive_slices;
 mod archive_tree;
+mod aria2_rpc;
 mod ava1_api;
 mod browser_payload;
 mod builtin_hub;
@@ -15033,6 +15034,9 @@ async fn run(cfg: EngineConfig) -> anyhow::Result<()> {
     // detection (less reliable, easier to spoof from a hostile LAN peer).
     // The same router over HTTPS when asked (https_serve.rs); it stops with the HTTP server.
     let (https_stop, https_stop_rx) = tokio::sync::watch::channel(false);
+    if let Some(aria2) = aria2_rpc::current() {
+        aria2.start_with_shutdown(https_stop_rx.clone());
+    }
     if let Some(port) = cfg.https_port {
         let https_bind = match bind.rsplit_once(':') {
             Some((host, _)) => format!("{host}:{port}"),
@@ -16471,6 +16475,8 @@ fn build_app_and_mcp(
     queue.set_links(links.clone());
     links.set_passwords(passwords.clone());
     links.report_in_diagnostics();
+    let aria2 = aria2_rpc::Aria2Manager::from_env(links.clone(), Some(ps5_addr.clone()));
+    aria2_rpc::register(aria2.clone());
     let downloads = std::sync::Arc::new(remote_download::DownloadRegistry::default());
     links.set_downloads(downloads.clone());
 
@@ -16481,6 +16487,7 @@ fn build_app_and_mcp(
         .merge(remote_download::router(downloads))
         .merge(queue_api::router(queue.clone()))
         .merge(archive_links::router(links.clone()))
+        .merge(aria2_rpc::api_router(aria2))
         .merge(archive_passwords::router(passwords))
         .merge(homebrew_catalog::routes(homebrew_catalog::Catalog::new()))
         .merge(ops_router);

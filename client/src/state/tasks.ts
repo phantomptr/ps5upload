@@ -415,7 +415,7 @@ interface TaskState {
     patch: Partial<
       Pick<
         Task,
-        "label" | "progress" | "rate" | "eta" | "status" | "detail" | "stage" | "engineJobId" | "lastError" | "control" | "payload"
+        "kind" | "label" | "progress" | "rate" | "eta" | "status" | "detail" | "stage" | "engineJobId" | "lastError" | "control" | "payload"
       >
     >,
   ) => void;
