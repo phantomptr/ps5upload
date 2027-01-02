@@ -31,7 +31,9 @@ const SIDES = {
   "inset-inline": ["left", "right"],
   "inset-block": ["top", "bottom"],
 };
-const MOVES = ["translate", "rotate", "scale"];
+// As a browser applies them: the three properties, then `transform`.
+const MOVES = ["translate", "rotate", "scale", "transform"];
+const SEPARATE = MOVES.slice(0, 3);
 const moveVar = (prop) => `--old-webkit-${prop}`;
 
 function before(decl, prop, value) {
@@ -41,6 +43,7 @@ function before(decl, prop, value) {
 /** `translate: a b` and the like as the same `transform` function. */
 function moveFunction(prop, value) {
   if (value === "none") return " ";
+  if (prop === "transform") return value;
   const args = postcss.list.space(value);
   if (prop === "rotate") return `rotate(${value})`;
   return `${prop}${args.length === 3 ? "3d" : ""}(${args.join(",")})`;
@@ -56,14 +59,15 @@ function inKeyframes(rule) {
 /** The rules for engines without the separate transform properties or `aspect-ratio`, each right
  *  after the rule it stands in for, so the cascade between them stays the same. */
 function addSupportsFallbacks(root) {
-  let moved = false;
   const rules = [];
   root.walkRules((rule) => {
     if (!inKeyframes(rule)) rules.push(rule);
   });
+  const moved = rules.some((r) => r.nodes.some((n) => n.type === "decl" && SEPARATE.includes(n.prop)));
   for (const rule of rules) {
     const decls = rule.nodes.filter((n) => n.type === "decl");
-    const moves = decls.filter((d) => MOVES.includes(d.prop));
+    // `transform` too once anything moves: a hover's transform would undo a translate-*.
+    const moves = moved ? decls.filter((d) => MOVES.includes(d.prop)) : [];
     const ratio = decls.filter((d) => d.prop === "aspect-ratio").pop();
     if (ratio && !/:(before|after)\b/.test(rule.selector)) {
       const body =
@@ -74,7 +78,6 @@ function addSupportsFallbacks(root) {
       rule.after(`@supports not (aspect-ratio:1){${sel}{${body}}}`);
     }
     if (moves.length) {
-      moved = true;
       const body = [
         ...decls.filter((d) => /^--tw-scale-[xyz]$/.test(d.prop) && d.value.includes("%")).map((d) => `${d.prop}:${unpercent(d.value)}`),
         ...moves.map((d) => `${moveVar(d.prop)}:${moveFunction(d.prop, d.prop === "scale" ? unpercent(d.value) : d.value)}${d.important ? "!important" : ""}`),
@@ -89,10 +92,11 @@ function addSupportsFallbacks(root) {
   }
 }
 
-export function addOldWebkitFallbacks(css) {
+/** `supports: false` leaves out the `@supports not` rules: the guest pages, which have a size budget. */
+export function addOldWebkitFallbacks(css, { supports = true } = {}) {
   if (!/[dsl]vh\b|(padding|margin|inset)-(inline|block)\s*:|[{;]\s*(inset|translate|rotate|scale|aspect-ratio)\s*:/.test(css)) return css;
   const root = postcss.parse(css);
-  addSupportsFallbacks(root);
+  if (supports) addSupportsFallbacks(root);
   root.walkDecls((decl) => {
     const prop = decl.prop.toLowerCase();
     if (DYN_VH.test(decl.value)) {

@@ -38,8 +38,8 @@ describe("addOldWebkitFallbacks", () => {
 
   it("moves, turns and scales with transform where the separate properties are unknown", () => {
     const reset =
-      "@supports not (translate:0){*,:before,:after{--old-webkit-translate: ;--old-webkit-rotate: ;--old-webkit-scale: }}";
-    const all = "transform:var(--old-webkit-translate) var(--old-webkit-rotate) var(--old-webkit-scale)";
+      "@supports not (translate:0){*,:before,:after{--old-webkit-translate: ;--old-webkit-rotate: ;--old-webkit-scale: ;--old-webkit-transform: }}";
+    const all = "transform:var(--old-webkit-translate) var(--old-webkit-rotate) var(--old-webkit-scale) var(--old-webkit-transform)";
     expect(addOldWebkitFallbacks(".t{translate:var(--x) var(--y)}")).toBe(
       `${reset}.t{translate:var(--x) var(--y)}@supports not (translate:0){.t{--old-webkit-translate:translate(var(--x),var(--y));${all}}}`,
     );
@@ -47,6 +47,12 @@ describe("addOldWebkitFallbacks", () => {
     expect(addOldWebkitFallbacks(".s{--tw-scale-x:calc(95% * -1);scale:var(--tw-scale-x) 50%}")).toContain(
       `.s{--tw-scale-x:calc(0.95 * -1);--old-webkit-scale:scale(var(--tw-scale-x),0.5);${all}}`,
     );
+    // A hover's own transform keeps the element where translate put it.
+    expect(addOldWebkitFallbacks(".t{translate:0 1px}.h:hover{transform:translateY(-1px)}")).toContain(
+      `.h:hover{--old-webkit-transform:translateY(-1px);${all}}`,
+    );
+    expect(addOldWebkitFallbacks(".h{transform:scale(2)}")).toBe(".h{transform:scale(2)}");
+    expect(addOldWebkitFallbacks(".t{translate:0 1px}", { supports: false })).toBe(".t{translate:0 1px}");
     const frames = "@keyframes k{to{rotate:90deg}}";
     expect(addOldWebkitFallbacks(frames)).toBe(frames);
   });

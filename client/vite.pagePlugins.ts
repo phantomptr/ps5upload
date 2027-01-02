@@ -308,8 +308,8 @@ export function looksBehind(bundle: Record<string, { type: string; code?: string
 
 /** One language per `:lang()` in the built CSS (postcss/langLists.mjs says why), plus the
  * fallbacks old WebKit needs (postcss/oldWebkit.mjs). Fails the build on what no fallback helps
- * against ([`looksBehind`]). */
-export function oneLangPerSelector(): Plugin {
+ * against ([`looksBehind`]). `app`: the app's own pages, which also run on iOS 14. */
+export function oneLangPerSelector({ app = false } = {}): Plugin {
   return {
     name: "ps5upload-one-lang-per-selector",
     apply: "build",
@@ -321,7 +321,7 @@ export function oneLangPerSelector(): Plugin {
       if (behind.length) this.error(`${behind.join(", ")}: a regular expression looks behind, (?<=…) or (?<!…); the app would not start before Safari 16.4 (#1332)`);
       for (const file of Object.values(bundle)) {
         if (file.type === "asset" && file.fileName.endsWith(".css") && typeof file.source === "string") {
-          file.source = addOldWebkitFallbacks(splitLangLists(file.source));
+          file.source = addOldWebkitFallbacks(splitLangLists(file.source), { supports: app });
         }
       }
     },

@@ -30,7 +30,8 @@ export function CoverFrame({
       } ${className}`}
     >
       <div className="relative aspect-square overflow-hidden rounded-[calc(var(--radius-card)-0.5rem)] bg-[var(--color-surface-3)]">
-        {children}
+        {/* Its own box: before Safari 15 the frame has no height a child's h-full can use. */}
+        <div className="absolute inset-0">{children}</div>
         {overlay}
       </div>
     </div>
