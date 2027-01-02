@@ -4364,8 +4364,10 @@ export class RemotePlayStream {
     const problemLine = rateLimitedLine(MSE_PROBLEM_LOG_GAP_MS);
     const mse = new MsePlayer(
       (p) => {
-        const line = p ? problemLine(`media player: ${p}`) : null;
+        const e = mse.element.querySelector("video")?.error;
+        const line = p ? problemLine(`media player: ${p}${e ? ` (${e.code} ${e.message})` : ""}`) : null;
         if (line) log.warn("remote-play", line);
+        else if (!p) log.info("remote-play", "media player: the picture is back");
       },
       "player",
       () => this.ws?.send(JSON.stringify({ keyframe: true })),

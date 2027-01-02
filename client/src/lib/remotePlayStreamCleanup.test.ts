@@ -958,6 +958,7 @@ describe("RemotePlayStream with a decoder that never shows a picture (#683)", ()
         parentElement: { append() {} },
         play: () => Promise.resolve(),
         removeAttribute() {},
+        querySelector: () => null,
         append() {},
         remove() {},
       });

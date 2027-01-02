@@ -24,9 +24,13 @@ class FakeSb extends EventTarget {
 function setUp() {
   const sb = new FakeSb();
   let open: (() => void) | null = null;
+  const source = { duration: NaN };
   class FakeMs {
     static isTypeSupported = () => true;
     readyState = "open";
+    set duration(d: number) {
+      source.duration = d;
+    }
     addEventListener(_: string, f: () => void) {
       open = f;
     }
@@ -50,12 +54,16 @@ function setUp() {
   const track = new MseTrack(el as unknown as HTMLMediaElement, () => {}, HOST_MSE_EDGE, () => {}, () => t);
   expect(track.open('video/mp4; codecs="avc1.640028"', new Uint8Array(1))).toBe(true);
   open!();
-  return { track, sb, el, at: (ms: number) => (t = ms) };
+  return { track, sb, el, source, at: (ms: number) => (t = ms) };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the media player's jumps to the live edge", () => {
+  it("the stream has no end: iOS 14 took the last frame for it and started over at 0", () => {
+    expect(setUp().source.duration).toBe(Infinity);
+  });
+
   it("say how long after the last trim and keyframe they came", () => {
     const { track, sb, el, at } = setUp();
     track.markKey(0);

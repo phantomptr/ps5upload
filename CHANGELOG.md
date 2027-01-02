@@ -39,6 +39,7 @@ What's new in ps5upload, written for humans.
 - **Play goes on without sound where the system has no sound output for it.** It stayed on "Connecting" with no message.
 - **Play's sound can be decoded on iOS and iPadOS 14 and 15.** The app's own page policy blocked the decoder there, and iOS 14 could not read its newer WebAssembly, so the picture came without sound.
 - **Play's sound plays clean on iOS and iPadOS 14.** It fell a quarter of a second behind after a hiccup and lost a frame at every small burst, buzzed where the device's sound runs at another rate than the PS5's, and broke up while the picture played with a large sound buffer.
+- **Play's picture no longer freezes after a hiccup on iOS and iPadOS 14.** The system took the last frame it had for the end of the video and started over from the beginning, until Play jumped back to the live picture.
 - **Spacing and positions are right on iOS and iPadOS 14.** Icons touched their labels, buttons touched each other, and Play's touch controls sat in the wrong place.
 
 ### For scripts and AI agents

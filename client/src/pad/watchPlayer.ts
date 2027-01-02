@@ -1238,6 +1238,9 @@ export class MseTrack {
     ms.addEventListener("sourceopen", () => {
       if (this.ms !== ms) return;
       try {
+        // A live stream has no end. Left unset, iOS 14 takes the last frame for it: the picture
+        // ended whenever it caught up, and playing on started over at 0 (a freeze each time).
+        ms.duration = Infinity;
         const sb = ms.addSourceBuffer(this.mime);
         sb.mode = "segments";
         sb.addEventListener("updateend", () => this.pump());
@@ -1672,7 +1675,10 @@ export class MsePlayer {
     this.stats.drawn();
     // Times from arrival, so a 30 or 60 fps stream both play at their pace.
     const now = performance.now();
-    const dur = this.vLast ? Math.min(9000, Math.max(750, Math.round((now - this.vLast) * 90))) : 1500;
+    // A page that was busy finds the playhead past the last frame (iOS 14): this one lasts until
+    // there, or the picture would stand still until the frames' times caught up.
+    const past = Math.round(this.video.el.currentTime * 90000) - this.vTime;
+    const dur = this.vLast ? Math.max(750, past, Math.min(9000, Math.round((now - this.vLast) * 90))) : 1500;
     this.vLast = now;
     if (key) this.video.markKey(this.vTime / 90000);
     this.video.push(videoSegment(this.video.nextSeq(), this.vTime, dur, au, this.hevc, key));
