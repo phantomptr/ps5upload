@@ -319,7 +319,7 @@
   "download.extras2": "エンジン単体",
   "download.ios.add_altstore": "AltStore に追加",
   "download.ios.add_feather": "Feather に追加",
-  "download.ios.play": "アプリには iOS 15 以降、プレイには iOS 16 以降が必要です。iOS 15 ではプレイに音が出ず、コントローラーが使えないことがあります。",
+  "download.ios.play": "アプリには iOS 14 以降、プレイには iOS 16 以降が必要です。iOS 14–15 ではプレイに音が出ず、コントローラーが使えないことがあります。",
   "download.ios.text": "このソースを一度追加すると、アプリがアップデートとともに表示されます。Feather では <b>Source URL</b> に貼り付けて <b>Save</b> を押します。<b>Import</b> は他のアプリのリスト用です。Feather には自分の署名証明書も必要です。",
   "download.ios.title": "iPhone：AltStore、SideStore、Feather でアップデート",
   "download.lead": "全プラットフォームの最新リリース。",

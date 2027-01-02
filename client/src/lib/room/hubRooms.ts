@@ -145,7 +145,7 @@ export async function hubAsk(url: string, o: HubOptions = {}): Promise<HubAnswer
   let retries = Math.max(0, o.retries ?? tries - 1);
   let last: HubFailure = { why: "network", code: "network" };
   for (let i = 0; i < tries; i++) {
-    // AbortSignal.timeout is iOS 16+; the apps run on iOS 15.
+    // AbortSignal.timeout is iOS 16+; the apps run on iOS 14 and later.
     const ac = typeof AbortController === "function" ? new AbortController() : null;
     let late = false;
     // Kept through the body: an answer whose body never comes is a timeout too.

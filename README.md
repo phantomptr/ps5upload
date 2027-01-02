@@ -308,7 +308,7 @@ highest version number. The files are the same.<br>
 | Linux — AppImage (x64 / ARM64) | `PS5Upload-<ver>-linux-{x64,arm64}.AppImage` | The bare AppImage, for AppImage managers (Gear Lever, AppImageLauncher). `chmod +x` and run it. On Wayland with an NVIDIA card it restarts itself once with the system `libwayland-client`, which is what the `.zip`'s `PS5Upload.sh` does. |
 | Linux — NixOS (x64 / ARM64) | no release artifact | Packaged in [NUR](https://github.com/GriefNorth/nur-packages) as `ps5upload` — see **NixOS** below. |
 | Android | `PS5Upload-<ver>-android.apk` (older 32-bit phones: `-android-armv7.apk`) | Enable "install unknown apps" for your browser/file manager, then open the `.apk`. Same interface, mobile-friendly; connects to and manages your PS5 over Wi-Fi. On Android 17, allow local network access ("nearby devices") when asked. |
-| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 15 or later; Play needs iOS 16 or later (on iOS 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
+| iPhone | `PS5Upload-<ver>-ios-unsigned.ipa` | iOS 14 or later; Play needs iOS 16 or later (on iOS 14 and 15 it has no sound and controllers may not work). Sideload with AltStore or Sideloadly and an Apple ID (a free one works; it is re-signed every 7 days). AltStore, SideStore and Feather can also add the source `https://ps5upload.phantomptr.com/altstore.json` and update the app from there (a raw GitHub link doesn't work; see the FAQ). Turn on Developer Mode and trust your Apple ID on the iPhone; see the FAQ. Copy games into the app's folder with the Files app. |
 | PS5Upload Play PS5 (on the PS5) | `PS5Upload-Play-PS5-FAKE99261-<ver>.pkg` | Usually installed from ProsperoStore or from PS5Upload (Settings › This PS5), which also update it. The `.pkg` is for consoles set up to install packages. |
 | PS5Upload Play PS4 (on a PS4) | `Play-for-PS4-FAKE99262-<ver>.pkg` | For a PS4 set up to install packages: joins and watches Play Rooms, can't host. Don't install it on a PS5. |
 | Engine only (servers, Docker, advanced) | `ps5upload-engine-<ver>-<system>` | Not the app: the engine on its own, with no window. See [Self-hosted engine and web UI](#self-hosted-engine-and-web-ui). For the app, use the files above. |
@@ -579,7 +579,7 @@ See [`TESTING.md`](TESTING.md) for the full workflow, and [`CONTRIBUTING.md`](CO
 - **Desktop:** macOS, Linux and Windows, x64 and arm64.
 - **Android:** the `.apk` from Releases.
 - **iPhone:** the unsigned `.ipa` from Releases, sideloaded with AltStore or Sideloadly (see the
-  FAQ). iOS 15 or later; Play needs iOS 16 or later. New and not yet widely tested.
+  FAQ). iOS 14 or later; Play needs iOS 16 or later. New and not yet widely tested.
 - **Web UI:** the self-hosted Docker image, in any browser on your LAN (see below). Play,
   controllers and the microphone in a browser need an `https://` page: open
   `https://<its IP>:19114/` (the engine's own certificate; the browser warns once, see the FAQ).

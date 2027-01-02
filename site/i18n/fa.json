@@ -319,7 +319,7 @@
   "download.extras2": "موتور به‌تنهایی",
   "download.ios.add_altstore": "افزودن به AltStore",
   "download.ios.add_feather": "افزودن به Feather",
-  "download.ios.play": "برنامه به iOS 15 یا جدیدتر نیاز دارد و «بازی» به iOS 16 یا جدیدتر: روی iOS 15 «بازی» صدا ندارد و ممکن است دسته‌ها کار نکنند.",
+  "download.ios.play": "برنامه به iOS 14 یا جدیدتر نیاز دارد و «بازی» به iOS 16 یا جدیدتر: روی iOS 14–15 «بازی» صدا ندارد و ممکن است دسته‌ها کار نکنند.",
   "download.ios.text": "این منبع را یک بار اضافه کنید تا برنامه با به‌روزرسانی‌هایش آنجا نمایش داده شود. در Feather آن را در <b>Source URL</b> بچسبانید و <b>Save</b> را بزنید؛ <b>Import</b> برای فهرست‌های برنامه‌های دیگر است. Feather به گواهی امضای خودتان هم نیاز دارد.",
   "download.ios.title": "iPhone: به‌روزرسانی از طریق AltStore، SideStore یا Feather",
   "download.lead": "جدیدترین نسخه برای هر پلتفرم.",

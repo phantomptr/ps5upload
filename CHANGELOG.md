@@ -32,6 +32,10 @@ What's new in ps5upload, written for humans.
 - **A helper that can't be updated: the message says what works (#1457).** When the PS5's payload loader takes nothing from other devices, stop the helper under **Connection** and send it again; it then goes through Payload Manager.
 - **The payload loader keeps its card under On your PS5.** It disappeared, with its Manage button, as soon as Payload Manager had an elfldr file saved.
 
+### iPhone and iPad
+
+- **The app installs on iOS and iPadOS 14.** It needed iOS 15 before. Tried on an iPad Pro with iPadOS 14.4.2: it opens and looks for a PS5 on the network. Play still needs iOS 16 or later. Before iOS 14.5 some icons and buttons sit closer together than they should.
+
 ### For scripts and AI agents
 
 - **A payload can wait for an install to finish (#1464).** With `wait_for_install`, the API and the `payloads_send` tool return a job that sends the payload once when the installs on that PS5, queued ones included, are over, whether they worked or not. If it isn't known whether the PS5 is done with an install, nothing is sent. You can cancel it, limit the wait, and tie it to the running game. Without the option nothing changes. Not tried on a real PS5.

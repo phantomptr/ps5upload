@@ -319,7 +319,7 @@
   "download.extras2": "O engine sozinho",
   "download.ios.add_altstore": "Adicionar ao AltStore",
   "download.ios.add_feather": "Adicionar ao Feather",
-  "download.ios.play": "O app precisa do iOS 15 ou mais recente, e o Jogar precisa do iOS 16 ou mais recente: no iOS 15 o Jogar fica sem som e os controles podem não funcionar.",
+  "download.ios.play": "O app precisa do iOS 14 ou mais recente, e o Jogar precisa do iOS 16 ou mais recente: no iOS 14–15 o Jogar fica sem som e os controles podem não funcionar.",
   "download.ios.text": "Adicione esta fonte uma vez e o app aparece lá com as atualizações. No Feather, cole em <b>Source URL</b> e toque em <b>Save</b>; <b>Import</b> é para listas de outros apps. O Feather também precisa do seu próprio certificado de assinatura.",
   "download.ios.title": "iPhone: atualizações pelo AltStore, SideStore ou Feather",
   "download.lead": "A versão mais recente para cada plataforma.",

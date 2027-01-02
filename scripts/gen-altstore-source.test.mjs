@@ -15,7 +15,7 @@ info = {
     "CFBundleIdentifier": "com.phantomptr.ps5upload",
     "CFBundleShortVersionString": sys.argv[2],
     "CFBundleVersion": sys.argv[2],
-    "MinimumOSVersion": "15.0",
+    "MinimumOSVersion": "14.0",
     "NSCameraUsageDescription": "Scan a QR code.",
     "NSLocalNetworkUsageDescription": "Find the PS5.",
     "NSMicrophoneUsageDescription": "Voice chat.",
@@ -69,7 +69,7 @@ test("the source has what Feather and AltStore require, read from the .ipa", () 
       "https://github.com/phantomptr/ps5upload/releases/download/v11.1.0/PS5Upload-11.1.0-ios-unsigned.ipa",
     );
     assert.ok(v.size > 0);
-    assert.equal(v.minOSVersion, "15.0");
+    assert.equal(v.minOSVersion, "14.0");
   });
 });
 

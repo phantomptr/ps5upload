@@ -319,7 +319,7 @@
   "download.extras2": "Le moteur seul",
   "download.ios.add_altstore": "Ajouter à AltStore",
   "download.ios.add_feather": "Ajouter à Feather",
-  "download.ios.play": "L'app demande iOS 15 ou plus récent, et Jouer demande iOS 16 ou plus récent : sur iOS 15, Jouer n'a pas de son et les manettes peuvent ne pas fonctionner.",
+  "download.ios.play": "L'app demande iOS 14 ou plus récent, et Jouer demande iOS 16 ou plus récent : sur iOS 14–15, Jouer n'a pas de son et les manettes peuvent ne pas fonctionner.",
   "download.ios.text": "Ajoutez cette source une fois et l'app y apparaît avec ses mises à jour. Dans Feather, collez-la dans <b>Source URL</b> et appuyez sur <b>Save</b> ; <b>Import</b> sert aux listes d'autres apps. Feather demande aussi votre propre certificat de signature.",
   "download.ios.title": "iPhone : mises à jour via AltStore, SideStore ou Feather",
   "download.lead": "La dernière version pour chaque plateforme.",

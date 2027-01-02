@@ -319,7 +319,7 @@
   "download.extras2": "独立的引擎",
   "download.ios.add_altstore": "添加到 AltStore",
   "download.ios.add_feather": "添加到 Feather",
-  "download.ios.play": "应用需要 iOS 15 或更高版本，畅玩需要 iOS 16 或更高版本：在 iOS 15 上畅玩没有声音，手柄也可能无法使用。",
+  "download.ios.play": "应用需要 iOS 14 或更高版本，畅玩需要 iOS 16 或更高版本：在 iOS 14–15 上畅玩没有声音，手柄也可能无法使用。",
   "download.ios.text": "添加一次这个源，应用就会和更新一起显示在那里。在 Feather 中，把它粘贴到 <b>Source URL</b> 并按 <b>Save</b>；<b>Import</b> 用于其他应用的列表。Feather 还需要你自己的签名证书。",
   "download.ios.title": "iPhone：通过 AltStore、SideStore 或 Feather 更新",
   "download.lead": "各平台的最新版本。",

@@ -319,7 +319,7 @@
   "download.extras2": "अकेला इंजन",
   "download.ios.add_altstore": "AltStore में जोड़ें",
   "download.ios.add_feather": "Feather में जोड़ें",
-  "download.ios.play": "ऐप के लिए iOS 15 या नया चाहिए, और खेलें के लिए iOS 16 या नया: iOS 15 पर खेलें में आवाज़ नहीं आती और कंट्रोलर शायद काम न करें।",
+  "download.ios.play": "ऐप के लिए iOS 14 या नया चाहिए, और खेलें के लिए iOS 16 या नया: iOS 14–15 पर खेलें में आवाज़ नहीं आती और कंट्रोलर शायद काम न करें।",
   "download.ios.text": "यह सोर्स एक बार जोड़ें, ऐप अपने अपडेट के साथ वहाँ दिखेगा। Feather में इसे <b>Source URL</b> में पेस्ट करके <b>Save</b> दबाएँ; <b>Import</b> दूसरे ऐप की सूचियों के लिए है। Feather को आपका अपना साइनिंग सर्टिफ़िकेट भी चाहिए।",
   "download.ios.title": "iPhone: AltStore, SideStore या Feather से अपडेट",
   "download.lead": "हर प्लेटफ़ॉर्म के लिए सबसे नया रिलीज़।",

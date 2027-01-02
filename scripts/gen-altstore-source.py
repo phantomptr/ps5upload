@@ -107,7 +107,7 @@ def build(ipa: Path, tag: str, repo: str, notes: str, today: str, previous: dict
                         "localizedDescription": notes or f"PS5Upload {version}",
                         "downloadURL": url,
                         "size": ipa.stat().st_size,
-                        "minOSVersion": info.get("MinimumOSVersion") or "15.0",
+                        "minOSVersion": info.get("MinimumOSVersion") or "14.0",
                     },
                     *older_versions(previous, version),
                 ],
