@@ -2,8 +2,8 @@
 // macOS 11 as shipped). There `gap` works in grids only, so icons touched their labels and buttons
 // touched each other all over the app. CSS cannot ask for it (`@supports (gap: 1px)` is true because
 // of grids), and cannot space an icon from the bare text after it. So, only where a measurement says
-// it is missing (hasFlexGap, main.tsx), the gap each container asks for is put on its items as margins, before
-// the page is painted.
+// it is missing (hasFlexGap, main.tsx), the gap each container asks for is put on its items as
+// margins, before the page is painted.
 
 type Side = "marginTop" | "marginBottom" | "marginLeft" | "marginRight";
 export type Margins = Partial<Record<Side, number>>;
@@ -54,28 +54,88 @@ export function gapMargins<T>(l: GapLayout, container: T, items: (T | null)[]): 
 
 const SIDES: Side[] = ["marginTop", "marginBottom", "marginLeft", "marginRight"];
 const px = (v: string) => Number.parseFloat(v) || 0;
-/** Classes of index.css that set a gap of their own. */
-const OWN_GAP = ["badge", "console-row", "action-tile-inner", "metric-row"];
-const CONTAINERS = ['[class*="gap-"]', ...OWN_GAP.map((c) => `.${c}`)].join(",");
-const GAP_CLASS = new RegExp(`(^|[\\s:])(!?gap-|(${OWN_GAP.join("|")})(\\s|$))`);
-const hasGap = (el: Element) => GAP_CLASS.test(el.getAttribute("class") ?? "");
-/** `ms-auto` and the like push an item away by themselves. */
-const pushes = (el: Element) => /(^|[\s:])!?m[xytblres]?-auto(\s|$)/.test(el.getAttribute("class") ?? "");
+const isAuto = (v: string) => v === "auto";
 
-/** Keeps the margins up to date as the page changes. Returns a function that stops it. */
-export function installFlexGap(root: HTMLElement = document.documentElement): () => void {
-  const win = root.ownerDocument.defaultView ?? window;
+/** What the stylesheets say about a page: who asks for a gap, and whose margin is `auto`. */
+interface Rules {
+  gap: string;
+  auto: Map<string, string[]>;
+}
+
+function readRules(root: Document | ShadowRoot): Rules {
+  const gap = new Set(['[style*="gap"]']);
+  const auto = new Map<string, string[]>();
+  const walk = (rules: CSSRuleList) => {
+    for (const r of Array.from(rules)) {
+      const { style, selectorText } = r as CSSStyleRule;
+      if (style && selectorText) {
+        // By name: a longhand set with var() has no value of its own to read here.
+        for (const name of Array.from(style)) {
+          if (name === "row-gap" || name === "column-gap") gap.add(selectorText);
+          else if (name.startsWith("margin") && isAuto(style.getPropertyValue(name)))
+            auto.set(name, [...(auto.get(name) ?? []), selectorText]);
+        }
+      }
+      const inner = (r as CSSMediaRule).cssRules;
+      if (inner) walk(inner);
+    }
+  };
+  for (const sheet of [...Array.from(root.styleSheets), ...(root.adoptedStyleSheets ?? [])]) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      // Another origin's stylesheet cannot be read.
+    }
+  }
+  return { gap: [...gap].join(","), auto };
+}
+
+/** The parts of a style attribute that change what is laid out, and how. */
+const layoutOf = (style: string | null) => (style?.match(/(display|gap|flex-(direction|wrap|flow)):[^;]*/g) ?? []).join();
+
+/** Keeps the margins up to date as the page (or a shadow root, which a page's own call does not
+ *  enter) changes. Returns a function that stops it. */
+export function installFlexGap(root: HTMLElement | ShadowRoot = document.documentElement): () => void {
+  const doc = root.ownerDocument;
+  const win = doc.defaultView ?? window;
+  const scope = root.nodeType === 11 ? (root as ShadowRoot) : doc;
+  let rules = readRules(scope);
+  const hasGap = (el: Element) => el.matches(rules.gap);
   /** What each container put on which element. */
   const given = new Map<Element, [HTMLElement, Margins][]>();
   /** Everything put on an element, by container (its parent's gap and its own wrapped lines). */
   const onItem = new WeakMap<HTMLElement, Map<Element, Margins>>();
+  /** Boxless parents (`display: contents`): their children are the items of what is around them. */
+  const boxless = new WeakSet<Element>();
 
   /** The sides written here, with the element's own inline margin from before. */
   const written = new WeakMap<HTMLElement, Map<Side, string>>();
 
+  /** An `auto` margin, by the element's own style or a rule's: computed styles tell its size only. */
+  const auto = (el: HTMLElement, side: Side, rtl: boolean) => {
+    if (isAuto(el.style[side])) return true;
+    const name = side.slice(6).toLowerCase();
+    const logical =
+      name === "top" ? "block-start" : name === "bottom" ? "block-end" : (name === "left") !== rtl ? "inline-start" : "inline-end";
+    return [`margin-${name}`, `margin-${logical}`].some((n) => rules.auto.get(n)?.some((sel) => el.matches(sel)));
+  };
   const clear = (el: HTMLElement) => {
     for (const [s, before] of written.get(el) ?? []) el.style[s] = before;
     written.delete(el);
+  };
+  const itemsOf = (c: Element, into: (HTMLElement | null)[] = []) => {
+    for (const n of Array.from(c.childNodes)) {
+      if (n.nodeType === 3) {
+        if (n.nodeValue?.trim()) into.push(null);
+      } else if (n.nodeType === 1) {
+        const s = win.getComputedStyle(n as Element);
+        if (s.display === "contents") {
+          boxless.add(n as Element);
+          itemsOf(n as Element, into);
+        } else if (s.display !== "none" && s.position !== "absolute" && s.position !== "fixed") into.push(n as HTMLElement);
+      }
+    }
+    return into;
   };
   const update = (containers: Set<Element>) => {
     const touched = new Set<HTMLElement>();
@@ -91,15 +151,6 @@ export function installFlexGap(root: HTMLElement = document.documentElement): ()
       if (!c.isConnected || !hasGap(c)) continue;
       const cs = win.getComputedStyle(c);
       if (!/flex$/.test(cs.display)) continue;
-      const items: (HTMLElement | null)[] = [];
-      for (const n of Array.from(c.childNodes)) {
-        if (n.nodeType === 3) {
-          if (n.nodeValue?.trim()) items.push(null);
-        } else if (n.nodeType === 1) {
-          const s = win.getComputedStyle(n as Element);
-          if (s.display !== "none" && s.position !== "absolute" && s.position !== "fixed") items.push(n as HTMLElement);
-        }
-      }
       const put = gapMargins<HTMLElement>(
         {
           display: cs.display,
@@ -110,7 +161,7 @@ export function installFlexGap(root: HTMLElement = document.documentElement): ()
           columnGap: px(cs.columnGap),
         },
         c as HTMLElement,
-        items,
+        itemsOf(c),
       );
       if (!put.length) continue;
       given.set(c, put);
@@ -124,46 +175,66 @@ export function installFlexGap(root: HTMLElement = document.documentElement): ()
       }
     }
     for (const el of touched) clear(el);
-    const writes: [HTMLElement, Side, number][] = [];
+    const writes: [HTMLElement, Side, string][] = [];
     for (const el of touched) {
       const total: Margins = {};
       for (const m of onItem.get(el)?.values() ?? []) for (const s of SIDES) if (m[s]) total[s] = (total[s] ?? 0) + m[s];
       const own = win.getComputedStyle(el);
-      const auto = pushes(el);
+      // Its margins follow the direction of the box around it.
+      const rtl = !!el.parentElement && win.getComputedStyle(el.parentElement).direction === "rtl";
       for (const s of SIDES) {
-        const mine = px(own[s]);
-        // The gap comes on top of the item's own margin; an auto one already makes the room.
         const gap = total[s];
-        if (gap && !(auto && mine !== 0)) writes.push([el, s, mine + gap]);
+        const mine = own[s];
+        // Not laid out (in something hidden): what `auto` comes to is not known before it shows.
+        if (!gap || isAuto(mine)) continue;
+        // The gap comes on top of the item's own margin; an auto one only has to be as wide.
+        if (!auto(el, s, rtl)) writes.push([el, s, mine.endsWith("px") ? `${px(mine) + gap}px` : `calc(${mine} + ${gap}px)`]);
+        else if (px(mine) < gap) writes.push([el, s, `${gap}px`]);
       }
     }
     for (const [el, s, v] of writes) {
       let sides = written.get(el);
       if (!sides) written.set(el, (sides = new Map()));
       sides.set(s, el.style[s]);
-      el.style[s] = `${v}px`;
+      el.style[s] = v;
     }
   };
 
-  const collect = (el: Element, into: Set<Element>) => {
-    if (hasGap(el)) into.add(el);
-    for (const c of Array.from(el.querySelectorAll(CONTAINERS))) if (hasGap(c)) into.add(c);
+  const collect = (el: Element | ShadowRoot, into: Set<Element>) => {
+    if (el.nodeType === 1 && hasGap(el as Element)) into.add(el as Element);
+    for (const c of Array.from(el.querySelectorAll(rules.gap))) into.add(c);
   };
   const all = () => {
     const s = new Set<Element>(given.keys());
     collect(root, s);
     update(s);
+    // Nothing is left to hear about: the changes up to here are in, and the rest are the margins.
+    seen.takeRecords();
+  };
+  /** What lays this element's children out: itself, or the box around it when it has none. */
+  const around = (el: Element | null, into: Set<Element>) => {
+    let c = el;
+    while (c && boxless.has(c)) c = c.parentElement;
+    if (c && (hasGap(c) || given.has(c))) into.add(c);
   };
   const seen = new win.MutationObserver((records) => {
     const s = new Set<Element>();
     for (const r of records) {
       const el = r.target as Element;
-      if (hasGap(el) || given.has(el)) s.add(el);
       if (r.type === "attributes") {
-        // Shown, hidden or moved: what it is in lays out again.
-        const p = el.parentElement;
-        if (p && hasGap(p)) s.add(p);
+        const style = r.attributeName === "style";
+        if (el === doc.documentElement) {
+          // The text size, the direction, the theme: every gap may be another.
+          if (r.oldValue === el.getAttribute(r.attributeName ?? "")) continue;
+          all();
+          return;
+        }
+        if (style && layoutOf(r.oldValue) === layoutOf(el.getAttribute("style"))) continue;
+        // Shown, hidden or moved: what it is in lays out again, and for more than a class what is in it.
+        around(el.parentElement, s);
+        if (r.attributeName !== "class") collect(el, s);
       }
+      around(el, s);
       for (const n of Array.from(r.addedNodes)) if (n.nodeType === 1) collect(n as Element, s);
       for (const n of Array.from(r.removedNodes)) {
         if (n.nodeType !== 1 || n.isConnected) continue;
@@ -172,13 +243,23 @@ export function installFlexGap(root: HTMLElement = document.documentElement): ()
         for (const c of gone) given.delete(c);
       }
     }
-    if (s.size) update(s);
+    if (!s.size) return;
+    update(s);
+    seen.takeRecords();
   });
-  seen.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "hidden", "dir"] });
+  seen.observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeOldValue: true,
+    attributeFilter: ["class", "hidden", "dir", "style"],
+  });
   // Breakpoints change gaps and directions; a stylesheet may come after its page.
   win.addEventListener("resize", all);
   const loaded = (e: Event) => {
-    if ((e.target as Element | null)?.nodeName === "LINK") all();
+    if ((e.target as Element | null)?.nodeName !== "LINK") return;
+    rules = readRules(scope);
+    all();
   };
   win.addEventListener("load", loaded, true);
   all();

@@ -13,13 +13,18 @@ const LAYOUTS: Record<string, string> = {
   "one line that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i>`,
   nested: `<div class="gap-2" style="display:flex;flex-direction:column"><i></i><div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i></div>`,
   "own margins": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:5px"></i><i class="ml-auto" style="margin-left:auto"></i></div>`,
+  contents: `<div class="gap-2" style="display:flex"><i></i><div style="display:contents"><i></i>text<i></i></div><i></i></div>`,
+  "pushed by a rule": `<div class="gap-2" style="display:flex"><i></i><i class="push"></i></div>`,
+  "pushed without room": `<div class="gap-2" style="display:flex;width:40px"><i></i><i class="push"></i></div>`,
+  "pushed, right to left": `<div class="gap-2" style="display:flex" dir="rtl"><i></i><i class="push"></i></div>`,
+  "a percentage": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:10%"></i></div>`,
   "out of the flow": `<div class="gap-2" style="display:flex;position:relative"><i style="position:absolute"></i><i></i><i style="display:none"></i><i></i></div>`,
 };
 
 test("the margins put every item where gap would", async ({ page }) => {
   await page.goto("/theme-boot.js");
   const got = await page.evaluate(async (layouts) => {
-    document.head.innerHTML = `<style>*{box-sizing:border-box}i{display:block;flex:none;width:20px;height:10px}.real .gap-2{gap:8px 6px}</style>`;
+    document.head.innerHTML = `<style>*{box-sizing:border-box}i{display:block;flex:none;width:20px;height:10px}.gap-2{gap:0}.real .gap-2{gap:8px 6px}.push{margin-inline-start:auto}</style>`;
     const real = window.getComputedStyle.bind(window);
     window.getComputedStyle = ((el: Element) =>
       new Proxy(real(el), {
@@ -36,7 +41,7 @@ test("the margins put every item where gap would", async ({ page }) => {
         const r = i.getBoundingClientRect();
         return [Math.round(r.x), Math.round(r.y), r.width, r.height].join(" ");
       });
-    const out: Record<string, { gap: string[]; margins: string[]; later: string[]; again: string[] }> = {};
+    const out: Record<string, { gap: string[]; margins: string[]; later: string[]; again: string[]; shown: string[] }> = {};
     for (const [name, html] of Object.entries(layouts)) {
       document.body.innerHTML = `<div id="box" class="real" style="width:300px">${html}</div>`;
       const box = document.getElementById("box")!;
@@ -50,7 +55,14 @@ test("the margins put every item where gap would", async ({ page }) => {
       const later = places(box);
       window.dispatchEvent(new Event("resize"));
       window.dispatchEvent(new Event("resize"));
-      out[name] = { gap, margins, later, again: places(box) };
+      const again = places(box);
+      // Worked out while hidden, then shown.
+      box.style.display = "none";
+      await new Promise((r) => setTimeout(r, 0));
+      window.dispatchEvent(new Event("resize"));
+      box.style.display = "";
+      await new Promise((r) => setTimeout(r, 0));
+      out[name] = { gap, margins, later, again, shown: places(box) };
       stop();
     }
     return out;
@@ -59,6 +71,7 @@ test("the margins put every item where gap would", async ({ page }) => {
     expect.soft(r.margins, name).toEqual(r.gap);
     expect.soft(r.later, `${name}, added later`).toEqual(r.gap);
     expect.soft(r.again, `${name}, after a resize`).toEqual(r.gap);
+    expect.soft(r.shown, `${name}, shown again`).toEqual(r.gap);
   }
 });
 
@@ -80,4 +93,40 @@ test("a gap class that goes takes its margins along, and a browser with gap is l
     return { before, after: last.style.marginLeft, native: hasFlexGap() };
   });
   expect(r).toEqual({ before: "6px", after: "", native: true });
+});
+
+test("the margins follow the page's direction and text size, rows inside boxless parents, and a shadow root", async ({ page }) => {
+  await page.goto("/theme-boot.js");
+  const r = await page.evaluate(async () => {
+    const css = `.row{display:flex;gap:1rem}`;
+    document.head.innerHTML = `<style>${css}</style>`;
+    document.documentElement.style.fontSize = "10px";
+    document.body.innerHTML = `<div class="row"><b></b><b id="b"></b><div id="in" style="display:contents"></div></div>
+      <div style="display:flex;gap:7px"><b></b><b id="inline"></b></div><div id="host"></div>`;
+    const shadow = document.getElementById("host")!.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>${css}</style><div class="row"><b></b><b></b></div>`;
+    // @ts-expect-error served by the dev server
+    const { installFlexGap } = await import("/src/lib/flexGap.ts");
+    const stops = [installFlexGap(), installFlexGap(shadow)];
+    const settle = () => new Promise((done) => setTimeout(done, 0));
+    const b = document.getElementById("b")!;
+    const sides = (el: HTMLElement) => `${el.style.marginLeft}|${el.style.marginRight}`;
+    const out: Record<string, string> = {
+      start: sides(b),
+      inline: sides(document.getElementById("inline")!),
+      shadow: sides(shadow.querySelector<HTMLElement>("b:last-child")!),
+    };
+    document.getElementById("in")!.innerHTML = "<b></b>";
+    await settle();
+    out.boxless = sides(document.querySelector<HTMLElement>("#in b")!);
+    document.documentElement.dir = "rtl";
+    await settle();
+    out.rtl = sides(b);
+    document.documentElement.style.fontSize = "20px";
+    await settle();
+    out.larger = sides(b);
+    for (const stop of stops) stop();
+    return out;
+  });
+  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", rtl: "|10px", larger: "|20px" });
 });
