@@ -38,7 +38,7 @@ What's new in ps5upload, written for humans.
 - **The app finds its engine again after the iPhone or iPad was asleep.** iOS can close the engine's connection while the app is in the background; the app was meant to open it again on its return, but never did on iOS, and showed "The app can't reach its engine" until you pressed Try again.
 - **Play goes on without sound where the system has no sound output for it.** It stayed on "Connecting" with no message.
 - **Play's sound can be decoded on iOS and iPadOS 14 and 15.** The app's own page policy blocked the decoder there, and iOS 14 could not read its newer WebAssembly, so the picture came without sound.
-- **Play's sound no longer loses pieces after a hiccup on iOS and iPadOS 14.** It fell a quarter of a second behind and stayed there, and every small burst lost a frame of it.
+- **Play's sound plays clean on iOS and iPadOS 14.** It fell a quarter of a second behind after a hiccup and lost a frame at every small burst, and buzzed where the device's sound runs at another rate than the PS5's.
 - **Spacing and positions are right on iOS and iPadOS 14.** Icons touched their labels, buttons touched each other, and Play's touch controls sat in the wrong place.
 
 ### For scripts and AI agents

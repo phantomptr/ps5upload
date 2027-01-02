@@ -2655,8 +2655,9 @@ export class RemotePlayStream {
   private async openWorklet(): Promise<void> {
     this.setAudioBuffer(this.o.audioBufferMs ?? 60);
     const actx = this.audioCtx;
+    this.soundSchedule.reset(actx?.sampleRate);
     if (!actx?.audioWorklet || !this.gainNode) {
-      log.warn("remote-play", "sound: no audio worklet here: each frame is scheduled on the page");
+      log.warn("remote-play", `sound: no audio worklet here: each frame is scheduled on the page (${actx?.sampleRate} Hz)`);
       return;
     }
     let node: AudioWorkletNode;
@@ -4559,20 +4560,20 @@ export class RemotePlayStream {
     const actx = this.audioCtx;
     if (!actx || !this.gainNode) return;
     const rate = this.audioPipe?.sampleRate ?? 48000;
-    const n = planes[0].length;
     const now = actx.currentTime;
-    const when = this.soundSchedule.place(now, n / rate);
+    const clock = this.soundSchedule.clock;
+    const piece = this.soundSchedule.place(now, performance.now() / 1000, scale === 1 ? planes : planes.map((p) => p.map((v) => v * scale)), rate);
+    if (clock !== this.soundSchedule.clock) log.info("remote-play", `sound: the output's clock runs at ${this.soundSchedule.clock.toFixed(3)} of its ${actx.sampleRate} Hz`);
     this.underruns = this.soundSchedule.underruns;
     this.audioHealth.trimmedMs = this.soundSchedule.trimmed * 1000;
     this.audioMs = this.soundSchedule.aheadMs(now);
-    if (!when) return;
-    const buf = actx.createBuffer(planes.length, n, rate);
-    planes.forEach((p, c) => buf.copyToChannel(scale === 1 ? (p as Float32Array<ArrayBuffer>) : p.map((v) => v * scale), c));
+    if (!piece) return;
+    const buf = actx.createBuffer(piece.planes.length, piece.planes[0].length, actx.sampleRate);
+    piece.planes.forEach((p, c) => buf.copyToChannel(p, c));
     const src = actx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = when.speed;
     src.connect(this.gainNode);
-    src.start(when.at);
+    src.start(piece.at);
   }
 }
 

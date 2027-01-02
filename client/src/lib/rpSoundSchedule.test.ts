@@ -4,25 +4,76 @@ import * as worklet from "./rpAudioWorklet.js";
 import { SoundSchedule, WORKLET_RULES } from "./rpSoundSchedule";
 
 const FRAME = 0.01;
+const HZ = 440;
 
-/** Frames of 10 ms arriving at the given times: what was placed. */
-function run(s: SoundSchedule, times: number[]) {
-  return times.map((t) => ({ t, p: s.place(t, FRAME) }));
+/** Plays a 440 Hz tone, a 10 ms frame at each given time, into what the output would play.
+ *  `clock`: how fast the output's clock runs against the system's. */
+function run(s: SoundSchedule, times: number[], rate = 48000, clock = 1, from = 0) {
+  const out: Array<{ t: number; at: number; x: Float32Array } | null> = times.map((wall, i) => {
+    const x = Float32Array.from({ length: 480 }, (_, k) => 0.5 * Math.sin((2 * Math.PI * HZ * ((from + i) * 480 + k)) / 48000));
+    const p = s.place(wall * clock, wall, [x, x], 48000);
+    return p && { t: wall * clock, at: Math.round(p.at * rate), x: p.planes[0] };
+  });
+  return out;
 }
 const steady = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i * FRAME);
+
+/** The furthest any sample is off a tone of `hz`, which obeys x[i+1] = 2cos(w)x[i] - x[i-1]. */
+function offTone(pieces: Array<{ at: number; x: Float32Array } | null>, rate: number, hz: number): number {
+  const all: number[] = [];
+  let end = -1;
+  for (const p of pieces) {
+    if (!p) continue;
+    if (end >= 0) expect(p.at).toBe(end); // back to back, on a whole sample
+    end = p.at + p.x.length;
+    all.push(...p.x);
+  }
+  const c = 2 * Math.cos((2 * Math.PI * hz) / rate);
+  let worst = 0;
+  for (let i = 1000; i < all.length - 1; i++) worst = Math.max(worst, Math.abs(all[i + 1] - c * all[i] + all[i - 1]));
+  return worst;
+}
 
 describe("SoundSchedule", () => {
   it("goes by the worklet's numbers", () => {
     expect(worklet).toMatchObject(WORKLET_RULES);
   });
 
-  it("plays steady sound back to back at the target, at normal speed", () => {
+  it("steady sound plays back to back, sample for sample", () => {
     const s = new SoundSchedule();
     const out = run(s, steady(1, 500));
-    expect(out.every((o) => o.p?.speed === 1)).toBe(true);
-    out.slice(1).forEach((o, i) => expect(o.p!.at - out[i].p!.at).toBeCloseTo(FRAME, 6));
-    expect(s.aheadMs(out[499].t)).toBeCloseTo(70, 3);
+    expect(offTone(out, 48000, HZ)).toBeLessThan(1e-4);
+    expect(out[100]!.x.length).toBe(480);
+    expect(s.aheadMs(5.99)).toBeCloseTo(70, 1);
     expect(s.underruns).toBe(0);
+  });
+
+  it.each([44100, 22050, 48000])("no join clicks at %i Hz, while the speed is corrected too", (rate) => {
+    const s = new SoundSchedule(rate);
+    // The console a little fast: the speed goes up and down.
+    const out = run(s, Array.from({ length: 3000 }, (_, i) => 1 + i * FRAME * 0.998), rate);
+    expect(out.every(Boolean)).toBe(true);
+    // A join that did not fit was 0.9 off.
+    expect(offTone(out, rate, HZ)).toBeLessThan(0.02);
+  });
+
+  it("an output whose clock runs slow is matched, and nothing more is left out", () => {
+    const s = new SoundSchedule();
+    const clock = 44100 / 48000;
+    run(s, steady(1, 1500), 48000, clock);
+    expect(s.clock).toBeCloseTo(clock, 2);
+    const left = s.trimmed;
+    run(s, steady(16, 3000), 48000, clock);
+    expect(s.trimmed).toBe(left);
+    expect(s.underruns).toBe(0);
+  });
+
+  it("a pause of the output does not change the speed", () => {
+    const s = new SoundSchedule();
+    run(s, steady(1, 300));
+    const late = steady(5, 1500).map((wall) => s.place(wall - 1, wall, [new Float32Array(480)], 48000));
+    expect(late.length).toBe(1500);
+    expect(s.clock).toBe(1);
   });
 
   it("after the page was busy it jumps back once, then loses nothing more", () => {
@@ -36,17 +87,17 @@ describe("SoundSchedule", () => {
     expect(left).toBeGreaterThan(0);
     // Arriving in small bursts from here on: two frames every 20 ms.
     const later = run(s, steady(3.31, 1000).map((t, i) => t - (i % 2 ? FRAME : 0)));
-    expect(later.every((o) => o.p)).toBe(true);
+    expect(later.every(Boolean)).toBe(true);
     expect(s.trimmed).toBe(left);
-    expect(s.aheadMs(later[999].t)).toBeLessThan(90);
+    expect(s.aheadMs(later[999]!.t)).toBeLessThan(90);
   });
 
-  it("follows a console clock that runs a little fast without leaving sound out", () => {
+  it("fades in after a gap", () => {
     const s = new SoundSchedule();
-    const out = Array.from({ length: 30_000 }, (_, i) => s.place(1 + i * FRAME * 0.9995, FRAME));
-    expect(out.every(Boolean)).toBe(true);
-    expect(s.underruns).toBe(0);
-    expect(s.aheadMs(1 + 29_999 * FRAME * 0.9995)).toBeLessThan(100);
+    const [first] = [s.place(1, 1, [new Float32Array(480).fill(1)], 48000)!];
+    expect(first.planes[0][0]).toBe(0);
+    expect(first.planes[0][120]).toBeCloseTo(0.5, 1);
+    expect(first.planes[0][479]).toBe(1);
   });
 
   it("keeps a longer lead after running dry twice, and comes back once calm", () => {
@@ -66,7 +117,7 @@ describe("SoundSchedule", () => {
     s.setTarget(100);
     run(s, steady(1, 10));
     s.reset();
-    expect(s.place(9, FRAME)).toEqual({ at: 9.1, speed: 1 });
+    expect(s.place(9, 9, [new Float32Array(480)], 48000)!.at).toBeCloseTo(9.1, 4);
     expect(s.underruns).toBe(0);
   });
 });
