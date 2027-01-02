@@ -1069,6 +1069,162 @@
         ],
         "type": "object"
       },
+      "Aria2StatusView": {
+        "description": "Public status view returned by `GET /api/aria2-rpc` and `POST /api/aria2-rpc`.",
+        "properties": {
+          "batch_ms": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cleanup_after_install": {
+            "type": "boolean"
+          },
+          "console": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_download_dir": {
+            "type": "string"
+          },
+          "download_dir": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "drive": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "install": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TrackedItem"
+            },
+            "type": "array"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rpc_url": {
+            "type": "string"
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "running",
+          "port",
+          "rpc_url",
+          "has_secret",
+          "console",
+          "install",
+          "drive",
+          "download_dir",
+          "default_download_dir",
+          "cleanup_after_install",
+          "batch_ms",
+          "last_error",
+          "items"
+        ],
+        "type": "object"
+      },
+      "Aria2UpdateBody": {
+        "description": "Body accepted by `POST /api/aria2-rpc` to update settings and start/stop/rebind live.",
+        "properties": {
+          "batch_ms": {
+            "description": "Debounce window (50..=30000 ms) to group multi-part pushes into one list.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cleanup_after_install": {
+            "description": "Delete local downloaded files automatically once all packages in a pushed list install cleanly.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "clear_secret": {
+            "description": "Clear the configured RPC secret token.",
+            "type": "boolean"
+          },
+          "console": {
+            "description": "Target console address/name; empty string resets to the engine's default console.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "download_dir": {
+            "description": "Optional local download folder override; empty string resets to the engine default.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "drive": {
+            "description": "Optional console drive mount point (e.g. `/mnt/ext1`); empty string resets to internal.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Turn the Aria2 JSON-RPC listener on or off.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "install": {
+            "description": "Unpack and install pushed archives automatically.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "TCP port on `127.0.0.1` (`1024..=65535`).",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "secret": {
+            "description": "Set a new RPC secret token (`token:<secret>`). Empty string is ignored unless `clear_secret`\nis true.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ArtKind": {
         "enum": [
           "cover",
@@ -4664,6 +4820,20 @@
               "string",
               "null"
             ]
+          },
+          "filename": {
+            "description": "Optional local filename override (used when `keep_name` is true, e.g. from Aria2 `out`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional extra HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent on every\nrequest for this download.",
+            "type": "object"
           },
           "insecure_tls": {
             "description": "Skip TLS verification for THIS download. Same meaning as the streaming\npath: it governs only what this computer accepts, never the console.",
@@ -11292,6 +11462,48 @@
               }
             ],
             "description": "A drive went from the volume list."
+          }
+        ]
+      },
+      "LinkInput": {
+        "description": "One entry in `POST /api/archive-links`'s `links` array: either a plain URL string, or an\nobject carrying a URL with optional custom HTTP headers and/or filename override.",
+        "oneOf": [
+          {
+            "description": "A plain `http://` or `https://` download link.",
+            "type": "string"
+          },
+          {
+            "description": "A download link with optional custom HTTP headers and/or filename override.",
+            "properties": {
+              "download_dir": {
+                "description": "Optional per-link host directory override (e.g. from an Aria2 `dir` option).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "filename": {
+                "description": "Optional local filename override (e.g. from an Aria2 `out` option).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "headers": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Optional HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent when fetching\nthis link. Sealed on disk and never returned in responses or logs.",
+                "type": "object"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -20324,6 +20536,35 @@
         ],
         "type": "object"
       },
+      "TrackedItem": {
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filename": {
+            "type": "string"
+          },
+          "gid": {
+            "type": "string"
+          },
+          "list_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "gid",
+          "filename",
+          "list_id",
+          "error"
+        ],
+        "type": "object"
+      },
       "Transfer7zReq": {
         "description": "`/api/transfer/7z` request. Mirrors `TransferZipReq` minus the per-entry\nRAM threshold — 7z streams forward-only with bounded memory, so there's no\ninflate-to-RAM-vs-temp knob.",
         "properties": {
@@ -22182,6 +22423,10 @@
       },
       "engine.archive_links.AddBody": {
         "properties": {
+          "cleanup_after_install": {
+            "description": "When true and `install` finishes cleanly for every package, delete the local downloaded files.",
+            "type": "boolean"
+          },
           "console": {
             "type": [
               "string",
@@ -22190,6 +22435,13 @@
             "x-aliases": [
               "addr",
               "host"
+            ]
+          },
+          "download_dir": {
+            "description": "Optional host directory to download this list's files into; omitted uses the engine default.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "drive": {
@@ -22208,7 +22460,7 @@
           },
           "links": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/LinkInput"
             },
             "type": "array"
           },
@@ -25114,7 +25366,7 @@
         }
       },
       "post": {
-        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new\nlist. 201 with it. The engine downloads the links one after another and, with `install`,\nunpacks and installs what they hold, waiting for the console when it is off. Archives are\nunpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is\nthere and can be written, else to internal storage; packages that are only stored in a ZIP or\nRAR are installed from the archive and need neither.",
+        "description": "POST /api/archive-links {console, links, install?, insecure_tls?, password?, drive?} — a new\nlist. 201 with it. The engine downloads the links one after another and, with `install`,\nunpacks and installs what they hold, waiting for the console when it is off. Archives are\nunpacked to `drive` (its package library, `<drive>/ps5upload/pkg_library`) while that drive is\nthere and can be written, else to internal storage; packages that are only stored in a ZIP or\nRAR are installed from the archive and need neither. Each entry in `links` is either a URL\nstring or `{url, filename?, headers?}`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -25625,6 +25877,88 @@
         "x-ps5upload": {
           "access": "loopback",
           "response_schema": "struct"
+        }
+      }
+    },
+    "/api/aria2-rpc": {
+      "get": {
+        "description": "GET /api/aria2-rpc — current Aria2 JSON-RPC receiver status, settings, and pushed items.",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Aria2StatusView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Current Aria2 JSON-RPC receiver status, settings, and pushed items",
+        "tags": [
+          "aria2-rpc"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "response_schema": "struct"
+        }
+      },
+      "post": {
+        "description": "POST /api/aria2-rpc — update Aria2 JSON-RPC settings and start, stop, or rebind live.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Aria2UpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Success: JSON the engine does not describe field by field, often what the console sent."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error",
+            "description": "Bad request"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error",
+            "description": "Refused by the engine's address, Origin or Host guards."
+          },
+          "default": {
+            "$ref": "#/components/responses/Error",
+            "description": "Any other failure, in the same shape."
+          }
+        },
+        "summary": "Update Aria2 JSON-RPC settings and start, stop, or rebind live",
+        "tags": [
+          "aria2-rpc"
+        ],
+        "x-ps5upload": {
+          "access": "loopback",
+          "console": {
+            "aliases": [],
+            "in": "body",
+            "name": "console",
+            "required": false
+          },
+          "response_schema": "json-unknown"
         }
       }
     },
@@ -73939,6 +74273,9 @@
     },
     {
       "name": "archive-passwords"
+    },
+    {
+      "name": "aria2-rpc"
     },
     {
       "name": "at-work"

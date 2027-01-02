@@ -571,12 +571,11 @@ impl Aria2Manager {
             .and_then(Value::as_str)
             .map(basename_of)
             .filter(|s| !s.is_empty());
-        let dir = options
+        let raw_dir = options
             .and_then(|o| o.get("dir"))
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .filter(|s| !s.is_empty());
         let headers = parse_aria2_headers(options);
         let clean: BTreeMap<String, String> = crate::remote_pkg::sanitize_custom_headers(&headers)?
             .into_iter()
@@ -588,6 +587,22 @@ impl Aria2Manager {
             .unwrap_or_else(|| basename_of(url.split(['?', '#']).next().unwrap_or("")));
         let (gen, delay) = {
             let mut rt = self.0.rt.lock().unwrap_or_else(|e| e.into_inner());
+            let allowed_root = rt
+                .cfg
+                .download_dir
+                .as_deref()
+                .map(PathBuf::from)
+                .unwrap_or_else(crate::remote_download::default_download_dir);
+            let has_secret = rt.cfg.secret.as_ref().is_some_and(|s| !s.is_empty());
+            let dir = raw_dir.and_then(|d| {
+                let checked = sanitize_aria2_dir(d, &allowed_root, has_secret);
+                if checked.is_none() {
+                    crate::log_warn!(
+                        "aria2-rpc: ignoring disallowed dir outside download root (set an RPC secret to allow custom roots)"
+                    );
+                }
+                checked
+            });
             rt.pending.push(PendingItem {
                 gid: gid.clone(),
                 url,
@@ -774,24 +789,26 @@ impl Aria2Manager {
                 .verify_secret(&params)
                 .map_err(str::to_string)
                 .map(|_| json!([])),
-            "aria2.getGlobalOption" => self.verify_secret(&params).map_err(str::to_string).map(
-                |_| {
-                    let dir = self
-                        .0
-                        .rt
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .cfg
-                        .download_dir
-                        .clone()
-                        .unwrap_or_else(|| {
-                            crate::remote_download::default_download_dir()
-                                .to_string_lossy()
-                                .into_owned()
-                        });
-                    json!({ "dir": dir, "max-connection-per-server": "8", "split": "8" })
-                },
-            ),
+            "aria2.getGlobalOption" => {
+                self.verify_secret(&params)
+                    .map_err(str::to_string)
+                    .map(|_| {
+                        let dir = self
+                            .0
+                            .rt
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .cfg
+                            .download_dir
+                            .clone()
+                            .unwrap_or_else(|| {
+                                crate::remote_download::default_download_dir()
+                                    .to_string_lossy()
+                                    .into_owned()
+                            });
+                        json!({ "dir": dir, "max-connection-per-server": "8", "split": "8" })
+                    })
+            }
             "aria2.changeGlobalOption" => self
                 .verify_secret(&params)
                 .map_err(str::to_string)
@@ -841,6 +858,59 @@ fn basename_of(raw: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_string()
+}
+
+/// Validates an Aria2 `dir` option from a pushed `aria2.addUri` call.
+///
+/// Always rejects NUL bytes and `..` traversal components. Because the loopback Aria2 listener
+/// enables CORS (`Access-Control-Allow-Private-Network: true`) so browser download pages can push
+/// links to it, an unauthenticated listener (no RPC secret configured) only honors `dir` paths
+/// that stay inside `allowed_root`; once an RPC secret is set, any clean non-traversal path is
+/// accepted.
+fn sanitize_aria2_dir(
+    raw: &str,
+    allowed_root: &std::path::Path,
+    has_secret: bool,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let candidate = std::path::Path::new(trimmed);
+    if candidate
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    if has_secret {
+        return Some(trimmed.to_string());
+    }
+    let norm = |p: &std::path::Path| -> Vec<String> {
+        p.components()
+            .filter_map(|c| match c {
+                std::path::Component::CurDir => None,
+                other => {
+                    let s = other.as_os_str().to_string_lossy().to_string();
+                    if cfg!(windows) {
+                        Some(s.to_ascii_lowercase())
+                    } else {
+                        Some(s)
+                    }
+                }
+            })
+            .collect()
+    };
+    let root_parts = norm(allowed_root);
+    let cand_parts = norm(candidate);
+    if !root_parts.is_empty()
+        && cand_parts.len() >= root_parts.len()
+        && cand_parts[..root_parts.len()] == root_parts[..]
+    {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 fn parse_aria2_headers(
@@ -1258,5 +1328,26 @@ mod tests {
         let opt_body: Value =
             serde_json::from_slice(&to_bytes(opt_resp.into_body(), 65536).await.unwrap()).unwrap();
         assert_eq!(opt_body["result"]["dir"], "D:\\ps5upload-downloads");
+    }
+
+    #[test]
+    fn sanitize_aria2_dir_restricts_unauthenticated_paths_to_download_root() {
+        let root = std::path::Path::new("/downloads/ps5upload");
+        // Subfolder under root is allowed even without a secret.
+        assert_eq!(
+            sanitize_aria2_dir("/downloads/ps5upload/Game/DLC", root, false).as_deref(),
+            Some("/downloads/ps5upload/Game/DLC")
+        );
+        // Traversal is always rejected, even with a secret.
+        assert_eq!(
+            sanitize_aria2_dir("/downloads/ps5upload/../etc", root, true),
+            None
+        );
+        // Arbitrary directory outside root is blocked when unauthenticated, allowed with secret.
+        assert_eq!(sanitize_aria2_dir("/tmp/elsewhere", root, false), None);
+        assert_eq!(
+            sanitize_aria2_dir("/tmp/elsewhere", root, true).as_deref(),
+            Some("/tmp/elsewhere")
+        );
     }
 }

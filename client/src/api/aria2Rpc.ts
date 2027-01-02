@@ -42,10 +42,12 @@ async function req<T>(init?: RequestInit): Promise<T> {
   const res = await engineFetch(`${getEngineUrl()}/api/aria2-rpc`, init);
   const text = await res.text();
   let data: Record<string, unknown> | null = null;
-  try {
-    data = text ? (JSON.parse(text) as Record<string, unknown>) : null;
-  } catch {
-    data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      // Non-JSON error body; fall back to raw text below.
+    }
   }
   if (!res.ok) {
     const msg =

@@ -336,6 +336,8 @@ pub(crate) const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/archive-passwords"),
     ("DELETE", "/api/archive-passwords/{id}"),
     ("POST", "/api/archive/entries"),
+    ("GET", "/api/aria2-rpc"),
+    ("POST", "/api/aria2-rpc"),
     ("GET", "/api/at-work"),
     ("GET", "/api/automations"),
     ("POST", "/api/automations"),
@@ -1093,7 +1095,10 @@ mod tests {
             .find(signature)
             .unwrap_or_else(|| panic!("{signature} is gone: this test must follow it"));
         let rest = &source[start..];
-        let end = rest.find("\n}\n").expect("the function has an end");
+        let end = rest
+            .find("\n}\n")
+            .or_else(|| rest.find("\r\n}\r\n"))
+            .expect("the function has an end");
         &rest[..end]
     }
 
@@ -1217,6 +1222,10 @@ mod tests {
             "pub fn router(",
         )));
         routes.extend(routes_in(function(
+            include_str!("../aria2_rpc.rs"),
+            "pub fn api_router(",
+        )));
+        routes.extend(routes_in(function(
             include_str!("../ops.rs"),
             "pub(crate) fn router(",
         )));
@@ -1271,6 +1280,7 @@ mod tests {
             "queue_api::router",
             "archive_links::router",
             "archive_passwords::router",
+            "aria2_rpc::api_router",
             "remote_download::router",
         ]);
         assert_eq!(merged, known);

@@ -1049,10 +1049,7 @@ impl Driver {
             let Some(list) = book.lists.iter().find(|l| l.id == self.id) else {
                 return;
             };
-            if !list.cleanup_after_install
-                || !list.install
-                || list.state(false, false) != "done"
-            {
+            if !list.cleanup_after_install || !list.install || list.state(false, false) != "done" {
                 return;
             }
             let still_needed: HashSet<String> = book
