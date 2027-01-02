@@ -52,6 +52,10 @@ static STARTED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// while the engine is still starting: checked then, it was started a second time.
 static FIRST_START_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The app came to the front before that, so the listener is checked once the first start is over:
+/// iOS may have closed it if the app was away in between.
+static RESUMED_BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The engine's server task is running. Its first step is binding the port, and it ends at once
 /// when it cannot.
 static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -224,7 +228,10 @@ pub async fn start(app: &AppHandle) -> Result<&'static str> {
     let watch_app = app.clone();
     tokio::spawn(async move {
         let _ = confirm_answering(&watch_app, "started").await;
-        FIRST_START_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
+        FIRST_START_OVER.store(true, std::sync::atomic::Ordering::SeqCst);
+        if RESUMED_BEFORE.load(std::sync::atomic::Ordering::SeqCst) {
+            check_listener(watch_app).await;
+        }
     });
     let _ = app.emit("ps5upload-engine-ready", url);
     Ok(url)
@@ -359,11 +366,16 @@ pub fn set_url(_url: String) -> String {
 
 /// The app is back in front: if the engine has stopped answering, listen again.
 ///
-/// iOS can reclaim a suspended app's listening sockets (seen on an iPad with iPadOS 14.4.2), and every renderer call goes through this one. A running engine only gets a new
-/// listener; one whose server ended is started again.
+/// iOS can reclaim a suspended app's listening sockets (seen on an iPad with iPadOS 14.4.2), and every
+/// renderer call goes through this one. A running engine only gets a new listener; one whose server
+/// ended is started again.
 pub async fn check_listener(app: AppHandle) {
-    if !FIRST_START_OVER.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
+    if !FIRST_START_OVER.load(std::sync::atomic::Ordering::SeqCst) {
+        RESUMED_BEFORE.store(true, std::sync::atomic::Ordering::SeqCst);
+        // The first start may have ended just now, without seeing that.
+        if !FIRST_START_OVER.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
     }
     if serving() {
         if let Err(e) = probe().await {
