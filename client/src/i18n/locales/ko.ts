@@ -8804,7 +8804,7 @@ library_compressed_hint: "압축 이미지를 플레이하려면 ShadowMount+가
 "rp_ps_combo_hint": "홈 버튼이 PS5에 전달되지 않는 컨트롤러용입니다. 길게 누르려면 둘 다 계속 누르세요. Xbox 컨트롤러에서는 View와 Menu입니다. 둘을 함께 쓰는 게임도 있어 기본은 꺼짐입니다.",
 "rp_pad_background": "PS5Upload가 앞에 없어도 컨트롤러로 계속 플레이",
 "rp_pad_background_hint": "다른 앱을 쓰는 동안 두 번째 화면에서 스트림을 볼 때 사용합니다. 키보드와 마우스는 여전히 PS5Upload가 앞에 있어야 합니다.",
-"rp_pad_background_win": "Windows에서는 DualSense 또는 DUALSHOCK 4로 작동합니다.",
+"rp_pad_background_win": "Windows에서는 DualSense, DUALSHOCK 4 또는 Xbox 컨트롤러로 작동합니다.",
 "rp_home_tip": "컨트롤러의 홈 버튼이 PS5 대신 Windows나 게임 런처로 갈 수 있습니다. PS를 누르려면 바의 PS 버튼이나 H 키를 쓰거나, 설정 › 컨트롤러 버튼에서 Create + Options를 켜세요.",
 "rp_ps_help": "PS 버튼: 짧게 누르면 제어 센터, 길게 누르면 홈 화면입니다. 컨트롤러의 홈 버튼이 반응하지 않으면 스트림 바의 PS 버튼이나 H 키를 쓰세요.",
 "join_press_ps": "PS 누르기",

@@ -4325,12 +4325,15 @@ KERNEL=="hidraw*", KERNELS=="*054C:0CE6*", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*054C:0DF2*", MODE="0660", TAG+="uaccess"
 ```
 
-**Q: Windows: my DualSense works in Windows but Play says "No controller seen yet".**
+**Q: Windows: my controller works in Windows but Play says "No controller seen yet".**
 Some Windows setups never hand a DualSense (often over Bluetooth) to the app's web view. The
 Windows app now reads a DualSense itself whenever the web view sees no controller, over USB or
 Bluetooth, and lists it under Play › Settings › Controls › Controllers with "(app)" after its name. Close
-DSX, DS4Windows or Steam Input if one of them hides the pad. Other controllers still come
-through the web view as before.
+DSX, DS4Windows or Steam Input if one of them hides the pad. The app does the same for Xbox
+controllers, and for others that Windows treats as one, such as the built-in controls of many
+handheld PCs (**Xbox Controller 1 (XInput)** in the list). Their Xbox button does not reach the app
+this way: use the bar's PS button or **Create + Options together send PS**. Other controllers still
+come through the web view as before.
 
 **Q: What is the Game panel in Play?**
 The **Game** button on the stream bar (or **Game** in the phone's **⋯** menu) opens a panel over

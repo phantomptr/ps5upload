@@ -822,7 +822,7 @@ export function SettingsBody({ tab, running }: { tab: SettingsTab; running: bool
                 undefined,
                 "For the stream on a second screen while you use other apps. The keyboard and mouse still need PS5Upload in front.",
               ),
-              isWindows() ? tr("rp_pad_background_win", undefined, "On Windows this works with a DualSense or DUALSHOCK 4.") : "",
+              isWindows() ? tr("rp_pad_background_win", undefined, "On Windows this works with a DualSense, a DUALSHOCK 4 or an Xbox controller.") : "",
             ]
               .filter(Boolean)
               .join(" ")}

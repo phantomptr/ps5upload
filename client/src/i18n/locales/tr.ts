@@ -8795,7 +8795,7 @@ library_compressed_hint: "Sıkıştırılmış imajları oynatmak için ShadowMo
 "rp_ps_combo_hint": "Ana sayfa tuşu PS5'e hiç ulaşmayan bir kumanda için. Uzun basış için ikisini birden basılı tutun. Xbox kumandasında bunlar View ve Menu'dür. Bazı oyunlar ikisini birlikte kullandığı için varsayılan olarak kapalı.",
 "rp_pad_background": "PS5Upload önde değilken de kumanda oynamaya devam eder",
 "rp_pad_background_hint": "Diğer uygulamaları kullanırken ikinci ekrandaki yayın için. Klavye ve fare için PS5Upload'ın yine önde olması gerekir.",
-"rp_pad_background_win": "Windows'ta DualSense veya DUALSHOCK 4 ile çalışır.",
+"rp_pad_background_win": "Windows'ta DualSense, DUALSHOCK 4 veya Xbox kumandasıyla çalışır.",
 "rp_home_tip": "Kumandanın ana sayfa tuşu PS5 yerine Windows'a ya da bir oyun başlatıcıya gidebilir. PS'ye basmak için çubuktaki PS tuşunu, H tuşunu kullanın ya da Ayarlar › Kumanda tuşları'nda Create + Options'ı açın.",
 "rp_ps_help": "PS tuşu: kontrol merkezi için dokunun, ana ekran için basılı tutun. Kumandanın ana sayfa tuşu bir şey yapmıyorsa yayının çubuğundaki PS tuşunu ya da H tuşunu kullanın.",
 "join_press_ps": "PS'ye bas",

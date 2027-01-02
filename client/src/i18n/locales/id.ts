@@ -8797,7 +8797,7 @@ library_compressed_hint: "Image terkompresi memerlukan ShadowMount+ untuk bermai
 "rp_ps_combo_hint": "Untuk kontroler yang tombol home-nya tidak pernah sampai ke PS5. Tahan keduanya untuk tekan lama. Di kontroler Xbox, keduanya adalah View dan Menu. Mati secara bawaan, karena beberapa game memakai keduanya bersamaan.",
 "rp_pad_background": "Kontroler tetap bermain saat PS5Upload tidak di depan",
 "rp_pad_background_hint": "Untuk stream di layar kedua sambil Anda memakai aplikasi lain. Keyboard dan mouse tetap perlu PS5Upload di depan.",
-"rp_pad_background_win": "Di Windows ini berfungsi dengan DualSense atau DUALSHOCK 4.",
+"rp_pad_background_win": "Di Windows ini berfungsi dengan DualSense, DUALSHOCK 4, atau kontroler Xbox.",
 "rp_home_tip": "Tombol home kontroler Anda bisa masuk ke Windows atau peluncur game, bukan ke PS5. Untuk menekan PS, pakai tombol PS di bilah, tombol H, atau nyalakan Create + Options di Pengaturan › Tombol kontroler.",
 "rp_ps_help": "Tombol PS: ketuk untuk pusat kontrol, tahan untuk layar beranda. Kalau tombol home kontroler Anda tidak berbuat apa-apa, pakai tombol PS di bilah stream atau tombol H.",
 "join_press_ps": "Tekan PS",
