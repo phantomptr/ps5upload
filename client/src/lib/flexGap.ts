@@ -238,7 +238,8 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
   const around = (el: Element | null, into: Set<Element>) => {
     let c = el;
     while (c && boxless.has(c)) c = c.parentElement;
-    if (c && (hasGap(c) || given.has(c))) into.add(c);
+    // (A shadow root changes too, and is no element.)
+    if (c?.nodeType === 1 && (hasGap(c) || given.has(c))) into.add(c);
   };
   const seen = new win.MutationObserver((records) => {
     const s = new Set<Element>();

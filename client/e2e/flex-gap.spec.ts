@@ -117,6 +117,13 @@ test("the margins follow the page's direction and text size, rows inside boxless
       inline: sides(document.getElementById("inline")!),
       shadow: sides(shadow.querySelector<HTMLElement>("b:last-child")!),
     };
+    // The next slide: a child of the shadow root itself.
+    const next = document.createElement("div");
+    next.className = "row";
+    next.innerHTML = "<b></b><b></b>";
+    shadow.querySelector(".row")!.replaceWith(next);
+    await settle();
+    out.slide = sides(next.lastElementChild as HTMLElement);
     document.getElementById("in")!.innerHTML = "<b></b>";
     await settle();
     out.boxless = sides(document.querySelector<HTMLElement>("#in b")!);
@@ -144,7 +151,7 @@ test("the margins follow the page's direction and text size, rows inside boxless
     for (const stop of stops) stop();
     return out;
   });
-  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px", moving: "opacity" });
+  expect(r).toEqual({ start: "10px|", inline: "7px|", shadow: "10px|", slide: "10px|", boxless: "10px|", boxed: "10px|", rtl: "|10px", larger: "|20px", moving: "opacity" });
 });
 
 test("a stylesheet that loads after the start counts too", async ({ page }) => {
