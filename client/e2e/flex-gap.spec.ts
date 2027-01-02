@@ -1,0 +1,83 @@
+// lib/flexGap.ts stands in for `gap` in flex layouts on iOS before 14.5. Each layout here is laid
+// out twice, with the browser's own gap and with the stand-in's margins (the browser told "no gap",
+// the module told the gap), and every item must end up in the same place.
+import { expect, test } from "@playwright/test";
+
+const LAYOUTS: Record<string, string> = {
+  row: `<div class="gap-2" style="display:flex"><i></i><i></i><i></i></div>`,
+  column: `<div class="gap-2" style="display:flex;flex-direction:column"><i></i><i></i></div>`,
+  reverse: `<div class="gap-2" style="display:flex;flex-direction:row-reverse"><i></i><i></i></div>`,
+  rtl: `<div class="gap-2" style="display:flex" dir="rtl"><i></i><i></i></div>`,
+  text: `<div class="gap-2" style="display:inline-flex"><i></i>Play<i></i></div>`,
+  wrapped: `<div class="gap-2" style="display:flex;flex-wrap:wrap;width:90px"><i></i><i></i><i></i><i></i></div><i></i>`,
+  "one line that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i>`,
+  nested: `<div class="gap-2" style="display:flex;flex-direction:column"><i></i><div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i></div>`,
+  "own margins": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:5px"></i><i class="ml-auto" style="margin-left:auto"></i></div>`,
+  "out of the flow": `<div class="gap-2" style="display:flex;position:relative"><i style="position:absolute"></i><i></i><i style="display:none"></i><i></i></div>`,
+};
+
+test("the margins put every item where gap would", async ({ page }) => {
+  await page.goto("/theme-boot.js");
+  const got = await page.evaluate(async (layouts) => {
+    document.head.innerHTML = `<style>*{box-sizing:border-box}i{display:block;flex:none;width:20px;height:10px}.real .gap-2{gap:8px 6px}</style>`;
+    const real = window.getComputedStyle.bind(window);
+    window.getComputedStyle = ((el: Element) =>
+      new Proxy(real(el), {
+        get(t, k) {
+          if (k === "rowGap") return el.classList.contains("gap-2") ? "8px" : "normal";
+          if (k === "columnGap") return el.classList.contains("gap-2") ? "6px" : "normal";
+          return Reflect.get(t, k);
+        },
+      })) as typeof window.getComputedStyle;
+    // @ts-expect-error served by the dev server
+    const { installFlexGap } = await import("/src/lib/flexGap.ts");
+    const places = (box: HTMLElement) =>
+      [...box.querySelectorAll("i")].map((i) => {
+        const r = i.getBoundingClientRect();
+        return [Math.round(r.x), Math.round(r.y), r.width, r.height].join(" ");
+      });
+    const out: Record<string, { gap: string[]; margins: string[]; later: string[]; again: string[] }> = {};
+    for (const [name, html] of Object.entries(layouts)) {
+      document.body.innerHTML = `<div id="box" class="real" style="width:300px">${html}</div>`;
+      const box = document.getElementById("box")!;
+      const gap = places(box);
+      box.className = "";
+      const stop = installFlexGap();
+      const margins = places(box);
+      // The same content arriving after the module started, then a resize: nothing adds up.
+      box.innerHTML = html;
+      await new Promise((r) => setTimeout(r, 0));
+      const later = places(box);
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+      out[name] = { gap, margins, later, again: places(box) };
+      stop();
+    }
+    return out;
+  }, LAYOUTS);
+  for (const [name, r] of Object.entries(got)) {
+    expect.soft(r.margins, name).toEqual(r.gap);
+    expect.soft(r.later, `${name}, added later`).toEqual(r.gap);
+    expect.soft(r.again, `${name}, after a resize`).toEqual(r.gap);
+  }
+});
+
+test("a gap class that goes takes its margins along, and a browser with gap is left alone", async ({ page }) => {
+  await page.goto("/theme-boot.js");
+  const r = await page.evaluate(async () => {
+    document.head.innerHTML = `<style>.gap-2{display:flex;gap:6px}</style>`;
+    document.body.innerHTML = `<div id="c" class="gap-2"><b></b><b></b></div>`;
+    // @ts-expect-error served by the dev server
+    const { installFlexGap } = await import("/src/lib/flexGap.ts");
+    // @ts-expect-error served by the dev server
+    const { hasFlexGap } = await import("/src/lib/polyfills.ts");
+    const stop = installFlexGap();
+    const last = document.querySelector<HTMLElement>("b:last-child")!;
+    const before = last.style.marginLeft;
+    document.getElementById("c")!.className = "";
+    await new Promise((done) => setTimeout(done, 0));
+    stop();
+    return { before, after: last.style.marginLeft, native: hasFlexGap() };
+  });
+  expect(r).toEqual({ before: "6px", after: "", native: true });
+});

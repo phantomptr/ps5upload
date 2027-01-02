@@ -4,12 +4,14 @@
  * the app starts (appMain). The desktop and mobile apps start at once.
  */
 // First: stand-ins for what an older WebKit lacks (lib/polyfills), before any other module runs.
-import "./lib/polyfills";
+import { hasFlexGap } from "./lib/polyfills";
 import { importWithReload, plainDeps } from "./lib/importWithReload";
 import { installNativePad } from "./lib/nativePad";
 import { isTauriEnv } from "./lib/tauriEnv";
 import { preloadSharedPrefs } from "./lib/sharedPrefs";
 
+// An engine whose flex layouts ignore `gap` (iOS before 14.5): margins instead.
+if (!hasFlexGap()) void import("./lib/flexGap").then((m) => m.installFlexGap());
 // The Android app forwards controllers from the first moment the page exists.
 installNativePad();
 // The Linux app reads controllers itself, for a WebKitGTK whose Gamepad API sees none.

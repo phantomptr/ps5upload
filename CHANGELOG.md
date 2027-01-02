@@ -34,7 +34,7 @@ What's new in ps5upload, written for humans.
 
 ### iPhone and iPad
 
-- **The app installs on iOS and iPadOS 14.** It needed iOS 15 before. Play still needs iOS 16 or later. Before iOS 14.5 some icons and buttons sit closer together than they should. Tried on an iPad Pro with iPadOS 14.4.2.
+- **The app installs on iOS and iPadOS 14.** It needed iOS 15 before. Play still needs iOS 16 or later. Tried on an iPad Pro with iPadOS 14.4.2.
 - **The app finds its engine again after the iPhone or iPad was asleep.** iOS can close the engine's connection while the app is in the background; the app was meant to open it again on its return, but never did on iOS, and showed "The app can't reach its engine" until you pressed Try again.
 - **Play goes on without sound where the system has no sound output for it.** It stayed on "Connecting" with no message.
 

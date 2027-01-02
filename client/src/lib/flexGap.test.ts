@@ -1,0 +1,32 @@
+// The margins on a real page, against the browser's own gap: e2e/flex-gap.spec.ts.
+import { describe, expect, it } from "vitest";
+import { gapMargins, type GapLayout } from "./flexGap";
+
+const row: GapLayout = { display: "flex", direction: "row", wrap: "nowrap", rtl: false, rowGap: 8, columnGap: 6 };
+
+describe("gapMargins", () => {
+  it("puts a row's gap before each item but the first, and a column's above", () => {
+    expect(gapMargins(row, "c", ["a", "b"])).toEqual([["b", { marginLeft: 6 }]]);
+    expect(gapMargins({ ...row, direction: "column" }, "c", ["a", "b"])).toEqual([["b", { marginTop: 8 }]]);
+  });
+  it("turns around in right-to-left text and in reversed rows, and back when both", () => {
+    expect(gapMargins({ ...row, rtl: true }, "c", ["a", "b"])).toEqual([["b", { marginRight: 6 }]]);
+    expect(gapMargins({ ...row, direction: "row-reverse" }, "c", ["a", "b"])).toEqual([["b", { marginRight: 6 }]]);
+    expect(gapMargins({ ...row, direction: "row-reverse", rtl: true }, "c", ["a", "b"])).toEqual([["b", { marginLeft: 6 }]]);
+  });
+  it("spaces an icon from the bare text beside it", () => {
+    expect(gapMargins(row, "c", ["icon", null])).toEqual([["icon", { marginRight: 6 }]]);
+    expect(gapMargins(row, "c", [null, "icon"])).toEqual([["icon", { marginLeft: 6 }]]);
+  });
+  it("keeps wrapped lines at the edge and apart, and the container's own size", () => {
+    expect(gapMargins({ ...row, wrap: "wrap" }, "c", ["a", "b"])).toEqual([
+      ["a", { marginRight: 6 }],
+      ["a", { marginTop: 4, marginBottom: 4 }],
+      ["b", { marginTop: 4, marginBottom: 4 }],
+      ["c", { marginTop: -4, marginBottom: -4 }],
+    ]);
+  });
+  it("leaves grids alone, which have gap", () => {
+    expect(gapMargins({ ...row, display: "grid" }, "c", ["a", "b"])).toEqual([]);
+  });
+});
