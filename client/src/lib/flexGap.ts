@@ -128,6 +128,27 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       name === "top" ? "block-start" : name === "bottom" ? "block-end" : (name === "left") !== rtl ? "inline-start" : "inline-end";
     return [`margin-${name}`, `margin-${logical}`].some((n) => rules.auto.get(n)?.some((sel) => el.matches(sel)));
   };
+  /** Nothing moves over time while it is measured and written: a transition on everything (a button's
+   *  own, or the 0.01 ms of reduced motion) would still give the margin from before, and the gap
+   *  would be added to that, again and again. */
+  const still = new Map<HTMLElement, [string, string]>();
+  const hold = (el: HTMLElement) => {
+    if (still.has(el)) return;
+    still.set(el, [el.style.getPropertyValue("transition-property"), el.style.getPropertyPriority("transition-property")]);
+    el.style.setProperty("transition-property", "none", "important");
+  };
+  const release = () => {
+    // The new margins are taken in first, so they don't start one either.
+    for (const el of still.keys()) {
+      void win.getComputedStyle(el).marginLeft;
+      break;
+    }
+    for (const [el, [value, priority]] of still) {
+      if (value) el.style.setProperty("transition-property", value, priority);
+      else el.style.removeProperty("transition-property");
+    }
+    still.clear();
+  };
   const clear = (el: HTMLElement) => {
     for (const [s, before] of written.get(el) ?? []) el.style[s] = before;
     written.delete(el);
@@ -156,6 +177,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       }
       given.delete(c);
     }
+    for (const c of containers) hold(c as HTMLElement);
     // All reads, then all writes: one style pass for the whole batch.
     for (const c of containers) {
       if (!c.isConnected || !hasGap(c)) continue;
@@ -186,7 +208,10 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
         touched.add(el);
       }
     }
-    for (const el of touched) clear(el);
+    for (const el of touched) {
+      hold(el);
+      clear(el);
+    }
     const writes: [HTMLElement, Side, string][] = [];
     for (const el of touched) {
       const total: Margins = {};
@@ -210,6 +235,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
       sides.set(s, el.style[s]);
       el.style[s] = v;
     }
+    release();
   };
 
   const collect = (el: Element | ShadowRoot, into: Set<Element>) => {
@@ -259,6 +285,8 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
     update(s);
     seen.takeRecords();
   });
+  // Reduced motion puts a transition on the page's own text size too, which the gaps follow.
+  if (scope === doc) doc.documentElement.style.setProperty("transition-property", "none", "important");
   seen.observe(root, {
     subtree: true,
     childList: true,

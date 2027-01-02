@@ -18,13 +18,14 @@ const LAYOUTS: Record<string, string> = {
   "pushed without room": `<div class="gap-2" style="display:flex;width:40px"><i></i><i class="push"></i></div>`,
   "pushed, right to left": `<div class="gap-2" style="display:flex" dir="rtl"><i></i><i class="push"></i></div>`,
   "a percentage": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:10%"></i></div>`,
+  "with transitions": `<div class="gap-2 slow" style="display:flex"><i class="slow"></i><i class="slow"></i><i class="slow" style="transition-delay:1ms"></i></div>`,
   "out of the flow": `<div class="gap-2" style="display:flex;position:relative"><i style="position:absolute"></i><i></i><i style="display:none"></i><i></i></div>`,
 };
 
 test("the margins put every item where gap would", async ({ page }) => {
   await page.goto("/theme-boot.js");
   const got = await page.evaluate(async (layouts) => {
-    document.head.innerHTML = `<style>*{box-sizing:border-box}i{display:block;flex:none;width:20px;height:10px}.gap-2{gap:0}.real .gap-2{gap:8px 6px}.push{margin-inline-start:auto}</style>`;
+    document.head.innerHTML = `<style>*{box-sizing:border-box}i{display:block;flex:none;width:20px;height:10px}.gap-2{gap:0}.real .gap-2{gap:8px 6px}.push{margin-inline-start:auto}.slow{transition:all 5s}</style>`;
     const real = window.getComputedStyle.bind(window);
     window.getComputedStyle = ((el: Element) =>
       new Proxy(real(el), {
