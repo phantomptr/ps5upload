@@ -12,9 +12,10 @@ const LAYOUTS: Record<string, string> = {
   wrapped: `<div class="gap-2" style="display:flex;flex-wrap:wrap;width:90px"><i></i><i></i><i></i><i></i></div><i></i>`,
   "one line that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i>`,
   "a card that may wrap": `<div class="gap-2" style="display:flex;flex-wrap:wrap;border:1px solid;padding:6px;width:90px" data-box><i></i><i></i><i></i><i></i></div><i></i>`,
-  "lines pushed to the end": `<div style="width:75px"><div class="gap-2" style="display:flex;flex-wrap:wrap;justify-content:flex-end"><i></i><i></i><i></i><i></i></div><i></i></div>`,
-  "lines pushed to the end, right to left": `<div style="width:75px" dir="rtl"><div class="gap-2" style="display:flex;flex-wrap:wrap;justify-content:flex-end"><i></i><i></i><i></i><i></i></div></div>`,
-  "a full line first": `<div style="width:75px"><div class="gap-2" style="display:flex;flex-wrap:wrap"><i style="flex:0 1 100%"></i><i></i><i></i></div></div>`,
+  "lines pushed to the end": `<div style="width:95px;padding:0 10px"><div class="gap-2" style="display:flex;flex-wrap:wrap;justify-content:flex-end"><i></i><i></i><i></i><i></i></div><i></i></div>`,
+  "lines pushed to the end, right to left": `<div style="width:95px;padding:0 10px" dir="rtl"><div class="gap-2" style="display:flex;flex-wrap:wrap;justify-content:flex-end"><i></i><i></i><i></i><i></i></div></div>`,
+  "a divider in a scrolling list": `<div style="width:80px;overflow-y:auto" data-scroll><div class="gap-2" style="display:flex;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid" data-box><i></i><i></i><i></i><i></i></div><div class="gap-2" style="display:flex;flex-wrap:wrap;padding:4px 0;justify-content:space-between"><i></i><i></i></div></div>`,
+  "a full line first in a card": `<div style="width:87px"><div class="gap-2" style="display:flex;flex-wrap:wrap;padding:6px"><i style="flex:0 1 100%"></i><i></i><i></i></div></div>`,
   "text in pieces": `<div class="gap-2" style="display:flex;flex-wrap:wrap">some<!-- --> text</div><i></i>`,
   nested: `<div class="gap-2" style="display:flex;flex-direction:column"><i></i><div class="gap-2" style="display:flex;flex-wrap:wrap"><i></i><i></i></div><i></i></div>`,
   "own margins": `<div class="gap-2" style="display:flex"><i></i><i style="margin-left:5px"></i><i class="ml-auto" style="margin-left:auto"></i></div>`,
@@ -46,7 +47,7 @@ test("the margins put every item where gap would", async ({ page }) => {
       [...box.querySelectorAll("i,[data-box]")].map((i) => {
         const r = i.getBoundingClientRect();
         return [Math.round(r.x), Math.round(r.y), r.width, r.height].join(" ");
-      });
+      }).concat([...box.querySelectorAll("[data-scroll]")].map((e) => `scrolls ${e.scrollWidth - e.clientWidth}`));
     const out: Record<string, { gap: string[]; margins: string[]; later: string[]; again: string[]; shown: string[] }> = {};
     for (const [name, html] of Object.entries(layouts)) {
       document.body.innerHTML = `<div id="box" class="real" style="width:300px">${html}</div>`;

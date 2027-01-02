@@ -18,7 +18,7 @@ export interface GapLayout {
   columnGap: number;
   /** What a container has to give, from nothing. */
   padding?: Partial<Record<Padding, number>>;
-  /** The container gets wider by a negative margin: no width of its own, no auto margin there. */
+  /** The container may reach past its end by a gap, with a negative margin (see `mayReach`). */
   stretches?: boolean;
 }
 
@@ -183,6 +183,23 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
     }
     return into;
   };
+  /** Whether a row may reach a gap past its end, so that its lines end at the edge. Only where that
+   *  is seen (lines not put at the start), and where nothing else would be: no width of its own, no
+   *  border or background that grows along, no scrolling area it would stick out of. */
+  const mayReach = (c: HTMLElement, cs: CSSStyleDeclaration, rtl: boolean) => {
+    if (/^(normal|flex-start|start|left)$/.test(cs.justifyContent)) return false;
+    if (SIZED.test(c.getAttribute("class") ?? "") || c.style.width) return false;
+    const right = rtl === cs.flexDirection.endsWith("-reverse");
+    if (auto(c, right ? "marginRight" : "marginLeft", rtl)) return false;
+    const painted = [cs.borderTopWidth, cs.borderRightWidth, cs.borderBottomWidth, cs.borderLeftWidth].some((w) => px(w) > 0);
+    if (painted || cs.boxShadow !== "none" || cs.backgroundImage !== "none" || !/^(transparent|rgba\(.*, 0\))$/.test(cs.backgroundColor)) return false;
+    for (let p = c.parentElement; p; p = p.parentElement) {
+      const ps = win.getComputedStyle(p);
+      if (px(right ? ps.paddingRight : ps.paddingLeft) >= px(cs.columnGap)) return true;
+      if (ps.overflowX !== "visible") return false;
+    }
+    return false;
+  };
   const update = (containers: Set<Element>) => {
     const touched = new Set<HTMLElement>();
     const animated = new Set<HTMLElement>();
@@ -212,10 +229,7 @@ export function installFlexGap(root: HTMLElement | ShadowRoot = document.documen
           columnGap: px(cs.columnGap),
           // A percentage shows only in something hidden, which is done again when it shows.
           padding: Object.fromEntries(SIDES.filter(isPadding).map((p) => [p, cs[p].endsWith("px") ? px(cs[p]) : 0])),
-          stretches:
-            !SIZED.test(c.getAttribute("class") ?? "") &&
-            !(c as HTMLElement).style.width &&
-            !auto(c as HTMLElement, rtl !== cs.flexDirection.endsWith("-reverse") ? "marginLeft" : "marginRight", rtl),
+          stretches: cs.flexWrap !== "nowrap" && mayReach(c as HTMLElement, cs, rtl),
         },
         c as HTMLElement,
         itemsOf(c),
