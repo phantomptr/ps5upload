@@ -644,9 +644,8 @@ impl Aria2Manager {
             let fb = b.filename.as_deref().unwrap_or("").to_ascii_lowercase();
             fa.cmp(&fb)
         });
-        // Prefer an explicit Aria2 `dir` option from the push, otherwise fall back to the
-        // receiver's configured download folder (or engine default when None).
-        let download_dir = batch.iter().find_map(|i| i.dir.clone()).or(cfg_dir);
+        // Keep each item's own Aria2 `dir` (so multi-folder batches such as `Game/` and `Game/DLC/`
+        // preserve their subfolders), while falling back to the receiver's configured download folder.
         let gids: Vec<String> = batch.iter().map(|i| i.gid.clone()).collect();
         let count = batch.len();
         let links: Vec<LinkInput> = batch
@@ -654,6 +653,7 @@ impl Aria2Manager {
             .map(|item| LinkInput::Detailed {
                 url: item.url,
                 filename: item.filename,
+                download_dir: item.dir,
                 headers: item.headers,
             })
             .collect();
@@ -664,7 +664,7 @@ impl Aria2Manager {
             insecure_tls: false,
             password: None,
             drive,
-            download_dir,
+            download_dir: cfg_dir,
             cleanup_after_install,
         };
         match self.0.links.submit_list(body).await {

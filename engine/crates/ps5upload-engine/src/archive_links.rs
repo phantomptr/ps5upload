@@ -103,6 +103,9 @@ struct Link {
     /// Optional local filename override (e.g. from Aria2 `out`).
     #[serde(default)]
     filename: Option<String>,
+    /// Optional per-link host directory override (e.g. from Aria2 `dir`); overrides the list default.
+    #[serde(default)]
+    download_dir: Option<String>,
     /// Custom HTTP headers (JSON object), sealed on disk. Never shown.
     #[serde(default)]
     sealed_headers: Option<String>,
@@ -1238,20 +1241,28 @@ impl Driver {
         which: &str,
         attempt: u32,
     ) -> Result<Status, NotFetched> {
-        let (insecure, download_dir) = self
+        let (insecure, list_download_dir) = self
             .with_list(|l| (l.insecure_tls, l.download_dir.clone()))
             .unwrap_or((false, None));
         let link_data = self.with_link(link, |l| {
             l.status = Status::Running;
-            (l.url.clone(), l.filename.clone(), l.headers.clone())
+            (
+                l.url.clone(),
+                l.filename.clone(),
+                l.download_dir.clone(),
+                l.headers.clone(),
+            )
         });
-        let Some((Some(url), filename, headers)) = link_data else {
+        let Some((Some(url), filename, link_download_dir, headers)) = link_data else {
             return Err(NotFetched {
                 said: "The link was not kept over a restart. Add it again.".to_string(),
                 again: false,
                 answered: None,
             });
         };
+        let download_dir = link_download_dir
+            .filter(|d| !d.trim().is_empty())
+            .or(list_download_dir);
         // The host and nothing else of the link.
         let host = crate::remote_pkg::log_host(&url);
         self.note(&format!(
@@ -2506,6 +2517,9 @@ pub(crate) enum LinkInput {
         /// Optional local filename override (e.g. from an Aria2 `out` option).
         #[serde(default)]
         filename: Option<String>,
+        /// Optional per-link host directory override (e.g. from an Aria2 `dir` option).
+        #[serde(default)]
+        download_dir: Option<String>,
         /// Optional HTTP headers (such as `User-Agent`, `Referer`, `Cookie`) sent when fetching
         /// this link. Sealed on disk and never returned in responses or logs.
         #[serde(default)]
@@ -2519,23 +2533,29 @@ impl LinkInput {
     ) -> (
         String,
         Option<String>,
+        Option<String>,
         std::collections::BTreeMap<String, String>,
     ) {
         match self {
             Self::Url(u) => (
                 u.trim().to_string(),
                 None,
+                None,
                 std::collections::BTreeMap::new(),
             ),
             Self::Detailed {
                 url,
                 filename,
+                download_dir,
                 headers,
             } => (
                 url.trim().to_string(),
                 filename
                     .map(|f| f.trim().to_string())
                     .filter(|f| !f.is_empty()),
+                download_dir
+                    .map(|d| d.trim().to_string())
+                    .filter(|d| !d.is_empty()),
                 headers,
             ),
         }
@@ -2590,7 +2610,7 @@ impl ArchiveLinks {
         }
         let mut parsed = Vec::with_capacity(body.links.len());
         for (idx, item) in body.links.into_iter().enumerate() {
-            let (url, filename, headers) = item.into_parts();
+            let (url, filename, link_dir, headers) = item.into_parts();
             // Named by its place: the link itself may carry a token.
             if !crate::valid_link_url(&url) {
                 return Err((
@@ -2608,7 +2628,7 @@ impl ArchiveLinks {
             })?;
             let clean_headers: std::collections::BTreeMap<String, String> =
                 sanitized.into_iter().collect();
-            parsed.push((url, filename, clean_headers));
+            parsed.push((url, filename, link_dir, clean_headers));
         }
         let drive =
             drive_of(body.drive).map_err(|e| (StatusCode::BAD_REQUEST, "bad_request", e))?;
@@ -2631,7 +2651,7 @@ impl ArchiveLinks {
             cleanup_after_install: body.cleanup_after_install,
             links: parsed
                 .into_iter()
-                .map(|(url, filename, headers)| {
+                .map(|(url, filename, link_dir, headers)| {
                     let sealed_headers = (!headers.is_empty())
                         .then(|| serde_json::to_string(&headers).ok())
                         .flatten()
@@ -2641,6 +2661,7 @@ impl ArchiveLinks {
                         sealed: self.seal(&url),
                         url: Some(url),
                         filename,
+                        download_dir: link_dir,
                         sealed_headers,
                         headers,
                         ..Link::default()
