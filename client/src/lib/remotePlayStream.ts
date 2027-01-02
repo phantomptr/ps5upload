@@ -2332,6 +2332,12 @@ export class RemotePlayStream {
         return;
       }
     }
+    // iOS 14 can open it at 22 kHz, which is dull, and the next one at 44 kHz.
+    for (let i = 0; i < 3 && this.audioCtx.sampleRate < 32000; i++) {
+      const low = this.audioCtx;
+      this.audioCtx = new AudioContext({ latencyHint: "interactive" });
+      void low.close().catch(() => {});
+    }
     // iOS refuses to start the output while another app or a call holds the audio session
     // ("Failed to start the audio device"): not a crash. The next tap or key tries again
     // (watchSoundBlocked), and the stream shows Turn on sound meanwhile.

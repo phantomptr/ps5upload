@@ -26,12 +26,25 @@ const CLOCK_OFF = 0.03;
 const CLOCK_OVER = 5;
 /** Fade in after a gap or a jump (s). */
 const FADE_IN = 0.005;
+/** Calls this close together (s) show how far the output's clock moves in one step. */
+const STEADY = 0.03;
+/** The filter's length to each side, in zero crossings, and its table's entries for each. */
+const CROSSINGS = 16;
+const PER_CROSSING = 256;
 const { MAX_SPEED_CHANGE, ENTER_MS, EXIT_MS, RAISE_MS, RAISE_WITHIN_S, MAX_TARGET_MS, CALM_S, LOWER_MS } = WORKLET_RULES;
 
 /** Sound scheduled this far ahead (s) has piled up behind a page that was busy. */
 const MOST_AHEAD = 0.25;
 /** How fast the smoothed lead follows the real one, per frame. */
 const AVG_PER_FRAME = 0.05;
+
+/** A low-pass filter (a sinc in a Blackman window) from its middle outwards. */
+const FILTER = Float32Array.from({ length: CROSSINGS * PER_CROSSING + 2 }, (_, i) => {
+  const x = i / PER_CROSSING;
+  if (x >= CROSSINGS || (i > 0 && i % PER_CROSSING === 0)) return 0;
+  const w = (Math.PI * x) / CROSSINGS;
+  return (i ? Math.sin(Math.PI * x) / (Math.PI * x) : 1) * (0.42 + 0.5 * Math.cos(w) + 0.08 * Math.cos(2 * w));
+});
 
 export class SoundSchedule {
   /** When the next piece starts, in samples on the output's clock. */
@@ -44,14 +57,20 @@ export class SoundSchedule {
   private trimming = false;
   private lastDry = -Infinity;
   private lastMove = -Infinity;
-  /** Where the next output sample is read, in the coming frame (-1: the last one's end). */
+  /** Where the next output sample is read, in the coming frame (below 0: in the ones before). */
   private pos = 0;
-  private last: number[] = [];
+  /** The end of the sound before the coming frame, for the filter. */
+  private last: Float32Array[] = [];
   /** Output samples of a fade in still to come. */
   private fade = 0;
   /** The output's clock and the system's when their comparison began. */
   private since: [number, number] | null = null;
   private seen = 1;
+  /** The output's clock at the last call, the system's then and when it last moved, and the
+   *  furthest it moved in one step: with a large output buffer (iOS while a video plays) it stands
+   *  still for up to 0.2 s, then jumps. */
+  private was = { now: 0, wall: 0, moved: 0 };
+  private step = 0;
   /** The output's clock against the system's: 1 unless it is far off. */
   clock = 1;
   /** Times it ran dry, and sound left out (s), since the start. */
@@ -73,6 +92,8 @@ export class SoundSchedule {
     this.trimming = false;
     this.since = null;
     this.clock = this.seen = 1;
+    this.was = { now: 0, wall: 0, moved: 0 };
+    this.step = 0;
   }
 
   /** How far ahead sound is scheduled at `now` (ms). */
@@ -81,9 +102,10 @@ export class SoundSchedule {
   }
 
   /** Where a frame of `from` samples a second goes, and its sound at the output's rate; null: left
-   *  out. `now`: the output's clock, `wall`: the system's (s). */
-  place(now: number, wall: number, planes: Float32Array[], from: number): { at: number; planes: Float32Array<ArrayBuffer>[] } | null {
+   *  out. `output`: the output's clock, `wall`: the system's (s). */
+  place(output: number, wall: number, planes: Float32Array[], from: number): { at: number; planes: Float32Array<ArrayBuffer>[] } | null {
     const length = planes[0].length / from;
+    const now = this.smooth(output, wall);
     this.compare(now, wall);
     if (this.next / this.rate < now + 0.01) {
       // Ran dry (the page was busy), or the start: a gap, then the lead again.
@@ -117,32 +139,60 @@ export class SoundSchedule {
     return { at, planes: out };
   }
 
-  /** The frame read every `step` samples, going on where the one before ended. */
+  /** The output's clock without its steps: it goes on with the system's until the next one. */
+  private smooth(output: number, wall: number): number {
+    const was = this.was;
+    const by = output - was.now;
+    if (by !== 0) {
+      if (was.wall > 0 && wall - was.wall < STEADY && by > this.step && by < 0.5) this.step = by;
+      was.moved = wall;
+    }
+    was.now = output;
+    was.wall = wall;
+    return output + Math.min(wall - was.moved, this.step);
+  }
+
+  /** The frame read every `step` samples, going on where the one before ended. What the output's
+   *  rate cannot carry is filtered out first: left in, it came back as a rattle. */
   private convert(planes: Float32Array[], step: number): Float32Array<ArrayBuffer>[] {
     const n = planes[0].length;
-    const count = Math.floor((n - 1 - this.pos) / step + 1e-9) + 1;
+    // The speed's small changes do not need a filter of their own.
+    const cut = step > 1 + 2 * MAX_SPEED_CHANGE ? 1 / step : 1;
+    const side = Math.ceil(CROSSINGS / cut);
+    if (!this.last.length) this.pos = -side;
+    const count = Math.max(0, Math.floor((n - 1 - side - this.pos) / step + 1e-9) + 1);
     const fadeLen = Math.round(FADE_IN * this.rate);
-    const out = planes.map((p, c) => {
+    const keep = 4 * side;
+    const all = planes.map((p, c) => {
+      const o = new Float32Array(keep + n);
+      const before = this.last[c];
+      if (before) o.set(before.subarray(Math.max(0, before.length - keep)), Math.max(0, keep - before.length));
+      o.set(p, keep);
+      return o;
+    });
+    const out = all.map((p) => {
       const o = new Float32Array(count);
-      const before = this.last[c] ?? 0;
       for (let i = 0; i < count; i++) {
-        const x = this.pos + i * step;
-        const k = Math.floor(x);
-        const a = k < 0 ? before : p[k];
-        o[i] = a + ((k + 1 < n ? p[k + 1] : a) - a) * (x - k);
+        const x = keep + this.pos + i * step;
+        let sum = 0;
+        for (let k = Math.max(0, Math.ceil(x - side)), end = Math.min(p.length - 1, Math.floor(x + side)); k <= end; k++) {
+          const at = Math.abs(x - k) * cut * PER_CROSSING;
+          const j = Math.floor(at);
+          if (j <= CROSSINGS * PER_CROSSING) sum += p[k] * (FILTER[j] + (FILTER[j + 1] - FILTER[j]) * (at - j));
+        }
+        o[i] = sum * cut;
         if (i < this.fade) o[i] *= 1 - (this.fade - i) / fadeLen;
       }
       return o;
     });
     this.fade = Math.max(0, this.fade - count);
     this.pos += count * step - n;
-    this.last = planes.map((p) => p[n - 1]);
+    this.last = all.map((p) => p.slice(-keep));
     return out;
   }
 
   /** What comes next does not follow on: it fades in. */
   private fresh(): void {
-    this.pos = 0;
     this.last = [];
     this.fade = Math.round(FADE_IN * this.rate);
   }

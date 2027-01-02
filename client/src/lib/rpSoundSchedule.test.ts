@@ -68,6 +68,44 @@ describe("SoundSchedule", () => {
     expect(s.underruns).toBe(0);
   });
 
+  it("an output whose clock moves in large steps never runs dry or loses sound", () => {
+    // iOS with a video playing: 4096 samples at a time.
+    const rate = 22050;
+    const step = 4096 / rate;
+    const s = new SoundSchedule(rate);
+    let end = 0;
+    let gaps = 0;
+    for (let i = 0; i < 3000; i++) {
+      const wall = 1 + i * FRAME;
+      const now = Math.floor(wall / step) * step;
+      if (i > 100 && end < now) gaps++; // the output played past what was scheduled
+      const p = s.place(now, wall, [new Float32Array(480)], 48000);
+      if (i > 100) expect(p).not.toBeNull();
+      if (p) end = p.at + p.planes[0].length / rate;
+    }
+    expect(gaps).toBe(0);
+    expect(s.underruns).toBeLessThan(2);
+    expect(s.clock).toBe(1);
+  });
+
+  // At 44100 Hz what folds back lands above 20 kHz, where nobody hears it.
+  it("what 22050 Hz cannot carry is left out, not folded back", () => {
+    const rate = 22050;
+    const loud = (hz: number) => {
+      const s = new SoundSchedule(rate);
+      let sum = 0;
+      let n = 0;
+      for (let i = 0; i < 200; i++) {
+        const x = Float32Array.from({ length: 480 }, (_, k) => Math.sin((2 * Math.PI * hz * (i * 480 + k)) / 48000));
+        const p = s.place(1 + i * FRAME, 1 + i * FRAME, [x], 48000);
+        if (p && i > 20) for (const v of p.planes[0]) { sum += v * v; n++; }
+      }
+      return Math.sqrt(sum / n);
+    };
+    expect(loud(1000)).toBeCloseTo(Math.SQRT1_2, 2);
+    expect(loud(rate / 2 + 1800)).toBeLessThan(0.01);
+  });
+
   it("a pause of the output does not change the speed", () => {
     const s = new SoundSchedule();
     run(s, steady(1, 300));
