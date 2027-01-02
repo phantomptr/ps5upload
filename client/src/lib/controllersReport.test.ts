@@ -311,6 +311,27 @@ describe("collectControllers", () => {
     expect(controllerLines(c)[0]).toContain("read through gamepad_api (not used)");
   });
 
+  it("tells the Windows app's XInput reader from its HID reader", async () => {
+    vi.stubGlobal("window", { dispatchEvent: () => true, __TAURI_INTERNALS__: {} });
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0" });
+    installNativePad();
+    const forward = (slot: number, id: string) =>
+      (window as unknown as { __ps5uNativePad: (s: unknown) => void }).__ps5uNativePad({
+        slot,
+        id,
+        connected: true,
+        buttons: Array.from({ length: 17 }, () => 0),
+        axes: [0, 0, 0, 0],
+      });
+    forward(0, "DualSense Wireless Controller (USB)");
+    forward(8, "Xbox Controller 1 (XInput)");
+    const c = await collectControllers(probes(nav([]), { readPads: gamepadsOf }));
+    expect(c.pads.map((p) => [p.id, p.input_path, p.in_use])).toEqual([
+      ["DualSense Wireless Controller (USB) (app)", "desktop_hid", true],
+      ["Xbox Controller 1 (XInput) (app)", "desktop_xinput", true],
+    ]);
+  });
+
   it("lists the app's own reading too when the browser's is the one in use", async () => {
     // The usual case on Android: the WebView lists the pad and the app forwards the same one, with
     // nothing to correct, so the browser's reading plays. Both are what a report needs.

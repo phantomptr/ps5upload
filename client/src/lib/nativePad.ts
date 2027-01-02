@@ -20,8 +20,8 @@ import { isLinuxDesktop, isWindows } from "./platform";
 import { isTauriEnv } from "./tauriEnv";
 
 /** The desktop apps that read controllers themselves (lib/nativePadDesktop.ts), and so can keep a
- *  controller playing while another app is in front (#1078): Windows (a DualSense or DUALSHOCK 4)
- *  and Linux (every controller). Not the Mac app, whose system gives controller input only to
+ *  controller playing while another app is in front (#1078): Windows (a DualSense, a
+ *  DUALSHOCK 4 or an Xbox-style controller) and Linux (every controller). Not the Mac app, whose system gives controller input only to
  *  the app in front, nor a browser. */
 export function backgroundPadsAvailable(): boolean {
   return isTauriEnv() && (isWindows() || isLinuxDesktop());

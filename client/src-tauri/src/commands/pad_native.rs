@@ -1,5 +1,6 @@
 //! Controllers read natively on Linux, for a WebKitGTK without a Gamepad API that sees them,
-//! and a DualSense on Windows, for a WebView2 that sees none (#643, `hid_reader`).
+//! and a DualSense on Windows, for a WebView2 that sees none (#643, `hid_reader`; Xbox-style
+//! controllers there: pad_xinput.rs).
 //!
 //! WebKitGTK reports controllers only when it is built with libmanette, and some distributions
 //! ship it without (Ubuntu 26.04's libwebkit2gtk-4.1 2.52, for one): there the Gamepad API
@@ -221,7 +222,7 @@ pub fn describe(layout: &Layout) -> String {
 
 /// A stick axis as -1-1, centred, with the device's flat zone (at least 5 %: a resting
 /// DualSense reads 129-130 of 0-255, 2 % off centre) read as 0.
-fn stick(r: AbsRange, v: i32) -> f64 {
+pub(crate) fn stick(r: AbsRange, v: i32) -> f64 {
     let half = (f64::from(r.max) - f64::from(r.min)) / 2.0;
     if half <= 0.0 {
         return 0.0;
@@ -1024,6 +1025,7 @@ pub fn pad_native_start(app: tauri::AppHandle) -> bool {
     }
     #[cfg(target_os = "windows")]
     {
+        crate::commands::pad_xinput::reader::start(app.clone());
         hid_reader::start(app);
         true
     }
@@ -1039,7 +1041,10 @@ pub fn pad_native_stop_on_exit() {
     #[cfg(target_os = "linux")]
     reader::stop();
     #[cfg(target_os = "windows")]
-    hid_reader::stop();
+    {
+        crate::commands::pad_xinput::reader::stop();
+        hid_reader::stop();
+    }
 }
 
 #[cfg(test)]

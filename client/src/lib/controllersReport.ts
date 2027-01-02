@@ -43,6 +43,8 @@ export type InputPath =
   | "android_usb"
   /** The Windows app reads a DualSense or DUALSHOCK 4 over HID (commands/pad_native.rs). */
   | "desktop_hid"
+  /** The Windows app reads an Xbox-style controller with XInput (commands/pad_xinput.rs). */
+  | "desktop_xinput"
   /** The Linux app reads controllers from the kernel (commands/pad_native.rs). */
   | "desktop_evdev";
 
@@ -166,6 +168,7 @@ function factsOf(g: Gamepad, appPath: InputPath | null, inUse: boolean): PadFact
     out.id = safeText(id);
     // The app's own readings carry this ending (lib/nativePad.ts).
     if (appPath && id.endsWith(" (app)")) out.input_path = appPath;
+    if (out.input_path === "desktop_hid" && id.includes("(XInput)")) out.input_path = "desktop_xinput";
     out.index = Number(g.index) || 0;
     if (out.input_path === "android_forwarded_keys" && out.index === USB_PAD_INDEX) out.input_path = "android_usb";
     out.connected = g.connected !== false;

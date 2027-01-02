@@ -8,6 +8,7 @@ What's new in ps5upload, written for humans.
 
 ### Play
 
+- **Xbox controllers work in the Windows app even when Windows' web view doesn't see them.** On some computers, such as handheld PCs with built-in controls, Play said "No controller seen yet" although Windows and a normal browser saw the controller. The app now reads it itself and lists it under Controllers as "Xbox Controller 1 (XInput)". **Controller keeps playing when PS5Upload is not in front** works with these controllers too. The Xbox button doesn't reach the app this way; use the PS button on the bar. Tested on a ZOTAC Gaming Zone; not with the app in the background yet.
 - **PlayStation Portal: gyro aiming works with Motion controls (experimental) on.** The Portal has no motion sensors of its own, and the app took that for "held still" instead of using the controller's gyro (#1435).
 - **Picture tools and screenshots on a PlayStation Portal (#1435),** and on any Android device whose own decoder shows the stream. Sharpen, brightness, contrast, colour, Smooth dark backgrounds, Crop to 21:9, Sharp pixels and Compare now work there, and the screenshot button is back. With every tool off, the picture takes the same short way to the screen as before. If the device can't keep up, or a tool fails, the tools turn themselves off and the stream goes on. Upscaling and recording clips don't work there yet. We have never seen this on a real Portal: it was only tried on an Android emulator. Thanks to the tester who showed the way.
 

@@ -6,7 +6,8 @@
 // sees a pad may misread it (#668, see lib/nativePad.ts).
 //
 // The Windows app does the same for a DualSense (#643): WebView2 saw none for some players
-// while Windows listed the pad as working, so the app reads it over HID itself.
+// while Windows listed the pad as working, so the app reads it over HID itself. And for an
+// Xbox-style controller, which it reads with XInput (src-tauri commands/pad_xinput.rs).
 //
 // Both readers keep reading while another app is in front, so with Settings › Controls ›
 // "Controller keeps playing when PS5Upload is not in front" (#1078) the stream reads only them
