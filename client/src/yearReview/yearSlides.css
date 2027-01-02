@@ -117,6 +117,21 @@
   font-weight: 650;
   color: rgba(255, 255, 255, 0.85);
 }
+/* iOS before 15 has no aspect-ratio: the square is held open from inside. */
+@supports not (aspect-ratio: 1) {
+  .yr-cover {
+    position: relative;
+  }
+  .yr-cover::before {
+    content: "";
+    padding-top: 100%;
+  }
+  .yr-slide .yr-cover img {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+}
 .yr-cover img {
   display: block;
   width: 100%;
