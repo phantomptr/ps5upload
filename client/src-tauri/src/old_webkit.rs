@@ -3,8 +3,6 @@
 //! Remote Play was silent. Only those versions get the wider word; scripts still come from the app
 //! alone.
 
-use tauri::utils::config::Csp;
-
 /// The policy for a web view without `'wasm-unsafe-eval'`.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
 fn with_eval_for_wasm(csp: &str) -> String {
@@ -14,6 +12,7 @@ fn with_eval_for_wasm(csp: &str) -> String {
 /// Widen the app's policy where this iOS needs it.
 #[cfg(target_os = "ios")]
 pub fn allow_wasm<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
+    use tauri::utils::config::Csp;
     if ios_major() >= 16 {
         return;
     }
