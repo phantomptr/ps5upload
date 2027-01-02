@@ -908,9 +908,17 @@ pub fn run() {
         if let tauri::RunEvent::Reopen { .. } = &event {
             tray::show_main(_handle);
         }
-        // Back from the background: iOS may have reclaimed the engine's listening socket.
+        // Back from the background: iOS may have reclaimed the engine's listening socket. iOS says
+        // it on the window only; the app-level event never comes there.
         #[cfg(mobile)]
-        if let tauri::RunEvent::Resumed = &event {
+        if matches!(
+            &event,
+            tauri::RunEvent::Resumed
+                | tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Resumed,
+                    ..
+                }
+        ) {
             tauri::async_runtime::spawn(engine::check_listener(_handle.clone()));
         }
         if let tauri::RunEvent::Exit = event {
