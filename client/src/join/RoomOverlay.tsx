@@ -322,7 +322,7 @@ export function RoomOverlay({
       )}
       {tip && !open && (
         <div
-          className="anim-rise pointer-events-auto absolute left-1/2 top-14 z-40 w-[min(22rem,calc(100%-1.5rem))] -translate-x-1/2 space-y-1.5 rounded-xl bg-black/85 p-3 text-xs text-white shadow-lg"
+          className="anim-rise pointer-events-auto absolute inset-x-0 top-14 z-40 mx-auto w-[min(22rem,calc(100%-1.5rem))] space-y-1.5 rounded-xl bg-black/85 p-3 text-xs text-white shadow-lg"
           // Under the chat and mic it is about (44 px high, and a gap).
           style={pad?.at === "under" ? { top: pad.top + 52 } : undefined}
           onPointerDown={(e) => e.stopPropagation()}

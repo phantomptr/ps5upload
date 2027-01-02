@@ -201,6 +201,24 @@ describe("the media player on an element that fails every open (#720)", () => {
     expect(made.length).toBe(MSE_MAX_FAILS);
   });
 
+  it("a playhead past the last frame is caught up with by one long frame", () => {
+    const { p, video } = player();
+    p.onMessage(msg(0, AVC));
+    const t = p as unknown as { video: { ready: boolean; push(s: Uint8Array): void }; vTime: number };
+    t.video.ready = true;
+    t.video.push = () => {};
+    const key = new Uint8Array([0, 0, 0, 1, 0x65, 1, 2, 3]);
+    p.onMessage(msg(1, key));
+    p.onMessage(msg(1, key));
+    expect(t.vTime).toBeLessThan(9000);
+    // The page was busy for a second: the video played on past what it had.
+    (video as unknown as { currentTime: number }).currentTime = 1;
+    p.onMessage(msg(1, key));
+    expect(t.vTime).toBe(90000);
+    p.onMessage(msg(1, key));
+    expect(t.vTime).toBeLessThan(92000);
+  });
+
   it("an error raised from inside an open is taken up after it, never by an open inside it", () => {
     const { p, made, giveUp, video } = player();
     p.onMessage(msg(0, AVC));

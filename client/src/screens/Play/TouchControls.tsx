@@ -563,13 +563,14 @@ export function TouchControls({
         ? `calc(${base} + max(${u(n)}, ${least}px))`
         : `calc(${base} + ${u(n)})`;
   /** A group drawn `k` times its size, grown from `origin` (the corner or edge it sits by). */
+  // In `transform`: iOS before 14.5 has no `translate` and `rotate` of their own.
   const at = (
     origin: string,
-    pos: React.CSSProperties,
+    { translate, ...pos }: React.CSSProperties,
   ): React.CSSProperties => ({
     position: "absolute",
     ...pos,
-    transform: "scale(var(--k))",
+    transform: `${translate ? `translate(${translate}) ` : ""}scale(var(--k))`,
     transformOrigin: origin,
   });
   // Too little black under the picture for a row of sticks above Create and Options (a folded iPhone
@@ -584,7 +585,7 @@ export function TouchControls({
           top: plus(T, short ? 96 : 112, short ? 72 : 90),
           [side]: side === "left" ? L : R,
         }
-      : { top: midY, translate: "0 -50%", [side]: side === "left" ? L : R };
+      : { top: midY, translate: "0, -50%", [side]: side === "left" ? L : R };
   const stickPos = (side: "left" | "right"): React.CSSProperties => ({
     bottom: short ? B : plus(B, deck ? 56 : 0, 44),
     [side]: short
@@ -615,7 +616,7 @@ export function TouchControls({
           <div
             className="ms-[8px] flex flex-col"
             style={{
-              rotate: deck ? undefined : "6deg",
+              transform: deck ? undefined : "rotate(6deg)",
               transformOrigin: "top left",
             }}
           >
@@ -627,7 +628,7 @@ export function TouchControls({
           <div
             className="me-[8px] flex flex-col items-end"
             style={{
-              rotate: deck ? undefined : "-6deg",
+              transform: deck ? undefined : "rotate(-6deg)",
               transformOrigin: "top right",
             }}
           >
@@ -667,14 +668,14 @@ export function TouchControls({
                 ? {
                     top: T,
                     left: "50%",
-                    translate: "-50% 0",
+                    transform: "translate(-50%, 0)",
                     width: `min(calc(${u(300)}), 38vw)`,
                     height: `max(44px, min(calc(${u(150)}), calc(30% - ${T})))`,
                   }
                 : {
                     top: plus(T, TOUCHPAD_TOP, TOUCHPAD_TOP),
                     left: "50%",
-                    translate: "-50% 0",
+                    transform: "translate(-50%, 0)",
                     width: `min(calc(${u(300)}), 38vw)`,
                     // Ends above 34% of the height: the middle stays free for a Play Together room's
                     // card and chat strip, which sit there over the controller.
@@ -733,7 +734,7 @@ export function TouchControls({
             // buttons, where a narrow phone still has room.
             bottom: short ? plus(B, 124, 88) : plus(B, menu ? 48 : 0, 48),
             left: SAFE_MIDDLE,
-            translate: "-50% 0",
+            translate: "-50%, 0",
           })}
         >
           <div className="relative">
@@ -761,7 +762,7 @@ export function TouchControls({
             ...at("bottom center", {
               bottom: B,
               left: SAFE_MIDDLE,
-              translate: "-50% 0",
+              translate: "-50%, 0",
             }),
             opacity: Math.max(0.7, touchOpacity(opacity)),
           }}

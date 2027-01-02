@@ -7,6 +7,8 @@
 //
 //   AbortSignal.timeout(ms)   Safari 16.0
 //   crypto.randomUUID()       Safari 15.4
+//   AudioContext              Safari 14.1 (webkitAudioContext before, as on iOS 14.0 to 14.4)
+//   AudioBuffer.copyToChannel Safari 14.1
 //
 // Each is installed only when missing, so a current browser keeps its own.
 
@@ -50,6 +52,33 @@ export function installPolyfills(g: typeof globalThis = globalThis): void {
       writable: true,
     });
   }
+  const a = g as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
+  if (typeof a.AudioContext !== "function" && typeof a.webkitAudioContext === "function") {
+    Object.defineProperty(g, "AudioContext", { value: a.webkitAudioContext, configurable: true, writable: true });
+  }
+  const buffer = g.AudioBuffer?.prototype as (AudioBuffer & { copyToChannel?: unknown }) | undefined;
+  if (buffer && typeof buffer.copyToChannel !== "function") {
+    Object.defineProperty(buffer, "copyToChannel", {
+      value(this: AudioBuffer, from: Float32Array, channel: number, start = 0) {
+        const to = this.getChannelData(channel);
+        to.set(from.subarray(0, Math.max(0, to.length - start)), start);
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
 }
 
 installPolyfills();
+
+/** Whether flex containers keep their `gap` here. */
+export function hasFlexGap(doc: Document = document): boolean {
+  const box = doc.createElement("div");
+  box.style.cssText = "display:flex;flex-direction:column;row-gap:10px;position:absolute;visibility:hidden";
+  box.append(doc.createElement("div"), doc.createElement("div"));
+  doc.body.append(box);
+  // Any height will do: a zoomed page rounds it.
+  const ok = box.scrollHeight > 0;
+  box.remove();
+  return ok;
+}

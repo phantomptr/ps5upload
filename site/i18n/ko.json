@@ -319,7 +319,7 @@
   "download.extras2": "엔진 단독 실행 파일",
   "download.ios.add_altstore": "AltStore에 추가",
   "download.ios.add_feather": "Feather에 추가",
-  "download.ios.play": "앱은 iOS 15 이상, 플레이는 iOS 16 이상이 필요합니다. iOS 15에서는 플레이에 소리가 나지 않고 컨트롤러가 작동하지 않을 수 있습니다.",
+  "download.ios.play": "앱은 iOS 14 이상, 플레이는 iOS 16 이상이 필요합니다. iOS 14–15에서는 플레이에 소리가 나지 않고 컨트롤러가 작동하지 않을 수 있습니다.",
   "download.ios.text": "이 소스를 한 번 추가하면 앱이 업데이트와 함께 표시됩니다. Feather에서는 <b>Source URL</b>에 붙여 넣고 <b>Save</b>를 누르세요. <b>Import</b>는 다른 앱의 목록용입니다. Feather에는 본인의 서명 인증서도 필요합니다.",
   "download.ios.title": "iPhone: AltStore, SideStore, Feather로 업데이트",
   "download.lead": "모든 플랫폼의 최신 릴리스.",

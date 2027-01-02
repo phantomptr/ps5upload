@@ -7,6 +7,8 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 const strict = process.argv.includes("--strict");
 
 const manualEntrypoints = new Set([
+  // Needs Binaryen; run by hand after updating opus-decoder.
+  "scripts/build-opus-plain-wasm.mjs",
   "scripts/bundle-fonts.py",
   // Research tool for comparing a built package against a reference one by hand.
   "scripts/fpkg-diff.py",

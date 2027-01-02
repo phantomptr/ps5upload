@@ -319,7 +319,7 @@
   "download.extras2": "Tek başına motor",
   "download.ios.add_altstore": "AltStore'a ekle",
   "download.ios.add_feather": "Feather'a ekle",
-  "download.ios.play": "Uygulama iOS 15 veya üstünü, Oyna ise iOS 16 veya üstünü gerektirir: iOS 15'te Oyna'da ses olmaz ve kumandalar çalışmayabilir.",
+  "download.ios.play": "Uygulama iOS 14 veya üstünü, Oyna ise iOS 16 veya üstünü gerektirir: iOS 14–15'te Oyna'da ses olmaz ve kumandalar çalışmayabilir.",
   "download.ios.text": "Bu kaynağı bir kez ekleyin, uygulama güncellemeleriyle orada görünür. Feather'da <b>Source URL</b> alanına yapıştırıp <b>Save</b>'e basın; <b>Import</b> başka uygulamaların listeleri içindir. Feather ayrıca kendi imzalama sertifikanızı ister.",
   "download.ios.title": "iPhone: AltStore, SideStore veya Feather ile güncellemeler",
   "download.lead": "Her platform için en yeni sürüm.",

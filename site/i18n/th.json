@@ -319,7 +319,7 @@
   "download.extras2": "เอนจินแบบแยก",
   "download.ios.add_altstore": "เพิ่มใน AltStore",
   "download.ios.add_feather": "เพิ่มใน Feather",
-  "download.ios.play": "แอปต้องใช้ iOS 15 ขึ้นไป และเล่นต้องใช้ iOS 16 ขึ้นไป บน iOS 15 เล่นจะไม่มีเสียงและจอยอาจใช้ไม่ได้",
+  "download.ios.play": "แอปต้องใช้ iOS 14 ขึ้นไป และเล่นต้องใช้ iOS 16 ขึ้นไป บน iOS 14–15 เล่นจะไม่มีเสียงและจอยอาจใช้ไม่ได้",
   "download.ios.text": "เพิ่มแหล่งนี้ครั้งเดียว แล้วแอปจะแสดงที่นั่นพร้อมการอัปเดต ใน Feather ให้วางลงใน <b>Source URL</b> แล้วกด <b>Save</b> ส่วน <b>Import</b> ใช้กับรายการจากแอปอื่น Feather ต้องใช้ใบรับรองการเซ็นของคุณเองด้วย",
   "download.ios.title": "iPhone: อัปเดตผ่าน AltStore, SideStore หรือ Feather",
   "download.lead": "รุ่นล่าสุดสำหรับทุกแพลตฟอร์ม",

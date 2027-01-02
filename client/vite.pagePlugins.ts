@@ -20,6 +20,9 @@ const LANG = fileURLToPath(new URL("./src/state/lang.ts", import.meta.url));
 const PAGE_LANG = fileURLToPath(new URL("./src/join/joinLang.ts", import.meta.url));
 const TR_STATIC = fileURLToPath(new URL("./src/lib/trStatic.ts", import.meta.url));
 const TR_STATIC_PAGE = fileURLToPath(new URL("./src/join/trStaticJoin.ts", import.meta.url));
+/** The Opus decoder for iOS 14 is 123 KiB: the app carries it, a page does not. */
+const OPUS_OLD = fileURLToPath(new URL("./src/lib/opusOldWebKit.ts", import.meta.url));
+const OPUS_OLD_PAGE = fileURLToPath(new URL("./src/join/opusOldWebKit.ts", import.meta.url));
 const HEAD_SCRIPT = fileURLToPath(new URL("./src/join/langPreload.head.ts", import.meta.url));
 const VIRTUAL = "virtual:join-strings";
 const PLACEHOLDER = "__PS5UPLOAD_PAGE_STRINGS__";
@@ -129,7 +132,7 @@ export function dropFallbacks(code: string, keys: ReadonlySet<string>, en: Recor
 
 /** The modules a page swaps (see `pageStrings`), for what walks its files without the bundler. */
 export const pageModuleSwap = (file: string): string =>
-  file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file;
+  file === LANG ? PAGE_LANG : file === TR_STATIC ? TR_STATIC_PAGE : file === OPUS_OLD ? OPUS_OLD_PAGE : file;
 
 /** state/lang and lib/trStatic → the page's own (src/join/joinLang.ts); the strings as a
  *  placeholder, filled after bundling with exactly the keys the bundled modules use.
@@ -159,8 +162,8 @@ export function pageStrings(page: string, opts: { split?: boolean; dropFallbacks
     async resolveId(source, importer, opts) {
       if (source === VIRTUAL) return `\0${VIRTUAL}`;
       const r = await this.resolve(source, importer, { ...opts, skipSelf: true });
-      if (r?.id === LANG) return PAGE_LANG;
-      return r?.id === TR_STATIC ? TR_STATIC_PAGE : null;
+      const swapped = r ? pageModuleSwap(r.id) : null;
+      return swapped && swapped !== r?.id ? swapped : null;
     },
     load(id) {
       return id === `\0${VIRTUAL}` ? `export default ${PLACEHOLDER};` : null;
@@ -308,8 +311,8 @@ export function looksBehind(bundle: Record<string, { type: string; code?: string
 
 /** One language per `:lang()` in the built CSS (postcss/langLists.mjs says why), plus the
  * fallbacks old WebKit needs (postcss/oldWebkit.mjs). Fails the build on what no fallback helps
- * against ([`looksBehind`]). */
-export function oneLangPerSelector(): Plugin {
+ * against ([`looksBehind`]). `app`: the app's own pages, which also run on iOS 14. */
+export function oneLangPerSelector({ app = false } = {}): Plugin {
   return {
     name: "ps5upload-one-lang-per-selector",
     apply: "build",
@@ -321,7 +324,7 @@ export function oneLangPerSelector(): Plugin {
       if (behind.length) this.error(`${behind.join(", ")}: a regular expression looks behind, (?<=…) or (?<!…); the app would not start before Safari 16.4 (#1332)`);
       for (const file of Object.values(bundle)) {
         if (file.type === "asset" && file.fileName.endsWith(".css") && typeof file.source === "string") {
-          file.source = addOldWebkitFallbacks(splitLangLists(file.source));
+          file.source = addOldWebkitFallbacks(splitLangLists(file.source), { supports: app });
         }
       }
     },

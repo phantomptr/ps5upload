@@ -319,7 +319,7 @@
   "download.extras2": "Sam silnik",
   "download.ios.add_altstore": "Dodaj do AltStore",
   "download.ios.add_feather": "Dodaj do Feather",
-  "download.ios.play": "Aplikacja wymaga iOS 15 lub nowszego, a Graj wymaga iOS 16 lub nowszego: na iOS 15 Graj nie ma dźwięku, a kontrolery mogą nie działać.",
+  "download.ios.play": "Aplikacja wymaga iOS 14 lub nowszego, a Graj wymaga iOS 16 lub nowszego: na iOS 14–15 Graj nie ma dźwięku, a kontrolery mogą nie działać.",
   "download.ios.text": "Dodaj to źródło raz, a aplikacja pojawi się tam razem z aktualizacjami. W Feather wklej je w <b>Source URL</b> i naciśnij <b>Save</b>; <b>Import</b> służy do list z innych aplikacji. Feather wymaga też własnego certyfikatu podpisywania.",
   "download.ios.title": "iPhone: aktualizacje przez AltStore, SideStore lub Feather",
   "download.lead": "Najnowsze wydanie na każdą platformę.",

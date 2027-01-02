@@ -7,6 +7,7 @@
 // (compressed in a string), so it works the same from the app, the browser build and the engine's
 // single-file /join and /pad pages, with no file of its own to fetch.
 
+import { fitOldWebKit } from "./opusOldWebKit";
 import type { AudioCodecs, AudioDecoderLike } from "./rpAudioPipe";
 
 type OpusModule = typeof import("opus-decoder");
@@ -23,17 +24,37 @@ let loading: Promise<OpusModule> | null = null;
 
 /** The decoder's module, loaded once. A failed load is tried again next time. */
 export function loadOpusWasm(): Promise<OpusModule> {
-  loading ??= import("opus-decoder").catch((e: unknown) => {
+  loading ??= load().catch((e: unknown) => {
     loading = null;
     throw e;
   });
   return loading;
 }
 
+async function load(): Promise<OpusModule> {
+  // The smallest module there is, first: where the page's policy forbids WebAssembly the package
+  // never gets ready and never says so, and there was no sound and no reason.
+  await WebAssembly.compile(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+  const opus = await import("opus-decoder");
+  await fitOldWebKit(opus.OpusDecoder);
+  return opus;
+}
+
 /** Whether this page can run WebAssembly at all. A page whose policy forbids compiling it fails
  *  later, at the load, and the pipe gives up as it does for any decoder that keeps failing. */
 export function wasmAvailable(): boolean {
   return typeof WebAssembly === "object" && typeof WebAssembly.instantiate === "function";
+}
+
+/** How long the module may take to start. */
+const READY_WITHIN_MS = 10_000;
+
+/** The package's `ready`, which stays pending for good when its start fails. */
+function readyInTime(ready: Promise<void>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("the Opus decoder did not start")), READY_WITHIN_MS);
+    ready.then(resolve, reject).finally(() => clearTimeout(t));
+  });
 }
 
 /** What OpusPipe hands its decoder: the frame's time and its packet. */
@@ -83,7 +104,7 @@ export class WasmOpusDecoder implements AudioDecoderLike {
       .then(async (m) => {
         if (this.state === "closed") return;
         const d = new m.OpusDecoder({ channels, sampleRate: rate as OpusRate });
-        await d.ready;
+        await readyInTime(d.ready);
         if (this.state !== "configured") {
           d.free();
           return;

@@ -56,7 +56,7 @@ export function CollectionCover({
       .join("");
     return (
       <div
-        className={`grid aspect-square w-full place-items-center bg-[var(--color-surface-3)] text-2xl font-semibold text-[var(--color-muted)] ${className}`}
+        className={`flex aspect-square w-full items-center justify-center bg-[var(--color-surface-3)] text-2xl font-semibold text-[var(--color-muted)] ${className}`}
         aria-hidden
       >
         {initials || "?"}

@@ -289,8 +289,11 @@ export function SettingsDrawer({
                 maxHeight: contained ? "85%" : undefined,
                 paddingBottom: "env(safe-area-inset-bottom)",
                 // `translate`, not `transform`: the entrance animation holds the transform.
-                translate: drag ? `0 ${drag}px` : undefined,
-                transition: drag ? "none" : "translate 160ms ease-out",
+                // iOS before 14.5 has no such property: there the sheet's bottom edge moves instead.
+                ...(CSS.supports("translate", "0")
+                  ? { translate: drag ? `0 ${drag}px` : undefined }
+                  : { marginBottom: drag ? -drag : undefined }),
+                transition: drag ? "none" : "translate 160ms ease-out, margin-bottom 160ms ease-out",
               }
             : {
                 top,

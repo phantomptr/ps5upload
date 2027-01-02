@@ -23,6 +23,29 @@ describe("polyfills for an older WebKit (#765)", () => {
     expect((g2.AbortSignal as unknown as { timeout: unknown }).timeout).toBe(mine);
   });
 
+  it("gives webkitAudioContext its standard name, and keeps a real AudioContext", () => {
+    const old = function () {};
+    const g = { webkitAudioContext: old } as unknown as typeof globalThis;
+    installPolyfills(g);
+    expect(g.AudioContext).toBe(old);
+    const real = function () {};
+    const g2 = { AudioContext: real, webkitAudioContext: old } as unknown as typeof globalThis;
+    installPolyfills(g2);
+    expect(g2.AudioContext).toBe(real);
+  });
+
+  it("copies sound into an AudioBuffer without copyToChannel, never past its end", () => {
+    const data = new Float32Array(3);
+    class Buffer {
+      getChannelData() {
+        return data;
+      }
+    }
+    installPolyfills({ AudioBuffer: Buffer } as unknown as typeof globalThis);
+    (new Buffer() as unknown as AudioBuffer).copyToChannel(new Float32Array([1, 2, 3]), 0, 1);
+    expect([...data]).toEqual([0, 1, 2]);
+  });
+
   it("makes version 4 ids", () => {
     const id = uuidV4((b) => void b.fill(255));
     expect(id).toBe("ffffffff-ffff-4fff-bfff-ffffffffffff");

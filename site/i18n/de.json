@@ -319,7 +319,7 @@
   "download.extras2": "Die Engine allein",
   "download.ios.add_altstore": "Zu AltStore hinzufügen",
   "download.ios.add_feather": "Zu Feather hinzufügen",
-  "download.ios.play": "Die App braucht iOS 15 oder neuer, Spielen braucht iOS 16 oder neuer: Unter iOS 15 hat Spielen keinen Ton und Controller funktionieren eventuell nicht.",
+  "download.ios.play": "Die App braucht iOS 14 oder neuer, Spielen braucht iOS 16 oder neuer: Unter iOS 14–15 hat Spielen keinen Ton und Controller funktionieren eventuell nicht.",
   "download.ios.text": "Füge diese Quelle einmal hinzu, dann erscheint die App dort mit ihren Updates. In Feather füge sie bei <b>Source URL</b> ein und drücke <b>Save</b>; <b>Import</b> ist für Listen aus anderen Apps. Feather braucht außerdem dein eigenes Signaturzertifikat.",
   "download.ios.title": "iPhone: Updates über AltStore, SideStore oder Feather",
   "download.lead": "Die neueste Version für jede Plattform.",

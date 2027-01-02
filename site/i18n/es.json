@@ -319,7 +319,7 @@
   "download.extras2": "El motor por separado",
   "download.ios.add_altstore": "Añadir a AltStore",
   "download.ios.add_feather": "Añadir a Feather",
-  "download.ios.play": "La app necesita iOS 15 o posterior, y Jugar necesita iOS 16 o posterior: en iOS 15 Jugar no tiene sonido y puede que los mandos no funcionen.",
+  "download.ios.play": "La app necesita iOS 14 o posterior, y Jugar necesita iOS 16 o posterior: en iOS 14–15 Jugar no tiene sonido y puede que los mandos no funcionen.",
   "download.ios.text": "Añade esta fuente una vez y la app aparecerá allí con sus actualizaciones. En Feather, pégala en <b>Source URL</b> y pulsa <b>Save</b>; <b>Import</b> es para listas de otras apps. Feather también necesita tu propio certificado de firma.",
   "download.ios.title": "iPhone: actualizaciones con AltStore, SideStore o Feather",
   "download.lead": "La versión más reciente para cada plataforma.",

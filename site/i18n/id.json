@@ -319,7 +319,7 @@
   "download.extras2": "Engine terpisah",
   "download.ios.add_altstore": "Tambahkan ke AltStore",
   "download.ios.add_feather": "Tambahkan ke Feather",
-  "download.ios.play": "Aplikasi butuh iOS 15 atau lebih baru, dan Main butuh iOS 16 atau lebih baru: di iOS 15, Main tidak bersuara dan kontroler mungkin tidak berfungsi.",
+  "download.ios.play": "Aplikasi butuh iOS 14 atau lebih baru, dan Main butuh iOS 16 atau lebih baru: di iOS 14–15, Main tidak bersuara dan kontroler mungkin tidak berfungsi.",
   "download.ios.text": "Tambahkan sumber ini sekali dan aplikasi muncul di sana beserta pembaruannya. Di Feather, tempel ke <b>Source URL</b> lalu tekan <b>Save</b>; <b>Import</b> untuk daftar dari aplikasi lain. Feather juga butuh sertifikat penandatanganan milik Anda.",
   "download.ios.title": "iPhone: pembaruan lewat AltStore, SideStore, atau Feather",
   "download.lead": "Rilis terbaru untuk setiap platform.",

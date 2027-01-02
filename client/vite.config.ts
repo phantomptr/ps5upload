@@ -41,7 +41,7 @@ const REACT_PACKAGES =
 const port = Number(process.env.PS5UPLOAD_VITE_PORT) || 1420;
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), bundledDocs(), oneLangPerSelector()],
+  plugins: [react(), tailwindcss(), bundledDocs(), oneLangPerSelector({ app: true })],
   clearScreen: false,
   base: process.env.VITE_BASE_URL || "./",
   // Scan only the app's own page for dependencies to pre-bundle. By default Vite scans every

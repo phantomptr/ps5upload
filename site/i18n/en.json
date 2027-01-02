@@ -321,7 +321,7 @@
   "download.extras2": "The engine on its own",
   "download.ios.add_altstore": "Add to AltStore",
   "download.ios.add_feather": "Add to Feather",
-  "download.ios.play": "The app needs iOS 15 or later, and Play needs iOS 16 or later: on iOS 15 Play has no sound and controllers may not work.",
+  "download.ios.play": "The app needs iOS 14 or later, and Play needs iOS 16 or later: on iOS 14–15 Play has no sound and controllers may not work.",
   "download.ios.text": "Add this source once and the app shows up there with its updates. In Feather, paste it into <b>Source URL</b> and press <b>Save</b>; <b>Import</b> is for lists from other apps. Feather also needs your own signing certificate.",
   "download.ios.title": "iPhone: updates through AltStore, SideStore or Feather",
   "download.lead": "The newest release for every platform.",

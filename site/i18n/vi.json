@@ -319,7 +319,7 @@
   "download.extras2": "Engine chạy riêng",
   "download.ios.add_altstore": "Thêm vào AltStore",
   "download.ios.add_feather": "Thêm vào Feather",
-  "download.ios.play": "Ứng dụng cần iOS 15 trở lên, còn Chơi cần iOS 16 trở lên: trên iOS 15, Chơi không có tiếng và tay cầm có thể không hoạt động.",
+  "download.ios.play": "Ứng dụng cần iOS 14 trở lên, còn Chơi cần iOS 16 trở lên: trên iOS 14–15, Chơi không có tiếng và tay cầm có thể không hoạt động.",
   "download.ios.text": "Thêm nguồn này một lần và ứng dụng sẽ hiện ở đó cùng các bản cập nhật. Trong Feather, dán vào <b>Source URL</b> rồi nhấn <b>Save</b>; <b>Import</b> dành cho danh sách từ ứng dụng khác. Feather cũng cần chứng chỉ ký của riêng bạn.",
   "download.ios.title": "iPhone: cập nhật qua AltStore, SideStore hoặc Feather",
   "download.lead": "Bản phát hành mới nhất cho mọi nền tảng.",

@@ -32,6 +32,16 @@ What's new in ps5upload, written for humans.
 - **A helper that can't be updated: the message says what works (#1457).** When the PS5's payload loader takes nothing from other devices, stop the helper under **Connection** and send it again; it then goes through Payload Manager.
 - **The payload loader keeps its card under On your PS5.** It disappeared, with its Manage button, as soon as Payload Manager had an elfldr file saved.
 
+### iPhone and iPad
+
+- **The app installs on iOS and iPadOS 14.** It needed iOS 15 before. Tried on an iPad Pro with iPadOS 14.4.2, where Play connects and shows the picture; controllers are not confirmed there yet.
+- **The app finds its engine again after the iPhone or iPad was asleep.** iOS can close the engine's connection while the app is in the background; the app was meant to open it again on its return, but never did on iOS, and showed "The app can't reach its engine" until you pressed Try again.
+- **Play goes on without sound where the system has no sound output for it.** It stayed on "Connecting" with no message.
+- **Play's sound can be decoded on iOS and iPadOS 14 and 15.** The app's own page policy blocked the decoder there, and iOS 14 could not read its newer WebAssembly, so the picture came without sound.
+- **Play's sound plays clean on iOS and iPadOS 14.** It fell a quarter of a second behind after a hiccup and lost a frame at every small burst, buzzed where the device's sound runs at another rate than the PS5's, and broke up while the picture played with a large sound buffer.
+- **Play's picture no longer freezes after a hiccup on iOS and iPadOS 14.** The system took the last frame it had for the end of the video and started over from the beginning, until Play jumped back to the live picture.
+- **Spacing and positions are right on iOS and iPadOS 14.** Icons touched their labels, buttons touched each other, and Play's touch controls sat in the wrong place.
+
 ### For scripts and AI agents
 
 - **A payload can wait for an install to finish (#1464).** With `wait_for_install`, the API and the `payloads_send` tool return a job that sends the payload once when the installs on that PS5, queued ones included, are over, whether they worked or not. If it isn't known whether the PS5 is done with an install, nothing is sent. You can cancel it, limit the wait, and tie it to the running game. Without the option nothing changes. Not tried on a real PS5.

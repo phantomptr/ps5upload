@@ -319,7 +319,7 @@
   "download.extras2": "المحرّك وحده",
   "download.ios.add_altstore": "إضافة إلى AltStore",
   "download.ios.add_feather": "إضافة إلى Feather",
-  "download.ios.play": "يحتاج التطبيق إلى iOS 15 أو أحدث، ويحتاج «العب» إلى iOS 16 أو أحدث: على iOS 15 لا يوجد صوت في «العب» وقد لا تعمل أيدي التحكم.",
+  "download.ios.play": "يحتاج التطبيق إلى iOS 14 أو أحدث، ويحتاج «العب» إلى iOS 16 أو أحدث: على iOS 14–15 لا يوجد صوت في «العب» وقد لا تعمل أيدي التحكم.",
   "download.ios.text": "أضف هذا المصدر مرة واحدة ليظهر التطبيق هناك مع تحديثاته. في Feather، الصقه في <b>Source URL</b> واضغط <b>Save</b>؛ أما <b>Import</b> فهو للقوائم من تطبيقات أخرى. يحتاج Feather أيضًا إلى شهادة توقيع خاصة بك.",
   "download.ios.title": "iPhone: التحديثات عبر AltStore أو SideStore أو Feather",
   "download.lead": "أحدث إصدار لكل منصة.",

@@ -48,6 +48,14 @@ static PORT_CHOSEN: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 /// `start` has run in this process.
 static STARTED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The first start has had its time to answer. iOS also says "back in front" as the app opens,
+/// while the engine is still starting: checked then, it was started a second time.
+static FIRST_START_OVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long an engine still starting gets before a return to the app counts its listener as gone
+/// (iOS may close it if the app was away in between).
+const STARTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The engine's server task is running. Its first step is binding the port, and it ends at once
 /// when it cannot.
 static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -112,11 +120,14 @@ fn port_held() -> bool {
 }
 
 /// Run the engine's server on a task of its own and record how it ends: its error or its panic.
-/// A panic used to end the task with no word anywhere but stderr.
+/// A panic used to end the task with no word anywhere but stderr. Does nothing while one runs: two
+/// callers can find it ended at the same moment ("Try again" and a return to the app).
 fn spawn_serve(app: &AppHandle) {
     use crate::engine_in_app::Ended;
+    if SERVING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let bind = format!("{BIND_HOST}:{}", chosen_port());
-    SERVING.store(true, std::sync::atomic::Ordering::Relaxed);
     let task_app = app.clone();
     tokio::spawn(async move {
         let serve_bind = bind.clone();
@@ -220,6 +231,7 @@ pub async fn start(app: &AppHandle) -> Result<&'static str> {
     let watch_app = app.clone();
     tokio::spawn(async move {
         let _ = confirm_answering(&watch_app, "started").await;
+        FIRST_START_OVER.store(true, std::sync::atomic::Ordering::Relaxed);
     });
     let _ = app.emit("ps5upload-engine-ready", url);
     Ok(url)
@@ -354,22 +366,28 @@ pub fn set_url(_url: String) -> String {
 
 /// The app is back in front: if the engine has stopped answering, listen again.
 ///
-/// iOS can reclaim a suspended app's listening sockets (seen by others; not yet measured on an
-/// iPhone here), and every renderer call goes through this one. A running engine only gets a new
-/// listener; one whose server ended is started again.
+/// iOS can reclaim a suspended app's listening sockets (seen on an iPad with iPadOS 14.4.2), and every
+/// renderer call goes through this one. A running engine only gets a new listener; one whose server
+/// ended is started again.
 pub async fn check_listener(app: AppHandle) {
-    if !STARTED_ONCE.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
+    let first = !FIRST_START_OVER.load(std::sync::atomic::Ordering::Relaxed);
     if serving() {
-        if let Err(e) = probe().await {
-            log_line(&format!(
-                "not answering after resume ({e}); listening again"
-            ));
-            ps5upload_engine::rebind_in_process();
-            let _ = confirm_answering(&app, "after resume").await;
+        let within = if first {
+            STARTS_WITHIN
+        } else {
+            Default::default()
+        };
+        match wait_answering(within).await {
+            Err(e) if serving() => {
+                log_line(&format!(
+                    "not answering after resume ({e}); listening again"
+                ));
+                ps5upload_engine::rebind_in_process();
+                let _ = confirm_answering(&app, "after resume").await;
+            }
+            _ => {}
         }
-    } else {
+    } else if !first {
         log_line("not running after resume; starting it again");
         spawn_serve(&app);
         let _ = confirm_answering(&app, "after resume").await;

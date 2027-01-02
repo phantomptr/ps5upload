@@ -29,6 +29,7 @@ import type { RpKeyboardMsg, RpKeyboardSend } from "./rpKeyboard";
 import { parseSnapshotRequest, takeSnapshot } from "./rpSnapshot";
 import { OpusPipe } from "./rpAudioPipe";
 import { wasmOpusCodecs } from "./rpOpusWasm";
+import { SoundSchedule } from "./rpSoundSchedule";
 import { relayoutElement, watchRestore } from "./repaintOnRestore";
 import { probeWebgl2 } from "./mediaProbe";
 import {
@@ -1559,8 +1560,8 @@ export class RemotePlayStream {
   /** Neither WebCodecs nor the media player has Opus here (Safari 16, #720): the page's pipe
    *  decodes with the WebAssembly decoder (lib/rpOpusWasm) into the same worklet or schedule. */
   private wasmAudio = false;
-  /** No worklet: when the next scheduled buffer starts (AudioContext time). */
-  private audioNext = 0;
+  /** No worklet: when each frame plays. */
+  private soundSchedule = new SoundSchedule();
   private audioMs = 0;
   private underruns = 0;
   private audioTargetMs = 60;
@@ -2323,7 +2324,19 @@ export class RemotePlayStream {
       // The console sends 48 kHz: a context at that rate never resamples 10 ms pieces.
       this.audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
     } catch {
+      try {
+        this.audioCtx = new AudioContext({ latencyHint: "interactive" });
+      } catch (e) {
+        // No Web Audio here: the picture still plays. Thrown on, it left the stream connecting.
+        log.warn("remote-play", `no sound output here (${String(e)}): playing without sound`);
+        return;
+      }
+    }
+    // iOS 14 can open it at 22 kHz, which is dull, and the next one at 44 kHz.
+    for (let i = 0; i < 3 && this.audioCtx.sampleRate < 32000; i++) {
+      const low = this.audioCtx;
       this.audioCtx = new AudioContext({ latencyHint: "interactive" });
+      void low.close().catch(() => {});
     }
     // iOS refuses to start the output while another app or a call holds the audio session
     // ("Failed to start the audio device"): not a crash. The next tap or key tries again
@@ -2646,9 +2659,11 @@ export class RemotePlayStream {
    *  worker where one can decode Opus, else by the page. No worklet: frames are scheduled one by
    *  one from the page. */
   private async openWorklet(): Promise<void> {
+    this.setAudioBuffer(this.o.audioBufferMs ?? 60);
     const actx = this.audioCtx;
+    this.soundSchedule.reset(actx?.sampleRate);
     if (!actx?.audioWorklet || !this.gainNode) {
-      log.warn("remote-play", "sound: no audio worklet here: each frame is scheduled on the page");
+      log.warn("remote-play", `sound: no audio worklet here: each frame is scheduled on the page (${actx?.sampleRate} Hz)`);
       return;
     }
     let node: AudioWorkletNode;
@@ -3064,7 +3079,7 @@ export class RemotePlayStream {
     this.audioPipe?.reset();
     this.audioWorker?.postMessage({ reset: true });
     this.worklet?.port.postMessage({ reset: true });
-    this.audioNext = 0;
+    this.soundSchedule.reset();
   }
 
   /** The latency log line: the stages, the round trips, the input estimate, and the console's
@@ -3330,6 +3345,7 @@ export class RemotePlayStream {
 
   setAudioBuffer(ms: number): void {
     this.audioTargetMs = Math.max(20, ms);
+    this.soundSchedule.setTarget(this.audioTargetMs);
     this.worklet?.port.postMessage({ target: Math.round((this.audioTargetMs / 1000) * 48000) });
   }
 
@@ -4348,8 +4364,10 @@ export class RemotePlayStream {
     const problemLine = rateLimitedLine(MSE_PROBLEM_LOG_GAP_MS);
     const mse = new MsePlayer(
       (p) => {
-        const line = p ? problemLine(`media player: ${p}`) : null;
+        const e = mse.element.querySelector("video")?.error;
+        const line = p ? problemLine(`media player: ${p}${e ? ` (${e.code} ${e.message})` : ""}`) : null;
         if (line) log.warn("remote-play", line);
+        else if (!p) log.info("remote-play", "media player: the picture is back");
       },
       "player",
       () => this.ws?.send(JSON.stringify({ keyframe: true })),
@@ -4546,26 +4564,24 @@ export class RemotePlayStream {
       this.worklet.port.postMessage({ planes, scale }, planes.map((p) => p.buffer));
       return;
     }
-    // No worklet: each frame scheduled back to back ~60 ms ahead.
+    // No worklet: each frame scheduled back to back, a little ahead.
     const actx = this.audioCtx;
     if (!actx || !this.gainNode) return;
     const rate = this.audioPipe?.sampleRate ?? 48000;
-    const n = planes[0].length;
-    const buf = actx.createBuffer(planes.length, n, rate);
-    planes.forEach((p, c) => buf.copyToChannel(scale === 1 ? (p as Float32Array<ArrayBuffer>) : p.map((v) => v * scale), c));
     const now = actx.currentTime;
-    if (this.audioNext < now + 0.01) {
-      // Ran dry (the page was busy, or the start): a gap, then 60 ms ahead again.
-      if (this.audioNext > 0) this.underruns++;
-      this.audioNext = now + this.audioTargetMs / 1000;
-    }
-    if (this.audioNext > now + 0.25) return; // already far enough ahead: drop rather than pile up
+    const clock = this.soundSchedule.clock;
+    const piece = this.soundSchedule.place(now, performance.now() / 1000, scale === 1 ? planes : planes.map((p) => p.map((v) => v * scale)), rate);
+    if (clock !== this.soundSchedule.clock) log.info("remote-play", `sound: the output's clock runs at ${this.soundSchedule.clock.toFixed(3)} of its ${actx.sampleRate} Hz`);
+    this.underruns = this.soundSchedule.underruns;
+    this.audioHealth.trimmedMs = this.soundSchedule.trimmed * 1000;
+    this.audioMs = this.soundSchedule.aheadMs(now);
+    if (!piece) return;
+    const buf = actx.createBuffer(piece.planes.length, piece.planes[0].length, actx.sampleRate);
+    piece.planes.forEach((p, c) => buf.copyToChannel(p, c));
     const src = actx.createBufferSource();
     src.buffer = buf;
     src.connect(this.gainNode);
-    src.start(this.audioNext);
-    this.audioNext += n / rate;
-    this.audioMs = (this.audioNext - now) * 1000;
+    src.start(piece.at);
   }
 }
 

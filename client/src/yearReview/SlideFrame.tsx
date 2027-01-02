@@ -4,6 +4,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { hasFlexGap } from "../lib/polyfills";
 import css from "./yearSlides.css?inline";
 
 function style(root: ShadowRoot): void {
@@ -17,6 +18,8 @@ function style(root: ShadowRoot): void {
     el.textContent = css;
     root.appendChild(el);
   }
+  // The page's own stand-in for `gap` (main.tsx) does not reach in here.
+  if (!hasFlexGap()) void import("../lib/flexGap").then((m) => m.installFlexGap(root));
 }
 
 export function SlideFrame({ children }: { children: ReactNode }) {

@@ -1411,7 +1411,7 @@ until you pin something. What you don't use can be hidden with the eye beside it
   **Android** section below for setup, permissions, and uploading from
   your phone.
 - **iPhone** — `-ios-unsigned.ipa` (sideload with AltStore or
-  Sideloadly, iOS 15 or later, arm64; Play needs iOS 16 or later). Same interface as Android.
+  Sideloadly, iOS 14 or later, arm64; Play needs iOS 16 or later). Same interface as Android.
   See the **iPhone** section below for how to install it.
 
 There is no 32-bit x86 (i386 / i686) build for any desktop OS.
@@ -1845,8 +1845,8 @@ screen or in the banner. The
 Yes. Each release has `PS5Upload-<version>-ios-unsigned.ipa`: the same app as on Android, with the
 engine built in, so the phone talks to the PS5 directly. It is not on the App Store, so you
 install ("sideload") it yourself; no jailbreak is needed. You need a computer (Mac or Windows) for
-the install, an Apple ID (a free one works), and iOS 15 or later; Play needs iOS 16 or later (see
-"Does Play work on iOS 15?"). The iPhone app is new and has had little testing on real phones, so
+the install, an Apple ID (a free one works), and iOS 14 or later; Play needs iOS 16 or later (see
+"Does Play work on iOS 14 or 15?"). The iPhone app is new and has had little testing on real phones, so
 please report what you find.
 
 A spare Apple ID made just for sideloading is a good idea: the tool needs your Apple ID password to
@@ -1942,8 +1942,8 @@ narrow icon rail so screens keep their width (the arrow at the bottom of the rai
 sidebar, and the app remembers your choice). Buttons that appear on mouse hover on a computer are
 shown on a touch screen.
 
-**Q: Does Play work on iOS 15?**
-No. Play needs iOS 16 or later. On iOS 15 (for example an iPad Air 2, which can't update further)
+**Q: Does Play work on iOS 14 or 15?**
+No. Play needs iOS 16 or later. On iOS 14 and 15 (for example an iPad Air 2, which can't go past 15)
 the app installs and the rest of it works, but Play has no sound and a controller may not be
 recognised. Play on a device with iOS 16 or later, or on a computer or Android device.
 

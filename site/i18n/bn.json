@@ -319,7 +319,7 @@
   "download.extras2": "শুধু ইঞ্জিন",
   "download.ios.add_altstore": "AltStore-এ যোগ করুন",
   "download.ios.add_feather": "Feather-এ যোগ করুন",
-  "download.ios.play": "অ্যাপটির জন্য iOS 15 বা নতুন লাগে, আর খেলুন-এর জন্য iOS 16 বা নতুন লাগে: iOS 15-এ খেলুন-এ শব্দ থাকে না আর কন্ট্রোলার কাজ নাও করতে পারে।",
+  "download.ios.play": "অ্যাপটির জন্য iOS 14 বা নতুন লাগে, আর খেলুন-এর জন্য iOS 16 বা নতুন লাগে: iOS 14–15-এ খেলুন-এ শব্দ থাকে না আর কন্ট্রোলার কাজ নাও করতে পারে।",
   "download.ios.text": "এই সোর্সটি একবার যোগ করুন, অ্যাপটি আপডেটসহ সেখানে দেখাবে। Feather-এ এটি <b>Source URL</b>-এ পেস্ট করে <b>Save</b> চাপুন; <b>Import</b> অন্য অ্যাপের তালিকার জন্য। Feather-এর জন্য আপনার নিজের সাইনিং সার্টিফিকেটও লাগে।",
   "download.ios.title": "iPhone: AltStore, SideStore বা Feather দিয়ে আপডেট",
   "download.lead": "প্রতিটি প্ল্যাটফর্মের সর্বশেষ রিলিজ।",

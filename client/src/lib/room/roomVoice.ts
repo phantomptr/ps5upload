@@ -7,6 +7,7 @@
 // the page tells the person to open the secure invite link. Capture uses a ScriptProcessor (it
 // works in every web view and in the single-file guest page, which can't load a worklet file).
 
+import { loadOpusWasm } from "../rpOpusWasm";
 import { voiceHow, setVoiceHow, type VoiceHow } from "./voicePrefs";
 import { JitterBuffer, VOICE_FRAME_SAMPLES, VOICE_RATE, VoiceGate, VoiceMeter, dbfs, levelByte, personGain, readVoiceBundle, talking, voiceEncoderConfig, voiceUpFrame, type TalkState } from "./voice";
 
@@ -78,7 +79,7 @@ export class RoomVoice {
   constructor(
     private readonly wire: VoiceWire,
     private readonly loadDecoder: () => Promise<{ OpusDecoder: new (o: { channels: number; sampleRate: number }) => OpusDec }> = () =>
-      import("opus-decoder") as unknown as Promise<{ OpusDecoder: new (o: { channels: number; sampleRate: number }) => OpusDec }>,
+      loadOpusWasm() as unknown as Promise<{ OpusDecoder: new (o: { channels: number; sampleRate: number }) => OpusDec }>,
   ) {}
 
   readonly subscribe = (fn: () => void): (() => void) => {

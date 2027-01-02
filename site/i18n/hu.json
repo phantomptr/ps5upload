@@ -319,7 +319,7 @@
   "download.extras2": "A motor önmagában",
   "download.ios.add_altstore": "Hozzáadás az AltStore-hoz",
   "download.ios.add_feather": "Hozzáadás a Featherhez",
-  "download.ios.play": "Az apphoz iOS 15 vagy újabb kell, a Játékhoz iOS 16 vagy újabb: iOS 15-ön a Játéknak nincs hangja, és a kontrollerek nem biztos, hogy működnek.",
+  "download.ios.play": "Az apphoz iOS 14 vagy újabb kell, a Játékhoz iOS 16 vagy újabb: iOS 14–15-ön a Játéknak nincs hangja, és a kontrollerek nem biztos, hogy működnek.",
   "download.ios.text": "Add hozzá egyszer ezt a forrást, és az app megjelenik ott a frissítéseivel. A Featherben illeszd be a <b>Source URL</b> mezőbe, és nyomd meg a <b>Save</b> gombot; az <b>Import</b> más appok listáihoz való. A Featherhez saját aláíró tanúsítvány is kell.",
   "download.ios.title": "iPhone: frissítések AltStore, SideStore vagy Feather segítségével",
   "download.lead": "A legújabb kiadás minden platformra.",

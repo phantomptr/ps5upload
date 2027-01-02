@@ -102,11 +102,13 @@ export function KeyExpiryHint() {
   const tr = useTr();
   return (
     <p className="flex flex-wrap items-center gap-1 text-xs text-[var(--color-muted)]" data-testid="tailnet-expiry-hint">
-      {tr(
-        "tn_expiry_hint_ps5",
-        undefined,
-        "Tip: in Tailscale's admin page, open this PS5 and choose Disable key expiry, so it never has to sign in again.",
-      )}
+      <span>
+        {tr(
+          "tn_expiry_hint_ps5",
+          undefined,
+          "Tip: in Tailscale's admin page, open this PS5 and choose Disable key expiry, so it never has to sign in again.",
+        )}
+      </span>
       <button
         type="button"
         className="inline-flex items-center gap-0.5 underline"

@@ -1698,7 +1698,7 @@ export function StreamPanel({
                   : touchOverPicture
                     ? {
                         left: "50%",
-                        translate: "-50% 0",
+                        transform: "translate(-50%, 0)",
                         top: touchLayout === "overlay-bar" ? "7rem" : "calc(max(10px, env(safe-area-inset-top)) + 6rem)",
                       }
                     : undefined
